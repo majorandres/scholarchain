@@ -23,6 +23,12 @@
 #   Commands (.claude/commands/*.md): a description is present; no allowed-tools, agent,
 #     context, model, hooks, or shell key; the body names at least one matrix agent.
 #   Hooks (.claude/hooks/*.sh): executable and `bash -n` clean.
+#   Hook tests (.claude/hooks/tests/): run-hook-tests.py and cases.jsonl exist; the runner is
+#     executable and compiles as Python; any *.sh there is executable and `bash -n` clean;
+#     any *.py compiles; any *.json parses; every *.jsonl line parses as an object with id,
+#     hook, class, description, expect, and exactly one of input or raw_input, ids are
+#     unique, and an open case records `before`. The cases are not run here; run
+#     .claude/hooks/tests/run-hook-tests.py for that.
 #   JSON: .claude/settings.json and .mcp.json parse; every hook script that settings.json
 #     references exists and is executable.
 # The built-in frontmatter parser needs no PyYAML. When PyYAML is installed, it is used as an
@@ -210,6 +216,63 @@ for f in sorted(os.listdir(hdir)) if os.path.isdir(hdir) else []:
     if r.returncode != 0:
         err(".claude/hooks/%s: bash -n failed: %s" % (f, r.stderr.strip()))
 
+# ---------- hook tests (.claude/hooks/tests/)
+tdir = os.path.join(hdir, "tests")
+TEST_RUNNER, TEST_CASES = "run-hook-tests.py", "cases.jsonl"
+n_cases = 0
+if not os.path.isdir(tdir):
+    err(".claude/hooks/tests: directory is missing")
+else:
+    for req in (TEST_RUNNER, TEST_CASES):
+        if not os.path.isfile(os.path.join(tdir, req)):
+            err(".claude/hooks/tests/%s: missing" % req)
+    if os.path.isfile(os.path.join(tdir, TEST_RUNNER)) and not os.access(os.path.join(tdir, TEST_RUNNER), os.X_OK):
+        err(".claude/hooks/tests/%s: not executable" % TEST_RUNNER)
+    for f in sorted(os.listdir(tdir)):
+        p = os.path.join(tdir, f)
+        tag = ".claude/hooks/tests/" + f
+        if not os.path.isfile(p):
+            continue
+        if f.endswith(".sh"):
+            if not os.access(p, os.X_OK):
+                err("%s: not executable" % tag)
+            r = subprocess.run(["bash", "-n", p], capture_output=True, text=True)
+            if r.returncode != 0:
+                err("%s: bash -n failed: %s" % (tag, r.stderr.strip()))
+        elif f.endswith(".py"):
+            try:
+                compile(open(p, encoding="utf-8").read(), p, "exec")
+            except SyntaxError as e:
+                err("%s: Python syntax error at line %s: %s" % (tag, e.lineno, e.msg))
+        elif f.endswith(".json"):
+            try:
+                json.load(open(p, encoding="utf-8"))
+            except Exception as e:
+                err("%s: JSON parse error: %s" % (tag, e))
+        elif f.endswith(".jsonl"):
+            ids = set()
+            for ln, line in enumerate(open(p, encoding="utf-8"), 1):
+                s = line.strip()
+                if not s or s.startswith("//"):
+                    continue
+                try:
+                    c = json.loads(s)
+                except Exception as e:
+                    err("%s:%d: JSON parse error: %s" % (tag, ln, e)); continue
+                if not isinstance(c, dict):
+                    err("%s:%d: a case must be a JSON object" % (tag, ln)); continue
+                missing_keys = [k for k in ("id", "hook", "class", "description", "expect") if k not in c]
+                if missing_keys:
+                    err("%s:%d: missing %s" % (tag, ln, ", ".join(missing_keys)))
+                if ("input" in c) == ("raw_input" in c):
+                    err("%s:%d: needs exactly one of input or raw_input" % (tag, ln))
+                if c.get("status") == "open" and "before" not in c:
+                    err("%s:%d: open case without `before`" % (tag, ln))
+                if c.get("id") in ids:
+                    err("%s:%d: duplicate id %r" % (tag, ln, c.get("id")))
+                ids.add(c.get("id"))
+                n_cases += 1
+
 # ---------- JSON
 for rel in (".claude/settings.json", ".mcp.json"):
     p = os.path.join(proj, rel)
@@ -238,7 +301,8 @@ if errors:
     for e in errors:
         out.write("FAIL " + e + "\n")
     sys.exit(2 if mode == "hook" else 1)
-print("validate-agent-files: OK (%d agents, %d commands, matrix rows %d)" % (len(files), len(cfiles), len(matrix)))
+print("validate-agent-files: OK (%d agents, %d commands, matrix rows %d, hook test cases %d)" % (
+    len(files), len(cfiles), len(matrix), n_cases))
 sys.exit(0)
 PY
 
