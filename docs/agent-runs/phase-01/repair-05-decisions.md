@@ -28,3 +28,37 @@ Reviewer: Andres Popoca. These decisions refine the work order in repair-05-prom
 - **X3 — forms with no test cases yet: accepted.** Each later part adds the cases it fixes.
 - **X4 — the test harness in docs/agents.md: accepted** for part (f).
 - **X5 — false blocks:** recorded as data. Revisit after part (d).
+
+## Escalations from part (b) (agent-report-repair-05b.md)
+
+These are applied by one factory-engineer amendment to part (b), reported as agent-report-repair-05b-2.md.
+
+- **E6 / X-b1 — read root for Claude Code tool output: accepted, narrowed.** Add exactly one read root, for all agents and the main thread: /home/majorandres/.claude/projects/-home-majorandres-scholarchain/*/tool-results/. Session transcripts (.jsonl), subagents/ and everything else under ~/.claude stay blocked. Cases:
+  - a tool-results read is allowed;
+  - ~/.claude/.credentials.json, a session .jsonl and ~/.claude/settings.json are blocked.
+- **X-b2 — case of `credentials.*`: decided.** Inside the repository, `credentials.*` is case-sensitive: credentials.json and credentials.csv are blocked, Credentials.scala is allowed. Outside the repository it stays case-insensitive.
+- **X-b3 — E2 and the reference read roots: decided.** The E2 in-repository exemption also applies to the two reference read roots (/mnt/c/Users/junio/Desktop/cs441_project/ScholarChain and /mnt/c/Users/junio/Desktop/cs441_project/AgenticScalaAppTutorial). The exact secret-name list still applies everywhere.
+- **X-b4 — `"Read"` allowed in settings.json: accepted as is.** "Read" stays allowed; the guard enforces the roots.
+- **X-b5 — ad hoc Glob and Read checks: accepted.** Add AH-1 to AH-9 to cases.jsonl.
+- **X-b6 — Bash secret coverage: decided.**
+  - Block `git credential` (all subcommands).
+  - Block `gh auth token`.
+  - Block `gh auth status` with `--show-token` or `-t`.
+  - The K1 pre-filter also checks bare tokens that exactly match a secret name (for example `cat credentials`).
+  - Add one case each.
+- **X-b7 — hook scripts are live before ratification: accepted.** Recorded as a process note in human-gate.md; no process change.
+
+## Escalations from part (b-2) (agent-report-repair-05b-2.md)
+
+X-b8, X-b10 and X-b13 are applied by one factory-engineer amendment, b-3, reported as agent-report-repair-05b-3.md.
+
+- **X-b8 — `credentials.*` in the reference read roots: decided.** `credentials.*` is case-sensitive in the two reference read roots too, the same as inside the repository.
+- **X-b9 — plain `gh auth status`: decided.** It stays blocked (P3 unchanged).
+- **X-b10 — git credential helpers: decided.** Block every git `credential-*` helper command: credential-store, credential-cache, credential-manager, and any other `credential-*`.
+- **X-b11 — settings.json deny rules for the X-b6 forms: decided.** None are added; the guard is sufficient.
+- **X-b12 — owner of finding 5: decided.** Finding 5 (F5-01 to F5-05) is assigned to part (c), alongside write targets, since both deal with shell expansion. Part (c) may be split into c-1 and c-2 if it gets large.
+- **X-b13 — the AD-9 false positive: decided.** A bare token that exactly matches a secret name is blocked only when a file with that name exists relative to the command's working directory. Cases:
+  - `grep -rn credentials modules` is allowed;
+  - `cat credentials` with a fixture credentials file present is blocked.
+
+Main-thread note (until the false-positive pass after part (d)): the orchestrator does not use heredoc scripts containing `>` or `<`. If one is needed, the orchestrator gives the command to the human to run.

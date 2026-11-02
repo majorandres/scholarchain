@@ -174,31 +174,86 @@ def rel_to_proj(absp):
 
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfstate",
                    ".tfstate.backup")
+# Exact secret names (lower case; matched case-insensitively, everywhere). Decision E list plus
+# repair-05 fix 1b: .netrc, .git-credentials, .pgpass, ~/.claude/.credentials.json.
 SECRET_NAMES = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", "_netrc", ".pgpass",
-                ".git-credentials", "credentials"}
+                ".git-credentials", "credentials", ".credentials.json"}
+KEY_NAMES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+GLOB_META = "*?["
+
+def static_prefix(s):
+    """The leading path of s up to (not including) its first component with a glob
+    metacharacter, and the components after it. "/" or "." when nothing is static."""
+    comps = s.split("/")
+    k = next((i for i, c in enumerate(comps) if any(m in c for m in GLOB_META)), len(comps))
+    pre = "/".join(comps[:k]) or ("/" if s.startswith("/") else ".")
+    return pre, comps[k:]
+
+def inside_repo(s, base):
+    """True when s (a path or glob pattern) lies inside the repository root. A glob pattern is
+    judged by its static prefix. Anything that cannot be resolved counts as outside."""
+    try:
+        pre, _ = static_prefix(s) if any(m in s for m in GLOB_META) else (s, [])
+        return rel_to_proj(resolve(pre, base)) is not None
+    except Exception:
+        return False
+
+# Reference read roots (decision X-b3): the course specification and tutorial checkouts. The
+# E2 in-repository exemption for non-dot *credential* names also applies inside them.
+REF_ROOTS = ("/mnt/c/Users/junio/Desktop/cs441_project/ScholarChain",
+             "/mnt/c/Users/junio/Desktop/cs441_project/AgenticScalaAppTutorial")
+
+def inside_ref_roots(s, base):
+    """True when s (a path or glob pattern, judged like inside_repo) lies inside a reference
+    read root. The roots are compared literally. Anything unresolvable counts as outside."""
+    try:
+        pre, _ = static_prefix(s) if any(m in s for m in GLOB_META) else (s, [])
+        rp = resolve(pre, base)
+    except Exception:
+        return False
+    return any(rp == r or rp.startswith(r + "/") for r in REF_ROOTS)
 
 def is_secret(path_like, base):
-    """Decision E paths. Works on concrete paths and on glob patterns."""
+    """Decision E paths plus repair-05 fix 1b (decision E2). Works on concrete paths and on
+    glob patterns. Name comparisons are case-insensitive, except the one below.
+    - The exact names, suffixes and directories below apply everywhere.
+    - The `credentials.*` prefix rule is case-sensitive inside the repository and inside
+      the two reference read roots (credentials.json is secret, Credentials.scala is not),
+      and case-insensitive everywhere else (decisions X-b2 and X-b8).
+    - A name containing "credential" is secret when it is dot-prefixed (anywhere), or when
+      the path lies outside the repository and outside the two reference read roots (E2,
+      X-b3). Inside them a non-dot name such as CredentialsProvider.scala stays allowed."""
     s = expand(path_like).replace("\\", "/")
     parts = [x for x in s.split("/") if x not in ("", ".")]
     if not parts:
         return False
-    if ".aws" in parts or ".ssh" in parts:
+    low = [x.lower() for x in parts]
+    in_repo = inside_repo(s, base)
+    in_ref = inside_ref_roots(s, base)
+    if ".aws" in low or ".ssh" in low or ".kube" in low:
         return True
-    name = parts[-1]
+    name = low[-1]
     bare = name.lstrip("*")
     if name.startswith(".env") or bare.startswith(".env"):
         return True
     if name.endswith(SECRET_SUFFIXES) or name.rstrip("*").endswith(SECRET_SUFFIXES):
         return True
-    if name in SECRET_NAMES or name.startswith("credentials.") or \
-            any(name.startswith(n + ".") for n in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")):
+    cred_prefix = parts[-1].startswith("credentials.") if (in_repo or in_ref) \
+        else name.startswith("credentials.")
+    if name in SECRET_NAMES or cred_prefix or \
+            any(name.startswith(n + ".") for n in KEY_NAMES):
         return True
-    if len(parts) >= 2 and parts[-2] == ".docker" and name == "config.json":
+    if len(low) >= 2 and low[-2] == ".docker" and name == "config.json":
         return True
-    if ".kube" in parts or (len(parts) >= 2 and parts[-2] == "gh" and name == "hosts.yml"):
+    if len(low) >= 2 and low[-2] == "gh" and name == "hosts.yml":
         return True
-    if len(parts) >= 3 and parts[0] == "proc" and name == "environ":
+    if any(low[k] == ".config" and low[k + 1] == "gh" for k in range(len(low) - 1)):
+        return True
+    if any(x.startswith(".") and "credential" in x for x in low):
+        return True
+    if any("credential" in x for x in low) and not in_repo and not in_ref:
+        return True
+    if len(low) >= 3 and low[0] == "proc" and name == "environ":
         return True
     # repository-root secrets/**
     try:
@@ -213,6 +268,91 @@ def is_secret(path_like, base):
             s.startswith(proj + "/secrets/"):
         return True
     return False
+
+# Read roots (repair-05 fix 1a, decision E1). Read, Grep and Glob may reach only these
+# directories, for every actor including the main thread. The target is resolved with
+# realpath first, so `..` and symlinks are followed before the check. The roots themselves are
+# compared literally, NOT resolved, so replacing a root with a symlink cannot widen it.
+READ_ROOTS = (proj,
+              "/mnt/c/Users/junio/Desktop/cs441_project/ScholarChain",
+              "/mnt/c/Users/junio/Desktop/cs441_project/AgenticScalaAppTutorial",
+              "/tmp/claude-1001")
+# Decision E6 / X-b1: Claude Code's saved large tool outputs for this project, for every actor.
+# The one wildcard is exactly one path component (a session directory); it never matches "/".
+# Matched against the realpath of the target. Session transcripts (*.jsonl directly under the
+# project directory), subagents/ and everything else under ~/.claude stay outside every root.
+READ_ROOT_PATTERNS = (
+    re.compile(r"^/home/majorandres/\.claude/projects/-home-majorandres-scholarchain/"
+               r"[^/]+/tool-results(?:/.*)?\Z", re.S),)
+
+def resolve_read(p, base):
+    """realpath of a Read/Grep/Glob target. Raises (so the caller fails closed) when a
+    relative path has no absolute working directory, or on a symlink loop or other error."""
+    p = expand(p)
+    if not os.path.isabs(p):
+        if not base:
+            raise ValueError("relative path %r and no absolute cwd in the hook input" % p)
+        p = os.path.join(base, p)
+    try:
+        return os.path.realpath(p, strict=True)
+    except (FileNotFoundError, NotADirectoryError):
+        # A path that does not exist (yet): resolve every existing component.
+        return os.path.realpath(p)
+
+def in_read_roots(absp):
+    # A root that is empty or "/" (for example a missing project directory) is ignored, so it
+    # cannot open the whole filesystem.
+    return any(absp == r or absp.startswith(r + "/")
+               for r in (x.rstrip("/") for x in READ_ROOTS) if r) or \
+        any(rx.match(absp) for rx in READ_ROOT_PATTERNS)
+
+def check_read(tool):
+    """Read, Grep and Glob: secret names on the raw values, then on the resolved target, then
+    the read roots. Grep and Glob without a path search the hook input's cwd."""
+    keys = {"Read": ("file_path",), "Grep": ("path", "glob"), "Glob": ("path", "pattern")}[tool]
+    for key in keys:
+        v = ti.get(key)
+        if isinstance(v, str) and v and is_secret(v, cwd):
+            block("K1 secret-read (decision E and floor 4)", "%s of %s (actor: %s)" % (tool, v, actor),
+                  "secret and credential paths are never read by agents", HUMAN)
+    in_cwd = data.get("cwd")
+    base = in_cwd if isinstance(in_cwd, str) and os.path.isabs(in_cwd) else None
+    v = ti.get("file_path" if tool == "Read" else "path")
+    target = v if isinstance(v, str) and v else (base if tool != "Read" else None)
+    shown = target if target else "(no path)"
+    def k3(why):
+        block("K3 read-root (repair-05 fix 1a, decision E1)",
+              "%s of %s (actor: %s)" % (tool, shown, actor), why,
+              "Read only inside the repository, the course specification checkout, the tutorial "
+              "checkout, /tmp/claude-1001/, or ~/.claude/projects/-home-majorandres-scholarchain/"
+              "<session>/tool-results/. If your role needs another read root, return "
+              "BLOCKED-ON factory-engineer; a human ratifies any new root.")
+    if not target:
+        k3("the target cannot be resolved: no path, and no absolute cwd in the hook input "
+           "(fail closed)")
+    targets = [target]
+    if tool == "Glob":
+        pat = ti.get("pattern")
+        if isinstance(pat, str) and pat:
+            pre, rest = static_prefix(expand(pat))
+            if ".." in rest:
+                k3("the Glob pattern %r has '..' after a wildcard, so where it reaches cannot "
+                   "be resolved statically (fail closed)" % pat)
+            if pre not in (".", ""):
+                targets.append(pre if os.path.isabs(pre) else os.path.join(target, pre))
+    for t in targets:
+        try:
+            rp = resolve_read(t, base)
+        except Exception as e:
+            k3("the target cannot be resolved (%s: %s), so the guard fails closed"
+               % (type(e).__name__, e))
+        if is_secret(rp, base or proj):
+            block("K1 secret-read (decision E and floor 4)",
+                  "%s of %s, which resolves to %s (actor: %s)" % (tool, shown, rp, actor),
+                  "secret and credential paths are never read by agents, including through "
+                  "symlinks", HUMAN)
+        if not in_read_roots(rp):
+            k3("%s resolves outside every read root" % rp)
 
 def check_write_path(p, base, via):
     absp = resolve(p, base)
@@ -488,6 +628,12 @@ def check_command(cmd, check_writes):
             j += 2 if rest[j] in ("-c", "-C", "--git-dir", "--work-tree") else 1
         sub = rest[j] if j < len(rest) else ""
         args = rest[j + 1:]
+        # Decisions X-b6 and X-b10: git credential and every git credential-* helper
+        # (credential-store, credential-cache, credential-manager, ...), with any arguments.
+        if sub == "credential" or sub.startswith("credential-"):
+            block("K1 secret-read (decisions X-b6, X-b10 and floor 4)", what,
+                  "git credential and the git credential-* helpers (any subcommand) read or "
+                  "change stored credentials", HUMAN)
         if sub == "push":
             force = any(a in ("--force", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "--prune")
                         or a.startswith("--force") or re.match(r"^-[a-z]*[fd][a-z]*$", a)
@@ -516,6 +662,16 @@ def check_command(cmd, check_writes):
         w, i = cmd_word(ws)
         if os.path.basename(w) == "gh":
             a = ws[i + 1:]
+            # Decision X-b6: token-printing forms are secret reads (K1), checked before P3 so the
+            # block holds independently of the gh read-only allowlist.
+            if a[:2] == ["auth", "token"]:
+                block("K1 secret-read (decision X-b6 and floor 4)", what,
+                      "gh auth token prints the GitHub token", HUMAN)
+            if a[:2] == ["auth", "status"] and any(
+                    x == "--show-token" or x.startswith("--show-token=") or
+                    re.match(r"^-[a-z]*t[a-z]*$", x) for x in a[2:]):
+                block("K1 secret-read (decision X-b6 and floor 4)", what,
+                      "gh auth status with --show-token or -t prints the GitHub token", HUMAN)
             ro = (len(a) >= 2 and a[0] in ("pr", "issue", "repo", "run", "release", "workflow")
                   and a[1] in ("view", "list", "diff", "checks", "status")) or (a[:1] == ["status"])
             if a[:1] == ["api"]:
@@ -639,10 +795,34 @@ def check_command(cmd, check_writes):
         toks = shlex.split(cmd, posix=True)
     except Exception:
         toks = []
+    # Decision X-b13 (narrows X-b6): a bare token that exactly matches a secret name (for
+    # example `cat credentials`) is checked only when an entry with that exact name exists in
+    # the command's working directory, which is the hook input's cwd (for aws-api MCP text as
+    # well). lstat semantics, as os.path.lexists, so a dangling symlink counts. Fail closed:
+    # with no absolute cwd in the hook input, or an lstat error other than "not found", the
+    # token is treated as present.
+    in_cwd = data.get("cwd")
+    cmd_cwd = in_cwd if isinstance(in_cwd, str) and os.path.isabs(in_cwd) else None
+    def bare_name_present(piece):
+        if cmd_cwd is None:
+            return True
+        try:
+            os.lstat(os.path.join(cmd_cwd, piece))
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except Exception:
+            return True
     for t in toks + norm.split():
         for piece in re.split(r"[=,]|file://|fileb://", t):
-            if piece and ("/" in piece or piece.startswith(".") or piece.startswith("~") or
-                          "." in piece or piece.startswith("id_")):
+            if not piece:
+                continue
+            # Pre-b-2 path-like tokens: checked unconditionally, unchanged.
+            pathlike = ("/" in piece or piece.startswith(".") or piece.startswith("~") or
+                        "." in piece or piece.startswith("id_"))
+            bare = (not pathlike and piece.lower() in SECRET_NAMES and
+                    bare_name_present(piece))
+            if pathlike or bare:
                 if is_secret(piece, cwd):
                     block("K1 secret-read (decision E and floor 4)", what,
                           "the command references a secret or credential path: %s" % piece, HUMAN)
@@ -779,12 +959,7 @@ def main():
             block("J1 unparseable-input", "a %s call without a path" % tool, "fail closed", HUMAN)
         check_write_path(p, cwd, tool)
     elif tool in ("Read", "Grep", "Glob"):
-        keys = {"Read": ("file_path",), "Grep": ("path", "glob"), "Glob": ("path", "pattern")}[tool]
-        for key in keys:
-            v = ti.get(key)
-            if isinstance(v, str) and v and is_secret(v, cwd):
-                block("K1 secret-read (decision E and floor 4)", "%s of %s (actor: %s)" % (tool, v, actor),
-                      "secret and credential paths are never read by agents", HUMAN)
+        check_read(tool)
     elif tool.startswith("mcp__aws-api__"):
         text = " ".join(str(v) for v in ti.values() if isinstance(v, (str, int, float)))
         if text.strip():
