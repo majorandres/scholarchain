@@ -62,3 +62,10 @@ X-b8, X-b10 and X-b13 are applied by one factory-engineer amendment, b-3, report
   - `cat credentials` with a fixture credentials file present is blocked.
 
 Main-thread note (until the false-positive pass after part (d)): the orchestrator does not use heredoc scripts containing `>` or `<`. If one is needed, the orchestrator gives the command to the human to run.
+
+## Escalations from part (b-3) (agent-report-repair-05b-3.md)
+
+- X-b14: fail-closed accepted — missing or non-absolute cwd, or a permission error while checking, counts as "present".
+- X-b15: a literal `cd DIR` earlier in the same command is tracked when resolving file-exists checks and write targets (part c-2). A cd whose argument has any expansion fails closed.
+- X-b16: command words matching git-credential-* are blocked as K1 (part c-2).
+- Part (c) is split: c-1 = fixes 2 and 3 (directory targets, write-target parsing); c-2 = fix 5 (finding 5), X-b15, X-b16.

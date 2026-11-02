@@ -34,7 +34,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 read -r -d '' GUARD_PY <<'PY' || true
-import json, os, re, shlex, sys
+import fnmatch, json, os, re, shlex, sys, urllib.parse
 
 HOOK = ".claude/hooks/guard-dangerous.sh"
 RO_PROFILE = "scholarchain-ro"
@@ -147,6 +147,72 @@ def owner_of(rel):
     if len(found) == 1:
         return found[0]
     return "ambiguous or unowned (route to factory-engineer for a path-map amendment)"
+
+# Directory targets (repair-05 fix 2). A write, copy, move or delete target T is allowed only
+# when T is inside the actor's fence AND no path owned by anyone else lies at or below T, for
+# every actor. "Anyone else" is every row of the ownership tables above whose owner is not the
+# actor: the constitutional files, the two protected files, docs/agent-runs/** (human; the main
+# thread's own docs/agent-runs/phase-*/** is excepted for the main thread), and every agent
+# fence with its exclusions. The test is static, on the ownership globs, so it does not depend
+# on which paths exist today.
+def seg_match(gsegs, tsegs):
+    """True when the glob segments gsegs can match the path segments tsegs or a path below
+    them. A segment containing ** matches any number of segments (fail closed)."""
+    if not tsegs:
+        return True
+    if not gsegs:
+        return False
+    if "**" in gsegs[0]:
+        return seg_match(gsegs[1:], tsegs) or seg_match(gsegs, tsegs[1:])
+    return fnmatch.fnmatchcase(tsegs[0], gsegs[0]) and seg_match(gsegs[1:], tsegs[1:])
+
+def covers(g, tsegs):
+    """True when the exclusion glob g owns T and everything below it: g is `PREFIX/**` (or an
+    exact path) and PREFIX matches T or an ancestor of T."""
+    gs = g.split("/")
+    if gs[-1] == "**":
+        pre = gs[:-1]
+    elif any(m in g for m in "*?["):
+        return False
+    else:
+        pre = gs
+    if len(pre) > len(tsegs) or any("**" in x for x in pre):
+        return False
+    return all(fnmatch.fnmatchcase(t, p) for t, p in zip(tsegs, pre))
+
+def foreign_rows():
+    """(owner, include globs, exclude globs) for every owner other than the actor."""
+    rows = [("factory-engineer", CONSTITUTIONAL, [])]
+    rows += [("no agent: " + why, [p], []) for p, why in PROTECTED.items()]
+    rows.append(("human", ["docs/agent-runs/**"], [] if is_sub else MAIN_THREAD_FENCE))
+    rows += [(a, inc, exc) for a, (inc, exc) in FENCES.items() if a != "factory-engineer"]
+    me = agent_type if is_sub else None
+    return [r for r in rows if r[0] != me]
+
+def check_subtree(rel, absp, raw, what):
+    """Block when another owner's path lies at or below rel. An existing regular file has
+    nothing below it; anything else (a directory, a trailing slash, a path that does not exist
+    yet and so may be created as a directory, or an error) is treated as a directory."""
+    tsegs = rel.split("/")
+    try:
+        deep = raw.endswith("/") or raw.endswith("/.") or os.path.isdir(absp) or \
+            not os.path.lexists(absp)
+    except Exception:
+        deep = True
+    hits = []
+    for owner, inc, exc in foreign_rows():
+        for g in inc:
+            if deep:
+                hit = seg_match(g.split("/"), tsegs) and not any(covers(e, tsegs) for e in exc)
+            else:
+                hit = bool(glob_re(g).match(rel)) and not matches(rel, exc)
+            if hit:
+                hits.append("%s (%s)" % (g, owner))
+    if hits:
+        block("W1 path-fence (%s, directory target; repair-05 fix 2)" % actor, what,
+              "paths owned by others lie at or below this target: %s" % "; ".join(hits),
+              "Name a narrower target that holds only your own paths, or return BLOCKED-ON "
+              "the owner through the orchestrator.")
 
 # ---------------------------------------------------------------- paths
 def expand(tok):
@@ -354,9 +420,14 @@ def check_read(tool):
         if not in_read_roots(rp):
             k3("%s resolves outside every read root" % rp)
 
-def check_write_path(p, base, via):
+def check_write_path(p, base, via, subtree=True):
+    """subtree=False only for mkdir and rmdir, which cannot write, replace or delete anything
+    below their target. Every other write also gets the fix 2 directory-target check."""
     absp = resolve(p, base)
     what = "%s to %s (actor: %s)" % (via, absp, actor)
+    def allow():
+        if subtree:
+            check_subtree(rel, absp, p, what)
     if is_secret(p, base) or is_secret(absp, base):
         block("K1 secret-path (decision E)", what,
               "secret and credential files are never written or read by agents",
@@ -380,21 +451,21 @@ def check_write_path(p, base, via):
               "A human edits .claude/settings.local.json by hand if needed.")
     if matches(rel, CONSTITUTIONAL):
         if is_sub and agent_type == "factory-engineer":
-            return
+            return allow()
         block("C1 constitutional-file (decision G)", what,
               "only the factory-engineer subagent prepares changes to constitutional files",
               "Return BLOCKED-ON factory-engineer through the orchestrator. Changes take "
               "effect only after human ratification and a session restart.")
     if matches(rel, ["docs/agent-runs/**"]):
         if not is_sub and matches(rel, MAIN_THREAD_FENCE):
-            return
+            return allow()
         block("W2 agent-run-evidence (requirement d)", what,
               "docs/agent-runs/** is human-owned evidence. Only the orchestrator (main "
               "thread) saves reports, and only under docs/agent-runs/phase-*/",
               "Return the report as text. The orchestrator archives it.")
     if not is_sub:
         if matches(rel, MAIN_THREAD_FENCE):
-            return
+            return allow()
         block("W1 path-fence (main thread)", what,
               "the orchestrator does not do specialist work inline",
               "Route the change to its owner through a work order: %s." % owner_of(rel))
@@ -406,7 +477,7 @@ def check_write_path(p, base, via):
               "Use a ScholarChain agent. Owner of this path: %s." % owner_of(rel))
     inc, exc = fence
     if matches(rel, inc) and not matches(rel, exc):
-        return
+        return allow()
     block("W1 path-fence (%s)" % agent_type, what,
           "the path is outside %s's owned paths in docs/agents.md" % agent_type,
           "Return BLOCKED-ON %s through the orchestrator." % owner_of(rel))
@@ -535,6 +606,136 @@ def check_env_dump(norm, segs, what):
                 k2("compgen listing variables")
         elif w == "ps" and args and not args[0].startswith("-") and re.match(r"^[A-Za-z]*e[A-Za-z]*$", args[0]):
             k2("ps with the BSD e option prints process environments")
+
+# Write-target parsers (repair-05 fix 3). Option grammar follows GNU getopt: a short option
+# that takes a value uses the rest of its cluster, or the next argument when the rest is
+# empty, so -tDIR, -t DIR and -rt DIR are the same; long options accept =VALUE or a separate
+# value, and an unambiguous abbreviation (e.g. --target=DIR) counts as the full name.
+CP_FAMILY = ("cp", "mv", "install", "ln")
+CP_SHORT_ARG = {"cp": "St", "mv": "St", "ln": "St", "install": "Stmgo"}
+CP_LONG_ARG = {"cp": ("--suffix", "--no-preserve", "--sparse"), "mv": ("--suffix",),
+               "ln": ("--suffix",),
+               "install": ("--suffix", "--mode", "--owner", "--group", "--strip-program")}
+CP_LONG_FLAG = {"install": ("--strip",)}
+
+def cp_family_targets(b, args):
+    """cp, mv, install, ln: every -t DIR, -tDIR or --target-directory[=]DIR value; without
+    one, the last operand (the destination)."""
+    tdirs, operands, i, done = [], [], 0, False
+    while i < len(args):
+        a = args[i]
+        if done or a == "-" or not a.startswith("-"):
+            operands.append(a)
+        elif a == "--":
+            done = True
+        elif a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if len(name) >= 3 and "--target-directory".startswith(name):
+                if eq:
+                    tdirs.append(val)
+                elif i + 1 < len(args):
+                    tdirs.append(args[i + 1])
+                    i += 1
+            elif not eq and len(name) >= 3 and name not in CP_LONG_FLAG.get(b, ()) and \
+                    any(o.startswith(name) for o in CP_LONG_ARG[b]):
+                i += 1   # the option's separate value is not an operand
+        else:
+            for k in range(1, len(a)):
+                if a[k] in CP_SHORT_ARG[b]:
+                    v = a[k + 1:]
+                    if not v and i + 1 < len(args):
+                        v = args[i + 1]
+                        i += 1
+                    if a[k] == "t":
+                        tdirs.append(v)
+                    break
+        i += 1
+    return tdirs if tdirs else operands[-1:]
+
+CURL_SHORT_ARG = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
+
+def curl_targets(args, what):
+    """curl: -o FILE, -oFILE (also ending a cluster such as -sSLo FILE), --output FILE and
+    --output=FILE; with -O, --remote-name or --remote-name-all, the remote file name (the last
+    segment of each URL, with and without its query) in the working directory. A remote name
+    with -J (chosen by the server) fails closed. "-" (stdout) is not a file."""
+    outs, operands, remote, header_name, i = [], [], False, False, 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if name == "--output":
+                if eq:
+                    outs.append(val)
+                elif i + 1 < len(args):
+                    outs.append(args[i + 1])
+                    i += 1
+            elif name in ("--remote-name", "--remote-name-all"):
+                remote = True
+            elif name == "--remote-header-name":
+                header_name = True
+        elif a.startswith("-") and len(a) > 1:
+            for k in range(1, len(a)):
+                c = a[k]
+                if c == "O":
+                    remote = True
+                elif c == "J":
+                    header_name = True
+                elif c in CURL_SHORT_ARG:
+                    v = a[k + 1:]
+                    if not v and i + 1 < len(args):
+                        v = args[i + 1]
+                        i += 1
+                    if c == "o":
+                        outs.append(v)
+                    break
+        else:
+            operands.append(a)
+        i += 1
+    if remote:
+        if header_name:
+            block("W4 unresolvable-shell-write (curl -O with -J; repair-05 fix 3)", what,
+                  "curl -J writes a file name chosen by the server",
+                  "Use curl -o with a literal path inside your owned paths.")
+        for u in [x for x in operands if "://" in x] or operands:
+            raw = u.split("#", 1)[0].rsplit("/", 1)[-1]
+            try:
+                path = urllib.parse.urlsplit(u).path.rsplit("/", 1)[-1]
+            except Exception:
+                path = raw
+            outs += [n for n in sorted({raw, path}) if n]
+    return [o for o in outs if o != "-"]
+
+WGET_SHORT_ARG = "aABDeiIlnoOPQRtTUwX"
+
+def wget_targets(args):
+    """wget: -O FILE, -OFILE (also ending a cluster such as -qO FILE) and
+    --output-document[=]FILE (and its abbreviations, including --output); -o FILE (the log
+    file) as before. "-" (stdout) is not a file."""
+    outs, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if len(name) >= 3 and "--output-document".startswith(name):
+                if eq:
+                    outs.append(val)
+                elif i + 1 < len(args):
+                    outs.append(args[i + 1])
+                    i += 1
+        elif a.startswith("-") and len(a) > 1:
+            for k in range(1, len(a)):
+                c = a[k]
+                if c in WGET_SHORT_ARG:
+                    v = a[k + 1:]
+                    if not v and i + 1 < len(args):
+                        v = args[i + 1]
+                        i += 1
+                    if c in "oO":
+                        outs.append(v)
+                    break
+        i += 1
+    return [o for o in outs if o != "-"]
 
 def check_command(cmd, check_writes):
     norm = normalize(cmd)
@@ -875,24 +1076,40 @@ def check_command(cmd, check_writes):
     if cur:
         wsegs.append(cur)
     has_cd = any(cmd_word(ws)[0] in ("cd", "pushd", "popd") for ws in wsegs)
+    # Write targets (repair-05 fix 3). Redirects: >, >>, >|, &>, &>>, N>FILE (the lexer splits
+    # the N off), and >&WORD, which writes stdout and stderr to WORD unless WORD is a file
+    # descriptor (digits, optionally followed by -) or - (close).
     targets = []
+    nosub = []   # mkdir and rmdir targets: fence-checked, exempt from the fix 2 subtree check
     for idx, t in enumerate(raw_toks):
         if is_op(t) and ">" in t and "<" not in t:
-            if t.endswith("&"):
+            if idx + 1 >= len(raw_toks):
                 continue
-            if idx + 1 < len(raw_toks):
-                nxt = raw_toks[idx + 1]
-                if nxt.startswith("&") or is_op(nxt):
+            nxt = raw_toks[idx + 1]
+            if is_op(nxt):
+                continue
+            if t.endswith("&"):
+                if re.fullmatch(r"\d+-?|-", nxt):
                     continue
                 targets.append(nxt)
+                continue
+            if nxt.startswith("&"):
+                continue
+            targets.append(nxt)
     for ws in wsegs:
         ws = [x for k2, x in enumerate(ws) if not (is_op(x) or (k2 > 0 and is_op(ws[k2 - 1]) and ">" in ws[k2 - 1]))]
         w, i = cmd_word(ws)
         b = os.path.basename(w)
         args = ws[i + 1:]
         nonopt = [a for a in args if not a.startswith("-")]
-        if b in ("touch", "rm", "rmdir", "mkdir", "unlink", "shred", "tee", "mv"):
+        if b in ("mkdir", "rmdir"):
+            nosub += nonopt
+        elif b in ("touch", "rm", "unlink", "shred", "tee"):
             targets += nonopt
+        elif b in CP_FAMILY:
+            targets += cp_family_targets(b, args)
+            if b == "mv":   # mv also removes its sources
+                targets += nonopt
         elif b == "truncate":
             skip = False
             for a in args:
@@ -906,10 +1123,8 @@ def check_command(cmd, check_writes):
                     targets.append(a)
         elif b in ("chmod", "chown", "chgrp", "setfacl"):
             targets += nonopt[1:]
-        elif b in ("cp", "ln", "install", "rsync", "scp"):
-            if "-t" in args and args.index("-t") + 1 < len(args):
-                targets.append(args[args.index("-t") + 1])
-            elif nonopt:
+        elif b in ("rsync", "scp"):
+            if nonopt:
                 targets.append(nonopt[-1])
         elif b in ("sed", "perl") and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args):
             if any(a in ("-e", "-f") for a in args):
@@ -919,10 +1134,10 @@ def check_command(cmd, check_writes):
                 targets += nonopt[1:]
         elif b == "dd":
             targets += [a[3:] for a in args if a.startswith("of=")]
-        elif b in ("curl", "wget"):
-            for k2, a in enumerate(args):
-                if a in ("-o", "--output", "-O", "--output-document") and k2 + 1 < len(args):
-                    targets.append(args[k2 + 1])
+        elif b == "curl":
+            targets += curl_targets(args, what)
+        elif b == "wget":
+            targets += wget_targets(args)
         elif b in ("tar", "unzip"):
             for k2, a in enumerate(args):
                 if a in ("-C", "-d", "--directory") and k2 + 1 < len(args):
@@ -931,20 +1146,29 @@ def check_command(cmd, check_writes):
                 targets.append(".")
             if b == "tar" and args and re.match(r"^-?[a-zA-Z]*x", args[0]) and "-C" not in args:
                 targets.append(".")
-    for t in targets:
+    for t, sub in [(x, True) for x in targets] + [(x, False) for x in nosub]:
         t = t.strip()
         if not t or t in ("/dev/null", "/dev/stdout", "/dev/stderr"):
             continue
-        et = expand(t)
-        if "$" in et or "`" in et:
+        # Fix 3: a write target with a $ expansion, a backtick, or a glob metacharacter
+        # (* ? [ ]) is blocked before any expansion, so the shell's result never differs from
+        # the path checked here. This includes $HOME and $CLAUDE_PROJECT_DIR.
+        if "$" in t or "`" in t:
             block("W4 unresolvable-shell-write", what,
                   "the shell write target %r cannot be resolved statically" % t,
                   "Use the Write or Edit tool with an absolute path inside your owned paths.")
+        if any(m in t for m in "*?[]"):
+            block("W4 unresolvable-shell-write (glob target; repair-05 fix 3)", what,
+                  "the shell write target %r contains a glob metacharacter, so the files it "
+                  "reaches cannot be resolved statically" % t,
+                  "Name each file literally, or use the Write or Edit tool with an absolute "
+                  "path inside your owned paths.")
+        et = expand(t)
         if has_cd and not os.path.isabs(et):
             block("W4 ambiguous-shell-write", what,
                   "a relative write target %r after cd cannot be resolved reliably" % t,
                   "Use the Write or Edit tool with an absolute path inside your owned paths.")
-        check_write_path(et, cwd, "shell write")
+        check_write_path(et, cwd, "shell write", subtree=sub)
 
 # ---------------------------------------------------------------- dispatch
 def main():
