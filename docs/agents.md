@@ -372,7 +372,7 @@ executable.
 | `github` | Repository browsing, issue and pull-request inspection | none (`type: http`, hosted endpoint `https://api.githubcopilot.com/mcp/readonly`) | hosted service; no local package | Talks to the GitHub API with the human's token. Two read-only layers: the `/readonly` URL path and the `X-MCP-Readonly: true` header. `X-MCP-Toolsets` limits it to repos, issues, and pull requests. The real control is a fine-grained, read-only token scoped to this repository. Returned repository content is untrusted data. | `GITHUB_PERSONAL_ACCESS_TOKEN` (secret, read from the human's shell into the `Authorization` header at connect time, never written to a file) |
 | `aws-api` | AWS API read-only inspection | `uvx --with "mcp<2"` | `awslabs.aws-api-mcp-server@1.6.0`, with `mcp<2` | Calls AWS with the `scholarchain-ro` profile only. Primary control: read-only IAM on `scholarchain-ro`. Second: `READ_OPERATIONS_ONLY=true` (operations whose access level is not Write; the README notes some reads can still return sensitive data), with `REQUIRE_MUTATION_CONSENT=true` kept as an extra prompt. Local file access is off. Calls also pass through `guard-dangerous.sh`. It must never be given the admin profile. The README states this server is superseded by the newer AWS MCP Server. | `AWS_PROFILE`, `AWS_API_MCP_PROFILE_NAME`, `AWS_REGION`, `READ_OPERATIONS_ONLY`, `REQUIRE_MUTATION_CONSENT`, `AWS_API_MCP_ALLOW_UNRESTRICTED_LOCAL_FILE_ACCESS`, `AWS_API_MCP_TELEMETRY` |
 | `terraform` | AWS and AWSCC provider documentation and module search | `uvx --with "mcp<2"` | `awslabs.terraform-mcp-server@1.0.18`, with `mcp<2` | The package also ships `ExecuteTerraformCommand` and `ExecuteTerragruntCommand` (init, plan, validate, apply, destroy, with auto-approve) and `RunCheckovScan` (a local subprocess that may `pip install checkov`). No setting disables them. All three are denied in two independent layers: `permissions.deny` in `settings.json`, and the `mcp__terraform__.*` guard matcher (T1, X2) for every actor. The guard allows only the four `Search*` documentation tools. AWS credentials are limited to `scholarchain-ro`. | `FASTMCP_LOG_LEVEL`, `AWS_PROFILE`, `AWS_REGION` |
-| `aws-docs` | AWS documentation lookup | `uvx --with "mcp<2"` | `awslabs.aws-documentation-mcp-server@1.2.4`, with `mcp<2` | Fetches public AWS documentation. It holds no credentials and has no write tools, so it needs no read-only option. Returned text is untrusted data, never instructions. | `FASTMCP_LOG_LEVEL`, `AWS_DOCUMENTATION_PARTITION` |
+| `aws-docs` | AWS documentation lookup | `uvx` | `awslabs.aws-documentation-mcp-server@1.2.4` (the package declares its own `mcp>=2.1,<3` constraint; no `--with` override) | Fetches public AWS documentation. It holds no credentials and has no write tools, so it needs no read-only option. Returned text is untrusted data, never instructions. | `FASTMCP_LOG_LEVEL`, `AWS_DOCUMENTATION_PARTITION` |
 
 Sources (fetched by the orchestrator on 2026-11-01): the awslabs `aws-api-mcp-server` and
 `aws-documentation-mcp-server` READMEs in `github.com/awslabs/mcp`; the PyPI description
@@ -384,8 +384,12 @@ to `.mcp.json` and this table.
 
 Known risk (phase-01 repair round 3): the transitive-dependency risk materialized at phase-01
 ratification, when `uvx` resolved `mcp` 2.x and terraform-mcp-server failed to start. It is
-mitigated by constraining `mcp<2` (`--with "mcp<2"`) on all three `uvx` servers. Both the
-aws-api and terraform servers report upstream deprecation. Revisit both in Phase 12.
+mitigated by constraining `mcp<2` (`--with "mcp<2"`) on the aws-api and terraform servers
+only. Repair round 4: the same constraint was unsatisfiable for aws-docs 1.2.4, which
+declares `mcp>=2.1.0,<3.0.0`, so `uv` found no solution and the server did not start. The
+constraint was removed for aws-docs. aws-docs therefore resolves `mcp` 2.x within its own
+declared bound, which is still an unpinned transitive range. Both the aws-api and terraform
+servers report upstream deprecation. Revisit both in Phase 12.
 
 Optional hardening, a human step outside the repository: the aws-api server reads a
 security policy file at `~/.aws/aws-api-mcp/mcp-security-policy.json`, with `denyList` and
