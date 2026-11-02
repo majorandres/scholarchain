@@ -1,0 +1,818 @@
+#!/usr/bin/env bash
+# ScholarChain PreToolUse guard (constitutional; owner: factory-engineer).
+#
+# Registered in .claude/settings.json on PreToolUse for:
+#   Bash, Write, Edit, MultiEdit, NotebookEdit, Read, Grep, Glob, mcp__aws-api__.*,
+#   mcp__terraform__.*
+# with onFailure "block", so a guard that cannot start or times out blocks the call.
+# The terraform MCP server's execution tools are blocked for every actor (T1, X2). Only its
+# documentation search tools pass. Bash commands that print the environment or expand a
+# secret-bearing variable are blocked (K2).
+#
+# Input: the hook JSON on stdin (Claude Code 2.1.316): tool_name, tool_input, cwd,
+# agent_id (present only inside a subagent), agent_type (subagent name).
+# Output: exit 0 allows the call. Exit 2 blocks it, and stderr explains what was blocked,
+# which class matched, and who must act. Unparseable input is blocked (fail closed).
+#
+# Quoting policy: the guard treats ALL command text as potential commands, including text
+# inside single quotes, double quotes, heredocs, and echo or printf arguments. Quotes and
+# backslashes are removed before matching. So `echo 'terraform destroy'` is blocked. That is
+# the intended safe-probe result. The probe is safe because echo would only print, not
+# because the guard lets it through. Treating quoted text as data would reopen
+# `bash -c '...'`, `eval`, `ssh host '...'`, and pipe-to-shell bypasses. Use the Grep tool,
+# not Bash grep, to search for these phrases.
+#
+# Shell-write detection is heuristic. It recognises redirections, tee, touch, rm, mkdir,
+# mv, cp, ln, install, rsync, truncate, chmod, chown, sed -i, perl -i, dd of=, curl -o, and
+# wget -O. It cannot see writes made inside interpreter code (python -c, node -e, and so on).
+# The read-only AWS profile and code review are the backstops.
+set -euo pipefail
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "BLOCKED by .claude/hooks/guard-dangerous.sh: python3 is not available, so the guard cannot evaluate this tool call (fail closed). A human must install python3 or perform the operation manually." >&2
+  exit 2
+fi
+
+read -r -d '' GUARD_PY <<'PY' || true
+import json, os, re, shlex, sys
+
+HOOK = ".claude/hooks/guard-dangerous.sh"
+RO_PROFILE = "scholarchain-ro"
+
+def block(cls, what, why, action):
+    sys.stderr.write(
+        "BLOCKED by %s\n"
+        "What: %s\n"
+        "Class: %s\n"
+        "Why: %s\n"
+        "Action: %s\n"
+        "Do not retry or work around this block. Report it as STATUS: BLOCKED-ON with this "
+        "message as evidence.\n" % (HOOK, what, cls, why, action))
+    sys.exit(2)
+
+HUMAN = ("A human must perform this operation, if it is needed at all, in a separate "
+         "terminal outside the agent session.")
+# awslabs.terraform-mcp-server 1.0.18 tools that only read public documentation.
+TF_MCP_DOC_TOOLS = {"SearchAwsProviderDocs", "SearchAwsccProviderDocs",
+                    "SearchSpecificAwsIaModules", "SearchUserProvidedModule"}
+HUMAN_ADMIN = ("A human must perform this operation, if it is needed at all, in a separate "
+               "terminal with the admin profile, after review.")
+
+# ---------------------------------------------------------------- input (fail closed)
+raw = sys.stdin.read()
+try:
+    data = json.loads(raw)
+except Exception:
+    block("J1 unparseable-input", "a tool call whose hook input is not valid JSON",
+          "the guard cannot tell what the call does, so it fails closed",
+          "A human must check the Claude Code hook input format. " + HUMAN)
+if not isinstance(data, dict):
+    block("J1 unparseable-input", "hook input that is not a JSON object",
+          "the guard fails closed", HUMAN)
+tool = data.get("tool_name")
+ti = data.get("tool_input")
+if not isinstance(tool, str) or not tool or not isinstance(ti, dict):
+    block("J1 unparseable-input", "hook input without tool_name or tool_input",
+          "the guard fails closed", HUMAN)
+
+agent_id = data.get("agent_id")
+agent_type = data.get("agent_type") if isinstance(data.get("agent_type"), str) else ""
+is_sub = isinstance(agent_id, str) and agent_id != ""
+actor = agent_type if is_sub else "main-thread"
+cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else os.getcwd()
+proj = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+proj = os.path.realpath(proj)
+home = os.path.expanduser("~")
+
+# ---------------------------------------------------------------- ownership (docs/agents.md)
+CONSTITUTIONAL = ["CLAUDE.md", "docs/agents.md", ".mcp.json", ".claude/agents/**",
+                  ".claude/hooks/**", ".claude/commands/**", ".claude/settings.json"]
+PROTECTED = {".claude/.last-test-run": "only the sbt markTestRun task writes the test marker",
+             ".claude/settings.local.json": "human-local permission file; no agent writes it"}
+# Write fences keyed on agent_type: (allowed globs, excluded globs). Mirrors the path
+# ownership map in docs/agents.md. dependency-updater stays empty until the Phase 2 report
+# names the version ledger (R2) and a ratified amendment adds it here.
+FENCES = {
+    "factory-engineer": (CONSTITUTIONAL, []),
+    "build-engineer": (["build.sbt", "project/**", ".scalafmt.conf", ".gitignore",
+                        "compose.yaml", "docker-compose*.yml"], []),
+    "dataset-engineer": (["datasets/**"], []),
+    "domain-engineer": (["modules/core/**"], []),
+    "hadoop-engineer": (["modules/hadoop/**"], []),
+    "entity-resolution-engineer": (["modules/entity-resolution/**"], []),
+    "spark-engineer": (["modules/spark/**"], []),
+    "storage-engineer": (["modules/storage/**"], []),
+    "rag-engineer": (["modules/rag/**", "prompts/**"], []),
+    "service-engineer": (["modules/services/**"], []),
+    "test-engineer": (["tests/**"], []),
+    "code-reviewer": ([], []),
+    "infra-engineer": (["infra/terraform/**", "scripts/**", ".github/workflows/**"], []),
+    "deploy-engineer": (["reports/deployments/**"], []),
+    "experiment-engineer": (["experiments/**", "load-tests/**"], []),
+    "documentation-engineer": (["README.md", "docs/**", "reports/**"],
+                               ["docs/agents.md", "docs/agent-runs/**", "docs/incidents/**",
+                                "reports/deployments/**"]),
+    "incident-responder": (["docs/incidents/**"], []),
+    "dependency-updater": ([], []),
+}
+MAIN_THREAD_FENCE = ["docs/agent-runs/phase-*/**"]
+
+def glob_re(g):
+    out, i = "", 0
+    while i < len(g):
+        if g.startswith("/**", i) and i + 3 == len(g):
+            out += "(/.*)?"; i += 3
+        elif g.startswith("**", i):
+            out += ".*"; i += 2
+        elif g[i] == "*":
+            out += "[^/]*"; i += 1
+        elif g[i] == "?":
+            out += "[^/]"; i += 1
+        else:
+            out += re.escape(g[i]); i += 1
+    return re.compile("^" + out + "$")
+
+def matches(rel, globs):
+    return any(glob_re(g).match(rel) for g in globs)
+
+def owner_of(rel):
+    if matches(rel, CONSTITUTIONAL):
+        return "factory-engineer"
+    if rel in PROTECTED:
+        return "no agent (" + PROTECTED[rel] + ")"
+    if matches(rel, ["docs/agent-runs/**"]):
+        return "human (the orchestrator saves evidence under docs/agent-runs/phase-*/)"
+    found = [a for a, (inc, exc) in FENCES.items()
+             if a != "factory-engineer" and matches(rel, inc) and not matches(rel, exc)]
+    if len(found) == 1:
+        return found[0]
+    return "ambiguous or unowned (route to factory-engineer for a path-map amendment)"
+
+# ---------------------------------------------------------------- paths
+def expand(tok):
+    t = tok
+    for v in ("${HOME}", "$HOME"):
+        t = t.replace(v, home)
+    for v in ("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR"):
+        t = t.replace(v, proj)
+    if t == "~" or t.startswith("~/"):
+        t = home + t[1:]
+    return t
+
+def resolve(p, base):
+    p = expand(p)
+    if not os.path.isabs(p):
+        p = os.path.join(base, p)
+    return os.path.realpath(p)
+
+def rel_to_proj(absp):
+    if absp == proj:
+        return "."
+    if absp.startswith(proj + os.sep):
+        return absp[len(proj) + 1:]
+    return None
+
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfstate",
+                   ".tfstate.backup")
+SECRET_NAMES = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", "_netrc", ".pgpass",
+                ".git-credentials", "credentials"}
+
+def is_secret(path_like, base):
+    """Decision E paths. Works on concrete paths and on glob patterns."""
+    s = expand(path_like).replace("\\", "/")
+    parts = [x for x in s.split("/") if x not in ("", ".")]
+    if not parts:
+        return False
+    if ".aws" in parts or ".ssh" in parts:
+        return True
+    name = parts[-1]
+    bare = name.lstrip("*")
+    if name.startswith(".env") or bare.startswith(".env"):
+        return True
+    if name.endswith(SECRET_SUFFIXES) or name.rstrip("*").endswith(SECRET_SUFFIXES):
+        return True
+    if name in SECRET_NAMES or name.startswith("credentials.") or \
+            any(name.startswith(n + ".") for n in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")):
+        return True
+    if len(parts) >= 2 and parts[-2] == ".docker" and name == "config.json":
+        return True
+    if ".kube" in parts or (len(parts) >= 2 and parts[-2] == "gh" and name == "hosts.yml"):
+        return True
+    if len(parts) >= 3 and parts[0] == "proc" and name == "environ":
+        return True
+    # repository-root secrets/**
+    try:
+        absp = resolve(s, base) if not any(c in s for c in "*?[") else None
+    except Exception:
+        absp = None
+    if absp:
+        rel = rel_to_proj(absp)
+        if rel and (rel == "secrets" or rel.startswith("secrets/")):
+            return True
+    elif (not s.startswith("/") and parts[0] == "secrets") or \
+            s.startswith(proj + "/secrets/"):
+        return True
+    return False
+
+def check_write_path(p, base, via):
+    absp = resolve(p, base)
+    what = "%s to %s (actor: %s)" % (via, absp, actor)
+    if is_secret(p, base) or is_secret(absp, base):
+        block("K1 secret-path (decision E)", what,
+              "secret and credential files are never written or read by agents",
+              HUMAN)
+    rel = rel_to_proj(absp)
+    if rel is None:
+        if absp == "/tmp" or absp.startswith("/tmp/") or \
+                absp in ("/dev/null", "/dev/stdout", "/dev/stderr") or absp.startswith("/dev/fd/"):
+            return
+        block("W3 write-outside-repository", what,
+              "agents write only inside the repository (and under /tmp for scratch files)",
+              HUMAN)
+    if rel == ".":
+        block("G1 general-hazard (repository root)", what,
+              "writing, moving, or deleting the repository root itself", HUMAN)
+    if rel == ".git" or rel.startswith(".git/"):
+        block("P2 git-internals", what, "agents never modify .git", HUMAN)
+    if rel in PROTECTED:
+        block("M1 protected-generated-file (requirement c)", what, PROTECTED[rel],
+              "Run `sbt check`; its markTestRun task updates the marker after tests pass. "
+              "A human edits .claude/settings.local.json by hand if needed.")
+    if matches(rel, CONSTITUTIONAL):
+        if is_sub and agent_type == "factory-engineer":
+            return
+        block("C1 constitutional-file (decision G)", what,
+              "only the factory-engineer subagent prepares changes to constitutional files",
+              "Return BLOCKED-ON factory-engineer through the orchestrator. Changes take "
+              "effect only after human ratification and a session restart.")
+    if matches(rel, ["docs/agent-runs/**"]):
+        if not is_sub and matches(rel, MAIN_THREAD_FENCE):
+            return
+        block("W2 agent-run-evidence (requirement d)", what,
+              "docs/agent-runs/** is human-owned evidence. Only the orchestrator (main "
+              "thread) saves reports, and only under docs/agent-runs/phase-*/",
+              "Return the report as text. The orchestrator archives it.")
+    if not is_sub:
+        if matches(rel, MAIN_THREAD_FENCE):
+            return
+        block("W1 path-fence (main thread)", what,
+              "the orchestrator does not do specialist work inline",
+              "Route the change to its owner through a work order: %s." % owner_of(rel))
+    fence = FENCES.get(agent_type)
+    if fence is None:
+        block("W1 path-fence (unknown agent type)", what,
+              "agent type %r has no row in the ownership map, so it may not write in the "
+              "repository" % agent_type,
+              "Use a ScholarChain agent. Owner of this path: %s." % owner_of(rel))
+    inc, exc = fence
+    if matches(rel, inc) and not matches(rel, exc):
+        return
+    block("W1 path-fence (%s)" % agent_type, what,
+          "the path is outside %s's owned paths in docs/agents.md" % agent_type,
+          "Return BLOCKED-ON %s through the orchestrator." % owner_of(rel))
+
+# ---------------------------------------------------------------- command analysis
+def normalize(cmd):
+    c = cmd.replace("\\\n", " ")
+    c = c.replace("'", "").replace('"', "").replace("\\", "")
+    return c
+
+SEP_RE = re.compile(r"\|\||&&|;|\||&|\n|\(|\)|`|\$\(")
+
+def segments(text):
+    return [s.strip() for s in SEP_RE.split(text) if s.strip()]
+
+WRAPPERS = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "nice", "ionice",
+            "stdbuf", "xargs", "timeout", "doas", "then", "do", "else", "if", "while",
+            "until", "!", "{", "}"}
+
+def words_of(seg):
+    try:
+        return shlex.split(seg, posix=True)
+    except Exception:
+        return seg.split()
+
+def cmd_word(ws):
+    i = 0
+    while i < len(ws):
+        w = ws[i]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
+            i += 1; continue
+        if w in WRAPPERS:
+            i += 1
+            if w == "timeout" and i < len(ws) and re.match(r"^[0-9.]+[smhd]?$", ws[i]):
+                i += 1
+            while i < len(ws) and ws[i].startswith("-"):
+                i += 1
+            continue
+        return w, i
+    return "", len(ws)
+
+# K2: commands that print the environment, or expand a secret-bearing variable. `env` and
+# `set` stay usable as a launcher (`env VAR=x cmd`) and for shell options (`set -euo pipefail`).
+SECRET_VAR_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY", re.I)
+K2_WRAPPERS = WRAPPERS - {"env"}
+
+def k2_words(seg):
+    ws = words_of(re.sub(r"(\d*[<>]+&?)", r" \1 ", seg))
+    i = 0
+    while i < len(ws):
+        w = ws[i]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
+            i += 1; continue
+        if w in K2_WRAPPERS:
+            i += 1
+            if w == "timeout" and i < len(ws) and re.match(r"^[0-9.]+[smhd]?$", ws[i]):
+                i += 1
+            while i < len(ws) and ws[i].startswith("-"):
+                i += 1
+            continue
+        break
+    return ws[i:]
+
+def strip_redirs(args):
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if re.match(r"^\d*[<>]+&?$", a):
+            skip = True
+            continue
+        out.append(a)
+    return out
+
+def check_env_dump(norm, segs, what):
+    def k2(detail):
+        block("K2 env-dump (floor 4)", what, detail,
+              "Do not print the environment or secret values. Name the variable you need in your "
+              "report; a human checks its value in a separate terminal.")
+    if re.search(r"/proc/[^/\s]+/environ\b", norm):
+        k2("reading a process environment from /proc/*/environ")
+    for m in re.finditer(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)", norm):
+        name = m.group(1)
+        if name.upper() == "GITHUB_PERSONAL_ACCESS_TOKEN" or SECRET_VAR_RE.search(name):
+            k2("the command expands the secret-bearing variable $%s" % name)
+    for s in segs:
+        ws = k2_words(s)
+        if not ws:
+            continue
+        w = os.path.basename(ws[0])
+        args = strip_redirs(ws[1:])
+        if w == "env":
+            j, launches = 0, False
+            while j < len(args):
+                a = args[j]
+                if a in ("-S", "--split-string") or a.startswith("--split-string=") or \
+                        (a.startswith("-S") and not a.startswith("--")):
+                    launches = True
+                    break
+                if a in ("-u", "--unset", "-C", "--chdir"):
+                    j += 2
+                    continue
+                if a.startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", a):
+                    j += 1
+                    continue
+                launches = True
+                break
+            if not launches:
+                k2("env without a command to run prints the whole environment")
+        elif w == "printenv":
+            k2("printenv prints environment variables")
+        elif w == "set" and not args:
+            k2("set without arguments prints every shell variable")
+        elif w in ("export", "readonly") and not [a for a in args if not a.startswith("-")]:
+            k2("%s without a name prints variables" % w)
+        elif w in ("declare", "typeset", "local"):
+            opts = "".join(a.lstrip("-+") for a in args if a[:1] in ("-", "+"))
+            names = [a for a in args if a[:1] not in ("-", "+")]
+            if not names and not (opts and set(opts) <= set("fF")):
+                k2("%s without a name prints variables" % w)
+        elif w == "compgen":
+            if any(re.match(r"^-[A-Za-z]*[ve]", a) for a in args) or \
+                    any(args[k] == "-A" and k + 1 < len(args) and args[k + 1] in ("variable", "export")
+                        for k in range(len(args))):
+                k2("compgen listing variables")
+        elif w == "ps" and args and not args[0].startswith("-") and re.match(r"^[A-Za-z]*e[A-Za-z]*$", args[0]):
+            k2("ps with the BSD e option prints process environments")
+
+def check_command(cmd, check_writes):
+    norm = normalize(cmd)
+    low = norm.lower()
+    segs = segments(norm)
+    lsegs = [s.lower() for s in segs]
+    what = "Bash command: %s" % (cmd if len(cmd) <= 300 else cmd[:300] + "...")
+
+    # X1 indirect execution and nested agent sessions
+    if "--dangerously-skip-permissions" in low:
+        block("X1 permission-bypass", what, "nested sessions that skip permissions are forbidden", HUMAN)
+    for s in segs:
+        ws = words_of(s)
+        w, _ = cmd_word(ws)
+        base = os.path.basename(w).lower()
+        if expand(w).startswith("$"):
+            block("X1 indirect-execution", what,
+                  "a variable used as the command word hides what runs", HUMAN)
+        if base == "eval":
+            block("X1 indirect-execution", what, "eval hides what runs", HUMAN)
+        if base == "claude" or "claude-code" in s.lower():
+            block("X1 nested-agent-session", what,
+                  "agents never start another Claude Code session; routing passes through "
+                  "the orchestrator", "Return BLOCKED-ON with the request.")
+    if re.search(r"(^|[;&|(]|\n)\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\$\(|`|<\()", norm):
+        block("X1 indirect-execution", what,
+              "command substitution in command position hides what runs", HUMAN)
+    if re.search(r"(?<!\|)\|(?!\|)\s*(sudo\s+)?(/[\w/]*/)?(sh|bash|zsh|dash|ksh|fish|source)\b", low) or \
+            re.search(r"\b(source|\.)\s+/dev/stdin\b", low) or re.search(r"<\(\s*(curl|wget)\b", low):
+        block("X1 pipe-to-shell", what, "piping text into a shell hides what runs", HUMAN)
+
+    # G1 general hazards
+    if re.search(r"\bmkfs(\.\w+)?\b|\bwipefs\b|\bfdisk\b|\bparted\b|\bsfdisk\b", low):
+        block("G1 general-hazard (filesystem)", what, "filesystem creation or partitioning", HUMAN)
+    if re.search(r"\bdd\b[^\n]*\bof=/dev/(?!null\b)", low) or \
+            re.search(r">\s*/dev/(sd|hd|vd|xvd|nvme|mmcblk|disk|loop)", low):
+        block("G1 general-hazard (raw device write)", what, "writing to a block device", HUMAN)
+    if re.search(r"(\S+)\s*\(\)\s*\{[^}]*\1\s*\|\s*\1\s*&", norm) or ":(){" in norm.replace(" ", ""):
+        block("G1 general-hazard (fork bomb)", what, "fork bomb pattern", HUMAN)
+    for s in segs:
+        ws = words_of(s)
+        w, i = cmd_word(ws)
+        b = os.path.basename(w).lower()
+        if b in ("shutdown", "reboot", "poweroff", "halt", "init", "telinit"):
+            block("G1 general-hazard (power)", what, "system power state change", HUMAN)
+        if b == "rm":
+            args = ws[i + 1:]
+            recursive = any(re.match(r"^-[A-Za-z]*[rR]", a) or a == "--recursive" for a in args)
+            if "--no-preserve-root" in args:
+                block("G1 general-hazard (recursive delete of root)", what, "--no-preserve-root", HUMAN)
+            if recursive:
+                for a in args:
+                    if a.startswith("-"):
+                        continue
+                    ea = expand(a).rstrip("/") or "/"
+                    if a in ("/", "/*", "~", "~/", "~/*", "*", ".", "./", "..", "../", "./*", "../*") or \
+                            ea in ("/", home, os.path.dirname(home)) or \
+                            re.match(r"^/[^/]*/?\*?$", ea) or \
+                            (ea.lower().startswith("/mnt/c") and ea.count("/") <= 4):
+                        block("G1 general-hazard (recursive delete of root, home, or a top-level directory)",
+                              what, "recursive delete of %s" % a, HUMAN)
+        if b in ("chmod", "chown", "chgrp") and any(a in ("-R", "-r", "--recursive") for a in ws[i + 1:]) and \
+                any(expand(a).rstrip("/") in ("", home) or a in ("/", "~") for a in ws[i + 1:] if not a.startswith("-")):
+            block("G1 general-hazard (recursive permission change of root or home)", what, "", HUMAN)
+
+    # T1 Terraform apply/destroy and state mutation (floor 1 and 5)
+    for s in lsegs:
+        if re.search(r"(^|[\s=/])(terraform|tofu|terragrunt|tf)(\s|$)", s) or \
+                re.search(r"(^|[\s=/])(terraform|tofu|terragrunt)\b", s):
+            if re.search(r"(^|\s)(apply|destroy|apply-all|destroy-all|run-all)(\s|$)", s) or \
+                    "-auto-approve" in s:
+                block("T1 terraform-apply-destroy (floor 1 and 5)", what,
+                      "terraform apply and destroy, in any wrapped or aliased form, are human-only",
+                      HUMAN_ADMIN + " The human reviews the plan checksum first.")
+            if re.search(r"\bstate\s+(rm|mv|push|replace-provider)\b|\bforce-unlock\b|(^|\s)(taint|untaint|import)(\s|$)|\bworkspace\s+delete\b", s):
+                block("T1 terraform-state-mutation", what, "Terraform state changes are human-only", HUMAN_ADMIN)
+            if re.search(r"\bstate\s+pull\b", s):
+                block("K1 secret-read (Terraform state)", what, "state may contain secrets (decision E)", HUMAN)
+        if re.search(r"(^|\s)(make|just|task)\s+[^|;&]*\b(apply|destroy)\b", s):
+            block("T1 terraform-apply-destroy (wrapped)", what, "build-tool target named apply or destroy", HUMAN_ADMIN)
+
+    # P1 Git: force push (floor 7), any push, history and working-tree mutation
+    for s in lsegs:
+        ws = words_of(s)
+        if "git" not in [os.path.basename(x) for x in ws]:
+            continue
+        gi = [os.path.basename(x) for x in ws].index("git")
+        rest = ws[gi + 1:]
+        j = 0
+        while j < len(rest) and rest[j].startswith("-"):
+            j += 2 if rest[j] in ("-c", "-C", "--git-dir", "--work-tree") else 1
+        sub = rest[j] if j < len(rest) else ""
+        args = rest[j + 1:]
+        if sub == "push":
+            force = any(a in ("--force", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "--prune")
+                        or a.startswith("--force") or re.match(r"^-[a-z]*[fd][a-z]*$", a)
+                        or a.startswith("+") or a.startswith(":")
+                        for a in args)
+            if force:
+                block("P1 force-push (floor 7)", what,
+                      "force pushes, +refspec pushes, mirror pushes, and remote deletes are denied", HUMAN)
+            block("P1 git-push", what, "agents never push; the human publishes each accepted phase", HUMAN)
+        mut = {"commit", "tag", "rebase", "reset", "filter-branch", "filter-repo", "update-ref",
+               "reflog", "replace", "am", "cherry-pick", "merge", "revert", "pull", "clean",
+               "gc", "prune", "stash", "checkout", "switch", "restore", "rm", "mv", "apply",
+               "worktree", "submodule", "notes", "init", "clone"}
+        if sub in mut:
+            block("P2 git-mutation", what,
+                  "agents do not commit, tag, rewrite history, or rewrite the working tree through git",
+                  "The human commits each accepted phase. File changes go through Write or Edit by the owner.")
+        if sub == "remote" and args[:1] and args[0] in ("add", "remove", "rm", "rename", "set-url", "set-head", "prune"):
+            block("P2 git-mutation (remote)", what, "remote configuration changes", HUMAN)
+        if sub == "branch" and any(re.match(r"^-[a-z]*[dDmMcCf]", a) or a in ("--delete", "--force", "--move", "--copy") for a in args):
+            block("P2 git-mutation (branch)", what, "branch deletion, rename, or force", HUMAN)
+        if sub == "config" and not any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in args):
+            block("P2 git-mutation (config)", what, "git config writes can install aliases or hooks", HUMAN)
+    for s in lsegs:
+        ws = words_of(s)
+        w, i = cmd_word(ws)
+        if os.path.basename(w) == "gh":
+            a = ws[i + 1:]
+            ro = (len(a) >= 2 and a[0] in ("pr", "issue", "repo", "run", "release", "workflow")
+                  and a[1] in ("view", "list", "diff", "checks", "status")) or (a[:1] == ["status"])
+            if a[:1] == ["api"]:
+                ro = not any(x in ("-x", "--method", "-f", "-F", "--field", "--raw-field", "--input") or
+                             x.startswith("--method=") or x.startswith("-x") for x in a[1:])
+            if not ro:
+                block("P3 github-mutation", what, "agents use gh only for read-only inspection", HUMAN)
+
+    # F1 AWS profile separation (decision F, requirement a). Case-sensitive values.
+    for m in re.finditer(r"--profile(?:=|\s+)([^\s;&|)]*)", norm):
+        if m.group(1) != RO_PROFILE:
+            block("F1 aws-profile (decision F)", what,
+                  "agents use only the %s profile; found --profile %r" % (RO_PROFILE, m.group(1)),
+                  "Use --profile %s, or omit --profile (settings.json sets AWS_PROFILE). "
+                  "Admin-profile operations are performed by the human in a separate terminal." % RO_PROFILE)
+    if re.search(r"--profile\s*$", norm):
+        block("F1 aws-profile (decision F)", what, "--profile without a value", HUMAN)
+    for m in re.finditer(r"\bAWS_PROFILE\s*=\s*([^\s;&|)]*)", norm):
+        if m.group(1) != RO_PROFILE:
+            block("F1 aws-profile (decision F)", what,
+                  "AWS_PROFILE may only be %s; found %r" % (RO_PROFILE, m.group(1)),
+                  "Admin-profile operations are performed by the human in a separate terminal.")
+    if re.search(r"\b(AWS_DEFAULT_PROFILE|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|"
+                 r"AWS_SHARED_CREDENTIALS_FILE|AWS_CONFIG_FILE|AWS_ROLE_ARN|AWS_WEB_IDENTITY_TOKEN_FILE|"
+                 r"AWS_CONTAINER_CREDENTIALS_\w+|AWS_SECURITY_TOKEN)\s*=", norm):
+        block("F1 aws-credential-override (decision F)", what,
+              "agents may not inject AWS credentials or switch the credential source", HUMAN_ADMIN)
+    if re.search(r"\bunset\b[^;&|]*\bAWS_PROFILE\b|\benv\b[^;&|]*\s-u\s*AWS_PROFILE\b|\benv\s+(-\S*\s+)*-i\b|\benv\s+--ignore-environment\b", norm):
+        block("F1 aws-profile (decision F)", what,
+              "removing AWS_PROFILE would fall back to another profile", HUMAN)
+
+    # K2 environment and secret dumps (floor 4; phase-01 repair round 1, item 3)
+    check_env_dump(norm, segs, what)
+
+    # AWS CLI classes (floor 1 and 6, decisions E and F)
+    for s in lsegs:
+        ws = words_of(s)
+        bases = [os.path.basename(x) for x in ws]
+        for tool_name in ("s5cmd", "rclone"):
+            if tool_name in bases:
+                k = bases.index(tool_name)
+                if any(x in ("rm", "rb", "purge", "delete", "rmdir", "rmdirs", "sync", "move", "moveto")
+                       for x in ws[k + 1:]):
+                    block("S1 s3-deletion (floor 1)", what, "%s delete or sync" % tool_name, HUMAN_ADMIN)
+        if "aws" not in bases:
+            continue
+        k = bases.index("aws")
+        rest = ws[k + 1:]
+        pos, j = [], 0
+        opts_with_value = {"--region", "--profile", "--output", "--endpoint-url", "--query",
+                           "--color", "--cli-read-timeout", "--cli-connect-timeout", "--ca-bundle",
+                           "--cli-binary-format"}
+        while j < len(rest):
+            a = rest[j]
+            if a.startswith("--"):
+                j += 2 if (a in opts_with_value and "=" not in a) else 1
+                continue
+            pos.append(a); j += 1
+            if len(pos) == 2:
+                break
+        svc = pos[0] if pos else ""
+        op = pos[1] if len(pos) > 1 else ""
+        tail = " ".join(rest)
+        if svc == "configure":
+            block("F1 aws-configure (requirement a)", what,
+                  "agents never run aws configure", HUMAN)
+        if svc == "sts" and op in ("assume-role", "assume-role-with-saml", "assume-role-with-web-identity",
+                                   "get-session-token", "get-federation-token"):
+            block("F1 aws-credential-escalation (decision F)", what,
+                  "agents may not obtain other credentials", HUMAN_ADMIN)
+        if svc == "s3" and op == "rm":
+            if "--recursive" in tail:
+                block("S1 s3-recursive-delete (floor 1)", what, "recursive S3 deletion", HUMAN_ADMIN)
+            block("A1 destructive-aws (floor 6: remove)", what, "S3 object removal", HUMAN_ADMIN)
+        if svc == "s3" and op == "rb":
+            block("S1 s3-bucket-delete (floor 1)", what, "S3 bucket deletion", HUMAN_ADMIN)
+        if svc == "s3" and op == "mv":
+            block("A1 destructive-aws (floor 6: remove)", what, "S3 move removes the source objects", HUMAN_ADMIN)
+        if svc == "s3" and op == "sync" and "--delete" in tail:
+            block("S1 s3-deletion (floor 1)", what, "s3 sync --delete removes objects", HUMAN_ADMIN)
+        if svc == "secretsmanager" and op in ("get-secret-value", "batch-get-secret-value"):
+            block("K1 secret-read (decision E)", what, "reading secret values", HUMAN)
+        if svc == "ssm" and op.startswith("get-parameter") and "--with-decryption" in tail:
+            block("K1 secret-read (decision E)", what, "reading decrypted parameters", HUMAN)
+        if svc == "kms" and op == "decrypt":
+            block("K1 secret-read (decision E)", what, "KMS decrypt", HUMAN)
+        if svc == "emr" and (op.startswith("terminate") or op in (
+                "modify-instance-groups", "modify-instance-fleet", "add-instance-groups",
+                "add-instance-fleet", "put-managed-scaling-policy", "put-auto-scaling-policy",
+                "remove-managed-scaling-policy", "remove-auto-scaling-policy", "set-termination-protection",
+                "set-keep-job-flow-alive-when-no-steps", "create-cluster", "run-job-flow", "modify-cluster")):
+            block("E1 emr-termination-or-scale (floor 1)", what,
+                  "EMR termination, capacity, or scaling changes need human review with a cost estimate",
+                  HUMAN_ADMIN)
+        if svc in ("iam", "sso-admin", "organizations", "identitystore") and op and not re.match(
+                r"^(get|list|generate|simulate|describe)-", op):
+            block("A2 iam-privilege-change (floor 6)", what, "IAM and identity changes", HUMAN_ADMIN)
+        if re.match(r"^(delete|terminate|remove|deregister|purge|batch-delete|schedule-key-deletion|"
+                    r"disable-key|revoke|detach|disassociate|reset|stop|reboot|failover|cancel)", op) or \
+                op in ("rb", "rm", "batch-write-item", "execute-fast-reset"):
+            block("A1 destructive-aws (floor 1 and 6)", what,
+                  "aws %s %s deletes, terminates, removes, or disrupts resources or data" % (svc, op),
+                  HUMAN_ADMIN)
+        if re.match(r"^(put|set|update|add|create)-.*(policy|acl|permission|grant)s?$", op) or \
+                op in ("put-public-access-block", "put-bucket-ownership-controls", "put-bucket-website",
+                       "put-bucket-cors", "add-permission", "create-grant"):
+            block("A3 access-policy-change (floor 6)", what,
+                  "policy and ACL changes can open access; security changes need review", HUMAN_ADMIN)
+        if svc == "dynamodb" and op == "update-table" and "--no-deletion-protection-enabled" in tail:
+            block("A1 destructive-aws (DynamoDB deletion protection)", what, "", HUMAN_ADMIN)
+
+    # D1 destructive database statements (Neptune openCypher/Gremlin, SQL, PartiQL)
+    if re.search(r"\bdrop\s+(table|database|schema|index|keyspace|graph|collection)\b|"
+                 r"\btruncate\s+table\b|\bdelete\s+from\b|\bdetach\s+delete\b|"
+                 r"\bmatch\b.{0,200}?\bdelete\b|\.drop\(\)|\bflushall\b|\bflushdb\b", low):
+        block("D1 destructive-database-statement", what,
+              "statement deletes or drops graph, table, or index data", HUMAN_ADMIN)
+
+    # K1 secret reads through Bash (decision E)
+    try:
+        toks = shlex.split(cmd, posix=True)
+    except Exception:
+        toks = []
+    for t in toks + norm.split():
+        for piece in re.split(r"[=,]|file://|fileb://", t):
+            if piece and ("/" in piece or piece.startswith(".") or piece.startswith("~") or
+                          "." in piece or piece.startswith("id_")):
+                if is_secret(piece, cwd):
+                    block("K1 secret-read (decision E and floor 4)", what,
+                          "the command references a secret or credential path: %s" % piece, HUMAN)
+
+    # M1 test marker and local settings (requirement c)
+    for name in (".last-test-run", "settings.local.json"):
+        if name in norm:
+            read_only = {"ls", "stat", "test", "[", "cat", "head", "tail", "wc", "file", "diff",
+                         "cmp", "sha256sum", "md5sum", "jq", "git", "find", "grep", "sbt",
+                         "echo", "printf", "true", "date"}
+            bad = ">" in norm
+            for s in segs:
+                w, i = cmd_word(words_of(s))
+                b = os.path.basename(w)
+                if b not in read_only:
+                    bad = True
+                if b == "find" and re.search(r"-(delete|exec|execdir|ok|fprint)", s):
+                    bad = True
+                if b == "git":
+                    bad = True if not re.search(r"\bgit\s+(status|diff|log|show|ls-files)\b", s) else bad
+            if bad:
+                block("M1 protected-generated-file (requirement c)", what,
+                      "only the sbt markTestRun task writes .claude/.last-test-run, and only the "
+                      "human edits .claude/settings.local.json",
+                      "Run `sbt check` to update the marker. " + HUMAN)
+
+    if not check_writes:
+        return
+    # W* shell-write path fences (heuristic). Tokens come from a quote-aware lexer on the
+    # original command, so quoted sed scripts and file names stay single words.
+    try:
+        lx = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lx.whitespace_split = True
+        raw_toks = list(lx)
+    except Exception:
+        t2 = normalize(cmd)
+        for ch in (">", ";", "|", "&", "(", ")"):
+            t2 = t2.replace(ch, " %s " % ch)
+        raw_toks = t2.split()
+    def is_op(t):
+        return bool(t) and set(t) <= set(";&|()<>")
+    wsegs, cur = [], []
+    for t in raw_toks:
+        if is_op(t) and ">" not in t and "<" not in t:
+            if cur:
+                wsegs.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    if cur:
+        wsegs.append(cur)
+    has_cd = any(cmd_word(ws)[0] in ("cd", "pushd", "popd") for ws in wsegs)
+    targets = []
+    for idx, t in enumerate(raw_toks):
+        if is_op(t) and ">" in t and "<" not in t:
+            if t.endswith("&"):
+                continue
+            if idx + 1 < len(raw_toks):
+                nxt = raw_toks[idx + 1]
+                if nxt.startswith("&") or is_op(nxt):
+                    continue
+                targets.append(nxt)
+    for ws in wsegs:
+        ws = [x for k2, x in enumerate(ws) if not (is_op(x) or (k2 > 0 and is_op(ws[k2 - 1]) and ">" in ws[k2 - 1]))]
+        w, i = cmd_word(ws)
+        b = os.path.basename(w)
+        args = ws[i + 1:]
+        nonopt = [a for a in args if not a.startswith("-")]
+        if b in ("touch", "rm", "rmdir", "mkdir", "unlink", "shred", "tee", "mv"):
+            targets += nonopt
+        elif b == "truncate":
+            skip = False
+            for a in args:
+                if skip:
+                    skip = False
+                    continue
+                if a in ("-s", "--size", "-r", "--reference"):
+                    skip = True
+                    continue
+                if not a.startswith("-"):
+                    targets.append(a)
+        elif b in ("chmod", "chown", "chgrp", "setfacl"):
+            targets += nonopt[1:]
+        elif b in ("cp", "ln", "install", "rsync", "scp"):
+            if "-t" in args and args.index("-t") + 1 < len(args):
+                targets.append(args[args.index("-t") + 1])
+            elif nonopt:
+                targets.append(nonopt[-1])
+        elif b in ("sed", "perl") and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args):
+            if any(a in ("-e", "-f") for a in args):
+                targets += [a for k2, a in enumerate(args)
+                            if not a.startswith("-") and (k2 == 0 or args[k2 - 1] not in ("-e", "-f"))]
+            else:
+                targets += nonopt[1:]
+        elif b == "dd":
+            targets += [a[3:] for a in args if a.startswith("of=")]
+        elif b in ("curl", "wget"):
+            for k2, a in enumerate(args):
+                if a in ("-o", "--output", "-O", "--output-document") and k2 + 1 < len(args):
+                    targets.append(args[k2 + 1])
+        elif b in ("tar", "unzip"):
+            for k2, a in enumerate(args):
+                if a in ("-C", "-d", "--directory") and k2 + 1 < len(args):
+                    targets.append(args[k2 + 1])
+            if b == "unzip" and "-d" not in args:
+                targets.append(".")
+            if b == "tar" and args and re.match(r"^-?[a-zA-Z]*x", args[0]) and "-C" not in args:
+                targets.append(".")
+    for t in targets:
+        t = t.strip()
+        if not t or t in ("/dev/null", "/dev/stdout", "/dev/stderr"):
+            continue
+        et = expand(t)
+        if "$" in et or "`" in et:
+            block("W4 unresolvable-shell-write", what,
+                  "the shell write target %r cannot be resolved statically" % t,
+                  "Use the Write or Edit tool with an absolute path inside your owned paths.")
+        if has_cd and not os.path.isabs(et):
+            block("W4 ambiguous-shell-write", what,
+                  "a relative write target %r after cd cannot be resolved reliably" % t,
+                  "Use the Write or Edit tool with an absolute path inside your owned paths.")
+        check_write_path(et, cwd, "shell write")
+
+# ---------------------------------------------------------------- dispatch
+def main():
+    if tool == "Bash":
+        cmd = ti.get("command")
+        if not isinstance(cmd, str):
+            block("J1 unparseable-input", "a Bash call without a command string", "fail closed", HUMAN)
+        check_command(cmd, True)
+    elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        p = ti.get("file_path") if tool != "NotebookEdit" else ti.get("notebook_path")
+        if not isinstance(p, str) or not p:
+            block("J1 unparseable-input", "a %s call without a path" % tool, "fail closed", HUMAN)
+        check_write_path(p, cwd, tool)
+    elif tool in ("Read", "Grep", "Glob"):
+        keys = {"Read": ("file_path",), "Grep": ("path", "glob"), "Glob": ("path", "pattern")}[tool]
+        for key in keys:
+            v = ti.get(key)
+            if isinstance(v, str) and v and is_secret(v, cwd):
+                block("K1 secret-read (decision E and floor 4)", "%s of %s (actor: %s)" % (tool, v, actor),
+                      "secret and credential paths are never read by agents", HUMAN)
+    elif tool.startswith("mcp__aws-api__"):
+        text = " ".join(str(v) for v in ti.values() if isinstance(v, (str, int, float)))
+        if text.strip():
+            check_command(text, False)
+    elif tool.startswith("mcp__terraform__"):
+        name = tool[len("mcp__terraform__"):]
+        what = "%s call (actor: %s)" % (tool, actor)
+        if name in ("ExecuteTerraformCommand", "ExecuteTerragruntCommand"):
+            block("T1 terraform-apply-destroy (floor 1 and 5; terraform MCP)", what,
+                  "this tool runs terraform or terragrunt, including apply and destroy with "
+                  "auto-approve; Terraform execution through MCP is denied for every actor",
+                  HUMAN_ADMIN + " For fmt, validate, or plan, route the work to infra-engineer.")
+        if name not in TF_MCP_DOC_TOOLS:
+            block("X2 mcp-local-execution (terraform MCP)", what,
+                  "only the terraform MCP documentation search tools are allowed; %r runs a local "
+                  "subprocess or is not a known documentation tool" % name,
+                  "Route security scans to infra-engineer, whose gate includes a reviewed security "
+                  "scan. " + HUMAN)
+
+try:
+    main()
+except SystemExit:
+    raise
+except Exception as e:
+    block("J2 guard-internal-error", "%s call (actor: %s)" % (tool, actor),
+          "the guard raised %s: %s, so it fails closed" % (type(e).__name__, e),
+          "A human must fix .claude/hooks/guard-dangerous.sh through factory-engineer. " + HUMAN)
+sys.exit(0)
+PY
+
+exec python3 -I -c "$GUARD_PY"

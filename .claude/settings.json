@@ -1,0 +1,233 @@
+{
+  "env": {
+    "AWS_PROFILE": "scholarchain-ro"
+  },
+  "permissions": {
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git rev-parse *)",
+      "Bash(git ls-files *)",
+      "Bash(sbt check)",
+      "Bash(sbt fmt)",
+      "Bash(sbt Test/compile)",
+      "Bash(bash -n *)",
+      "Bash(shellcheck *)",
+      "Bash(sha256sum *)",
+      "Bash(terraform fmt *)",
+      "Bash(terraform validate *)",
+      "Bash(terraform -chdir=infra/terraform fmt *)",
+      "Bash(terraform -chdir=infra/terraform validate *)",
+      "Bash(aws sts get-caller-identity)",
+      "Bash(.claude/hooks/validate-agent-files.sh)"
+    ],
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Read(//**/.env*)",
+      "Read(**/secrets/**)",
+      "Read(//**/secrets/**)",
+      "Read(~/.aws/**)",
+      "Read(//home/*/.aws/**)",
+      "Read(//root/.aws/**)",
+      "Read(//mnt/c/Users/*/.aws/**)",
+      "Read(~/.ssh/**)",
+      "Read(//home/*/.ssh/**)",
+      "Read(//mnt/c/Users/*/.ssh/**)",
+      "Read(//**/*.pem)",
+      "Read(//**/*.key)",
+      "Read(//**/*.p12)",
+      "Read(//**/*.pfx)",
+      "Read(//**/*.jks)",
+      "Read(//**/*.keystore)",
+      "Read(//**/*.tfstate)",
+      "Read(//**/*.tfstate.backup)",
+      "Read(//**/id_rsa*)",
+      "Read(//**/id_ecdsa*)",
+      "Read(//**/id_ed25519*)",
+      "Read(//**/id_dsa*)",
+      "Read(//**/.netrc)",
+      "Read(//**/.pgpass)",
+      "Read(//**/.git-credentials)",
+      "Read(//**/credentials)",
+      "Read(//**/credentials.*)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.kube/**)",
+      "Read(~/.config/gh/**)",
+      "Read(//proc/*/environ)",
+      "Edit(//**/.env*)",
+      "Edit(//**/secrets/**)",
+      "Edit(~/.aws/**)",
+      "Edit(~/.ssh/**)",
+      "Edit(//**/.claude/settings.local.json)",
+      "Edit(//**/.claude/.last-test-run)",
+      "Bash(terraform apply)",
+      "Bash(terraform apply *)",
+      "Bash(terraform destroy)",
+      "Bash(terraform destroy *)",
+      "Bash(terraform * apply *)",
+      "Bash(terraform * apply)",
+      "Bash(terraform * destroy *)",
+      "Bash(terraform * destroy)",
+      "Bash(tofu apply*)",
+      "Bash(tofu destroy*)",
+      "Bash(terragrunt apply*)",
+      "Bash(terragrunt destroy*)",
+      "Bash(terragrunt run-all *)",
+      "Bash(git push --force*)",
+      "Bash(git push * --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git push +*)",
+      "Bash(git push * +*)",
+      "Bash(git push*)",
+      "Bash(aws s3 rm *)",
+      "Bash(aws s3 rb *)",
+      "Bash(aws s3 mv *)",
+      "Bash(aws s3api delete-*)",
+      "Bash(aws s3api put-bucket-policy *)",
+      "Bash(aws s3api put-bucket-acl *)",
+      "Bash(aws s3api put-object-acl *)",
+      "Bash(aws s3api put-public-access-block *)",
+      "Bash(aws dynamodb delete-*)",
+      "Bash(aws dynamodb batch-write-item *)",
+      "Bash(aws neptune delete-*)",
+      "Bash(aws neptune-graph delete-*)",
+      "Bash(aws neptunedata delete-*)",
+      "Bash(aws neptunedata execute-fast-reset *)",
+      "Bash(aws s3vectors delete-*)",
+      "Bash(aws s3vectors put-vector-bucket-policy *)",
+      "Bash(aws ecr delete-*)",
+      "Bash(aws ecr batch-delete-image *)",
+      "Bash(aws kms schedule-key-deletion *)",
+      "Bash(aws kms disable-key *)",
+      "Bash(aws kms delete-*)",
+      "Bash(aws kms put-key-policy *)",
+      "Bash(aws emr terminate-clusters *)",
+      "Bash(aws emr modify-instance-groups *)",
+      "Bash(aws emr modify-instance-fleet *)",
+      "Bash(aws emr add-instance-groups *)",
+      "Bash(aws emr add-instance-fleet *)",
+      "Bash(aws emr put-managed-scaling-policy *)",
+      "Bash(aws emr put-auto-scaling-policy *)",
+      "Bash(aws emr set-termination-protection *)",
+      "Bash(aws emr create-cluster *)",
+      "Bash(aws iam create-*)",
+      "Bash(aws iam attach-*)",
+      "Bash(aws iam put-*)",
+      "Bash(aws iam update-*)",
+      "Bash(aws iam delete-*)",
+      "Bash(aws iam add-*)",
+      "Bash(aws iam remove-*)",
+      "Bash(aws iam detach-*)",
+      "Bash(aws iam set-*)",
+      "Bash(aws secretsmanager get-secret-value *)",
+      "Bash(aws sts assume-role *)",
+      "Bash(aws configure*)",
+      "Bash(aws * --profile scholarchain)",
+      "Bash(aws * --profile scholarchain *)",
+      "Bash(aws * --profile=scholarchain)",
+      "Bash(aws * --profile=scholarchain *)",
+      "Bash(AWS_PROFILE=scholarchain *)",
+      "Bash(export AWS_PROFILE=scholarchain)",
+      "Bash(claude *)",
+      "Bash(eval *)",
+      "Bash(mkfs*)",
+      "Bash(env)",
+      "Bash(printenv)",
+      "Bash(printenv *)",
+      "Bash(set)",
+      "Bash(export -p)",
+      "Bash(declare -p)",
+      "Bash(declare -x)",
+      "Bash(compgen -v*)",
+      "Bash(compgen -e*)",
+      "mcp__terraform__ExecuteTerraformCommand",
+      "mcp__terraform__ExecuteTerragruntCommand",
+      "mcp__terraform__RunCheckovScan"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-dangerous.sh",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__aws-api__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-dangerous.sh",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__terraform__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-dangerous.sh",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-scala.sh",
+            "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/validate-agent-files.sh --hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/verify-tests-ran.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/verify-tests-ran.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
