@@ -71,9 +71,10 @@ Never report a command as run unless you observed its output.
 - `sbt check` passes, and you observed it pass, after your last source change.
 - Only the sbt `markTestRun` task updates the test marker `.claude/.last-test-run`, and only
   after tests pass. No agent creates, touches, or edits the marker directly.
-- A hook on both the `Stop` and `SubagentStop` events refuses completion when source files
-  are newer than the marker. Its message names the test command. It allows the stop when
-  `stop_hook_active` is true, so it cannot loop.
+- A hook on both the `Stop` and `SubagentStop` events refuses completion when build or source
+  files changed after the marker, whichever tool changed them. A subagent is held only to
+  changes made after it started, and read-only subagents may always stop. Its message names
+  the test command. It allows the stop when `stop_hook_active` is true, so it cannot loop.
 - Every behavior change ships with a feature test in the same change. The test must fail
   without the change. Module unit and contract tests live in `modules/<module>/src/test/**`
   and belong to the module owner. Cross-module, integration, end-to-end, and adversarial
@@ -148,10 +149,11 @@ Never report a command as run unless you observed its output.
   into Terraform.
 - Only the human runs `terraform apply` and `terraform destroy`, with the admin profile,
   after reviewing the plan.
-- Destructive commands are structurally blocked: recursive S3 deletes, deleting buckets,
-  tables, Neptune clusters, S3 Vectors buckets or indexes, ECR repositories, or KMS keys,
-  unreviewed EMR termination or scale-out, and force pushes. Do not try to work around a
-  block. Report it.
+- Destructive commands are blocked by deny rules and the guard hook: recursive S3 deletes,
+  deleting buckets, tables, Neptune clusters, S3 Vectors buckets or indexes, ECR repositories,
+  or KMS keys, unreviewed EMR termination or scale-out, and force pushes. The guard is a
+  lexical filter with known limits (`docs/agents.md`, "Guard rules and known limits"). A gap
+  is never permission. Do not try to work around a block. Report it.
 - Agents do not commit, push, tag, or rewrite Git history. The human commits each accepted
   phase.
 

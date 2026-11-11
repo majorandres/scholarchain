@@ -317,51 +317,207 @@ over allow rules, including allow rules in `.claude/settings.local.json`.
 
 | Hook | Event and matcher | Purpose |
 |---|---|---|
-| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | Dangerous-command classes, secret reads, environment and secret dumps (K2), AWS profile separation (decision F), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences, the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. |
+| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
 | `.claude/hooks/format-scala.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` | Formats a written `*.scala` or `*.sbt` file with the `scalafmt` CLI when it and `.scalafmt.conf` exist. Always exits 0. |
 | `.claude/hooks/validate-agent-files.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` (with `--hook`); also run by hand | Validates agent frontmatter, tool fences, names, the matrix match, commands, hook bits, and JSON syntax. |
-| `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while source files are newer than `.claude/.last-test-run`. Names `sbt check`. Allows the stop when `stop_hook_active` is true. |
+| `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
 
 Decision G mechanism. Every hook input carries `agent_id` (present only inside a subagent)
 and `agent_type` (the subagent's name). The guard lets a write reach a constitutional file
 only when `agent_id` is present and `agent_type` is `factory-engineer`. Write fences for
 every other agent come from the path ownership map above and are keyed on `agent_type`. The
 main thread (no `agent_id`) may write only under `docs/agent-runs/phase-*/`. Subagents may
-not write anywhere under `docs/agent-runs/**`. Shell-write detection is heuristic. Its limits
-are recorded in the phase-01 Group 3 report.
+not write anywhere under `docs/agent-runs/**`. A Bash write target that is, or may become, a
+directory is allowed only when no path owned by anyone else lies at or below it (repair-05
+fix 2), so `rm -rf docs` or `cp x docs/` cannot reach another owner's files. Shell-write
+detection is heuristic. Its rules and limits are under "Guard rules and known limits" below.
 
 Status notes from the human's decisions on the phase-01 Group 3 open questions:
 
 - **Orchestrator write fence (open question 2): confirmed.** The main thread writes only
   under `docs/agent-runs/phase-*/`.
-- **Guard false positives (open question 3): accepted for now.** Known classes: Bash
-  `grep` or `echo` of guarded phrases, `awk` or `jq` `$` fields after `(` or `;`, relative
-  writes after `cd`, and `.key`-suffixed non-secret files. This is a recorded risk, to be
-  revisited if it blocks legitimate work in Phase 2.
+- **Guard false positives (open question 3): accepted.** The known false blocks and their
+  workarounds are listed under "Guard rules and known limits" below. Decisions X5 and X-c4
+  keep them blocked. Revisit them if they block legitimate work in Phase 2.
 
-K2 environment and secret dumps (phase-01 repair round 1). The guard blocks Bash commands
-that print the environment or a secret: `env` or `printenv` with no command to run, `set`
-with no arguments (including piped or redirected), `export -p`, `declare -p` or `declare -x`
-with no name, `compgen -v` or `compgen -e`, reads of `/proc/*/environ`, `ps` with the BSD `e`
-option, and any expansion of `$GITHUB_PERSONAL_ACCESS_TOKEN` or of a variable whose name
-contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `APIKEY`, `ACCESS_KEY`, or
-`PRIVATE_KEY`, in any quoting form. `env VAR=x cmd` (a launcher) and shell-option forms
-such as `set -euo pipefail`, `set +x`, and `set -o pipefail` stay allowed. Exact-form
-`Bash(...)` deny rules in `settings.json` are a second layer for the bare forms.
+K2 environment and secret prints (phase-01 repair round 1; repair-05 fix 5). The guard blocks
+Bash commands that print the environment or a secret: `env` or `printenv` with no command to
+run, `set` with no arguments (including piped or redirected), every `-p` form of `export`,
+`readonly`, `declare`, `typeset` and `local` (with or without a name), bare `declare -x`,
+`compgen -v` or `compgen -e`, reads of `/proc/*/environ`, `ps` with the BSD `e` option, any
+`${!...}` indirect expansion, and a `$NAME`, `${NAME}` or `${#NAME}` expansion where NAME is
+`GITHUB_PERSONAL_ACCESS_TOKEN` or contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
+`API_KEY`, `APIKEY`, `ACCESS_KEY`, or `PRIVATE_KEY`, matched after quotes and backslashes
+are removed. `env VAR=x cmd` (a launcher), `declare -x NAME` and `declare -x NAME=value`
+(they print nothing; decision E-c2-3), and shell-option forms such as `set -euo pipefail`,
+`set +x`, and `set -o pipefail` stay allowed. Exact-form `Bash(...)` deny rules in
+`settings.json` are a second layer for the bare forms. A value that a script or an
+interpreter prints is not seen (known limit 1 below).
 
 When this file's path map changes, the fence table in `guard-dangerous.sh` changes with it in
 the same constitutional diff. In particular, the Phase 2 report that names the version ledger
 (R2) must be followed by a factory-engineer amendment that adds that file to
 dependency-updater's fence. Until then dependency-updater's fence is empty.
 
+### Hook test harness
+
+`.claude/hooks/tests/` holds the reproducible hook tests (repair-05 part a; decision X4).
+`cases.jsonl` has one JSON case per line: the hook it targets, the hook-input JSON, the
+expected exit code, the guard class or test group, and the review finding or decision it
+covers, with optional fixture files. `run-hook-tests.py` pipes each case's input into
+`guard-dangerous.sh`, `verify-tests-ran.sh` or `format-scala.sh` and compares the exit code.
+It never runs a command taken from a case. `verify-tests-ran.sh` and `format-scala.sh` cases
+run in a temporary fixture project, so the real marker and sources are never touched.
+
+- Run every case: `.claude/hooks/tests/run-hook-tests.py`. It prints a summary per class
+  and exits 0 when no case fails.
+- `-v` prints every case, `--stderr` adds each hook's message, `-k TEXT` keeps cases whose
+  id, class or finding matches, `--check` only validates the cases file, and `--observe`
+  prints what the hooks return, without verdicts.
+- A case with `"status": "open"` records a known-open finding and its observed `before`
+  exit code. When the hook starts returning `expect`, the run reports STALE and fails until
+  the fixing change sets the case to closed.
+- `validate-agent-files.sh` checks that the runner and the cases file exist and are well
+  formed. It does not run the cases. factory-engineer runs the suite after every hook change
+  and reports the counts per class.
+
+### Guard rules and known limits
+
+The guard is a lexical filter and one layer of defense in depth. It reads command text. It
+does not fully parse the shell, and it cannot see what runs later. The backstops are the
+default-mode permission prompts (no write command is allowlisted), the `settings.json` deny
+rules, and read-only IAM on `scholarchain-ro`. The guard header lists its classes. The
+repair-05 rules:
+
+- **Read roots (fix 1; decisions E1, E6/X-b1).** Read, Grep and Glob targets are resolved
+  with `realpath`, so `..` and symlinks are followed. They must lie inside the repository,
+  the course specification checkout, the tutorial checkout, `/tmp/claude-1001/`, or
+  `~/.claude/projects/-home-majorandres-scholarchain/<session>/tool-results/` (K3). Grep and
+  Glob with no path use the hook input's cwd.
+- **Secret names (fix 1b; decisions E2, X-b2, X-b3, X-b8).** The exact secret names,
+  suffixes and directories apply everywhere, case-insensitively. A name containing
+  `credential` is secret when it is dot-prefixed, or when it lies outside the repository and
+  the two reference checkouts. Inside those, `credentials.*` is case-sensitive.
+- **Directory targets (fix 2; decision X-c2).** A write, copy, move or delete target T is
+  allowed only when T is inside the actor's fence and no path owned by anyone else (another
+  agent, the human's `docs/agent-runs/**`, a protected file, or a constitutional file) lies
+  at or below T. A path that does not exist yet counts as a directory. `mkdir` and `rmdir`
+  are exempt from the below-T part.
+- **Write-target forms (fix 3; decisions X-c1, X-c3).** The redirect, command and option
+  forms listed in the guard header. A write target that contains `$`, a backtick, `*`, `?`,
+  `[`, `]`, `{` or `}` is blocked (W4). This includes `$HOME` and `$CLAUDE_PROJECT_DIR`.
+- **Glob and `~` arguments (fix 5; decisions E-c2-2, E-c2-7).** For a Bash argument with a
+  glob metacharacter or a leading `~`, the guard expands `~`. It matches the pattern against
+  the secret directories, the dot-prefixed secret names and the fixed secret paths, with
+  bash's rule that a leading dot must be matched explicitly. Then it expands the pattern in
+  every directory the command may run in and checks each result and its realpath. Non-dot
+  names (`credentials`, `id_rsa`, `*.pem`, `secrets/`) are hit only when a matching file
+  exists. More than 10000 results block.
+- **Bare secret names (decisions X-b13, X-b14).** A bare word equal to a secret name, as in
+  `cat credentials`, blocks only when a file of that name exists where the command may run.
+  A missing or relative cwd, an unresolvable cd, or a permission error counts as present.
+- **cd tracking (decisions X-b15, E-c2-5).** A literal `cd DIR` or `pushd DIR` earlier in
+  the same command is followed for write targets, file-exists checks and globs. After
+  `cd X &&` only X is possible. After `cd X ;` the old and the new directory are both
+  checked. The `-L` and `-P` resolutions are both checked. These fail closed: any of `$`, a
+  backtick, `*`, `?`, `[`, `]`, `{`, `}` or `~` in the argument; `cd -`; `popd`;
+  `pushd +N` or `-N`; more than one operand; a wrapper or assignment before cd; CDPATH; and
+  a pipeline, subshell, `||`, `&`, newline, brace group or substitution in the command.
+- **Credential helpers (decisions X-b6, X-b10, X-b16).** `git credential`, every
+  `git credential-*` subcommand, any `git-credential*` command word, `gh auth token`, and
+  `gh auth status` with `-t` or `--show-token` are blocked (K1).
+- **Indirection (fix 4; decision E3).** `$` or a backtick in git's subcommand, in
+  terraform's (tofu's, terragrunt's) subcommand, or in aws's service or operation is
+  blocked. `$` elsewhere in those commands, such as in an option value or a path, is
+  allowed. The values of `--profile`, `AWS_PROFILE` and `AWS_DEFAULT_PROFILE` must be the
+  literal read-only profile (F1). git's global options `-c` and `--config-env` are blocked,
+  and `git config` never touches `alias.*`. A git that runs as a command (the command word,
+  after a wrapper, after a shell's `-c`, or after `find -exec`) must use one of these
+  subcommands: `status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `ls-tree`,
+  `cat-file`, `blame`, `annotate`, `grep`, `describe`, `shortlog`, `rev-list`, `merge-base`,
+  `name-rev`, `for-each-ref`, `show-ref`, `show-branch`, `check-ignore`, `check-attr`,
+  `diff-tree`, `diff-files`, `diff-index`, `whatchanged`, `range-diff`, `cherry`,
+  `count-objects`, `version`, `help`, `var`, `branch`, `remote`, `config`, `fsck`,
+  `verify-commit`, `verify-tag`, `check-ref-format` or `ls-remote`. The mutating forms of
+  `branch`, `remote` and `config` stay blocked (P2). So no alias can stand in for `push` or
+  `commit`, and both stay blocked in every literal form (P1, P2). xargs feeding git,
+  terraform or aws is blocked, and eval is blocked everywhere (X1). AWS_PROFILE may not be
+  removed or overridden: `unset`, `export -n`, `env -i`, `env -`, `env -u` or `--unset` in
+  any spelling, `declare`, `typeset` or `local` with `-n` or `+x`, or any of those three
+  without a value.
+- **Newlines (decision E-c2-4).** Before write targets are collected, the command is split
+  at every newline outside quotes and comments. Backslash-newline continues the line. A
+  command on a later line is its own simple command.
+- **Test-stop scope (fix 6; decisions E4, X2).** See the `verify-tests-ran.sh` row above.
+
+Known limits. Each is accepted by the decision named, or recorded by repair-05d as remaining
+risk.
+
+1. Scripts an agent writes and then runs (accepted limit b), and interpreters such as
+   `python -c`, `node -e`, `perl -e`, `awk` with `system()`, or `sh -c` text built at run
+   time. The guard cannot see what they do.
+2. `ln -s TARGET` with one operand creates `basename(TARGET)` in the cwd, but the guard
+   checks TARGET. `install -d DIR...` creates every operand, but only the last is checked.
+   `~` is expanded with the hook's HOME, so a `HOME=` assignment earlier in the command is
+   not seen (X-c1).
+3. curl and wget outputs that are not parsed: curl `-c`/`--cookie-jar`, `--stderr`,
+   `--libcurl`, `--etag-save`, `--hsts`, `--alt-svc` and `-K`/`--config`, and curl
+   long-option abbreviations. wget without `-O` writes the URL's basename into the cwd
+   (E-c2-6).
+4. Globs over more than 10000 paths are blocked (fail closed), and very wide patterns are
+   slow. A hook timeout blocks the call (E-c2-7).
+5. git configuration injected through environment variables (`GIT_CONFIG_*`,
+   `GIT_CONFIG_GLOBAL`, `GIT_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`) can make an
+   allowed git subcommand run another program. A git started by a launcher the guard does
+   not recognize is checked only for the literal push and mutation words (P1, P2)
+   (repair-05d escalation).
+6. The test-stop hook cannot see a change that keeps an old mtime on an existing file
+   (`cp -p`, `touch -d`, or tar or rsync preserving times), the deletion of a root-level
+   `build.sbt` or `.scalafmt.conf`, or the deletion of every checked file, which looks like
+   the no-source case. A subagent whose `sbt` run creates a new `target/` directory changes
+   its parent directory's mtime, so it must run `sbt check` before it stops.
+7. Bash arguments are checked by name. A symlink with an innocuous name that points at a
+   secret is resolved only for glob results. The Read, Grep and Glob tools always resolve
+   it.
+
+False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround follows each.
+
+- Guarded phrases inside quoted text, `echo`, `grep` patterns or heredocs (the quoting
+  policy). This includes `eval`, `terraform destroy`, `git push`, and the words `git`,
+  `terraform` or `aws` followed by a `$` word. Use the Grep tool, or the Write tool for file
+  content.
+- `awk` or `jq` programs with `$` fields after `(` or `;` (X1). Use the Read or Grep tool.
+- A regex `.*` that forms a whole path segment of an argument, such as
+  `sed -i s/.*// FILE` (K1; E-c2-1). Use an anchored regex such as `^.*$`, or the Grep tool.
+- `.key`-suffixed files that are not secrets (K1). Rename them.
+- Globs and braces in shell write targets, even inside one's own fence, such as
+  `rm -f modules/m/target/*.class` or `touch modules/spark/{a,b}.scala` (W4). Name each
+  file, or let sbt clean.
+- `$HOME`, `$CLAUDE_PROJECT_DIR` or any `$VAR` in a write target (W4). Use literal paths.
+- `touch` of an existing directory with other owners' paths below it (W1), `wget -P .`
+  (G1), and curl `-O` with a URL query string. Name the file with `-o`.
+- Relative write targets after a directory change the guard cannot follow, and relative
+  globs or bare secret names after one (W4, K1). Use a literal `cd DIR &&`, or absolute
+  paths.
+- Heredoc bodies are read as commands, so a body line that looks like a write (`rm x`,
+  `> x`) is checked. Use the Write tool for file content.
+- git subcommands outside the allowed list when git runs as a command, including aliases,
+  `git add`, `git fetch` and `git format-patch`; `git config` reads of `alias.*`; and xargs
+  feeding git, terraform or aws. Name the inspection command literally. The human runs
+  anything else.
+- `declare`, `typeset` or `local` of `AWS_PROFILE` without a value (F1).
+- A subagent transcript without timestamps makes the stop use the repository-wide check.
+
 ## MCP servers
 
 **Decision 3 (ratified by the human architect at the phase-01 Group 2 review).** No agent
 receives MCP tools. No agent file lists an `mcp__` tool or an `mcpServers` key. The servers
 in `.mcp.json` are for the orchestrator (the main thread) only. Agents inspect AWS through
-Bash `aws` with the `scholarchain-ro` profile. Each server requires the human's approval at
-first use in a session. `settings.json` does not enable project servers automatically. No
-server uses Docker.
+Bash `aws` with the `scholarchain-ro` profile. Each server requires the human's approval
+before its first use. Claude Code stores that approval in `.claude/settings.local.json`
+(`enabledMcpjsonServers`; human-local and uncommitted), so it persists across sessions until
+the human removes it there. `settings.json` does not enable project servers automatically.
+No server uses Docker.
 
 Phase-01 repair round 1: only packages verified by the human on PyPI are used, each pinned
 exactly and launched with `uvx`. GitHub uses its hosted HTTP endpoint, which needs no local

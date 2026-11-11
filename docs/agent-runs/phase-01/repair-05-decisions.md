@@ -96,3 +96,22 @@ Main-thread note (until the false-positive pass after part (d)): the orchestrato
 - X-c5 — the project is due 2026-11-25. Parts d, e and f are merged into one final factory-engineer invocation, repair-05d, in a fresh context. This replaces the per-part split in E5 for those three parts only. E5's other rules still apply: test inputs come only from review-report.md and the work order, and no new bypass variants are added.
 - X-c6 — repair-05d's escalations do not open new parts. Each one is either fixed inside the run (only when it is a small, fail-closed rule within the work order's scope) or recorded as a known limit in human-gate.md under Remaining risk.
 - X-c7 — after repair-05d is ratified, code-reviewer runs a closure review limited to findings 1–8, read-only. A finding it reports as still open goes to factory-engineer once. Anything left after that is recorded as a known limit.
+
+## Escalations from part (d) (agent-report-repair-05d.md)
+
+Independent check by the human before ratification (2026-11-10), run outside Claude Code in a plain WSL shell:
+- `.claude/hooks/tests/run-hook-tests.py`: TOTAL 498, PASS 498, FAIL 0, OPEN 0, STALE 0, exit 0.
+- `.claude/hooks/validate-agent-files.sh`: OK (18 agents, 5 commands, 18 matrix rows, 498 hook test cases).
+
+- X-d1 — git configuration injected through `GIT_CONFIG_*` or `GIT_PAGER`: accepted as a known limit. The default-mode permission prompts and the read-only IAM backstop remain.
+- X-d2 — git subcommand allowlist (`GIT_ALLOWED`): accepted as is. Agents and the orchestrator never stage, commit or fetch. The human does all Git writes in a separate terminal. `branch`, `remote` and `config` stay on the list. Their write forms (deleting a branch, adding a remote, non-alias config writes) are accepted as a known limit, because the permission prompts still cover them.
+- X-d3 — floor invariant 2 held under X2: confirmed.
+- X-d4 — CLAUDE.md is 191 lines: accepted. Moving ratified sections costs more than it saves. The ~150-line figure was an internal target, not a spec requirement.
+- X-d5 — `$` or backtick after git, terraform or aws anywhere in a command: accepted as a known false block. Agents put literal values in those commands, or use the approved scripts.
+- X-d6 — the subagent start time is taken from the transcript `timestamp` field: verified. A subagent transcript from 2026-11-11 carries ISO-8601 `timestamp` fields from its first line.
+- X-d7 — the fix 8 wording: verified. `.claude/settings.local.json` contains the `enabledMcpjsonServers` key.
+- X-d8 — an existing symlink with a harmless name is not resolved: accepted as a known limit.
+- X-d9 — process note (the hooks blocked five of the agent's own commands during the run): recorded. No change.
+- X-d10 — the newline split respects quotes: confirmed as the intended reading of E-c2-4.
+
+Repair-05 is complete: findings 1 to 8 are closed in parts a to d. The closure review (X-c7) runs after repair-06.

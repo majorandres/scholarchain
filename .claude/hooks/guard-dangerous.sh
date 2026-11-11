@@ -6,13 +6,40 @@
 #   mcp__terraform__.*
 # with onFailure "block", so a guard that cannot start or times out blocks the call.
 # The terraform MCP server's execution tools are blocked for every actor (T1, X2). Only its
-# documentation search tools pass. Bash commands that print the environment or expand a
-# secret-bearing variable are blocked (K2).
+# documentation search tools pass.
 #
 # Input: the hook JSON on stdin (Claude Code 2.1.316): tool_name, tool_input, cwd,
 # agent_id (present only inside a subagent), agent_type (subagent name).
 # Output: exit 0 allows the call. Exit 2 blocks it, and stderr explains what was blocked,
 # which class matched, and who must act. Unparseable input is blocked (fail closed).
+#
+# What it is: a lexical filter, one layer of defense in depth. It is not a shell parser, and it
+# cannot see what a script or an interpreter (python -c, node -e, perl -e, awk system(), ...)
+# does once it runs. The backstops are the default-mode permission prompts (settings.json
+# allowlists no write command), the settings.json deny rules, and read-only IAM on
+# scholarchain-ro. docs/agents.md, "Guard rules and known limits", lists the rules below and
+# every known limit and false block.
+#
+# Classes: G1 general hazards; T1 Terraform apply, destroy and state; P1 push and force push,
+# P2 git mutation, P3 gh mutation; S1, A1-A3, E1 destructive AWS, IAM, policy and EMR; F1 AWS
+# profile separation; K1 secret reads, K2 environment and secret prints, K3 read roots; M1 test
+# marker and local settings; C1 constitutional files; W1-W4 write fences; X1 indirect
+# execution; X2 terraform MCP execution; D1 destructive database statements; J1, J2 fail closed.
+#
+# Read, Grep and Glob (K1, K3; repair-05 fix 1): the target is resolved with realpath and must
+# lie inside a read root; secret names are checked on the raw and the resolved path.
+# Bash secret reads (K1; fix 5, X-b13, X-b16): arguments are matched against the secret names;
+# a glob or ~ argument is expanded and checked (a leading dot must be matched explicitly, and
+# non-dot names count only when a matching file exists); a bare secret name counts only when
+# such a file exists in a directory the command may run in; git-credential* commands block.
+# Secret prints (K2): bare env, printenv, set, export -p and compgen -v/-e; every -p form of
+# declare, typeset, local, export and readonly; bare declare -x; any ${!...}; and a $NAME or
+# ${NAME} whose name is GITHUB_PERSONAL_ACCESS_TOKEN or contains TOKEN, SECRET, PASSWORD,
+# PASSWD, API_KEY, APIKEY, ACCESS_KEY or PRIVATE_KEY, after quotes are removed.
+# Indirection (fix 4, decision E3): $ or a backtick in git's subcommand, terraform's
+# subcommand, or aws's service or operation blocks; git -c and --config-env block; git run as a
+# command must use an allowed inspection subcommand (GIT_ALLOWED); xargs may not feed git,
+# terraform or aws; eval is blocked everywhere; AWS_PROFILE may not be removed or overridden.
 #
 # Quoting policy: the guard treats ALL command text as potential commands, including text
 # inside single quotes, double quotes, heredocs, and echo or printf arguments. Quotes and
@@ -22,10 +49,24 @@
 # `bash -c '...'`, `eval`, `ssh host '...'`, and pipe-to-shell bypasses. Use the Grep tool,
 # not Bash grep, to search for these phrases.
 #
-# Shell-write detection is heuristic. It recognises redirections, tee, touch, rm, mkdir,
-# mv, cp, ln, install, rsync, truncate, chmod, chown, sed -i, perl -i, dd of=, curl -o, and
-# wget -O. It cannot see writes made inside interpreter code (python -c, node -e, and so on).
-# The read-only AWS profile and code review are the backstops.
+# Bash write targets (W1-W4, C1, M1; heuristic). The command is split at unquoted newlines
+# (decision E-c2-4) and at ; & | ( ), and lexed with quotes kept. Targets come from every
+# redirect (>, >>, >|, &>, &>>, >&WORD, N>FILE and <>; a descriptor written against the
+# operator, as in 2>, is not a target) and from tee, touch, rm, unlink, shred, mkdir, rmdir,
+# cp, mv, install and ln (-t DIR, -tDIR, --target-directory=DIR, or the last operand), rsync,
+# scp, truncate, chmod, chown, chgrp, setfacl, sed -i, perl -i, dd of=, tar (-C, or x into
+# the cwd), unzip, curl (-o, -O, --output, -D, --dump-header, --trace, --trace-ascii,
+# --output-dir) and wget (-O, -o, -a, -P and their long forms). A target with $, a backtick, a
+# glob metacharacter or a brace blocks (W4). A target that is, or may become, a directory
+# blocks when a path owned by someone else lies at or below it (fix 2; mkdir and rmdir are
+# exempt). A literal `cd DIR` or `pushd DIR` earlier in the line is followed (X-b15); a
+# directory change the guard cannot follow (an expansion in the argument, cd -, popd, a
+# wrapper, CDPATH, or a pipeline, subshell, ||, &, newline, brace group or substitution in the
+# line) makes relative targets W4 and makes bare-name and relative-glob reads K1.
+#
+# Tests: .claude/hooks/tests/run-hook-tests.py pipes each hook-input JSON case in
+# .claude/hooks/tests/cases.jsonl into this script and compares the exit code. It never runs a
+# case's command. Run it after every change to this file.
 set -euo pipefail
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -864,7 +905,63 @@ def wget_targets(args):
 def is_op(t):
     return bool(t) and set(t) <= set(";&|()<>")
 
+def split_unquoted_newlines(cmd):
+    """Decision E-c2-4 (repair-05d): cmd split at every newline that is outside quotes and
+    outside a # comment. Backslash-newline is a line continuation. Not a shell parser: a
+    heredoc body is read as commands (fail closed), and an unbalanced quote keeps the rest of
+    the command in one piece, which lex_line then reads with its fallback."""
+    parts, cur, q, comment, i = [], [], None, False, 0
+    while i < len(cmd):
+        c = cmd[i]
+        if comment:
+            if c == "\n":
+                comment = False
+                parts.append("".join(cur))
+                cur = []
+            else:
+                cur.append(c)
+        elif q == "'":
+            cur.append(c)
+            if c == "'":
+                q = None
+        elif q == '"':
+            cur.append(c)
+            if c == "\\" and i + 1 < len(cmd):
+                cur.append(cmd[i + 1])
+                i += 1
+            elif c == '"':
+                q = None
+        elif c == "\\" and i + 1 < len(cmd):
+            cur.append(" " if cmd[i + 1] == "\n" else c + cmd[i + 1])
+            i += 1
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c == "#" and (not cur or cur[-1] in " \t;&|()<>"):
+            comment = True
+            cur.append(c)
+        elif c == "\n":
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
 def lex_shell(cmd):
+    """lex_line on each newline-separated part of cmd (decision E-c2-4), joined by a `;`
+    separator token, so a command on a later line never joins the simple command before it."""
+    toks, fused = [], set()
+    for n, part in enumerate(split_unquoted_newlines(cmd)):
+        if n:
+            toks.append(";")
+        t, f = lex_line(part)
+        fused |= {len(toks) + x for x in f}
+        toks += t
+    return toks, fused
+
+def lex_line(cmd):
     """Quote-aware tokens of cmd, plus the indices of all-digit words written directly against
     a redirect operator, as in `2>/dev/null`. Those are file descriptors, not arguments, so
     they are never write targets (X-c1). `2 >x` keeps "2" as an argument."""
@@ -1009,6 +1106,186 @@ def dir_states(segs_w, cmd, base):
             pending = []
     return dirs_at, cands, unknown
 
+# Repair-05 fix 4 (finding 4), narrowed by decision E3. These checks run after every literal
+# class, on top of them:
+# - $ or a backtick in a command-word position blocks: git's subcommand, terraform's (tofu's,
+#   terragrunt's) subcommand, and aws's service and operation. $ elsewhere in those commands
+#   (an option value, a path) stays allowed. The --profile, AWS_PROFILE and
+#   AWS_DEFAULT_PROFILE values are F1 checks: anything other than the literal read-only
+#   profile blocks, which includes $ and backticks.
+# - git: the global options -c and --config-env block (they set configuration, including
+#   aliases, for one command). When git runs as a command (the command word, or after a
+#   wrapper, a shell's -c, or find -exec), its subcommand must be on the GIT_ALLOWED list of
+#   inspection commands, so an alias from any source cannot stand in for push or commit.
+# - xargs feeding git, terraform or aws blocks: the arguments come from its input.
+# - eval is already blocked everywhere (X1).
+GIT_GLOBAL_ARG = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+                  "--config-env", "--attr-source")
+GIT_ALLOWED = frozenset((
+    "status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "cat-file", "blame",
+    "annotate", "grep", "describe", "shortlog", "rev-list", "merge-base", "name-rev",
+    "for-each-ref", "show-ref", "show-branch", "check-ignore", "check-attr", "diff-tree",
+    "diff-files", "diff-index", "whatchanged", "range-diff", "cherry", "count-objects",
+    "version", "help", "var", "branch", "remote", "config", "fsck", "verify-commit",
+    "verify-tag", "check-ref-format", "ls-remote"))
+TF_TOOLS = ("terraform", "tofu", "terragrunt")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+GIT_LAUNCHERS = WRAPPERS | set(SHELLS) | {"-exec", "-execdir", "-ok", "-okdir"}
+XARGS_LONG_ARG = ("--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs",
+                  "--max-chars", "--process-slot-var")
+AWS_OPTS_WITH_VALUE = {"--region", "--profile", "--output", "--endpoint-url", "--query",
+                       "--color", "--cli-read-timeout", "--cli-connect-timeout", "--ca-bundle",
+                       "--cli-binary-format"}
+
+def has_expansion(w):
+    return "$" in w or "`" in w
+
+def git_sub_index(rest):
+    """Index of git's subcommand in the words after `git` (len(rest) when there is none)."""
+    j = 0
+    while j < len(rest) and rest[j].startswith("-") and rest[j] != "-":
+        j += 2 if rest[j] in GIT_GLOBAL_ARG else 1
+    return j
+
+def aws_positionals(rest):
+    pos, j = [], 0
+    while j < len(rest) and len(pos) < 2:
+        a = rest[j]
+        if a.startswith("--"):
+            j += 2 if (a in AWS_OPTS_WITH_VALUE and "=" not in a) else 1
+            continue
+        pos.append(a)
+        j += 1
+    return pos
+
+def check_indirection(norm, segs, what):
+    def blk(cls, detail):
+        block(cls, what, detail,
+              "Write the subcommand, service and operation as literal words, without $ or "
+              "backticks. Push, commit, Terraform apply and destroy, and destructive AWS "
+              "operations are human-only. " + HUMAN)
+    # $ and backticks in command-word positions. The segments split only on ;, &, | and
+    # newlines, so `$(...)` and backticks stay inside the word they replace.
+    for s in re.split(r"\|\||&&|;|\||&|\n", norm):
+        ws = words_of(s)
+        bases = [os.path.basename(x).lower() for x in ws]
+        cw = cmd_word(ws)[1]
+        for k, b in enumerate(bases):
+            rest = ws[k + 1:]
+            if b == "git":
+                j = git_sub_index(rest)
+                if j < len(rest) and has_expansion(rest[j]):
+                    blk("P1 git-indirection (repair-05 fix 4, decision E3; floor 7)",
+                        "the git subcommand %r is not a literal word, so it may be push or "
+                        "commit" % rest[j])
+            elif b in TF_TOOLS or (b == "tf" and k == cw):
+                j = 0
+                while j < len(rest) and rest[j].startswith("-"):
+                    j += 1
+                if j < len(rest) and has_expansion(rest[j]):
+                    blk("T1 terraform-indirection (repair-05 fix 4, decision E3; floor 1 and 5)",
+                        "the %s subcommand %r is not a literal word, so it may be apply or "
+                        "destroy" % (b, rest[j]))
+            elif b == "aws":
+                for p in aws_positionals(rest):
+                    if has_expansion(p):
+                        blk("A1 aws-indirection (repair-05 fix 4, decision E3; floor 1 and 6)",
+                            "the aws service or operation %r is not a literal word, so it may "
+                            "delete or change resources" % p)
+    for s in segs:
+        ws = words_of(s)
+        cw = cmd_word(ws)[1]
+        for k, w in enumerate(ws):
+            b = os.path.basename(w).lower()
+            if b == "xargs":
+                j = k + 1
+                while j < len(ws) and ws[j].startswith("-"):
+                    a = ws[j]
+                    if a.startswith("--"):
+                        j += 2 if a in XARGS_LONG_ARG else 1
+                    elif len(a) == 2 and a[1] in "adEILnPs":
+                        j += 2
+                    else:
+                        j += 1
+                fed = os.path.basename(cmd_word(ws[j:])[0]).lower()
+                if fed in ("git", "aws", "tf") + TF_TOOLS:
+                    blk("X1 xargs-indirection (repair-05 fix 4)",
+                        "xargs feeds %s its arguments from input, so its subcommand or "
+                        "operation cannot be checked" % fed)
+            if b != "git":
+                continue
+            rest = ws[k + 1:]
+            j = git_sub_index(rest)
+            for o in rest[:j]:
+                # Case-sensitive: -C (directory) stays allowed; -c sets configuration.
+                if o.startswith("-c") or o.startswith("--config-env"):
+                    blk("P1 git-config-injection (repair-05 fix 4; floor 7)",
+                        "git %s sets configuration for one command, including an alias that "
+                        "can run push or commit under another name" % o)
+            launched = k == cw or any(os.path.basename(x).lower() in GIT_LAUNCHERS
+                                      for x in ws[:k])
+            if launched and j < len(rest) and rest[j] not in GIT_ALLOWED:
+                blk("P1 git-subcommand (repair-05 fix 4; floor 7)",
+                    "git %r is not an allowed inspection subcommand. Agents run only %s; any "
+                    "other word may be push, commit or an alias for them"
+                    % (rest[j], ", ".join(sorted(GIT_ALLOWED))))
+
+# Repair-05 fix 4: every form of removing or overriding AWS_PROFILE (the literal regexes in
+# check_command cover unset and the plain env forms): env -i, env - and env -u/--unset
+# AWS_PROFILE in any option spelling; export -n, declare/typeset/local -n (nameref) or +x on
+# AWS_PROFILE; and declare, typeset or local of AWS_PROFILE without a value.
+def check_profile_removal(segs, what):
+    def bad(detail):
+        block("F1 aws-profile (decision F; repair-05 fix 4)", what,
+              "%s would remove or override the read-only AWS profile" % detail,
+              "Keep AWS_PROFILE=%s, which settings.json sets for every session. " % RO_PROFILE
+              + HUMAN)
+    for s in segs:
+        ws = words_of(s)
+        for k, w in enumerate(ws):
+            b = os.path.basename(w)
+            rest = ws[k + 1:]
+            if b == "env":
+                j = 0
+                while j < len(rest):
+                    a = rest[j]
+                    if a in ("-", "--ignore-environment"):
+                        bad("env %s" % a)
+                    elif a.startswith("--"):
+                        name, eq, val = a.partition("=")
+                        if len(name) >= 4 and "--unset".startswith(name):
+                            v = val if eq else (rest[j + 1] if j + 1 < len(rest) else "")
+                            j += 0 if eq else 1
+                            if v == "AWS_PROFILE":
+                                bad("env %s AWS_PROFILE" % name)
+                        elif not eq and len(name) >= 4 and any(
+                                o.startswith(name) for o in ("--chdir", "--split-string")):
+                            j += 1
+                    elif a.startswith("-") and len(a) > 1:
+                        for q in range(1, len(a)):
+                            if a[q] == "i":
+                                bad("env -i")
+                            if a[q] in "uCS":
+                                v = a[q + 1:]
+                                if not v:
+                                    v = rest[j + 1] if j + 1 < len(rest) else ""
+                                    j += 1
+                                if a[q] == "u" and v == "AWS_PROFILE":
+                                    bad("env -u AWS_PROFILE")
+                                break
+                    elif not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", a):
+                        break
+                    j += 1
+            elif b in ("export", "declare", "typeset", "local", "readonly"):
+                names = [a for a in rest if a == "AWS_PROFILE" or a.startswith("AWS_PROFILE=")]
+                if not names:
+                    continue
+                opts = [a for a in rest if a[:1] in ("-", "+") and a != "--"]
+                if any(a.startswith("+") or "n" in a.lstrip("-") for a in opts):
+                    bad("%s %s AWS_PROFILE" % (b, " ".join(opts)))
+                if b in ("declare", "typeset", "local") and "AWS_PROFILE" in names:
+                    bad("%s AWS_PROFILE without a value" % b)
+
 def check_command(cmd, check_writes):
     norm = normalize(cmd)
     low = norm.lower()
@@ -1128,6 +1405,12 @@ def check_command(cmd, check_writes):
             block("P2 git-mutation (remote)", what, "remote configuration changes", HUMAN)
         if sub == "branch" and any(re.match(r"^-[a-z]*[dDmMcCf]", a) or a in ("--delete", "--force", "--move", "--copy") for a in args):
             block("P2 git-mutation (branch)", what, "branch deletion, rename, or force", HUMAN)
+        # Repair-05 fix 4: an alias can rename push or commit, so git config never touches
+        # alias.* in any mode (reads included; fail closed).
+        if sub == "config" and any("alias" in a for a in args):
+            block("P2 git-alias (repair-05 fix 4)", what,
+                  "git config with alias.* can define an alias that runs push, commit or any "
+                  "other git command under another name", HUMAN)
         if sub == "config" and not any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in args):
             block("P2 git-mutation (config)", what, "git config writes can install aliases or hooks", HUMAN)
     for s in lsegs:
@@ -1175,6 +1458,7 @@ def check_command(cmd, check_writes):
     if re.search(r"\bunset\b[^;&|]*\bAWS_PROFILE\b|\benv\b[^;&|]*\s-u\s*AWS_PROFILE\b|\benv\s+(-\S*\s+)*-i\b|\benv\s+--ignore-environment\b", norm):
         block("F1 aws-profile (decision F)", what,
               "removing AWS_PROFILE would fall back to another profile", HUMAN)
+    check_profile_removal(segs, what)
 
     # K2 environment and secret dumps (floor 4; phase-01 repair round 1, item 3)
     check_env_dump(norm, segs, what)
@@ -1255,6 +1539,10 @@ def check_command(cmd, check_writes):
                   "policy and ACL changes can open access; security changes need review", HUMAN_ADMIN)
         if svc == "dynamodb" and op == "update-table" and "--no-deletion-protection-enabled" in tail:
             block("A1 destructive-aws (DynamoDB deletion protection)", what, "", HUMAN_ADMIN)
+
+    # Repair-05 fix 4 (decision E3): indirection in git, terraform and aws. Runs after the
+    # literal-form classes above, so a literal force push still reports P1, and so on.
+    check_indirection(norm, segs, what)
 
     # D1 destructive database statements (Neptune openCypher/Gremlin, SQL, PartiQL)
     if re.search(r"\bdrop\s+(table|database|schema|index|keyspace|graph|collection)\b|"
@@ -1348,7 +1636,9 @@ def check_command(cmd, check_writes):
     # original command (lex_shell), so quoted sed scripts and file names stay single words.
     # Each simple command is checked with its own redirect targets (repair-05 fix 3, and `<>`
     # from X-c1) and the directories it may run in (X-b15).
-    for k, seg in enumerate(segs_w):
+    # lex_shell splits the command at unquoted newlines first (decision E-c2-4), so a command
+    # on a later line is its own simple command.
+    for seg, seg_dirs in zip(segs_w, dirs_at):
         targets = list(seg["redirs"])
         nosub = []   # mkdir and rmdir targets: fence-checked, exempt from the fix 2 subtree check
         ws = seg["words"]
@@ -1427,7 +1717,7 @@ def check_command(cmd, check_writes):
             et = expand(t)
             if os.path.isabs(et):
                 check_write_path(et, cwd, "shell write", subtree=sub)
-            elif dirs_at[k] is None:
+            elif seg_dirs is None:
                 block("W4 ambiguous-shell-write", what,
                       "a relative write target %r after a directory change the guard cannot "
                       "follow (an expansion in the cd argument, cd -, popd, a wrapper, or a "
@@ -1436,7 +1726,7 @@ def check_command(cmd, check_writes):
                       "with an absolute path inside your owned paths.")
             else:
                 # Decision X-b15: check the target in every directory the command may run in.
-                for d in sorted(dirs_at[k]):
+                for d in sorted(seg_dirs):
                     check_write_path(et, d, "shell write", subtree=sub)
 
 # ---------------------------------------------------------------- dispatch
