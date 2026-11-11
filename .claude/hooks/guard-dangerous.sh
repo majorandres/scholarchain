@@ -34,7 +34,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 read -r -d '' GUARD_PY <<'PY' || true
-import fnmatch, json, os, re, shlex, sys, urllib.parse
+import fnmatch, glob, json, os, re, shlex, sys, urllib.parse
 
 HOOK = ".claude/hooks/guard-dangerous.sh"
 RO_PROFILE = "scholarchain-ro"
@@ -335,6 +335,90 @@ def is_secret(path_like, base):
         return True
     return False
 
+# Glob and ~ arguments (repair-05 fix 5, finding 5). For a Bash argument that contains a glob
+# metacharacter or starts with ~: (1) ~ is expanded; (2) the pattern is matched against the
+# protected paths and names with bash pathname rules, so a leading dot must be matched
+# explicitly (`*` never matches `.env`); (3) the pattern is expanded with glob in every
+# directory the command may run in (X-b15), and each result is checked with is_secret. Any hit
+# blocks. Step 2 checks the secret directories, the dot-prefixed secret names, and the fixed
+# secret paths below. Non-dot names (credentials, id_rsa, *.pem, ...) are caught by step 3 when
+# such a file exists, the same rule decision X-b13 set for bare names, so `ls *` stays usable.
+SECRET_DIRS = (".aws", ".ssh", ".kube")
+DOT_SECRET_NAMES = (".env", ".env.local", ".netrc", ".pgpass", ".git-credentials",
+                    ".credentials.json", ".credentials", ".credential")
+GLOB_CAP = 10000
+
+def secret_samples():
+    h = home.rstrip("/")
+    return [h + x for x in ("/.aws/credentials", "/.aws/config", "/.ssh/id_rsa",
+                            "/.ssh/id_ed25519", "/.kube/config", "/.netrc", "/.git-credentials",
+                            "/.pgpass", "/.config/gh/hosts.yml", "/.config/gh/config.yml",
+                            "/.docker/config.json", "/.claude/.credentials.json")] + \
+        [proj + "/.env"]   # repository secrets/** is a non-dot name: step 3 catches it
+
+def bash_pat(p):
+    """The fnmatch spelling of a bash glob: bash's [^...] negation is fnmatch's [!...]."""
+    return p.replace("[^", "[!")
+
+def seg_hits(name, pat):
+    """True when the bash glob segment pat can match the file name `name`. A leading dot must be
+    matched explicitly; a leading bracket is allowed to match it (fail closed). Case-insensitive
+    (fail closed: bash itself is case-sensitive)."""
+    if name.startswith(".") and pat[:1] in ("*", "?"):
+        return False
+    return fnmatch.fnmatchcase(name.lower(), bash_pat(pat).lower())
+
+def glob_pattern_hit(pabs):
+    """Step 2 on an absolute, normalised pattern. Returns a reason or None."""
+    segs = [x for x in pabs.split("/") if x]
+    for x in segs:
+        if any(m in x for m in GLOB_META):
+            for d in SECRET_DIRS:
+                if seg_hits(d, x):
+                    return "the pattern segment %r can match the %s directory" % (x, d)
+    if segs and any(m in segs[-1] for m in GLOB_META):
+        for n in DOT_SECRET_NAMES:
+            if seg_hits(n, segs[-1]):
+                return "the pattern %r can match the secret name %s" % (segs[-1], n)
+    for sp in secret_samples():
+        ss = [x for x in sp.split("/") if x]
+        if len(segs) >= len(ss) and all(seg_hits(n, p) for n, p in zip(ss, segs)):
+            return "the pattern can match the protected path %s" % sp
+    return None
+
+def check_glob_arg(piece, dirs, unknown, what):
+    """Fix 5 steps 1 to 3 for one Bash argument piece. dirs is the set of directories the
+    command may run in; unknown means a directory change could not be resolved (X-b15)."""
+    def k1(detail):
+        block("K1 secret-read (repair-05 fix 5: glob or ~ argument; floor 4)", what, detail,
+              "Name the file literally. Secret and credential files are never read by agents. "
+              + HUMAN)
+    p = os.path.expanduser(piece) if piece.startswith("~") else piece
+    if not any(m in p for m in GLOB_META):
+        if p != piece and is_secret(p, cwd):
+            k1("%r expands to the secret path %s" % (piece, p))
+        return
+    if os.path.isabs(p):
+        bases = [None]
+    elif unknown or not dirs:
+        k1("the relative glob %r cannot be checked, because the directory it expands in "
+           "cannot be resolved (fail closed; decisions X-b14 and X-b15)" % piece)
+    else:
+        bases = sorted(dirs)
+    for b in bases:
+        full = os.path.normpath(p if b is None else os.path.join(b, p))
+        hit = glob_pattern_hit(full)
+        if hit:
+            k1("%r: %s" % (piece, hit))
+        n = 0
+        for r in glob.iglob(bash_pat(full)):
+            n += 1
+            if n > GLOB_CAP:
+                k1("%r expands to more than %d paths, too many to check (fail closed)"
+                   % (piece, GLOB_CAP))
+            if is_secret(r, b or cwd) or is_secret(os.path.realpath(r), b or cwd):
+                k1("%r expands to the secret path %s" % (piece, r))
+
 # Read roots (repair-05 fix 1a, decision E1). Read, Grep and Glob may reach only these
 # directories, for every actor including the main thread. The target is resolved with
 # realpath first, so `..` and symlinks are followed before the check. The roots themselves are
@@ -560,6 +644,11 @@ def check_env_dump(norm, segs, what):
               "report; a human checks its value in a separate terminal.")
     if re.search(r"/proc/[^/\s]+/environ\b", norm):
         k2("reading a process environment from /proc/*/environ")
+    # Repair-05 fix 5: ${!NAME} and ${!PREFIX*} indirect expansion names the variable through
+    # another one, so the name check below cannot see it.
+    if "${!" in norm:
+        k2("${!...} indirect expansion can print any variable, including a secret "
+           "(repair-05 fix 5)")
     for m in re.finditer(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)", norm):
         name = m.group(1)
         if name.upper() == "GITHUB_PERSONAL_ACCESS_TOKEN" or SECRET_VAR_RE.search(name):
@@ -592,11 +681,18 @@ def check_env_dump(norm, segs, what):
             k2("printenv prints environment variables")
         elif w == "set" and not args:
             k2("set without arguments prints every shell variable")
-        elif w in ("export", "readonly") and not [a for a in args if not a.startswith("-")]:
-            k2("%s without a name prints variables" % w)
+        elif w in ("export", "readonly"):
+            # Repair-05 fix 5: -p prints, with or without a name.
+            if any(re.match(r"^-[A-Za-z]*p", a) for a in args):
+                k2("%s -p prints variables, with or without a name (repair-05 fix 5)" % w)
+            if not [a for a in args if not a.startswith("-")]:
+                k2("%s without a name prints variables" % w)
         elif w in ("declare", "typeset", "local"):
             opts = "".join(a.lstrip("-+") for a in args if a[:1] in ("-", "+"))
             names = [a for a in args if a[:1] not in ("-", "+")]
+            # Repair-05 fix 5: -p prints, with or without a name (`declare -p NAME`).
+            if "p" in opts:
+                k2("%s -p prints variables, with or without a name (repair-05 fix 5)" % w)
             if not names and not (opts and set(opts) <= set("fF")):
                 k2("%s without a name prints variables" % w)
         elif w == "compgen":
@@ -658,18 +754,29 @@ def curl_targets(args, what):
     """curl: -o FILE, -oFILE (also ending a cluster such as -sSLo FILE), --output FILE and
     --output=FILE; with -O, --remote-name or --remote-name-all, the remote file name (the last
     segment of each URL, with and without its query) in the working directory. A remote name
-    with -J (chosen by the server) fails closed. "-" (stdout) is not a file."""
+    with -J (chosen by the server) fails closed. "-" (stdout) is not a file.
+    Decision X-c1: -D/--dump-header FILE, --trace FILE and --trace-ascii FILE are write targets
+    too ("%" for a trace is stderr), and --output-dir DIR is joined to every -o/-O file."""
     outs, operands, remote, header_name, i = [], [], False, False, 0
+    extras, outdirs = [], []
     while i < len(args):
         a = args[i]
         if a.startswith("--"):
             name, eq, val = a.partition("=")
-            if name == "--output":
+            if name in ("--output", "--output-dir", "--dump-header", "--trace", "--trace-ascii"):
+                v = None
                 if eq:
-                    outs.append(val)
+                    v = val
                 elif i + 1 < len(args):
-                    outs.append(args[i + 1])
+                    v = args[i + 1]
                     i += 1
+                if v is not None:
+                    if name == "--output":
+                        outs.append(v)
+                    elif name == "--output-dir":
+                        outdirs.append(v)
+                    elif name == "--dump-header" or v != "%":
+                        extras.append(v)
             elif name in ("--remote-name", "--remote-name-all"):
                 remote = True
             elif name == "--remote-header-name":
@@ -688,6 +795,8 @@ def curl_targets(args, what):
                         i += 1
                     if c == "o":
                         outs.append(v)
+                    elif c == "D":
+                        extras.append(v)
                     break
         else:
             operands.append(a)
@@ -704,20 +813,35 @@ def curl_targets(args, what):
             except Exception:
                 path = raw
             outs += [n for n in sorted({raw, path}) if n]
-    return [o for o in outs if o != "-"]
+    outs = [o for o in outs if o != "-"]
+    if outdirs:
+        # Every --output-dir value (fail closed: not only the last). An absolute file name is
+        # checked both as given and below the directory.
+        joined = []
+        for d in outdirs:
+            for o in outs:
+                joined.append(os.path.join(d, o.lstrip("/")))
+                if o.startswith("/"):
+                    joined.append(o)
+        outs = joined
+    return outs + [e for e in extras if e != "-"]
 
 WGET_SHORT_ARG = "aABDeiIlnoOPQRtTUwX"
+WGET_LONG_TARGETS = ("--output-document", "--output-file", "--append-output",
+                     "--directory-prefix")
 
 def wget_targets(args):
     """wget: -O FILE, -OFILE (also ending a cluster such as -qO FILE) and
     --output-document[=]FILE (and its abbreviations, including --output); -o FILE (the log
-    file) as before. "-" (stdout) is not a file."""
+    file) as before. "-" (stdout) is not a file.
+    Decision X-c1: -a FILE (append log) and -P DIR (directory prefix, checked as a directory
+    target), with their long forms --append-output, --output-file and --directory-prefix."""
     outs, i = [], 0
     while i < len(args):
         a = args[i]
         if a.startswith("--"):
             name, eq, val = a.partition("=")
-            if len(name) >= 3 and "--output-document".startswith(name):
+            if len(name) >= 3 and any(o.startswith(name) for o in WGET_LONG_TARGETS):
                 if eq:
                     outs.append(val)
                 elif i + 1 < len(args):
@@ -731,11 +855,159 @@ def wget_targets(args):
                     if not v and i + 1 < len(args):
                         v = args[i + 1]
                         i += 1
-                    if c in "oO":
+                    if c in "oOaP":
                         outs.append(v)
                     break
         i += 1
     return [o for o in outs if o != "-"]
+
+def is_op(t):
+    return bool(t) and set(t) <= set(";&|()<>")
+
+def lex_shell(cmd):
+    """Quote-aware tokens of cmd, plus the indices of all-digit words written directly against
+    a redirect operator, as in `2>/dev/null`. Those are file descriptors, not arguments, so
+    they are never write targets (X-c1). `2 >x` keeps "2" as an argument."""
+    toks, fused = [], set()
+    try:
+        lx = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lx.whitespace_split = True
+        while True:
+            t = lx.get_token()
+            if t == lx.eof:
+                break
+            if re.fullmatch(r"[0-9]+", t):
+                pb = getattr(lx, "_pushback_chars", None)
+                if pb and pb[-1] in "<>" and re.search(r"(^|[\s;&|()])%s[<>]" % t, cmd):
+                    fused.add(len(toks))
+            toks.append(t)
+        return toks, fused
+    except Exception:
+        t2 = normalize(cmd)
+        for ch in (">", ";", "|", "&", "(", ")"):
+            t2 = t2.replace(ch, " %s " % ch)
+        return t2.split(), set()
+
+def shell_segments(raw_toks, fused):
+    """Split tokens into simple commands: {"words", "redirs", "sep"}. words has the redirect
+    operators, their targets and fused descriptors removed; redirs holds the redirect write
+    targets (fix 3 forms, plus `<>` read-write, X-c1); sep is the operator that ends the
+    command (None for the last). >&WORD writes to WORD unless WORD is a descriptor or -."""
+    out, cur, skip = [], {"words": [], "redirs": [], "sep": None}, set()
+    for idx, t in enumerate(raw_toks):
+        if idx in skip or idx in fused:
+            continue
+        if is_op(t) and ">" in t:
+            nxt = raw_toks[idx + 1] if idx + 1 < len(raw_toks) else None
+            if nxt is None or is_op(nxt):
+                continue
+            skip.add(idx + 1)
+            if t.endswith("&"):
+                if not re.fullmatch(r"\d+-?|-", nxt):
+                    cur["redirs"].append(nxt)
+            elif not nxt.startswith("&"):
+                cur["redirs"].append(nxt)
+            continue
+        if is_op(t) and "<" in t:
+            continue
+        if is_op(t):
+            cur["sep"] = t
+            out.append(cur)
+            cur = {"words": [], "redirs": [], "sep": None}
+            continue
+        cur["words"].append(t)
+    if cur["words"] or cur["redirs"]:
+        out.append(cur)
+    return out
+
+# Decision X-b15: a literal `cd DIR` (or `pushd DIR`) earlier in the same command is tracked
+# when resolving write targets and file-exists checks. A cd whose argument has any expansion
+# fails closed, and so does every directory change the guard cannot follow: cd -, popd, pushd
+# without a literal directory, a wrapper before cd, CDPATH, or a line with a subshell, a
+# pipeline, ||, &, a newline, a brace group or command substitution.
+DIR_CHANGERS = ("cd", "pushd", "popd")
+CD_EXPANSION = "$`*?[]{}~"
+
+def cd_arg(words, cmd):
+    """The literal directory of a `cd` or `pushd` simple command, or None."""
+    ws = list(words)
+    while ws and ws[0] in ("builtin", "command"):
+        ws = ws[1:]
+    if not ws or ws[0] not in ("cd", "pushd"):
+        return None
+    rest, opts_done = [], False
+    for a in ws[1:]:
+        if not opts_done and a == "--":
+            opts_done = True
+        elif not opts_done and a.startswith("-") and a != "-":
+            if ws[0] != "cd" or not re.fullmatch(r"-[LPe@]+", a):
+                return None
+        else:
+            opts_done = True
+            rest.append(a)
+    if len(rest) > 1 or (not rest and (ws[0] == "pushd" or "HOME" in cmd)):
+        return None
+    a = rest[0] if rest else home
+    if not a or a == "-" or (ws[0] == "pushd" and a[:1] in "+-") or \
+            any(c in a for c in CD_EXPANSION):
+        return None
+    if not os.path.isabs(a) and not (a in (".", "..") or a.startswith(("./", "../"))) and \
+            (os.environ.get("CDPATH") or "CDPATH" in cmd):
+        return None
+    return a
+
+def cd_resolve(a, dirs):
+    out = set()
+    for d in dirs:
+        j = os.path.join(d, a)
+        out.add(os.path.realpath(os.path.normpath(j)))   # cd -L, bash's default
+        out.add(os.path.realpath(j))                     # cd -P
+    return out
+
+def dir_states(segs_w, cmd, base):
+    """(per-command directory sets, all directories, unknown). The per-command set is where
+    that simple command may run; None means unresolvable, so relative write targets fail
+    closed. After `cd X &&` only X is possible; after `cd X ;` the cd may have failed, so both
+    the old and the new directory are checked. The second value over-approximates every
+    directory the line may use, for file-exists and glob checks; unknown means some change
+    could not be resolved."""
+    n = len(segs_w)
+    changer = [os.path.basename(cmd_word(s["words"])[0]) in DIR_CHANGERS for s in segs_w]
+    if not any(changer):
+        return [{base}] * n, {base}, False
+    if not os.path.isabs(base):
+        return [None] * n, set(), True
+    cands, unknown = {base}, False
+    for s, ch in zip(segs_w, changer):
+        if ch:
+            a = cd_arg(s["words"], cmd)
+            if a is None:
+                unknown = True
+            else:
+                cands |= cd_resolve(a, cands)
+            if len(cands) > 64:
+                unknown = True
+                break
+    simple = all(s["sep"] in (None, "&&", ";") for s in segs_w) and \
+        not re.search(r"[\n`]|\$\(|[<>]\(", cmd) and \
+        not any(w in ("{", "}") for s in segs_w for w in s["words"])
+    if not simple:
+        return [None] * n, cands, unknown
+    dirs_at, possible, pending = [], {base}, []
+    for s, ch in zip(segs_w, changer):
+        dirs_at.append(set(possible) if possible is not None else None)
+        if ch:
+            a = cd_arg(s["words"], cmd) if possible is not None else None
+            if a is None:
+                possible = None
+            else:
+                pending.append(possible)
+                possible = cd_resolve(a, possible)
+        if s["sep"] == ";" and possible is not None:
+            for p in pending:
+                possible = possible | p
+            pending = []
+    return dirs_at, cands, unknown
 
 def check_command(cmd, check_writes):
     norm = normalize(cmd)
@@ -992,28 +1264,43 @@ def check_command(cmd, check_writes):
               "statement deletes or drops graph, table, or index data", HUMAN_ADMIN)
 
     # K1 secret reads through Bash (decision E)
+    # Decision X-b16: the git-credential-* helper programs run directly as a command word
+    # (git-credential-store, git-credential-cache, ...), not only through `git credential-*`.
+    for s in segs:
+        w, _ = cmd_word(words_of(s))
+        if os.path.basename(w).lower().startswith("git-credential"):
+            block("K1 secret-read (decision X-b16 and floor 4)", what,
+                  "the git-credential-* helper programs read or change stored credentials", HUMAN)
     try:
         toks = shlex.split(cmd, posix=True)
     except Exception:
         toks = []
+    # Simple commands and the directories they may run in (decision X-b15).
+    raw_toks, fused = lex_shell(cmd)
+    segs_w = shell_segments(raw_toks, fused)
+    dirs_at, run_dirs, dirs_unknown = dir_states(segs_w, cmd, cwd)
     # Decision X-b13 (narrows X-b6): a bare token that exactly matches a secret name (for
     # example `cat credentials`) is checked only when an entry with that exact name exists in
     # the command's working directory, which is the hook input's cwd (for aws-api MCP text as
     # well). lstat semantics, as os.path.lexists, so a dangling symlink counts. Fail closed:
     # with no absolute cwd in the hook input, or an lstat error other than "not found", the
-    # token is treated as present.
+    # token is treated as present. Decision X-b15: every directory a literal cd earlier in the
+    # line may lead to is checked too; an unresolvable directory change counts as present.
     in_cwd = data.get("cwd")
     cmd_cwd = in_cwd if isinstance(in_cwd, str) and os.path.isabs(in_cwd) else None
     def bare_name_present(piece):
-        if cmd_cwd is None:
+        if cmd_cwd is None or dirs_unknown:
             return True
-        try:
-            os.lstat(os.path.join(cmd_cwd, piece))
-            return True
-        except (FileNotFoundError, NotADirectoryError):
-            return False
-        except Exception:
-            return True
+        for d in sorted(run_dirs):
+            try:
+                os.lstat(os.path.join(d, piece))
+                return True
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except Exception:
+                return True
+        return False
+    glob_seen = set()
     for t in toks + norm.split():
         for piece in re.split(r"[=,]|file://|fileb://", t):
             if not piece:
@@ -1027,6 +1314,11 @@ def check_command(cmd, check_writes):
                 if is_secret(piece, cwd):
                     block("K1 secret-read (decision E and floor 4)", what,
                           "the command references a secret or credential path: %s" % piece, HUMAN)
+            # Repair-05 fix 5: an argument with a glob metacharacter or a leading ~.
+            if piece not in glob_seen and (piece.startswith("~") or
+                                           any(m in piece for m in GLOB_META)):
+                glob_seen.add(piece)
+                check_glob_arg(piece, run_dirs if cmd_cwd else set(), dirs_unknown, what)
 
     # M1 test marker and local settings (requirement c)
     for name in (".last-test-run", "settings.local.json"):
@@ -1053,51 +1345,13 @@ def check_command(cmd, check_writes):
     if not check_writes:
         return
     # W* shell-write path fences (heuristic). Tokens come from a quote-aware lexer on the
-    # original command, so quoted sed scripts and file names stay single words.
-    try:
-        lx = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lx.whitespace_split = True
-        raw_toks = list(lx)
-    except Exception:
-        t2 = normalize(cmd)
-        for ch in (">", ";", "|", "&", "(", ")"):
-            t2 = t2.replace(ch, " %s " % ch)
-        raw_toks = t2.split()
-    def is_op(t):
-        return bool(t) and set(t) <= set(";&|()<>")
-    wsegs, cur = [], []
-    for t in raw_toks:
-        if is_op(t) and ">" not in t and "<" not in t:
-            if cur:
-                wsegs.append(cur)
-            cur = []
-        else:
-            cur.append(t)
-    if cur:
-        wsegs.append(cur)
-    has_cd = any(cmd_word(ws)[0] in ("cd", "pushd", "popd") for ws in wsegs)
-    # Write targets (repair-05 fix 3). Redirects: >, >>, >|, &>, &>>, N>FILE (the lexer splits
-    # the N off), and >&WORD, which writes stdout and stderr to WORD unless WORD is a file
-    # descriptor (digits, optionally followed by -) or - (close).
-    targets = []
-    nosub = []   # mkdir and rmdir targets: fence-checked, exempt from the fix 2 subtree check
-    for idx, t in enumerate(raw_toks):
-        if is_op(t) and ">" in t and "<" not in t:
-            if idx + 1 >= len(raw_toks):
-                continue
-            nxt = raw_toks[idx + 1]
-            if is_op(nxt):
-                continue
-            if t.endswith("&"):
-                if re.fullmatch(r"\d+-?|-", nxt):
-                    continue
-                targets.append(nxt)
-                continue
-            if nxt.startswith("&"):
-                continue
-            targets.append(nxt)
-    for ws in wsegs:
-        ws = [x for k2, x in enumerate(ws) if not (is_op(x) or (k2 > 0 and is_op(ws[k2 - 1]) and ">" in ws[k2 - 1]))]
+    # original command (lex_shell), so quoted sed scripts and file names stay single words.
+    # Each simple command is checked with its own redirect targets (repair-05 fix 3, and `<>`
+    # from X-c1) and the directories it may run in (X-b15).
+    for k, seg in enumerate(segs_w):
+        targets = list(seg["redirs"])
+        nosub = []   # mkdir and rmdir targets: fence-checked, exempt from the fix 2 subtree check
+        ws = seg["words"]
         w, i = cmd_word(ws)
         b = os.path.basename(w)
         args = ws[i + 1:]
@@ -1146,29 +1400,44 @@ def check_command(cmd, check_writes):
                 targets.append(".")
             if b == "tar" and args and re.match(r"^-?[a-zA-Z]*x", args[0]) and "-C" not in args:
                 targets.append(".")
-    for t, sub in [(x, True) for x in targets] + [(x, False) for x in nosub]:
-        t = t.strip()
-        if not t or t in ("/dev/null", "/dev/stdout", "/dev/stderr"):
-            continue
-        # Fix 3: a write target with a $ expansion, a backtick, or a glob metacharacter
-        # (* ? [ ]) is blocked before any expansion, so the shell's result never differs from
-        # the path checked here. This includes $HOME and $CLAUDE_PROJECT_DIR.
-        if "$" in t or "`" in t:
-            block("W4 unresolvable-shell-write", what,
-                  "the shell write target %r cannot be resolved statically" % t,
-                  "Use the Write or Edit tool with an absolute path inside your owned paths.")
-        if any(m in t for m in "*?[]"):
-            block("W4 unresolvable-shell-write (glob target; repair-05 fix 3)", what,
-                  "the shell write target %r contains a glob metacharacter, so the files it "
-                  "reaches cannot be resolved statically" % t,
-                  "Name each file literally, or use the Write or Edit tool with an absolute "
-                  "path inside your owned paths.")
-        et = expand(t)
-        if has_cd and not os.path.isabs(et):
-            block("W4 ambiguous-shell-write", what,
-                  "a relative write target %r after cd cannot be resolved reliably" % t,
-                  "Use the Write or Edit tool with an absolute path inside your owned paths.")
-        check_write_path(et, cwd, "shell write", subtree=sub)
+        for t, sub in [(x, True) for x in targets] + [(x, False) for x in nosub]:
+            t = t.strip()
+            if not t or t in ("/dev/null", "/dev/stdout", "/dev/stderr"):
+                continue
+            # Fix 3: a write target with a $ expansion, a backtick, or a glob metacharacter
+            # (* ? [ ]) is blocked before any expansion, so the shell's result never differs
+            # from the path checked here. This includes $HOME and $CLAUDE_PROJECT_DIR.
+            if "$" in t or "`" in t:
+                block("W4 unresolvable-shell-write", what,
+                      "the shell write target %r cannot be resolved statically" % t,
+                      "Use the Write or Edit tool with an absolute path inside your owned paths.")
+            if any(m in t for m in "*?[]"):
+                block("W4 unresolvable-shell-write (glob target; repair-05 fix 3)", what,
+                      "the shell write target %r contains a glob metacharacter, so the files it "
+                      "reaches cannot be resolved statically" % t,
+                      "Name each file literally, or use the Write or Edit tool with an absolute "
+                      "path inside your owned paths.")
+            # Decision X-c1: brace expansion is treated like a glob metacharacter.
+            if "{" in t or "}" in t:
+                block("W4 unresolvable-shell-write (brace target; decision X-c1)", what,
+                      "the shell write target %r contains a brace, which the shell may expand "
+                      "to other paths" % t,
+                      "Name each file literally, or use the Write or Edit tool with an absolute "
+                      "path inside your owned paths.")
+            et = expand(t)
+            if os.path.isabs(et):
+                check_write_path(et, cwd, "shell write", subtree=sub)
+            elif dirs_at[k] is None:
+                block("W4 ambiguous-shell-write", what,
+                      "a relative write target %r after a directory change the guard cannot "
+                      "follow (an expansion in the cd argument, cd -, popd, a wrapper, or a "
+                      "subshell, pipeline, ||, & or newline in the line; decision X-b15)" % t,
+                      "Use a literal `cd DIR &&`, an absolute target, or the Write or Edit tool "
+                      "with an absolute path inside your owned paths.")
+            else:
+                # Decision X-b15: check the target in every directory the command may run in.
+                for d in sorted(dirs_at[k]):
+                    check_write_path(et, d, "shell write", subtree=sub)
 
 # ---------------------------------------------------------------- dispatch
 def main():

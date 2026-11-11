@@ -69,3 +69,30 @@ Main-thread note (until the false-positive pass after part (d)): the orchestrato
 - X-b15: a literal `cd DIR` earlier in the same command is tracked when resolving file-exists checks and write targets (part c-2). A cd whose argument has any expansion fails closed.
 - X-b16: command words matching git-credential-* are blocked as K1 (part c-2).
 - Part (c) is split: c-1 = fixes 2 and 3 (directory targets, write-target parsing); c-2 = fix 5 (finding 5), X-b15, X-b16.
+
+## Escalations from part (c-1) (agent-report-repair-05c-1.md)
+
+- X-c1: c-1 escalations. Into c-2: the <> redirect; brace expansion in write targets (treated like glob metacharacters); curl/wget extra output flags (--output-dir, -D/--dump-header, --trace/--trace-ascii, wget -o/-a/-P); the 2>/dev/null "2" false positive. Accepted as known limits (document in part f): single-operand ln -s, install -d, ~ after a HOME= assignment.
+- X-c2: mkdir and rmdir are exempt from the fix-2 below-target check. Confirmed.
+- X-c3: the rsync/scp -t, curl -O/-J and "-" stdout parser corrections are confirmed.
+- X-c4: the newly blocked normal-work forms from c-1 go on the X5 false-block list for review after part (d). Expected outcome: keep them blocked; agents use literal relative paths.
+
+## Escalations from part (c-2) (agent-report-repair-05c-2.md)
+
+- X-c2-0 — report recovery: the c-2 run finished with STATUS: COMPLETE, but the orchestrator session ended before it saved the report. The human recovered the report verbatim from the session's tool-results cache (only the harness preface line was removed) and saved it as agent-report-repair-05c-2.md. The working-tree hashes match the report: guard c405e7b1…, cases a046b3e2….
+- E-c2-1 — the `.*` path-segment false positive (AC-06): accepted as a known false positive and documented in the final part. Agents use the Grep tool or anchored regexes (`^.*$`). No code change.
+- E-c2-2 — A1 (non-dot secret names hit only through step 3, when a matching file exists): confirmed.
+- E-c2-3 — A5 (`declare -x NAME` and `declare -x NAME=v` allowed; bare `declare -x` and every `-p` form blocked): confirmed.
+- E-c2-4 — newline gap in the write-target lexer: fixed in the final part as a fail-closed rule. Split the command on newlines into segments before collecting command-word write targets, the same way the other checks already do. No full shell parsing.
+- E-c2-5 — A7 (the X-b15 cd-tracking choices): confirmed as listed.
+- E-c2-6 — A8 and A9 extras: confirmed. The remaining E-c1-1 curl and wget items (cookie jar, --stderr, --libcurl, --etag-save, --hsts, --alt-svc, -K, wget's URL-basename default) and curl long-option abbreviations are accepted as known limits and documented in the final part.
+- E-c2-7 — the glob cap (10000 results, fail-closed) and slow wide patterns: accepted.
+- E-c2-8 — process note: recorded. No process change.
+- E-c2-9 — documentation items: assigned to the final part.
+- X5 false-block list — decided now, with no separate pass: every newly blocked normal-work form from c-1 and c-2 stays blocked (the expected outcome in X-c4). The final part lists them under known limits with their workarounds.
+
+## Process decision for the remaining parts (schedule)
+
+- X-c5 — the project is due 2026-11-25. Parts d, e and f are merged into one final factory-engineer invocation, repair-05d, in a fresh context. This replaces the per-part split in E5 for those three parts only. E5's other rules still apply: test inputs come only from review-report.md and the work order, and no new bypass variants are added.
+- X-c6 — repair-05d's escalations do not open new parts. Each one is either fixed inside the run (only when it is a small, fail-closed rule within the work order's scope) or recorded as a known limit in human-gate.md under Remaining risk.
+- X-c7 — after repair-05d is ratified, code-reviewer runs a closure review limited to findings 1–8, read-only. A finding it reports as still open goes to factory-engineer once. Anything left after that is recorded as a known limit.
