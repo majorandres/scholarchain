@@ -23,18 +23,24 @@
 #   .claude/agents/<agent_type>.md lists none of Write, Edit, MultiEdit, NotebookEdit or Bash.
 #   A missing or unreadable agent file, or no tools field, is not read-only (fail closed).
 # - SubagentStop, any other subagent: refused when a checked file, or a directory under the
-#   checked paths (directory mtimes catch deletions and renames), has an mtime later than both
-#   the marker and the subagent's start time. The start time is the earliest `timestamp` in
-#   its transcript (agent_transcript_path). If the start time cannot be determined, the
-#   repository-wide check below applies.
+#   checked paths (directory mtimes catch deletions and renames inside an existing top-level
+#   checked directory), has an mtime later than both the marker and the subagent's start
+#   time. The start time is the earliest `timestamp` in its transcript
+#   (agent_transcript_path). If the start time cannot be determined, the repository-wide
+#   check below applies.
 # - Stop (main thread): the repository-wide check, unchanged: refused when a checked file is
 #   newer than the marker, or checked files exist and the marker is missing.
 # Unparseable input is treated as a main-thread Stop with stop_hook_active == false (fail
 # closed). The harness block cap bounds any loop.
 #
-# Known limits: a change that keeps an old mtime (cp -p, touch -d, tar or rsync preserving
-# times) over an existing file, and deleting a root-level build.sbt or .scalafmt.conf, are not
-# seen; deleting every checked file looks like the no-source case.
+# Known limits (docs/agents.md, known limit 6): a change that keeps an old mtime (cp -p,
+# touch -d, tar or rsync preserving times) over an existing file, and deleting a root-level
+# build.sbt or .scalafmt.conf, are not seen; deleting every checked file looks like the
+# no-source case. Deleting a whole top-level checked directory (project, modules, tests or
+# prompts), or renaming it out of the checked paths, while other checked files remain is not
+# seen either: walk_checked skips a missing top-level directory, and the project root's mtime
+# is never checked, so neither the SubagentStop check nor the repository-wide check sees it
+# (for example rag-engineer's `rm -rf prompts`; decision X-cl-B).
 set -euo pipefail
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -65,7 +71,8 @@ WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"}
 
 def walk_checked():
     """Yield (path, is_dir) for every checked file and every directory under the checked
-    paths, including the top-level checked directories themselves."""
+    paths, including the top-level checked directories themselves. A missing top-level
+    directory yields nothing, so its deletion is not seen (known limit 6, decision X-cl-B)."""
     for f in ROOT_FILES:
         p = os.path.join(proj, f)
         if os.path.isfile(p):

@@ -39,15 +39,31 @@
 # Indirection (fix 4, decision E3): $ or a backtick in git's subcommand, terraform's
 # subcommand, or aws's service or operation blocks; git -c and --config-env block; git run as a
 # command must use an allowed inspection subcommand (GIT_ALLOWED); xargs may not feed git,
-# terraform or aws; eval is blocked everywhere; AWS_PROFILE may not be removed or overridden.
+# terraform or aws; AWS_PROFILE may not be removed or overridden.
+# Shell strings (X1, decision X-cl-A): for every actor, eval as a command word blocks, and so
+# does sh, bash, dash, zsh or ksh (by name or absolute path) as a command word with a -c
+# option in any cluster (-c, -lc, -ec). The command word is the first word of a segment after
+# VAR=value assignments and WRAPPERS (sudo, env, xargs, timeout, nice, ...) with the dash
+# options that follow them. A -c string is blocked rather than analysed, because the
+# write-target, K2 command-word and eval checks never look inside it. `bash FILE` and
+# `bash -n FILE` stay allowed. Not covered (known limit 1 in docs/agents.md): an eval or shell
+# that another program starts (find -exec, ssh, parallel), one after a wrapper option with a
+# separate value (xargs -n 1, sudo -u USER, nice -n 5), other shells, and interpreters.
 #
-# Quoting policy: the guard treats ALL command text as potential commands, including text
-# inside single quotes, double quotes, heredocs, and echo or printf arguments. Quotes and
-# backslashes are removed before matching. So `echo 'terraform destroy'` is blocked. That is
-# the intended safe-probe result. The probe is safe because echo would only print, not
-# because the guard lets it through. Treating quoted text as data would reopen
-# `bash -c '...'`, `eval`, `ssh host '...'`, and pipe-to-shell bypasses. Use the Grep tool,
-# not Bash grep, to search for these phrases.
+# Quoting policy: two views of the text. (1) The phrase checks and the command-word checks
+# (G1, T1, P1-P3, F1, S1, A1-A3, E1, D1, M1, X1, and K1 and K2 for Bash, including the $NAME
+# secret-variable rule and the git subcommand list) read the command after quotes and
+# backslashes are removed. Where they need segments, the text is split at ; & | ( ),
+# newlines, backticks and $( (the $-in-command-word part of the indirection check splits only
+# at ; & | and newlines).
+# A phrase rule therefore matches inside quotes, so
+# `echo 'terraform destroy'` is blocked. A separator inside quotes starts a new segment, so
+# `grep 'a|eval'` puts eval in command position and is blocked. A guarded word inside quotes
+# with no separator before it is an argument: `echo 'eval is a word'` passes, and in
+# `bash -c 'declare -p X'` the command word is bash, which is why a shell -c string is
+# blocked as a whole (X-cl-A). (2) Write targets come from a lexer that keeps quotes, so a
+# quoted string is one word and a redirect inside it is never a target. Use the Grep tool,
+# not Bash grep, to search for guarded phrases.
 #
 # Bash write targets (W1-W4, C1, M1; heuristic). The command is split at unquoted newlines
 # (decision E-c2-4) and at ; & | ( ), and lexed with quotes kept. Targets come from every
@@ -1138,7 +1154,9 @@ def dir_states(segs_w, cmd, base):
 #   wrapper, a shell's -c, or find -exec), its subcommand must be on the GIT_ALLOWED list of
 #   inspection commands, so an alias from any source cannot stand in for push or commit.
 # - xargs feeding git, terraform or aws blocks: the arguments come from its input.
-# - eval is already blocked everywhere (X1).
+# - eval as a command word, and sh, bash, dash, zsh or ksh with -c as a command word, are
+#   already blocked in check_command (X1, decision X-cl-A). An eval or a shell that another
+#   program starts (find -exec, or xargs after an option that takes a value) is not.
 GIT_GLOBAL_ARG = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
                   "--config-env", "--attr-source")
 GIT_ALLOWED = frozenset((
@@ -1306,6 +1324,35 @@ def check_profile_removal(segs, what):
                 if b in ("declare", "typeset", "local") and "AWS_PROFILE" in names:
                     bad("%s AWS_PROFILE without a value" % b)
 
+# Decision X-cl-A (repair-07): a shell command word with -c. The options before the first
+# operand are scanned. A single-dash or plus cluster that contains c (-c, -lc, -ec, -xc) means
+# the next operand is a command string. -o, +o, -O and +O, alone or ending a cluster, take the
+# next word as their value; --rcfile and --init-file take the next word; other long options
+# take none. `--` or `-` ends the options, so a later -c is a script argument.
+X1_STRING = "X1 shell-string-execution (decision X-cl-A)"
+X1_STRING_ACTION = ("Do not wrap a command in eval or a shell -c string: run the command "
+                    "directly, as its own Bash call, so the guard can check it. To run a script "
+                    "file, use `bash FILE` or `sh FILE` without -c. If the direct command is "
+                    "blocked too, a human performs it in a separate terminal.")
+SHELL_LONG_ARG = ("--rcfile", "--init-file")
+
+def shell_runs_string(args):
+    j = 0
+    while j < len(args):
+        a = args[j]
+        if a in ("--", "-"):
+            return False
+        if a.startswith("--"):
+            j += 2 if a in SHELL_LONG_ARG else 1
+            continue
+        if len(a) > 1 and a[0] in "-+":
+            if "c" in a[1:]:
+                return True
+            j += 2 if a[-1] in "oO" else 1
+            continue
+        return False
+    return False
+
 def check_command(cmd, check_writes):
     norm = normalize(cmd)
     low = norm.lower()
@@ -1318,13 +1365,20 @@ def check_command(cmd, check_writes):
         block("X1 permission-bypass", what, "nested sessions that skip permissions are forbidden", HUMAN)
     for s in segs:
         ws = words_of(s)
-        w, _ = cmd_word(ws)
+        w, wi = cmd_word(ws)
         base = os.path.basename(w).lower()
         if expand(w).startswith("$"):
             block("X1 indirect-execution", what,
                   "a variable used as the command word hides what runs", HUMAN)
+        # Decision X-cl-A (repair-07): eval, or sh, bash, dash, zsh or ksh with a -c option, as
+        # the command word (after assignments and WRAPPERS) runs a string as a new command,
+        # which the write-target, K2 and eval checks above and below do not look into.
         if base == "eval":
-            block("X1 indirect-execution", what, "eval hides what runs", HUMAN)
+            block(X1_STRING, what, "eval runs its arguments as a new command, which hides what "
+                  "runs from the guard", X1_STRING_ACTION)
+        if base in SHELLS and shell_runs_string(ws[wi + 1:]):
+            block(X1_STRING, what, "%s with a -c option runs a string as a new command, which "
+                  "hides what runs from the guard" % base, X1_STRING_ACTION)
         if base == "claude" or "claude-code" in s.lower():
             block("X1 nested-agent-session", what,
                   "agents never start another Claude Code session; routing passes through "

@@ -20,6 +20,11 @@ Sources:
 - The phase-01 repair-06 work order (`docs/agent-runs/phase-01/repair-06-prompt.md`): the
   version-compatibility deviation and the `integrationTests` project, both in `CLAUDE.md`,
   and the version-ledger path in R2 below.
+- The human's decisions on repair-06 and the closure review, recorded in
+  `docs/agent-runs/phase-01/repair-05-decisions.md` and applied by the phase-01 repair-07
+  work order (`docs/agent-runs/phase-01/repair-07-prompt.md`): X-06-1 (confirmed EMR
+  versions), X-06-2 (`integrationTests` edges), X-06-5 (a known false block), X-cl-A (shell
+  `-c` strings and `eval`) and X-cl-B (test-stop known limit 6).
 
 ## Topology
 
@@ -140,7 +145,10 @@ trees. Resolution:
   adversarial tests. The only "designated test source tree" is `tests/**`. The sbt
   project `integrationTests` (directory `tests`; see the module table in `CLAUDE.md`,
   repair-06) compiles and runs them. Its definition lives in the root `build.sbt`
-  (build-engineer).
+  (build-engineer). It depends on every other module except the Scala 2.12
+  `sparkAnalytics`, and on nothing else. `tests/**` checks Spark outputs only through
+  versioned output files and local fixtures. Spark's own logic is covered by
+  spark-engineer's module tests (decision X-06-2, phase-01 repair-07).
 - test-engineer may not edit `modules/*/src/test/**` or any production source. A test
   defect in a module test tree, or a production defect exposed by a failing test, goes to
   the module owner through the orchestrator. The failing test stays in place.
@@ -324,20 +332,25 @@ over allow rules, including allow rules in `.claude/settings.local.json`.
 
 | Hook | Event and matcher | Purpose |
 |---|---|---|
-| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
+| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
 | `.claude/hooks/format-scala.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` | Formats a written `*.scala` or `*.sbt` file with the `scalafmt` CLI when it and `.scalafmt.conf` exist. Always exits 0. |
 | `.claude/hooks/validate-agent-files.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` (with `--hook`); also run by hand | Validates agent frontmatter, tool fences, names, the matrix match, commands, hook bits, and JSON syntax. |
-| `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
+| `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames inside an existing top-level checked directory; known limit 6), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
 
 Decision G mechanism. Every hook input carries `agent_id` (present only inside a subagent)
-and `agent_type` (the subagent's name). The guard lets a write reach a constitutional file
-only when `agent_id` is present and `agent_type` is `factory-engineer`. Write fences for
-every other agent come from the path ownership map above and are keyed on `agent_type`. The
-main thread (no `agent_id`) may write only under `docs/agent-runs/phase-*/`. Subagents may
-not write anywhere under `docs/agent-runs/**`. A Bash write target that is, or may become, a
-directory is allowed only when no path owned by anyone else lies at or below it (repair-05
-fix 2), so `rm -rf docs` or `cp x docs/` cannot reach another owner's files. Shell-write
-detection is heuristic. Its rules and limits are under "Guard rules and known limits" below.
+and `agent_type` (the subagent's name). The guard lets a write it recognizes reach a
+constitutional file only when `agent_id` is present and `agent_type` is `factory-engineer`.
+It recognizes a write made with the `Write`, `Edit`, `MultiEdit` or `NotebookEdit` tool, and a
+Bash write target in the forms listed in the guard header. Write fences for every other
+agent come from the path ownership map above and are keyed on `agent_type`. The main thread
+(no `agent_id`) may write only under `docs/agent-runs/phase-*/`. Subagents may not write
+anywhere under `docs/agent-runs/**`. A Bash write target that is, or may become, a directory
+is allowed only when no path owned by anyone else lies at or below it (repair-05 fix 2), so
+`rm -rf docs` or `cp x docs/` cannot reach another owner's files. Shell-write detection is
+heuristic. It does not look inside a shell `-c` string or an `eval`, so for every actor
+those are blocked as a whole when they are the command word (X1, decision X-cl-A). A write
+made by a script, an interpreter, or a shell that another program starts is not seen (known
+limit 1). The rules and limits are under "Guard rules and known limits" below.
 
 Status notes from the human's decisions on the phase-01 Group 3 open questions:
 
@@ -358,8 +371,11 @@ run, `set` with no arguments (including piped or redirected), every `-p` form of
 are removed. `env VAR=x cmd` (a launcher), `declare -x NAME` and `declare -x NAME=value`
 (they print nothing; decision E-c2-3), and shell-option forms such as `set -euo pipefail`,
 `set +x`, and `set -o pipefail` stay allowed. Exact-form `Bash(...)` deny rules in
-`settings.json` are a second layer for the bare forms. A value that a script or an
-interpreter prints is not seen (known limit 1 below).
+`settings.json` are a second layer for the bare forms. The command forms above are checked
+only as the command word of a segment, so K2 does not see them inside a shell `-c` string or
+after `eval`. Those two are blocked as a whole instead (X1, decision X-cl-A). The `$NAME`
+rule reads the whole command text, inside quotes too. K2 does not see a value that a script,
+an interpreter, or a shell started by another program prints (known limit 1 below).
 
 When this file's path map changes, the fence table in `guard-dangerous.sh` changes with it in
 the same constitutional diff. dependency-updater's fence is exactly
@@ -451,10 +467,20 @@ repair-05 rules:
   `verify-commit`, `verify-tag`, `check-ref-format` or `ls-remote`. The mutating forms of
   `branch`, `remote` and `config` stay blocked (P2). So no alias can stand in for `push` or
   `commit`, and both stay blocked in every literal form (P1, P2). xargs feeding git,
-  terraform or aws is blocked, and eval is blocked everywhere (X1). AWS_PROFILE may not be
-  removed or overridden: `unset`, `export -n`, `env -i`, `env -`, `env -u` or `--unset` in
-  any spelling, `declare`, `typeset` or `local` with `-n` or `+x`, or any of those three
-  without a value.
+  terraform or aws is blocked (X1). AWS_PROFILE may not be removed or overridden: `unset`,
+  `export -n`, `env -i`, `env -`, `env -u` or `--unset` in any spelling, `declare`,
+  `typeset` or `local` with `-n` or `+x`, or any of those three without a value.
+- **Shell strings and eval (X1, decision X-cl-A).** For every actor, two command words are
+  blocked. One is `eval`. The other is `sh`, `bash`, `dash`, `zsh` or `ksh`, by name or by
+  absolute path, with a `-c` option in any cluster before the first operand (`-c`, `-lc`,
+  `-ec`, `-xc`). The command word is the first word of a segment after `VAR=value`
+  assignments and the wrapper words (`sudo`, `env`, `command`, `exec`, `nohup`, `time`,
+  `nice`, `timeout`, `xargs` and others) with the dash options that follow them. Segments
+  come from the command text with quotes removed, split at `;`, `&`, `|`, `(`, `)`,
+  newlines, backticks and `$(`. The write-target, K2 command-word and eval checks do not look
+  inside a `-c` string, so it is blocked, not analysed. The message says to run the command
+  directly. `bash FILE`, `bash -n FILE`, and a `-c` after `--`, `-` or the script operand stay
+  allowed. Limits are in known limit 1 below.
 - **Newlines (decision E-c2-4).** Before write targets are collected, the command is split
   at every newline outside quotes and comments. Backslash-newline continues the line. A
   command on a later line is its own simple command.
@@ -463,9 +489,15 @@ repair-05 rules:
 Known limits. Each is accepted by the decision named, or recorded by repair-05d as remaining
 risk.
 
-1. Scripts an agent writes and then runs (accepted limit b), and interpreters such as
-   `python -c`, `node -e`, `perl -e`, `awk` with `system()`, or `sh -c` text built at run
-   time. The guard cannot see what they do.
+1. The guard cannot see what these run: scripts an agent writes and then runs (accepted
+   limit b); interpreters such as `python -c`, `node -e`, `perl -e`, and `awk` with
+   `system()`; shells other than `sh`, `bash`, `dash`, `zsh` and `ksh`; and an `eval` or a
+   shell `-c` that is not the command word under the X-cl-A rule. That last group covers a
+   shell that another program starts (`find -exec`, `ssh`, `parallel`), and one after a
+   wrapper option with a separate value (`xargs -n 1`, `sudo -u USER`, `nice -n 5`), where
+   the guard takes the value as the command word. Phrase rules such as T1, P1 and the
+   `$NAME` secret-variable rule still match their text, but write targets and K2 command
+   words inside such strings are not checked (decision X-cl-A).
 2. `ln -s TARGET` with one operand creates `basename(TARGET)` in the cwd, but the guard
    checks TARGET. `install -d DIR...` creates every operand, but only the last is checked.
    `~` is expanded with the hook's HOME, so a `HOME=` assignment earlier in the command is
@@ -484,8 +516,14 @@ risk.
 6. The test-stop hook cannot see a change that keeps an old mtime on an existing file
    (`cp -p`, `touch -d`, or tar or rsync preserving times), the deletion of a root-level
    `build.sbt` or `.scalafmt.conf`, or the deletion of every checked file, which looks like
-   the no-source case. A subagent whose `sbt` run creates a new `target/` directory changes
-   its parent directory's mtime, so it must run `sbt check` before it stops.
+   the no-source case. It also cannot see the deletion of a whole top-level checked
+   directory (`project`, `modules`, `tests` or `prompts`), or its rename to a name outside
+   the checked paths, while other checked files remain. An example is rag-engineer running
+   `rm -rf prompts`, which its fence allows. The hook skips a missing top-level directory and
+   never checks the project root's mtime, so neither the SubagentStop check nor the
+   repository-wide check sees the change (decision X-cl-B). A subagent whose `sbt` run
+   creates a new `target/` directory changes its parent directory's mtime, so it must run
+   `sbt check` before it stops.
 7. Bash arguments are checked by name. A symlink with an innocuous name that points at a
    secret is resolved only for glob results. The Read, Grep and Glob tools always resolve
    it.
@@ -493,9 +531,16 @@ risk.
 False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround follows each.
 
 - Guarded phrases inside quoted text, `echo`, `grep` patterns or heredocs (the quoting
-  policy). This includes `eval`, `terraform destroy`, `git push`, and the words `git`,
-  `terraform` or `aws` followed by a `$` word. Use the Grep tool, or the Write tool for file
-  content.
+  policy). This includes `terraform destroy`, `git push`, and the words `git`, `terraform`
+  or `aws` followed by a `$` word. A guarded command word inside quotes (`eval`, a K2 word
+  such as `set` or `printenv`, or a shell followed by `-c`) is blocked only when a `;`, `&`,
+  `|`, `(`, `)`, newline, backtick or `$(` inside the quotes puts it at the start of a
+  segment, as in `grep 'a|eval'`. `echo 'eval is a word'` passes. Use the Grep tool, or the
+  Write tool for file content.
+- Code passed on the command line that contains `set(`, such as Python's
+  `python3 -c 'print(set(x))'` (K2; decision X-06-5). After quotes are removed, the split at
+  `(` leaves a bare `set`, which K2 reads as the shell builtin that prints every variable.
+  Write the code to a script file and run that, or use the Read or Grep tool.
 - `awk` or `jq` programs with `$` fields after `(` or `;` (X1). Use the Read or Grep tool.
 - A regex `.*` that forms a whole path segment of an argument, such as
   `sed -i s/.*// FILE` (K1; E-c2-1). Use an anchored regex such as `^.*$`, or the Grep tool.

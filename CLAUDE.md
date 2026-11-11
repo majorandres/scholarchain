@@ -30,7 +30,7 @@ satisfy "Version compatibility" below.
 | `storage` | `modules/storage` | storage-engineer | `core` | `hadoop`, `entityResolution`, `sparkAnalytics`, `rag`, `services` |
 | `rag` | `modules/rag` | rag-engineer | `core`, `storage` (ports only) | `hadoop`, `entityResolution`, `sparkAnalytics`, `services` |
 | `services` | `modules/services` | service-engineer | `core`, `rag`, `storage` | `hadoop`, `entityResolution`, `sparkAnalytics` |
-| `integrationTests` | `tests` | test-engineer | every other module | nothing depends on it: no module may depend on `integrationTests` |
+| `integrationTests` | `tests` | test-engineer | every other module except `sparkAnalytics` (decision X-06-2) | `sparkAnalytics`. Nothing depends on it: no module may depend on `integrationTests` |
 
 - Every record type that crosses a module boundary is defined in `core`. This includes
   records handed from Hadoop to entity resolution and Spark, such as match candidates.
@@ -50,7 +50,9 @@ satisfy "Version compatibility" below.
   `rag` and in the `storage` ports.
 - `integrationTests` (repair-06) compiles and runs the cross-module tests under `tests/**`,
   and `sbt check` compiles and runs it. Its project definition lives in the root `build.sbt`
-  (build-engineer). Everything under `tests/` belongs to test-engineer.
+  (build-engineer). Everything under `tests/` belongs to test-engineer. It depends on every
+  other module except `sparkAnalytics`, and on nothing else (decision X-06-2; see "Version
+  compatibility").
 - A needed edge that is not in this table is a constitutional change. Route it to
   factory-engineer before anyone edits `build.sbt`.
 
@@ -64,8 +66,9 @@ The instructor added that "one of the rules should be the compatibility between 
 your prompts". The human keeps a screenshot of the thread with the phase-01 evidence.
 
 - Target runtime: Amazon EMR 7.14.0, with Spark 3.5.8-amzn-0, Scala 2.12.18, Hadoop
-  3.4.2-amzn-2, and Java 17. The human confirms these against the EMR Release Guide before
-  Phase 2. Changing the EMR release is a constitutional change.
+  3.4.2-amzn-2, and Java 17 (Amazon Corretto 17, EMR's default Java for Spark and Hadoop).
+  The human confirmed these on 2026-11-11 against the Amazon EMR Release Guide page "Amazon
+  EMR release 7.14.0" (decision X-06-1). Changing the EMR release is a constitutional change.
 - Every sbt project except `sparkAnalytics` uses Scala 3, at one pinned LTS version.
 - `sparkAnalytics` uses Scala 2.12.18, to match EMR's Spark binary. Spark artifacts are
   `_2.12` and `Provided`.
@@ -79,10 +82,10 @@ your prompts". The human keeps a screenshot of the thread with the phase-01 evid
   publish artifacts for both Scala 3 and 2.12.
 - Never mix Scala 2.13 and 2.12 artifacts in one project, and never use
   `CrossVersion.for3Use2_13` for Spark.
-- Open conflict (repair-06, escalated to the human). `integrationTests` is Scala 3 and
-  `sparkAnalytics` is Scala 2.12, so the rule above rules out that one edge in the module
-  table. Until the human decides, build-engineer does not wire it, and `tests/**` checks
-  Spark outputs only through versioned output files or local fixtures.
+- `integrationTests` (Scala 3) does not depend on `sparkAnalytics` (Scala 2.12), per the
+  rule above (decision X-06-2, phase-01). `tests/**` checks Spark outputs only through
+  versioned output files and local fixtures, the same way batch stages pass data. Spark's own
+  logic is covered by spark-engineer's module tests in `modules/spark/src/test/**`.
 
 ## Commands
 
