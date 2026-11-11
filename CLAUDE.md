@@ -17,7 +17,8 @@ classes. Hooks, permission rules, tests, reviews, and human gates constrain them
 
 ## Module dependency boundaries
 
-Eight sbt projects. The build encodes this graph and it must stay acyclic.
+Nine sbt projects. The build encodes this graph and it must stay acyclic. Every edge must also
+satisfy "Version compatibility" below.
 
 | sbt project | Directory | Owner | May depend on | Must not depend on |
 |---|---|---|---|---|
@@ -29,6 +30,7 @@ Eight sbt projects. The build encodes this graph and it must stay acyclic.
 | `storage` | `modules/storage` | storage-engineer | `core` | `hadoop`, `entityResolution`, `sparkAnalytics`, `rag`, `services` |
 | `rag` | `modules/rag` | rag-engineer | `core`, `storage` (ports only) | `hadoop`, `entityResolution`, `sparkAnalytics`, `services` |
 | `services` | `modules/services` | service-engineer | `core`, `rag`, `storage` | `hadoop`, `entityResolution`, `sparkAnalytics` |
+| `integrationTests` | `tests` | test-engineer | every other module | nothing depends on it: no module may depend on `integrationTests` |
 
 - Every record type that crosses a module boundary is defined in `core`. This includes
   records handed from Hadoop to entity resolution and Spark, such as match candidates.
@@ -46,8 +48,41 @@ Eight sbt projects. The build encodes this graph and it must stay acyclic.
   sub-project in Phase 2.
 - `services` is the runtime composition root. Routes stay thin. Application logic lives in
   `rag` and in the `storage` ports.
+- `integrationTests` (repair-06) compiles and runs the cross-module tests under `tests/**`,
+  and `sbt check` compiles and runs it. Its project definition lives in the root `build.sbt`
+  (build-engineer). Everything under `tests/` belongs to test-engineer.
 - A needed edge that is not in this table is a constitutional change. Route it to
   factory-engineer before anyone edits `build.sbt`.
+
+## Version compatibility
+
+Approved deviation (repair-06). The course specification says "Scala 3 everywhere", but
+Spark jobs must match the Scala binary version of the EMR runtime's Spark. The instructor
+approved this split in the course Q&A thread "Scala Versions and Spark jobs" (2026-10-22):
+Scala 3 for the project, Spark jobs on Scala 2.12, and `core` compiling for both versions.
+The instructor added that "one of the rules should be the compatibility between versions in
+your prompts". The human keeps a screenshot of the thread with the phase-01 evidence.
+
+- Target runtime: Amazon EMR 7.14.0, with Spark 3.5.8-amzn-0, Scala 2.12.18, Hadoop
+  3.4.2-amzn-2, and Java 17. The human confirms these against the EMR Release Guide before
+  Phase 2. Changing the EMR release is a constitutional change.
+- Every sbt project except `sparkAnalytics` uses Scala 3, at one pinned LTS version.
+- `sparkAnalytics` uses Scala 2.12.18, to match EMR's Spark binary. Spark artifacts are
+  `_2.12` and `Provided`.
+- `core` is cross-built for Scala 3 and 2.12, because `sparkAnalytics` depends on it. `core`
+  source uses only the subset that both compilers accept. That means no enums, givens,
+  `using` clauses, extension methods, top-level definitions, union or intersection types,
+  opaque types, or braceless syntax. Use sealed traits, case classes, and companion objects.
+- `hadoop` uses Hadoop's Java MapReduce API from Scala 3. Hadoop artifacts match EMR's 3.4.2
+  and are `Provided`.
+- Every library that `core` uses, including the JSON library and the test framework, must
+  publish artifacts for both Scala 3 and 2.12.
+- Never mix Scala 2.13 and 2.12 artifacts in one project, and never use
+  `CrossVersion.for3Use2_13` for Spark.
+- Open conflict (repair-06, escalated to the human). `integrationTests` is Scala 3 and
+  `sparkAnalytics` is Scala 2.12, so the rule above rules out that one edge in the module
+  table. Until the human decides, build-engineer does not wire it, and `tests/**` checks
+  Spark outputs only through versioned output files or local fixtures.
 
 ## Commands
 
@@ -56,8 +91,8 @@ Never report a command as run unless you observed its output.
 
 | Command | Purpose | Available after |
 |---|---|---|
-| `sbt check` | Definition of done: format check, compile, tests, AWS-free contract tests, then `markTestRun` | Phase 2 |
-| `sbt fmt` | Apply scalafmt (Scala 3 dialect) | Phase 2 |
+| `sbt check` | Definition of done: format check, compile, tests (including `integrationTests`), AWS-free contract tests, then `markTestRun` | Phase 2 |
+| `sbt fmt` | Apply scalafmt, with each project's dialect per "Version compatibility" | Phase 2 |
 | `sbt Test/compile` | Compile main and test sources | Phase 2 |
 | `sbt packageJobs`, `sbt dockerLocal` | Package Hadoop and Spark jobs; build local images | Phase 2 |
 | `.claude/hooks/validate-agent-files.sh` | Validate the agent system | Phase 1, Group 3 |

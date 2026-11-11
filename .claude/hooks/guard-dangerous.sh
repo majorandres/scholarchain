@@ -131,8 +131,8 @@ CONSTITUTIONAL = ["CLAUDE.md", "docs/agents.md", ".mcp.json", ".claude/agents/**
 PROTECTED = {".claude/.last-test-run": "only the sbt markTestRun task writes the test marker",
              ".claude/settings.local.json": "human-local permission file; no agent writes it"}
 # Write fences keyed on agent_type: (allowed globs, excluded globs). Mirrors the path
-# ownership map in docs/agents.md. dependency-updater stays empty until the Phase 2 report
-# names the version ledger (R2) and a ratified amendment adds it here.
+# ownership map in docs/agents.md. dependency-updater's fence is exactly the version ledger
+# fixed by repair-06 (R2).
 FENCES = {
     "factory-engineer": (CONSTITUTIONAL, []),
     "build-engineer": (["build.sbt", "project/**", ".scalafmt.conf", ".gitignore",
@@ -154,9 +154,15 @@ FENCES = {
                                ["docs/agents.md", "docs/agent-runs/**", "docs/incidents/**",
                                 "reports/deployments/**"]),
     "incident-responder": (["docs/incidents/**"], []),
-    "dependency-updater": ([], []),
+    "dependency-updater": (["project/Dependencies.scala"], []),
 }
 MAIN_THREAD_FENCE = ["docs/agent-runs/phase-*/**"]
+# Exact paths that R2 splits inside the file: build-engineer owns the structure and
+# dependency-updater owns only the version string values. The guard fences by path, so both
+# co-owners may write the whole file. That a dependency-updater diff changes only version
+# values is checked by code-reviewer, not here. For a co-owner, the other co-owner's claim
+# on the path is not foreign (check_subtree). Every other actor stays fenced out.
+SHARED = {"project/Dependencies.scala": ("build-engineer", "dependency-updater")}
 
 def glob_re(g):
     out, i = "", 0
@@ -181,6 +187,8 @@ def owner_of(rel):
         return "factory-engineer"
     if rel in PROTECTED:
         return "no agent (" + PROTECTED[rel] + ")"
+    if rel in SHARED:
+        return "build-engineer (structure) or dependency-updater (version values only), per R2"
     if matches(rel, ["docs/agent-runs/**"]):
         return "human (the orchestrator saves evidence under docs/agent-runs/phase-*/)"
     found = [a for a, (inc, exc) in FENCES.items()
@@ -228,6 +236,11 @@ def foreign_rows():
     rows.append(("human", ["docs/agent-runs/**"], [] if is_sub else MAIN_THREAD_FENCE))
     rows += [(a, inc, exc) for a, (inc, exc) in FENCES.items() if a != "factory-engineer"]
     me = agent_type if is_sub else None
+    # A co-owner's shared path (SHARED, R2) is not foreign to the other co-owner: drop it
+    # from the other co-owner's include globs and add it to that row's exclusions.
+    mine = [p for p, owners in SHARED.items() if me in owners]
+    if mine:
+        rows = [(o, [g for g in inc if g not in mine], exc + mine) for o, inc, exc in rows]
     return [r for r in rows if r[0] != me]
 
 def check_subtree(rel, absp, raw, what):
@@ -602,6 +615,13 @@ def check_write_path(p, base, via, subtree=True):
               "Use a ScholarChain agent. Owner of this path: %s." % owner_of(rel))
     inc, exc = fence
     if matches(rel, inc) and not matches(rel, exc):
+        if agent_type == "dependency-updater" and via != "Edit":
+            block("W1 path-fence (dependency-updater, Edit only; R2)", what,
+                  "dependency-updater changes version values in the ledger with the Edit tool "
+                  "only. It never creates, replaces, moves or deletes the file, and never "
+                  "writes through the shell",
+                  "Use Edit to replace the version string value, or return BLOCKED-ON "
+                  "build-engineer for any structural change.")
         return allow()
     block("W1 path-fence (%s)" % agent_type, what,
           "the path is outside %s's owned paths in docs/agents.md" % agent_type,

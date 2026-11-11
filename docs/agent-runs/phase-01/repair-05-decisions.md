@@ -115,3 +115,14 @@ Independent check by the human before ratification (2026-11-10), run outside Cla
 - X-d10 — the newline split respects quotes: confirmed as the intended reading of E-c2-4.
 
 Repair-05 is complete: findings 1 to 8 are closed in parts a to d. The closure review (X-c7) runs after repair-06.
+
+## Decisions on repair-06 (agent-report-repair-06.md) and the closure review (review-report-closure.md)
+
+- X-06-1 — EMR versions: confirmed by the human against the Amazon EMR Release Guide, "Amazon EMR release 7.14.0" page, on 2026-11-11. The values are Spark 3.5.8-amzn-0, Scala 2.12.18, Hadoop 3.4.2-amzn-2, and Amazon Corretto 17 as the default Java for Spark and Hadoop.
+- X-06-2 — open question 1 (integrationTests and the Scala 2.12 sparkAnalytics): option (a). integrationTests depends on every module except sparkAnalytics. tests/** checks Spark outputs only through versioned output files and local fixtures, which matches the CLAUDE.md rule that batch stages pass data through files. Spark's own logic stays covered by spark-engineer's module tests. repair-07 rewrites the table row and removes the "Open conflict" note.
+- X-06-3 — the dependency-updater Edit-only rule for project/Dependencies.scala: accepted.
+- X-06-4 — G-115 now expects allowed: confirmed. The work order required it.
+- X-06-5 — the guard reads Python's `set(` as the shell `set` builtin: accepted as a known false block. It goes on the known-limits list in repair-07.
+- X-cl-A — closure finding A (`sh -c` and `bash -c` text is not analysed): fixed with a code rule plus wording in repair-07 (X-c6 small fail-closed rule). For every actor, a shell interpreter (sh, bash, dash, zsh, ksh) used as a command word with `-c`, and `eval` used as a command word, are blocked. The five overclaiming passages and the `eval` nit are rewritten to match. Shells launched by another program (find -exec, xargs) and interpreters stay documented known limits.
+- X-cl-B — closure finding B (deleting a whole top-level checked directory): wording only. Known limit 6 is extended in docs/agents.md and in the verify-tests-ran.sh comments.
+- X-c7 follow-through: after repair-07, code-reviewer re-checks only A and B. Anything still open is recorded in human-gate.md as a known limit. Phase 1 opens no new repair rounds.

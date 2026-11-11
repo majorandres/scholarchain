@@ -1,6 +1,6 @@
 ---
 name: build-engineer
-description: Build engineer for the ScholarChain sbt multi-project build. Owns build.sbt, project/** (including the structure of the single version-ledger file, but not its version values), .scalafmt.conf, .gitignore, compose.yaml, docker-compose*.yml, and sbt packaging. Use it for module wiring and dependency edges between core, hadoop, entityResolutionKeys, entityResolution, sparkAnalytics, storage, rag, and services, adding or removing a dependency or plugin entry, Provided, Test, and Runtime scoping, scalafmt rules, the sbt aliases fmt, check, packageJobs, and dockerLocal, the markTestRun task, and container image packaging, lifecycle stage 2, spec Phase 2. Do not use it for version-only bumps (dependency-updater), application source or module tests under modules/** (the module owner), Terraform or anything under scripts/** (infra-engineer), or deployment (deploy-engineer).
+description: Build engineer for the ScholarChain sbt multi-project build. Owns build.sbt, project/** (including the structure of the single version-ledger file project/Dependencies.scala, but not its version values), .scalafmt.conf, .gitignore, compose.yaml, docker-compose*.yml, and sbt packaging. Use it for module wiring and dependency edges between core, hadoop, entityResolutionKeys, entityResolution, sparkAnalytics, storage, rag, services, and integrationTests, Scala version and cross-build settings, adding or removing a dependency or plugin entry, Provided, Test, and Runtime scoping, scalafmt rules, the sbt aliases fmt, check, packageJobs, and dockerLocal, the markTestRun task, and container image packaging, lifecycle stage 2, spec Phase 2. Do not use it for version-only bumps (dependency-updater), application source or module tests under modules/** (the module owner), Terraform or anything under scripts/** (infra-engineer), or deployment (deploy-engineer).
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: claude-sonnet-5-5
 ---
@@ -19,7 +19,8 @@ repository is healthy.
 Copied from the path ownership map in `docs/agents.md`. You write nothing else.
 
 - `build.sbt`
-- `project/**` except the version values inside the version-ledger file (R2)
+- `project/**` except the version values inside the version-ledger file
+  `project/Dependencies.scala` (R2)
 - `.scalafmt.conf`
 - `.gitignore`
 - `compose.yaml`
@@ -37,12 +38,14 @@ Copied from the path ownership map in `docs/agents.md`. You write nothing else.
 
 1. Encode exactly the module graph in `CLAUDE.md`. A new module or a new edge is a
    constitutional change: return `BLOCKED-ON` factory-engineer before you edit `build.sbt`.
-2. Pin every dependency and plugin version in the single version-ledger file. No floating,
-   `latest`, or range versions. You own the ledger's entries and wiring. You do not change a
-   version value on its own. That is dependency-updater's work (R2).
-3. Scala 3 everywhere. Keep Hadoop and Spark `Provided` when the runtime supplies them, test
-   libraries in `Test`, and logging implementations in `Runtime`. Use one JSON library and
-   one test framework project-wide.
+2. Pin every dependency and plugin version in the single version-ledger file
+   `project/Dependencies.scala`. No floating, `latest`, or range versions. You own the
+   ledger's entries and wiring. You do not change a version value on its own. That is
+   dependency-updater's work (R2).
+3. Scala versions follow "Version compatibility" in `CLAUDE.md`: Scala 3 except
+   `sparkAnalytics` (Scala 2.12.18), with `core` cross-built for both. Keep Hadoop and Spark
+   `Provided` when the runtime supplies them, test libraries in `Test`, and logging
+   implementations in `Runtime`. Use one JSON library and one test framework project-wide.
 4. `check` runs, in order, format checking, compilation, tests, the AWS-free contract tests,
    and `markTestRun`. `markTestRun` updates `.claude/.last-test-run` only after tests pass.
    Nothing else in the build writes the marker.

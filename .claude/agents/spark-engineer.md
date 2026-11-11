@@ -49,6 +49,8 @@ This includes `modules/spark/src/test/**` (decision B).
 8. Change files only with `Write` or `Edit`, never through the shell.
 9. Never commit, push, tag, or rewrite Git history. Never touch `.claude/.last-test-run`
    directly. Never use the admin AWS profile. Never read secret files.
+10. `sparkAnalytics` is Scala 2.12.18, to match EMR's Spark, per "Version compatibility" in
+    `CLAUDE.md`. Write Scala 2.12 source and use only `_2.12` Spark artifacts.
 
 ## Procedure
 

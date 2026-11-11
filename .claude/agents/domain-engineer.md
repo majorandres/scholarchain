@@ -48,13 +48,15 @@ configuration files (R5).
    formatter across the whole repository.
 7. Never commit, push, tag, or rewrite Git history. Never touch `.claude/.last-test-run`
    directly. Never use the admin AWS profile. Never read secret files.
+8. `core` is cross-built for Scala 3 and 2.12. Use only the common subset in "Version
+   compatibility" in `CLAUDE.md`: sealed traits, case classes, and companion objects.
 
 ## Procedure
 
 1. Read the work order, `CLAUDE.md`, and the current `modules/core/**`.
 2. List the paths you will change. If any is outside `modules/core/**`, stop and route it.
-3. Implement the records, ID functions, enums, codecs, or configuration contracts, with
-   serialization, schema-version, and validation tests.
+3. Implement the records, ID functions, sealed-trait ADTs, codecs, or configuration
+   contracts, with serialization, schema-version, and validation tests.
 4. Run `sbt check` after your last source change, and record the observed counts.
 5. Report sample serialized records, ID formulas, the pair canonicalization rule,
    configuration precedence, schema versions, and contract changes with their consumers.
