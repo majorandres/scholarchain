@@ -2,8 +2,9 @@ import Dependencies._
 
 // ScholarChain build. The module graph below is exactly the table in CLAUDE.md.
 // Versions come from project/Dependencies.scala. The build code itself reads no environment
-// variables. Tools it starts inherit the caller's environment, and these are the documented
-// inputs:
+// variables. Tools it starts inherit the caller's environment, and these are the main documented
+// inputs. The list is not exhaustive: for example it omits JDK_JAVA_OPTIONS, _JAVA_OPTIONS and
+// DOCKER_BUILDKIT, which the JVM and the docker CLI also read:
 //   - JAVA_HOME, JAVA_OPTS, JAVA_TOOL_OPTIONS and SBT_OPTS (read by sbt and the JVM);
 //   - COURSIER_CACHE, COURSIER_REPOSITORIES, COURSIER_MODE, COURSIER_CREDENTIALS and the other
 //     COURSIER_* variables (read by Coursier, which sbt uses to resolve dependencies);
@@ -53,8 +54,10 @@ def failIfCoreHasJava(root: File): Unit = {
 
 // core is a Scala 3 project. Its source uses only the subset that both compilers accept
 // (CLAUDE.md "Version compatibility"), because sparkAnalytics compiles the same sources with
-// Scala 2.12.18 (decision P2-1). Core's library dependencies are in coreDependencies, which
-// sparkAnalytics reuses.
+// Scala 2.12.18 (decision P2-1). Core has no version-specific source directories (no scala-2/ or
+// scala-3/) and no Java sources: all core code compiles under both Scala 3 and 2.12, and
+// sparkAnalytics compiles only core's src/{main,test}/scala. Core's library dependencies are in
+// coreDependencies, which sparkAnalytics reuses.
 lazy val coreDependencies = Seq(upickle, typesafeConfig)
 
 lazy val core = (project in file("modules/core"))

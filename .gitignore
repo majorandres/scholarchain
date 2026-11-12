@@ -8,10 +8,17 @@ project/.bloop/
 .scala-build/
 metals.sbt
 *.class
-# Logs are ignored only in the root runtime log directory and inside build output (target/ above),
-# so evidence logs under docs/agent-runs stay tracked.
+# Logs are ignored in the root runtime log directory and inside build output (target/ above).
+# Other .log files, such as evidence logs under docs/agent-runs, are not ignored by these two
+# patterns. Secret-bearing patterns (.env*, *.tfplan, crash.log below, and target/ above) are
+# ignored everywhere on purpose, including under docs/agent-runs, because plans and crash logs
+# can hold sensitive values. Evidence quotes or summarizes them and does not commit them raw.
 /logs/
 **/target/**/*.log
+
+# Python bytecode (dataset scripts)
+__pycache__/
+*.pyc
 
 # IDEs
 .idea/
