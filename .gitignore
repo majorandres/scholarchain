@@ -1,0 +1,49 @@
+# sbt and Scala build output
+target/
+project/project/
+project/.bloop/
+.bsp/
+.bloop/
+.metals/
+.scala-build/
+metals.sbt
+*.class
+# Logs are ignored only in the root runtime log directory and inside build output (target/ above),
+# so evidence logs under docs/agent-runs stay tracked.
+/logs/
+**/target/**/*.log
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+*.swp
+.DS_Store
+
+# Agent-local state. The marker is written only by the sbt markTestRun task.
+.claude/settings.local.json
+.claude/.last-test-run
+
+# Terraform state and providers
+*.tfstate
+*.tfstate.*
+.terraform/
+crash.log
+*.tfplan
+
+# Environment and secret files
+.env*
+
+# Downloaded data and large experiment outputs. Patterns are scoped to these directories, so test
+# fixtures (tests/**), dataset samples and evidence files stay tracked.
+datasets/raw/
+datasets/downloads/
+datasets/snapshots/
+experiments/output/
+experiments/results/raw-large/
+load-tests/output/
+datasets/raw/**/*.gz
+datasets/downloads/**/*.gz
+datasets/downloads/**/*.zst
+
+# Built jars live under target/ (already ignored). Jars elsewhere are not ignored.
