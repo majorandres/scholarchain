@@ -1,0 +1,50 @@
+# Phase 02 — human decisions
+
+Reviewer: Andres Popoca. These decisions answer agent-report.md (BLOCKED-ON items and RISKS) and review-report.md (findings 1 to 15). They refine prompt.md; where they conflict, they take precedence.
+
+- **P2-1. Scala 2.12 for core: compile core's sources inside sparkAnalytics (fixes review findings 1, 2, 3 and 9).**
+  - `core` becomes a Scala 3 project only. Drop `crossScalaVersions` for it and `crossVersion := CrossVersion.disabled`.
+  - `sparkAnalytics` (Scala 2.12.18) no longer uses `dependsOn(core)`. It compiles core's main sources from modules/core/src/main/scala, and runs core's tests from modules/core/src/test/scala (with their resources), as additional source directories. It declares core's library dependencies itself, with `%%` so that they resolve to `_2.12` artifacts.
+  - This is how the CLAUDE.md "may depend on core" edge and the "core compiles for both Scala versions" rule are realised. Every `sbt check` then compiles and tests core's sources under both compilers, in one sbt session.
+  - Remove the sparkAnalytics compile guard and every `+` and `++` from the aliases. Plain `sbt Test/compile`, `sbt test` and IDE imports must work in every phase.
+  - domain-engineer still owns modules/core/** alone. sparkAnalytics reads those sources and never writes them.
+  - This is not a constitutional change: the nine projects and their edges are unchanged. The orchestrator records it in this phase's human-gate.md.
+- **P2-2. markTestRun (finding 4).** markTestRun also depends on the format checks (scalafmtCheckAll and scalafmtSbtCheck), so running it on its own cannot write the marker without the format check. After P2-1, its `Test / test` filter covers all nine projects in one session. The zero-suite vacuous pass is accepted until Phase 3 adds tests.
+- **P2-3. Version exceptions outside the ledger (finding 5): accepted.** The exceptions are sbt.version (project/build.properties), the plugin versions (project/plugins.sbt), the scalafmt `version` (.scalafmt.conf) and the container base-image digest (project/docker/Dockerfile). All four are technically required outside project/Dependencies.scala. Until a later factory-engineer amendment to R2 names their maintenance route, build-engineer maintains these four values, and only with human approval. The amendment is deferred to the next constitutional batch, at the latest the Phase 12 decision F amendment. No bump of these values is expected before the deadline.
+- **P2-4. Skeleton directories (agent report, BLOCKED-ON list): no routing now.** Each owning agent creates its own source roots in its first phase, as part of that phase's work order. The build already works without them. No `.gitkeep` files are added in Phase 2. This deviation from "empty module source roots" in the spec text is recorded in human-gate.md.
+- **P2-5. Docker.** The human starts Docker Desktop. build-engineer retries `sbt dockerLocal` in repair-01 and reports the image ID and its user. The services image may build without a runnable main class until Phase 10, because service-engineer owns the entry point.
+- **P2-6. Should-fix and notes, all fixed in repair-01:**
+  - finding 6: scope the .gitignore data patterns to their directories, so fixtures and evidence stay tracked, and cover `.env*`;
+  - finding 7: hard-code the digest in `FROM`, so a build-arg cannot override it;
+  - finding 8: Spark artifacts use `%%` in sparkAnalytics;
+  - finding 10: document the inherited environment variables;
+  - finding 11: use `-release 17` for 2.12 if 2.12.18 accepts it, otherwise record why not;
+  - finding 12: the spark assembly excludes scala-library, which EMR supplies;
+  - finding 13: a dialect override for *.sbt;
+  - finding 14: Test resource directories for tests/**.
+- **P2-7. Process note (finding 15): recorded.** build-engineer's role allows `sbt`, `git` and `docker` only. In repair-01 it stays inside that allowance. Decision I was proven on a scratch copy, which is accepted for Phase 2. A real-tree check, where a failing test leaves the marker unchanged, is added to the Phase 3 gate once real tests exist.
+- **P2-9. Re-review (review-report-2.md, APPROVE): new findings N1 to N4 are fixed now in repair-02**, together with the Docker evidence (P2-5) and one Phase 3 prerequisite (P2-11).
+- **P2-10. CLAUDE.md "core is cross-built" wording.** After P2-1 it describes the goal, not the mechanism. The text is deferred to the next constitutional batch, together with P2-3. Until then, this decision is the authoritative description: sparkAnalytics compiles and tests core's sources at Scala 2.12.
+- **P2-11. Typesafe Config.** Phase 3 decision C5 uses HOCON through Typesafe Config. build-engineer adds `com.typesafe:config` to core, and to sparkAnalytics' copy of core's dependencies, in repair-02, so that Phase 3 is not blocked on a build change.
+- **P2-12. Independent verification by the human before the gate (2026-11-11).** The tree was copied to /tmp and run outside Claude Code:
+  - `sbt clean check`: success.
+  - With throwaway sample sources in the copy only (a core case class, a core MUnit test, a Spark job, and a local-Spark test): `sbt check` succeeded, the core test ran in core (Scala 3) and in sparkAnalytics (Scala 2.12), and the local SparkSession test passed on Java 17 with `-release 17` for 2.12. `show sparkAnalytics/Compile/dependencyClasspath` contained no `_3`, `_2.13` or scala3 artifacts.
+  - The core test was then made to fail: `sbt check` failed, and `.claude/.last-test-run` was unchanged. This closes the real-tree part of P2-7.
+  - The copy was deleted afterwards. No sample source entered the repository.
+- **P2-13. Repair-02 accepted (review-report-3.md, APPROVE).** The minor notes are accepted without another repair round:
+  - M1: no package or directory under modules/** may be named `project`. Narrowing the scalafmt glob is not worth a round.
+  - M2: deliberate. `.env*`, `*.tfplan`, `crash.log` and `target/` stay ignored everywhere, including under docs/agent-runs, because plans and crash logs can hold sensitive values. Evidence quotes or summarizes them; it does not commit them raw. The .gitignore comment is corrected in build-engineer's next work order.
+  - M3: the build.sbt header list is not exhaustive (it omits JDK_JAVA_OPTIONS, _JAVA_OPTIONS, DOCKER_BUILDKIT). The wording is corrected in build-engineer's next work order.
+  - M4: core uses no version-specific source directories (`scala-2/`, `scala-3/`) and no Java sources. All core code compiles under both 3.3.9 and 2.12.18. This is added to Phase 3 decision C1 for domain-engineer. The build.sbt comment is added in build-engineer's next work order.
+- **P2-14. Typesafe Config version confirmed.** Maven Central's maven-metadata.xml for com.typesafe:config lists `<latest>` and `<release>` as 1.4.10 (lastUpdated 2026-11-06), checked on 2026-11-11.
+- **P2-15. Independent verification of repair-02 (2026-11-11), on a throwaway copy of the tree outside Claude Code:**
+  - `git check-ignore`: `docs/agent-runs/phase-03/logs/sbt-check.log` and `tests/integration/resources/logs/x.log` are not ignored. `logs/app.log` is ignored by `/logs/`, and `docs/agent-runs/phase-12/crash.log` by `crash.log` (M2, deliberate).
+  - `sbt clean check`: success; "Test marker updated after 9 passing test tasks".
+  - sparkAnalytics' compile classpath holds config-1.4.10.jar from repo1.maven.org, and no `_3`, `_2.13` or scala3 artifact.
+  - N4: with `modules/core/src/main/java/X.java` added, `sbt check` failed with "modules/core has Java sources, which sparkAnalytics does not compile (decision P2-1, N4)", and `.claude/.last-test-run` was unchanged.
+  - `docker image inspect scholarchain/services:local`: User=10001:10001, ID sha256:9244ca45…ead7 (the containerd image index digest), created 2026-11-11T22:05:08Z.
+  - The copy was deleted afterwards.
+- **P2-16. MCP notes from the repair-02 session.** MCP servers are for the orchestrator only (Phase 1, Group 2 decision 3), and no agent work depends on them.
+  - The github server failed with a malformed Authorization header. `.mcp.json` sends `Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}`, so this is a token that is not set in the launching shell, not a constitutional defect.
+  - The aws-api deprecation is already a Phase 1 remaining risk, to revisit in Phase 12.
+- **P2-8. Unattended run.** prompt.md ran overnight (2026-11-11) in acceptEdits mode, with Bash allow rules in .claude/settings.local.json for sbt, mkdir, ls, cat, git status/diff/log, bash -n, jq, and the two hook scripts. Recorded in human-gate.md.
