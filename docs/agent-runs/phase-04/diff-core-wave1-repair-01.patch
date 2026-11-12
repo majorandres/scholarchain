@@ -1,0 +1,1754 @@
+diff --git a/modules/core/src/main/resources/scholarchain-defaults.conf b/modules/core/src/main/resources/scholarchain-defaults.conf
+index a8be32c..5b66df9 100644
+--- a/modules/core/src/main/resources/scholarchain-defaults.conf
++++ b/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -59,6 +59,15 @@ scholarchain {
+     maxConcurrency = 2
+   }
+ 
++  # Hadoop stage (Phase 4, H5 and H6). PROVISIONAL caps, to be confirmed by the human after the
++  # bounded local run. hadoop.outputBase has no default: when absent the base is derived from
++  # storage.dataBucket and storage.prefixes.hadoop; locally set SCHOLARCHAIN_HADOOP_OUTPUT_BASE.
++  hadoop {
++    maxTeamSize = 50
++    maxBlockSize = 1000
++    numReducers = 2
++  }
++
+   # Caps per source (records, bytes). Source of these values: datasets/dataset-manifest.yaml
+   # (datasets.*.caps).
+   datasets {
+diff --git a/modules/core/src/main/resources/scholarchain.conf b/modules/core/src/main/resources/scholarchain.conf
+index 1444104..5c261f7 100644
+--- a/modules/core/src/main/resources/scholarchain.conf
++++ b/modules/core/src/main/resources/scholarchain.conf
+@@ -70,6 +70,13 @@ scholarchain {
+     voyageSecretId = ${?SCHOLARCHAIN_VOYAGE_SECRET_ID}
+   }
+ 
++  hadoop {
++    maxTeamSize = ${?SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE}
++    maxBlockSize = ${?SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE}
++    numReducers = ${?SCHOLARCHAIN_HADOOP_NUM_REDUCERS}
++    outputBase = ${?SCHOLARCHAIN_HADOOP_OUTPUT_BASE}
++  }
++
+   datasets {
+     dblp {
+       maxRecords = ${?SCHOLARCHAIN_DATASET_DBLP_MAX_RECORDS}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index 55eee68..60133f6 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -89,6 +89,63 @@ final case class DatasetCap(maxRecords: Long, maxBytes: Long)
+ /** Caps per source token: dblp, openalex, crossref, orcid. */
+ final case class DatasetsConfig(caps: Map[SourceType, DatasetCap])
+ 
++/** Hadoop stage settings (Phase 4, H5 and H6).
++  *   - maxTeamSize: a paper with more authors still produces its publication team, but its pair
++  *     expansion goes to the versioned oversize output.
++  *   - maxBlockSize: a blocking group above this is re-keyed with the fallback keys, then goes to
++  *     the oversize output.
++  *   - numReducers: reduce tasks (one gzip part file per reducer).
++  *   - outputBase: optional explicit output base (a local directory or a URI). When absent, the
++  *     base is derived from the storage bucket and the hadoop prefix, see [[resolvedOutputBase]].
++  */
++final case class HadoopConfig(
++    maxTeamSize: Int,
++    maxBlockSize: Int,
++    numReducers: Int,
++    outputBase: Option[String]
++)
++
++object HadoopConfig {
++
++  /** Output base without a trailing slash. Job output goes to
++    * `<base>/<job>/snapshot=<snapshot>/run=<runId>/` (H6).
++    */
++  def resolvedOutputBase(h: HadoopConfig, s: StorageConfig): String = {
++    val base = h.outputBase.getOrElse(
++      "s3://" + s.dataBucket + "/" + s.prefixes.hadoop.stripPrefix("/")
++    )
++    base.reverse.dropWhile(_ == '/').reverse
++  }
++
++  private val RunSegmentRe = "^sc-run-v1-[0-9a-f]{64}$"
++
++  /** Hadoop- and S3A-safe path segment of a run ID. A run ID `sc-run:v1:<hex>` contains `:`, which
++    * Hadoop's Path and glob code reads as a URI scheme. The segment is `sc-run-v1-<hex>`: every `:`
++    * becomes `-`. A valid run ID has exactly two `:` and a fixed-width lower-case hex tail, so the
++    * mapping is injective on valid run IDs and the segment never contains `:`. Provenance run IDs
++    * are never changed; only the directory name is. Accepts a valid run ID or a segment that this
++    * function already produced (idempotent), and throws `IllegalArgumentException` for anything
++    * else, so a malformed run ID cannot become a directory name.
++    */
++  def runSegment(runId: String): String =
++    if (runId != null && Ids.isRunId(runId)) runId.replace(':', '-')
++    else if (runId != null && runId.matches(RunSegmentRe)) runId
++    else throw new IllegalArgumentException("not a run ID or run segment: " + runId)
++
++  /** Inverse of [[runSegment]]: the run ID of a segment, or None when it is not a run segment. */
++  def runIdFromSegment(segment: String): Option[String] =
++    if (segment != null && segment.matches(RunSegmentRe))
++      Some("sc-run:v1:" + segment.substring("sc-run-v1-".length))
++    else None
++
++  /** Output directory of one job run: `<base>/<job>/snapshot=<snapshot>/run=<runSegment>/`. The run
++    * segment is [[runSegment]] of the run ID, never the raw run ID.
++    */
++  def jobOutputPath(base: String, job: String, snapshot: String, runId: String): String =
++    base.reverse.dropWhile(_ == '/').reverse + "/" + job + "/snapshot=" + snapshot + "/run=" +
++      runSegment(runId) + "/"
++}
++
+ final case class ScholarChainConfig(
+     configVersion: Int,
+     storage: StorageConfig,
+@@ -97,7 +154,8 @@ final case class ScholarChainConfig(
+     algorithms: AlgorithmConfig,
+     llm: LlmConfig,
+     embedding: EmbeddingConfig,
+-    datasets: DatasetsConfig
++    datasets: DatasetsConfig,
++    hadoop: HadoopConfig
+ )
+ 
+ /** Configuration loader.
+@@ -286,7 +344,13 @@ object ConfigLoader {
+           c.getInt("embedding.maxConcurrency"),
+           opt(c, "embedding.voyageSecretId")
+         ),
+-        datasets = DatasetsConfig(caps)
++        datasets = DatasetsConfig(caps),
++        hadoop = HadoopConfig(
++          c.getInt("hadoop.maxTeamSize"),
++          c.getInt("hadoop.maxBlockSize"),
++          c.getInt("hadoop.numReducers"),
++          opt(c, "hadoop.outputBase")
++        )
+       )
+       validate(cfg) match {
+         case Nil  => Right(cfg)
+@@ -345,6 +409,10 @@ object ConfigLoader {
+       )
+         List("embedding.voyageSecretId is required when embedding.provider is voyage")
+       else Nil,
++      if (c.hadoop.maxTeamSize >= 2) Nil else List("hadoop.maxTeamSize must be >= 2"),
++      if (c.hadoop.maxBlockSize >= 2) Nil else List("hadoop.maxBlockSize must be >= 2"),
++      Checks.positive("hadoop.numReducers", c.hadoop.numReducers),
++      c.hadoop.outputBase.toList.flatMap(b => Checks.nonEmpty("hadoop.outputBase", b)),
+       SourceType.values
+         .filter(_ != SourceType.ScholarChain)
+         .flatMap { st =>
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Enums.scala b/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+index 3cb2c99..c2f997c 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+@@ -54,6 +54,16 @@ object MatchOutcome extends WireEnum[MatchOutcome]("MatchOutcome") {
+   protected def members: List[MatchOutcome] = List(Accepted, Rejected, Unresolved, Conflict)
+ }
+ 
++/** Kind of entity an identifier or a match refers to. Wire strings: WORK, MENTION, RESEARCHER. */
++sealed trait EntityKind extends WireValue
++object EntityKind extends WireEnum[EntityKind]("EntityKind") {
++  case object WorkEntity extends EntityKind { val wire = "WORK" }
++  case object MentionEntity extends EntityKind { val wire = "MENTION" }
++  case object ResearcherEntity extends EntityKind { val wire = "RESEARCHER" }
++
++  protected def members: List[EntityKind] = List(WorkEntity, MentionEntity, ResearcherEntity)
++}
++
+ /** Evidence type. */
+ sealed trait EvidenceType extends WireValue
+ object EvidenceType extends WireEnum[EvidenceType]("EvidenceType") {
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala b/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala
+index 0ad1974..07b0319 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala
+@@ -114,4 +114,17 @@ object UndirectedPair {
+     */
+   def canonicalOrDrop(a: String, b: String): Option[(String, String)] =
+     if (a == b) None else Some(canonical(a, b))
++
++  /** Orders (idA, posA) and (idB, posB) by ID in byte order, keeping each position with its ID.
++    * None for a self-pair (equal IDs). The result is ((firstId, firstPos), (secondId, secondPos)).
++    */
++  def canonicalWithPositions(
++      idA: String,
++      posA: Int,
++      idB: String,
++      posB: Int
++  ): Option[((String, Int), (String, Int))] =
++    if (idA == idB) None
++    else if (ByteOrder.compare(idA, idB) < 0) Some(((idA, posA), (idB, posB)))
++    else Some(((idB, posB), (idA, posA)))
+ }
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Records.scala b/modules/core/src/main/scala/org/scholarchain/core/Records.scala
+index e518818..8f418c7 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Records.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Records.scala
+@@ -194,13 +194,22 @@ object PublicationTeam {
+   }
+ }
+ 
+-/** An undirected coauthor pair from one work. researcherA sorts before researcherB (C4). */
++/** An undirected coauthor pair from one work. researcherA sorts before researcherB (C4).
++  *
++  * Before identity resolution the endpoints are author mention IDs (`sc-mention:v1:...`); after it
++  * they are researcher IDs. Both endpoints must be the same kind. positionA and positionB are the
++  * 0-based author positions in the work's author sequence of the endpoint held in researcherA and
++  * researcherB, so each position travels with its endpoint when the pair is ordered. Build pairs
++  * with `UndirectedPair.canonicalWithPositions`.
++  */
+ final case class CoauthorPairCandidate(
+     schemaVersion: Int,
+     researcherA: String,
+     researcherB: String,
+     workId: String,
+     year: Option[Int],
++    positionA: Int,
++    positionB: Int,
+     provenance: Provenance
+ )
+ 
+@@ -209,17 +218,36 @@ object CoauthorPairCandidate {
+   implicit val validator: Validator[CoauthorPairCandidate] = new Validator[CoauthorPairCandidate] {
+     def validate(r: CoauthorPairCandidate): List[String] = Checks.all(
+       Checks.schema(r.schemaVersion),
+-      Checks.idCheck("researcherA", r.researcherA, Ids.isResearcherId),
+-      Checks.idCheck("researcherB", r.researcherB, Ids.isResearcherId),
++      Checks.idCheck(
++        "researcherA",
++        r.researcherA,
++        id => Ids.isMentionId(id) || Ids.isResearcherId(id)
++      ),
++      Checks.idCheck(
++        "researcherB",
++        r.researcherB,
++        id => Ids.isMentionId(id) || Ids.isResearcherId(id)
++      ),
++      if (
++        r.researcherA != null && r.researcherB != null &&
++        Ids.isMentionId(r.researcherA) != Ids.isMentionId(r.researcherB)
++      )
++        List("researcherA and researcherB must both be mention IDs or both be researcher IDs")
++      else Nil,
+       Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB),
+       Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      if (r.positionA >= 0) Nil else List("positionA must be >= 0, got " + r.positionA),
++      if (r.positionB >= 0) Nil else List("positionB must be >= 0, got " + r.positionB),
++      if (r.positionA != r.positionB) Nil
++      else List("positionA and positionB must differ, got " + r.positionA),
+       Checks.nested("provenance", r.provenance)
+     )
+   }
+ }
+ 
+ /** Hadoop to entity resolution hand-off: a candidate pair from blocking. leftId sorts before
+-  * rightId.
++  * rightId. Both endpoints are the same kind: two mention IDs, two researcher IDs (researcher
++  * blocking), or two work IDs (work blocking). A mixed pair is invalid.
+   */
+ final case class MatchCandidate(
+     schemaVersion: Int,
+@@ -233,13 +261,14 @@ final case class MatchCandidate(
+ 
+ object MatchCandidate {
+   implicit val rw: ReadWriter[MatchCandidate] = macroRW
+-  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
++  private def endpoint(id: String): Boolean = Ids.entityKindOf(id).isDefined
+   implicit val validator: Validator[MatchCandidate] = new Validator[MatchCandidate] {
+     def validate(r: MatchCandidate): List[String] = Checks.all(
+       Checks.schema(r.schemaVersion),
+       Checks.idCheck("candidateId", r.candidateId, Ids.isHashed("sc-candidate", _)),
+       Checks.idCheck("leftId", r.leftId, endpoint),
+       Checks.idCheck("rightId", r.rightId, endpoint),
++      Checks.sameKind("leftId", r.leftId, "rightId", r.rightId),
+       Checks.pair("leftId", r.leftId, "rightId", r.rightId),
+       Checks.nonEmpty("blockingKey", r.blockingKey),
+       r.features.toList.sortBy(_._1).flatMap { case (k, v) =>
+@@ -268,13 +297,14 @@ final case class MatchDecision(
+ 
+ object MatchDecision {
+   implicit val rw: ReadWriter[MatchDecision] = macroRW
+-  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
++  private def endpoint(id: String): Boolean = Ids.entityKindOf(id).isDefined
+   implicit val validator: Validator[MatchDecision] = new Validator[MatchDecision] {
+     def validate(r: MatchDecision): List[String] = Checks.all(
+       Checks.schema(r.schemaVersion),
+       Checks.idCheck("decisionId", r.decisionId, Ids.isHashed("sc-decision", _)),
+       Checks.idCheck("leftId", r.leftId, endpoint),
+       Checks.idCheck("rightId", r.rightId, endpoint),
++      Checks.sameKind("leftId", r.leftId, "rightId", r.rightId),
+       Checks.pair("leftId", r.leftId, "rightId", r.rightId),
+       Checks.unit("confidence", r.confidence),
+       r.chosenId.toList.flatMap { c =>
+@@ -312,11 +342,12 @@ object CoauthorEdge {
+       val pairErrors = Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB)
+       val windowErrors = Checks.nested("window", r.window)
+       val idErrors =
+-        if (
+-          pairErrors.isEmpty && windowErrors.isEmpty && r.edgeId !=
++        if (pairErrors.isEmpty && windowErrors.isEmpty)
++          Checks.recomputed(
++            "edgeId",
++            r.edgeId,
+             StableIds.coauthorEdgeId(r.researcherA, r.researcherB, r.window, r.policyVersion)
+-        )
+-          List("edgeId does not match the stable ID formula for its pair, window and policyVersion")
++          )
+         else Nil
+       Checks.all(
+         Checks.schema(r.schemaVersion),
+@@ -472,19 +503,19 @@ object GraphEdge {
+       val pairErrors =
+         if (r.directed) Nil else Checks.pair("source", r.source, "target", r.target)
+       val idErrors =
+-        if (
+-          pairErrors.isEmpty && r.edgeId != StableIds.graphEdgeId(
+-            r.edgeType,
+-            r.directed,
+-            r.source,
+-            r.target,
+-            r.policyVersion,
+-            r.window,
+-            r.evidenceIds
+-          )
+-        )
+-          List(
+-            "edgeId does not match the stable ID formula for its type, endpoints, policyVersion, window and evidence"
++        if (pairErrors.isEmpty)
++          Checks.recomputed(
++            "edgeId",
++            r.edgeId,
++            StableIds.graphEdgeId(
++              r.edgeType,
++              r.directed,
++              r.source,
++              r.target,
++              r.policyVersion,
++              r.window,
++              r.evidenceIds
++            )
+           )
+         else Nil
+       Checks.all(
+@@ -529,8 +560,10 @@ object EvidenceItem {
+           List("contentHash does not match the text")
+         else Nil
+       val idErrors =
+-        if (
+-          hashErrors.isEmpty && r.evidenceId !=
++        if (hashErrors.isEmpty)
++          Checks.recomputed(
++            "evidenceId",
++            r.evidenceId,
+             StableIds.evidenceId(
+               r.evidenceType,
+               r.contentHash,
+@@ -538,8 +571,7 @@ object EvidenceItem {
+               r.metricVersion,
+               r.subjectIds
+             )
+-        )
+-          List("evidenceId does not match the stable ID formula")
++          )
+         else Nil
+       Checks.all(
+         Checks.schema(r.schemaVersion),
+@@ -724,17 +756,18 @@ object RunManifest {
+       val cfgErrors =
+         if (Ids.isContentHash(r.configHash)) Nil else List("configHash must be sha256:<64 hex>")
+       val idErrors =
+-        if (
+-          shaErrors.isEmpty && cfgErrors.isEmpty && r.attempt >= 1 &&
+-          r.runId != StableIds.runId(
+-            r.commitSha,
+-            r.configHash,
+-            r.stage,
+-            r.attempt,
+-            r.datasetSnapshots
++        if (shaErrors.isEmpty && cfgErrors.isEmpty && r.attempt >= 1)
++          Checks.recomputed(
++            "runId",
++            r.runId,
++            StableIds.runId(
++              r.commitSha,
++              r.configHash,
++              r.stage,
++              r.attempt,
++              r.datasetSnapshots
++            )
+           )
+-        )
+-          List("runId does not match the stable ID formula")
+         else Nil
+       Checks.all(
+         Checks.schema(r.schemaVersion),
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala b/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+index 54b92fe..d283ffa 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+@@ -390,6 +390,21 @@ object Ids {
+   def isInstitutionId(id: String): Boolean = openAlex(id, "I") || isHashed("sc-institution", id)
+   def isTopicId(id: String): Boolean = openAlex(id, "TC") || isHashed("sc-topic", id)
+ 
++  /** The entity kind an ID names: work, mention or researcher. None for any other ID. The three ID
++    * spaces are disjoint.
++    */
++  def entityKindOf(id: String): Option[EntityKind] =
++    if (id == null) None
++    else if (isMentionId(id)) Some(EntityKind.MentionEntity)
++    else if (isWorkId(id)) Some(EntityKind.WorkEntity)
++    else if (isResearcherId(id)) Some(EntityKind.ResearcherEntity)
++    else None
++
++  def isEntityId(kind: EntityKind, id: String): Boolean = entityKindOf(id).contains(kind)
++
++  /** Namespaces of exact identifiers (the prefix of `dblp:`, `doi:`, `openalex:`, `orcid:`). */
++  val IdentifierNamespaces: List[String] = List("dblp", "doi", "openalex", "orcid")
++
+   def isNodeId(t: NodeType, id: String): Boolean = t match {
+     case NodeType.ResearcherNode  => isResearcherId(id)
+     case NodeType.WorkNode        => isWorkId(id)
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Validation.scala b/modules/core/src/main/scala/org/scholarchain/core/Validation.scala
+index a49b0ef..e950cec 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Validation.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Validation.scala
+@@ -78,6 +78,18 @@ object Checks {
+       List(nameA + " must sort before " + nameB + " in byte order, got " + a + " > " + b)
+     else Nil
+ 
++  /** Both endpoints must name the same entity kind (work, mention or researcher). A malformed ID is
++    * reported by [[idCheck]], not here.
++    */
++  def sameKind(nameA: String, a: String, nameB: String, b: String): List[String] =
++    (Ids.entityKindOf(a), Ids.entityKindOf(b)) match {
++      case (Some(x), Some(y)) if x != y =>
++        List(
++          nameA + " and " + nameB + " must be the same entity kind, got " + x.wire + " and " + y.wire
++        )
++      case _ => Nil
++    }
++
+   def each[T](name: String, xs: List[T])(implicit v: Validator[T]): List[String] =
+     xs.zipWithIndex.flatMap { case (x, i) => v.validate(x).map(e => name + "[" + i + "]: " + e) }
+ 
+diff --git a/modules/core/src/test/resources/wire/CoauthorPairCandidate.json b/modules/core/src/test/resources/wire/CoauthorPairCandidate.json
+index ce4bc19..1a2341f 100644
+--- a/modules/core/src/test/resources/wire/CoauthorPairCandidate.json
++++ b/modules/core/src/test/resources/wire/CoauthorPairCandidate.json
+@@ -4,6 +4,8 @@
+   "researcherB": "orcid:0000-0002-1825-0097",
+   "workId": "dblp:conf/x/Y20",
+   "year": 2020,
++  "positionA": 0,
++  "positionB": 1,
+   "provenance": {
+     "sourceDataset": "dblp",
+     "snapshot": "dblp.xml.2026-11-01",
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index 6ed7d1d..e7373fe 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -218,6 +218,83 @@ class ConfigSpec extends munit.FunSuite {
+     assert(!text.contains("sk-"))
+   }
+ 
++  test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {
++    val d = loaded(fullEnv).hadoop
++    assertEquals(d, HadoopConfig(50, 1000, 2, None))
++    val o = loaded(
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> "3",
++        "SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE" -> "4",
++        "SCHOLARCHAIN_HADOOP_NUM_REDUCERS" -> "1",
++        "SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> "/tmp/sc-out/"
++      )
++    )
++    assertEquals(o.hadoop, HadoopConfig(3, 4, 1, Some("/tmp/sc-out/")))
++    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> "1")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE" -> "0")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_NUM_REDUCERS" -> "0")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> " ")).isLeft)
++  }
++
++  test("hadoop output base is derived from the bucket and prefix unless set (H6)") {
++    val c = loaded(fullEnv)
++    assertEquals(
++      HadoopConfig.resolvedOutputBase(c.hadoop, c.storage),
++      "s3://test-data-bucket/hadoop"
++    )
++    val local = loaded(fullEnv + ("SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> "/tmp/sc-out/"))
++    val base = HadoopConfig.resolvedOutputBase(local.hadoop, local.storage)
++    assertEquals(base, "/tmp/sc-out")
++    assertEquals(
++      HadoopConfig.jobOutputPath(base, "j01-parse", "dblp.xml.2026-11-01", Samples.RunId),
++      "/tmp/sc-out/j01-parse/snapshot=dblp.xml.2026-11-01/run=" +
++        Samples.RunId.replace(':', '-') + "/"
++    )
++  }
++
++  test("the run segment has no ':' and is injective for valid run IDs (repair-01)") {
++    val ids = (1 to 200).toList.map(i =>
++      StableIds.runId(Samples.Commit, Samples.ConfigHash, "stage-" + i, i, Samples.Snapshots)
++    )
++    assertEquals(ids.distinct.size, ids.size)
++    val segments = ids.map(HadoopConfig.runSegment)
++    segments.foreach { s =>
++      assert(!s.contains(":"), s)
++      assert(!s.contains("/"), s)
++    }
++    assertEquals(segments.distinct.size, ids.size)
++    // the provenance run ID is recoverable and unchanged
++    ids.zip(segments).foreach { case (id, s) =>
++      assertEquals(HadoopConfig.runIdFromSegment(s), Some(id))
++      assert(Ids.isRunId(id))
++    }
++    assertEquals(
++      Samples.RunId,
++      StableIds.runId(Samples.Commit, Samples.ConfigHash, "hadoop-parse", 1, Samples.Snapshots)
++    )
++    // idempotent on an existing segment, so a caller that already replaced ':' keeps working
++    assertEquals(HadoopConfig.runSegment(segments.head), segments.head)
++  }
++
++  test("the run segment rejects anything that is not a run ID or run segment (repair-01)") {
++    List("sc-run:v1:abc", "", "run-1", "sc-run:v1:" + "A" * 64, "sc-run-v1-abc", "a:b").foreach(s =>
++      intercept[IllegalArgumentException](HadoopConfig.runSegment(s))
++    )
++    assertEquals(HadoopConfig.runIdFromSegment("sc-run:v1:" + "a" * 64), None)
++    assertEquals(HadoopConfig.runIdFromSegment("x"), None)
++    intercept[IllegalArgumentException](
++      HadoopConfig.jobOutputPath("/b", "j", "s", "sc-run:v1:abc")
++    )
++  }
++
++  test("a job output path component can be read as a Hadoop-safe path (repair-01)") {
++    val p = HadoopConfig.jobOutputPath("s3://b/hadoop", "j07", "snap", Samples.RunId)
++    val last = p.split("/").filter(_.nonEmpty).last
++    assert(last.startsWith("run="))
++    assert(!last.contains(":"))
++    assert(p.startsWith("s3://b/hadoop/"))
++  }
++
+   test("dataset caps exist for every external source token") {
+     val c = loaded(fullEnv)
+     assertEquals(
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/Samples.scala b/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+index e498e4d..d8e935d 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+@@ -86,6 +86,21 @@ object Samples {
+     prov("orcid:0000-0002-1825-0097")
+   )
+ 
++  /** H10: a DBLP person (`www` homepage) record. The researcher ID is the homepage key; the dblp
++    * four-digit disambiguation suffix stays in the name variants; the ORCID, when present, is an
++    * external ID.
++    */
++  val DblpPersonKey: String = "homepages/165/9102"
++  val DblpPersonId: String = StableIds.researcherIdFromExternal("dblp", DblpPersonKey)
++  val dblpPerson: CanonicalResearcher = CanonicalResearcher(
++    V,
++    DblpPersonId,
++    "Wei Wang 0001",
++    List(DblpPersonId, ResearcherB),
++    List("Wei Wang 0001", "Wang Wei 0001"),
++    prov(DblpPersonKey)
++  )
++
+   val authorship: AuthorshipRecord =
+     AuthorshipRecord(V, WorkId, ResearcherA, MentionLow, 0, 0.97, prov("conf/x/Y20"))
+ 
+@@ -93,7 +108,7 @@ object Samples {
+     PublicationTeam(V, WorkId, Some(2020), List(ResearcherA, ResearcherB), prov("conf/x/Y20"))
+ 
+   val pair: CoauthorPairCandidate =
+-    CoauthorPairCandidate(V, ResearcherA, ResearcherB, WorkId, Some(2020), prov("conf/x/Y20"))
++    CoauthorPairCandidate(V, ResearcherA, ResearcherB, WorkId, Some(2020), 0, 1, prov("conf/x/Y20"))
+ 
+   val candidate: MatchCandidate = MatchCandidate(
+     V,
+@@ -105,6 +120,125 @@ object Samples {
+     prov("conf/x/Y20")
+   )
+ 
++  /** Work-level candidate (work blocking): two work IDs of the same kind. */
++  val OtherWorkId: String = StableIds.workIdFromSource("doi", "10.1000/x.2020.1")
++  val workCandidate: MatchCandidate = MatchCandidate(
++    V,
++    StableIds.matchCandidateId(WorkId, OtherWorkId, "wk1|a study of x"),
++    WorkId,
++    OtherWorkId,
++    "wk1|a study of x",
++    Map("titleJaccard" -> 1.0),
++    prov("conf/x/Y20")
++  )
++
++  /** Provenance of a record derived by a ScholarChain stage (exact-identifier groups). */
++  def provDerived(recordId: String): Provenance =
++    Provenance(SourceType.ScholarChain, Snapshot, recordId, RunId, "hadoop-j04-v1", V)
++
++  // ----- Hadoop hand-off records (Phase 4) -----------------------------------------------------
++
++  /** Author order is position order (J. Smith first), not mention-ID byte order. */
++  val mentionTeam: MentionTeam = MentionTeam(
++    V,
++    WorkId,
++    Some(2020),
++    2,
++    false,
++    List(TeamMember(0, MentionIds.head, "J. Smith"), TeamMember(1, MentionIds(1), "A. Jones")),
++    prov("conf/x/Y20")
++  )
++
++  val authorPaper: AuthorPaperRecord = AuthorPaperRecord(
++    V,
++    MentionIds.head,
++    WorkId,
++    0,
++    2,
++    Some(2020),
++    Some(VenueId),
++    "j smith",
++    prov("conf/x/Y20")
++  )
++
++  val OrcidKey: String = "orcid:0000-0002-1825-0097"
++  val DoiKey: String = "doi:10.1000/x.2020.1"
++
++  val indexEntry: IdentifierIndexEntry = IdentifierIndexEntry(
++    V,
++    DoiKey,
++    "doi",
++    EntityKind.WorkEntity,
++    WorkId,
++    List(WorkId, DoiKey),
++    prov("conf/x/Y20")
++  )
++
++  /** A DOI shared by a DBLP work and an OpenAlex work: a work-to-work exact match. */
++  val OpenAlexWorkId: String = StableIds.workIdFromSource("openalex", "W2741809807")
++  val exactMatch: ExactIdentifierGroup = ExactIdentifierGroup(
++    V,
++    DoiKey,
++    "doi",
++    List(
++      GroupMember(EntityKind.WorkEntity, WorkId),
++      GroupMember(EntityKind.WorkEntity, OpenAlexWorkId)
++    ),
++    2,
++    false,
++    List(SourceType.Dblp, SourceType.OpenAlex),
++    Nil,
++    provDerived(DoiKey)
++  )
++
++  /** Two DBLP persons that share one ORCID: a conflict, never a merge. */
++  val exactConflict: ExactIdentifierGroup = ExactIdentifierGroup(
++    V,
++    OrcidKey,
++    "orcid",
++    List(
++      GroupMember(EntityKind.ResearcherEntity, DblpPersonId),
++      GroupMember(EntityKind.ResearcherEntity, ResearcherA)
++    ),
++    2,
++    false,
++    List(SourceType.Dblp),
++    List("dblp"),
++    provDerived(OrcidKey)
++  )
++
++  val oversizeMember: OversizeGroupMember = OversizeGroupMember(
++    V,
++    OrcidKey,
++    EntityKind.MentionEntity,
++    MentionHigh,
++    prov("conf/x/Y20")
++  )
++
++  // ----- Spark export carriers (J09) ------------------------------------------------------------
++
++  val details: SourceRecordDetails = SourceRecordDetails(
++    V,
++    "conf/x/Y20",
++    "inproceedings",
++    Some("2023-01-02"),
++    None,
++    Map("ee" -> List("https://doi.org/10.1000/x.2020.1"), "pages" -> List("1-10")),
++    prov("conf/x/Y20")
++  )
++
++  val workTopic: WorkTopicLink =
++    WorkTopicLink(V, WorkId, TopicId, Some(0.82), prov("conf/x/Y20"))
++
++  val affiliation: AffiliationLink =
++    AffiliationLink(V, MentionIds.head, Some(WorkId), InstitutionId, prov("conf/x/Y20"))
++
++  val researcherAffiliation: AffiliationLink =
++    AffiliationLink(V, ResearcherB, None, InstitutionId, prov("orcid:0000-0002-1825-0097"))
++
++  val workLink: WorkLink =
++    WorkLink(V, WorkId, "ee", "https://doi.org/10.1000/x.2020.1", prov("conf/x/Y20"))
++
+   val decision: MatchDecision = MatchDecision(
+     V,
+     StableIds.matchDecisionId(MentionLow, MentionHigh, "er-policy-v1"),
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+index e3ed51e..05533fd 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+@@ -152,6 +152,43 @@ class ValidationSpec extends munit.FunSuite {
+     assertRejected(graphEdge.copy(source = ResearcherB, target = ResearcherA), "must sort before")
+   }
+ 
++  test("pair positions travel with their endpoints when canonically ordered") {
++    val swapped = UndirectedPair.canonicalWithPositions(ResearcherB, 3, ResearcherA, 1)
++    assertEquals(swapped, Some(((ResearcherA, 1), (ResearcherB, 3))))
++    assertEquals(
++      UndirectedPair.canonicalWithPositions(ResearcherA, 1, ResearcherB, 3),
++      swapped
++    )
++    assertEquals(UndirectedPair.canonicalWithPositions(ResearcherA, 0, ResearcherA, 1), None)
++    val p = swapped.get
++    val rec = pair.copy(
++      researcherA = p._1._1,
++      positionA = p._1._2,
++      researcherB = p._2._1,
++      positionB = p._2._2
++    )
++    assertEquals(errs(rec), Nil)
++    val back = Wire.read[CoauthorPairCandidate](Wire.write(rec))
++    assertEquals(back.map(_.positionA), Right(1))
++    assertEquals(back.map(_.positionB), Right(3))
++  }
++
++  test("rejects negative or equal pair positions") {
++    assertRejected(pair.copy(positionA = -1), "positionA must be >= 0")
++    assertRejected(pair.copy(positionB = -1), "positionB must be >= 0")
++    assertRejected(pair.copy(positionA = 2, positionB = 2), "must differ")
++  }
++
++  test("accepts a mention-mention pair and rejects a mixed mention-researcher pair") {
++    assertEquals(errs(pair.copy(researcherA = MentionLow, researcherB = MentionHigh)), Nil)
++    val mixed = pair.copy(researcherA = MentionLow, researcherB = ResearcherB)
++    assertRejected(mixed, "both be mention IDs or both be researcher IDs")
++    assertRejected(
++      pair.copy(researcherA = ResearcherA, researcherB = MentionHigh),
++      "both be mention IDs or both be researcher IDs"
++    )
++  }
++
+   test("rejects a self-pair") {
+     assertRejected(pair.copy(researcherB = ResearcherA), "self-pair")
+     assertRejected(edge.copy(researcherB = ResearcherA), "self-pair")
+@@ -316,6 +353,32 @@ class ValidationSpec extends munit.FunSuite {
+     )
+   }
+ 
++  // F1 (P3-20): a field containing the hashing separator U+001F is a violation, never an exception
++
++  test("CoauthorEdge reports a U+001F field as a validation problem (F1)") {
++    val bad = edge.copy(policyVersion = "graph\u001fpolicy")
++    assertRejected(bad, "edgeId cannot be recomputed")
++    assert(Wire.read[CoauthorEdge](Wire.write(bad)).isLeft)
++  }
++
++  test("GraphEdge reports a U+001F field as a validation problem (F1)") {
++    assertRejected(
++      graphEdge.copy(policyVersion = "graph\u001fpolicy"),
++      "edgeId cannot be recomputed"
++    )
++  }
++
++  test("EvidenceItem reports a U+001F field as a validation problem (F1)") {
++    assertRejected(
++      evidence.copy(metricVersion = Some("metrics\u001fv1")),
++      "evidenceId cannot be recomputed"
++    )
++  }
++
++  test("RunManifest reports a U+001F field as a validation problem (F1)") {
++    assertRejected(manifest.copy(stage = "hadoop\u001fparse"), "runId cannot be recomputed")
++  }
++
+   test("DBLP researcher IDs and work IDs are not interchangeable (P3-2, finding 4)") {
+     assertRejected(authorship.copy(researcherId = WorkId), "researcherId")
+     assertRejected(work.copy(workId = ResearcherA), "workId")
+@@ -411,4 +474,185 @@ class ValidationSpec extends munit.FunSuite {
+     val json = Wire.write(noYear)
+     assertEquals(Wire.read[WorkRecord](json), Right(noYear))
+   }
++
++  // ----- repair-01: hand-off records ------------------------------------------------------------
++
++  test("hand-off sample records are valid and validate their provenance (repair-01)") {
++    assertEquals(
++      errs(mentionTeam) ++ errs(authorPaper) ++ errs(indexEntry) ++ errs(exactMatch) ++
++        errs(exactConflict) ++ errs(oversizeMember) ++ errs(details) ++ errs(workTopic) ++
++        errs(affiliation) ++ errs(researcherAffiliation) ++ errs(workLink) ++ errs(workCandidate),
++      Nil
++    )
++    val bad = badProv.copy(runId = "")
++    assertRejected(mentionTeam.copy(provenance = bad), "provenance")
++    assertRejected(authorPaper.copy(provenance = bad), "provenance")
++    assertRejected(indexEntry.copy(provenance = bad), "provenance")
++    assertRejected(exactMatch.copy(provenance = bad), "provenance")
++    assertRejected(oversizeMember.copy(provenance = bad), "provenance")
++    assertRejected(details.copy(provenance = bad), "provenance")
++    assertRejected(workTopic.copy(provenance = bad), "provenance")
++    assertRejected(affiliation.copy(provenance = bad), "provenance")
++    assertRejected(workLink.copy(provenance = bad), "provenance")
++    assertRejected(mentionTeam.copy(schemaVersion = 2), "unsupported schemaVersion")
++    assertRejected(exactMatch.copy(schemaVersion = 2), "unsupported schemaVersion")
++    assertRejected(details.copy(schemaVersion = 2), "unsupported schemaVersion")
++  }
++
++  test("a mention team keeps author order, positions and size (repair-01)") {
++    // author order is not byte order of the mention IDs
++    assert(MentionIds.head != MentionLow)
++    assertEquals(errs(mentionTeam), Nil)
++    assertEquals(mentionTeam.members.map(_.mentionId), MentionIds)
++    val back = Wire.read[MentionTeam](Wire.write(mentionTeam))
++    assertEquals(back.map(_.members.map(_.position)), Right(List(0, 1)))
++    assertRejected(mentionTeam.copy(teamSize = 3), "teamSize")
++    assertRejected(
++      mentionTeam.copy(members = mentionTeam.members.reverse),
++      "positions must strictly increase"
++    )
++    assertRejected(
++      mentionTeam.copy(members =
++        List(TeamMember(0, MentionIds.head, "a"), TeamMember(0, MentionIds(1), "b"))
++      ),
++      "strictly increase"
++    )
++    assertRejected(
++      mentionTeam.copy(members =
++        List(TeamMember(0, MentionIds.head, "a"), TeamMember(1, MentionIds.head, "b"))
++      ),
++      "duplicates"
++    )
++    assertRejected(
++      mentionTeam.copy(members =
++        List(TeamMember(0, ResearcherA, "a"), TeamMember(1, MentionIds(1), "b"))
++      ),
++      "mentionId"
++    )
++    // an empty team is a valid retained work
++    assertEquals(errs(mentionTeam.copy(teamSize = 0, members = Nil)), Nil)
++    assertRejected(mentionTeam.copy(workId = "dblp:homepages/a/B"), "workId")
++  }
++
++  test("author-paper records are keyed by mention and work (repair-01)") {
++    assertRejected(authorPaper.copy(mentionId = ResearcherA), "mentionId")
++    assertRejected(authorPaper.copy(workId = "x"), "workId")
++    assertRejected(authorPaper.copy(position = -1), "position")
++    assertRejected(authorPaper.copy(teamSize = 0), "teamSize")
++    assertRejected(authorPaper.copy(venueId = Some("v")), "venueId")
++    assertRejected(authorPaper.copy(normalizedName = " "), "normalizedName")
++  }
++
++  test("an index entry links works as well as people (repair-01)") {
++    assertEquals(indexEntry.entityKind, EntityKind.WorkEntity)
++    val orcid = indexEntry.copy(
++      identifierKey = OrcidKey,
++      namespace = "orcid",
++      entityKind = EntityKind.MentionEntity,
++      entityId = MentionLow,
++      entityExternalIds = List(ResearcherB)
++    )
++    assertEquals(errs(orcid), Nil)
++    assertRejected(indexEntry.copy(entityKind = EntityKind.MentionEntity), "entityId")
++    assertRejected(indexEntry.copy(entityId = MentionLow), "entityId")
++    assertRejected(indexEntry.copy(namespace = "arxiv"), "namespace")
++    assertRejected(indexEntry.copy(identifierKey = "orcid:0000-0002-1825-0097"), "identifierKey")
++    assertRejected(indexEntry.copy(entityExternalIds = List(ResearcherA)), "entityExternalIds")
++    assertRejected(orcid.copy(entityExternalIds = List(WorkId)), "entityExternalIds")
++  }
++
++  test("an unknown entity kind on the wire is rejected (repair-01)") {
++    val json = Wire.write(indexEntry).replace("\"WORK\"", "\"PAPER\"")
++    assert(Wire.read[IdentifierIndexEntry](json).isLeft)
++  }
++
++  test("exact groups are sorted, counted, and a conflict is marked, never merged (repair-01)") {
++    assert(!exactMatch.isConflict)
++    assert(exactConflict.isConflict)
++    assertEquals(exactMatch.members.map(_.entityKind).distinct, List(EntityKind.WorkEntity))
++    assertRejected(exactMatch.copy(members = exactMatch.members.reverse), "sorted")
++    assertRejected(exactMatch.copy(members = exactMatch.members.take(1)), "at least two")
++    assertRejected(
++      exactMatch.copy(members = List(exactMatch.members.head, exactMatch.members.head)),
++      "distinct"
++    )
++    assertRejected(exactMatch.copy(memberCount = 1), "memberCount")
++    assertRejected(exactMatch.copy(memberCount = 5), "truncated")
++    assertEquals(errs(exactMatch.copy(memberCount = 5, truncated = true)), Nil)
++    assertRejected(exactMatch.copy(truncated = true), "truncated")
++    assertRejected(exactMatch.copy(sourceDatasets = Nil), "sourceDatasets")
++    assertRejected(
++      exactMatch.copy(sourceDatasets = List(SourceType.Dblp, SourceType.Dblp)),
++      "duplicates"
++    )
++    assertRejected(exactConflict.copy(conflictNamespaces = List("zzz")), "unknown namespace")
++    assertRejected(
++      exactConflict.copy(conflictNamespaces = List("orcid", "dblp")),
++      "sorted and distinct"
++    )
++    assertRejected(
++      exactMatch.copy(members =
++        List(GroupMember(EntityKind.WorkEntity, ResearcherA), exactMatch.members(1))
++      ),
++      "entityId"
++    )
++    assertRejected(exactMatch.copy(namespace = "orcid"), "identifierKey")
++    assertRejected(oversizeMember.copy(entityId = WorkId), "entityId")
++  }
++
++  test("match candidates and decisions accept work pairs of one kind only (repair-01)") {
++    assertEquals(workCandidate.leftId, WorkId)
++    assert(Ids.isWorkId(workCandidate.rightId))
++    assertEquals(errs(workCandidate), Nil)
++    val workDecision = decision.copy(
++      decisionId = StableIds.matchDecisionId(WorkId, OtherWorkId, "er-policy-v1"),
++      leftId = WorkId,
++      rightId = OtherWorkId,
++      chosenId = Some(WorkId)
++    )
++    assertEquals(errs(workDecision), Nil)
++    // a mention against a work, a work against a researcher
++    assertRejected(workCandidate.copy(leftId = MentionLow), "same entity kind")
++    assertRejected(workCandidate.copy(rightId = ResearcherB), "same entity kind")
++    assertRejected(workDecision.copy(rightId = ResearcherB), "same entity kind")
++    assertRejected(candidate.copy(rightId = ResearcherB), "same entity kind")
++    // work pairs are ordered and may not be self-pairs
++    assertRejected(workCandidate.copy(leftId = OtherWorkId, rightId = WorkId), "must sort before")
++    assertRejected(workCandidate.copy(rightId = WorkId), "self-pair")
++    assertRejected(workCandidate.copy(rightId = "doi:not a doi"), "rightId")
++  }
++
++  test("source details refuse abstracts and raw affiliation strings (privacy rule, repair-01)") {
++    List(
++      "abstract",
++      "Abstract",
++      "abstract_inverted_index",
++      "crossref:abstract",
++      "raw_affiliation_strings"
++    )
++      .foreach(k =>
++        assertRejected(
++          details.copy(fields = details.fields + (k -> List("text"))),
++          "is not allowed"
++        )
++      )
++    assertRejected(details.copy(fields = Map("" -> List("x"))), "field name")
++    assertRejected(details.copy(fields = Map("pages" -> List(" "))), "blank value")
++    assertRejected(details.copy(recordKey = ""), "recordKey")
++    assertEquals(errs(details.copy(fields = Map("pages" -> List("1-10"), "volume" -> Nil))), Nil)
++  }
++
++  test("topic, affiliation and link records check their IDs (repair-01)") {
++    assertRejected(workTopic.copy(topicId = "topic"), "topicId")
++    assertRejected(workTopic.copy(workId = ResearcherA), "workId")
++    assertRejected(workTopic.copy(score = Some(Double.NaN)), "score")
++    assertEquals(errs(workTopic.copy(score = None)), Nil)
++    assertRejected(affiliation.copy(workId = None), "workId is required")
++    assertRejected(researcherAffiliation.copy(workId = Some(WorkId)), "workId must be absent")
++    assertRejected(affiliation.copy(subjectId = WorkId), "subjectId")
++    assertRejected(affiliation.copy(institutionId = "inst"), "institutionId")
++    assertRejected(workLink.copy(linkType = "EE"), "linkType")
++    assertRejected(workLink.copy(value = " "), "value")
++    assertRejected(workLink.copy(workId = MentionLow), "workId")
++  }
+ }
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+index 082d914..22af567 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+@@ -36,10 +36,23 @@ class WireContractSpec extends munit.FunSuite {
+   check("WorkRecordNoOptionals", Samples.workNoOptionals)
+   check("AuthorMention", Samples.mention)
+   check("CanonicalResearcher", Samples.researcher)
++  check("CanonicalResearcherDblpPerson", Samples.dblpPerson)
+   check("AuthorshipRecord", Samples.authorship)
+   check("PublicationTeam", Samples.team)
+   check("CoauthorPairCandidate", Samples.pair)
+   check("MatchCandidate", Samples.candidate)
++  check("MatchCandidateWork", Samples.workCandidate)
++  check("MentionTeam", Samples.mentionTeam)
++  check("AuthorPaperRecord", Samples.authorPaper)
++  check("IdentifierIndexEntry", Samples.indexEntry)
++  check("ExactIdentifierGroup", Samples.exactMatch)
++  check("ExactIdentifierGroupConflict", Samples.exactConflict)
++  check("OversizeGroupMember", Samples.oversizeMember)
++  check("SourceRecordDetails", Samples.details)
++  check("WorkTopicLink", Samples.workTopic)
++  check("AffiliationLink", Samples.affiliation)
++  check("AffiliationLinkResearcher", Samples.researcherAffiliation)
++  check("WorkLink", Samples.workLink)
+   check("MatchDecision", Samples.decision)
+   check("CoauthorEdge", Samples.edge)
+   check("ResearcherMetrics", Samples.metrics)
+@@ -99,6 +112,7 @@ class WireContractSpec extends munit.FunSuite {
+       NodeType.values.map(_.wire),
+       List("RESEARCHER", "WORK", "VENUE", "INSTITUTION", "TOPIC")
+     )
++    assertEquals(EntityKind.values.map(_.wire), List("WORK", "MENTION", "RESEARCHER"))
+     assertEquals(
+       EdgeType.values.map(_.wire),
+       List("COAUTHOR", "AUTHORED_BY", "PUBLISHED_IN", "AFFILIATED_WITH", "HAS_TOPIC")
+@@ -115,6 +129,31 @@ class WireContractSpec extends munit.FunSuite {
+     assertEquals(upickle.default.write[MatchOutcome](MatchOutcome.Conflict), "\"CONFLICT\"")
+   }
+ 
++  test("a DBLP person carries the homepage key, the disambiguated names and the ORCID (H10)") {
++    val p = Samples.dblpPerson
++    assertEquals(p.researcherId, "dblp:homepages/165/9102")
++    assert(Ids.isDblpResearcher(p.researcherId))
++    assert(!Ids.isWorkId(p.researcherId))
++    assert(p.nameVariants.contains("Wei Wang 0001"))
++    assertEquals(p.externalIds, ByteOrder.sortedDistinct(p.externalIds))
++    assert(p.externalIds.contains("orcid:0000-0002-1825-0097"))
++    // dblp keys may contain '=' escapes for non-ASCII letters and '-' suffixes
++    List("homepages/g/Gr=uuml=nwald", "homepages/w/WeiWang-0001", "homepages/b/BjornLindqvist")
++      .foreach(k =>
++        assertEquals(
++          StableIds.researcherIdFromExternal("dblp", k),
++          "dblp:" + k
++        )
++      )
++    // without an ORCID
++    assertEquals(
++      Wire
++        .read[CanonicalResearcher](Wire.write(p.copy(externalIds = List(p.researcherId))))
++        .isRight,
++      true
++    )
++  }
++
+   test("a renamed field is rejected on read") {
+     val text = resource("WorkRecord").getOrElse(fail("missing WorkRecord example"))
+     val renamed = text.replace("\"title\"", "\"name\"")
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/HandoffRecords.scala b/modules/core/src/main/scala/org/scholarchain/core/HandoffRecords.scala
+new file mode 100644
+index 0000000..e08e99c
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/HandoffRecords.scala
+@@ -0,0 +1,386 @@
++package org.scholarchain.core
++
++import upickle.default.{macroRW, ReadWriter}
++
++/*
++ * Records handed from Hadoop (Phase 4) to entity resolution (Phase 5), Spark (Phase 6) and the
++ * loaders. Wire contract: schema version 1 (SchemaVersions.Records), same encoding rules as
++ * Records.scala. Every record carries provenance.
++ *
++ *   - Mention-level publication teams: MentionTeam, TeamMember, AuthorPaperRecord (J07).
++ *   - Exact identifier links: IdentifierIndexEntry, GroupMember, ExactIdentifierGroup,
++ *     OversizeGroupMember (J03, J04).
++ *   - Source-field carriers for the Spark export (J09): SourceRecordDetails, WorkTopicLink,
++ *     AffiliationLink, WorkLink. Topic, Institution and Venue reuse the existing records.
++ */
++
++/** One author of a team: the 0-based position in the author sequence, the mention ID and the name
++  * as printed.
++  */
++final case class TeamMember(position: Int, mentionId: String, rawName: String)
++
++object TeamMember {
++  implicit val rw: ReadWriter[TeamMember] = macroRW
++  implicit val validator: Validator[TeamMember] = new Validator[TeamMember] {
++    def validate(r: TeamMember): List[String] = Checks.all(
++      Checks.nonNegative("position", r.position),
++      Checks.idCheck("mentionId", r.mentionId, Ids.isMentionId),
++      Checks.nonEmpty("rawName", r.rawName)
++    )
++  }
++}
++
++/** The ordered author mentions of one retained work (J07 output), before identity resolution.
++  * Unlike [[PublicationTeam]], which holds sorted researcher IDs after resolution, `members` keeps
++  * the author order: positions strictly increase and mention IDs are distinct. `teamSize` equals
++  * the number of members. A work with no author has an empty team. `oversize` is true when
++  * `teamSize` exceeds the configured `hadoop.maxTeamSize`: the team is still written, only its pair
++  * expansion goes to the oversize output.
++  */
++final case class MentionTeam(
++    schemaVersion: Int,
++    workId: String,
++    year: Option[Int],
++    teamSize: Int,
++    oversize: Boolean,
++    members: List[TeamMember],
++    provenance: Provenance
++)
++
++object MentionTeam {
++  implicit val rw: ReadWriter[MentionTeam] = macroRW
++  implicit val validator: Validator[MentionTeam] = new Validator[MentionTeam] {
++    def validate(r: MentionTeam): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.nonNegative("teamSize", r.teamSize),
++      if (r.teamSize == r.members.size) Nil
++      else List("teamSize " + r.teamSize + " does not equal the member count " + r.members.size),
++      Checks.each("members", r.members),
++      if (r.members.map(_.position).sliding(2).forall(w => w.size < 2 || w(0) < w(1))) Nil
++      else List("member positions must strictly increase (author order)"),
++      Checks.unique("members.mentionId", r.members.map(_.mentionId)),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** One author-paper record keyed by (mentionId, workId) (J07 output): the mention's position in the
++  * team, the team size, the work's year and venue, and the normalized name. It is the mention-level
++  * counterpart of [[AuthorshipRecord]], which needs a resolved researcher.
++  */
++final case class AuthorPaperRecord(
++    schemaVersion: Int,
++    mentionId: String,
++    workId: String,
++    position: Int,
++    teamSize: Int,
++    year: Option[Int],
++    venueId: Option[String],
++    normalizedName: String,
++    provenance: Provenance
++)
++
++object AuthorPaperRecord {
++  implicit val rw: ReadWriter[AuthorPaperRecord] = macroRW
++  implicit val validator: Validator[AuthorPaperRecord] = new Validator[AuthorPaperRecord] {
++    def validate(r: AuthorPaperRecord): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("mentionId", r.mentionId, Ids.isMentionId),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.nonNegative("position", r.position),
++      Checks.positive("teamSize", r.teamSize),
++      r.venueId.toList.flatMap(v => Checks.idCheck("venueId", v, Ids.isVenueId)),
++      Checks.nonEmpty("normalizedName", r.normalizedName),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** Shared rules of the exact-identifier records. */
++private[core] object ExactIdentifierRules {
++
++  /** The key is `<namespace>:<value>` in a known namespace. */
++  def key(name: String, namespace: String, identifierKey: String): List[String] =
++    Checks.all(
++      if (Ids.IdentifierNamespaces.contains(namespace)) Nil
++      else
++        List("namespace " + namespace + " is not one of " + Ids.IdentifierNamespaces.mkString(",")),
++      if (
++        identifierKey != null && identifierKey.startsWith(namespace + ":") &&
++        identifierKey.length > namespace.length + 1
++      ) Nil
++      else List(name + " must be '" + namespace + ":<value>', got " + identifierKey)
++    )
++
++  /** The entity ID must be of its kind. */
++  def entity(name: String, kind: EntityKind, id: String): List[String] =
++    Checks.idCheck(name + " (" + kind.wire + ")", id, Ids.isEntityId(kind, _))
++
++  /** The sort key of a group member: kind wire, U+0000, entity ID (byte order). */
++  def memberKey(kind: EntityKind, id: String): String = kind.wire + "\u0000" + id
++}
++
++/** One (identifier, entity) pair (J03 output, J04 input). `entityKind` is WORK, MENTION or
++  * RESEARCHER; `entityId` is the work, mention or researcher ID. `entityExternalIds` is the full
++  * authoritative identifier set of the entity (work IDs for a work, researcher IDs for a mention or
++  * researcher), so a reader can see conflicting authoritative IDs. The same shape links works (a
++  * DOI shared by DBLP, OpenAlex and Crossref works) and people (an ORCID, a dblp homepage key).
++  */
++final case class IdentifierIndexEntry(
++    schemaVersion: Int,
++    identifierKey: String,
++    namespace: String,
++    entityKind: EntityKind,
++    entityId: String,
++    entityExternalIds: List[String],
++    provenance: Provenance
++)
++
++object IdentifierIndexEntry {
++  implicit val rw: ReadWriter[IdentifierIndexEntry] = macroRW
++  implicit val validator: Validator[IdentifierIndexEntry] = new Validator[IdentifierIndexEntry] {
++    def validate(r: IdentifierIndexEntry): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      ExactIdentifierRules.key("identifierKey", r.namespace, r.identifierKey),
++      ExactIdentifierRules.entity("entityId", r.entityKind, r.entityId),
++      Checks.idsCheck(
++        "entityExternalIds",
++        r.entityExternalIds,
++        Ids.isEntityId(
++          if (r.entityKind == EntityKind.WorkEntity) EntityKind.WorkEntity
++          else EntityKind.ResearcherEntity,
++          _
++        )
++      ),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** A member of an exact-identifier group. */
++final case class GroupMember(entityKind: EntityKind, entityId: String)
++
++object GroupMember {
++  implicit val rw: ReadWriter[GroupMember] = macroRW
++  implicit val validator: Validator[GroupMember] = new Validator[GroupMember] {
++    def validate(r: GroupMember): List[String] =
++      ExactIdentifierRules.entity("entityId", r.entityKind, r.entityId)
++  }
++}
++
++/** The entities that share one exact identifier (J04 output). Members are in byte order of (kind
++  * wire, U+0000, ID), distinct, at least two. `memberCount` is the full count and `truncated` is
++  * true exactly when it exceeds `members.size` (the rest are [[OversizeGroupMember]] records).
++  *
++  * `conflictNamespaces` is empty for an exact match. For an exact conflict it lists, sorted, the
++  * identifier namespaces in which two members of one kind hold disjoint, non-empty values. A
++  * conflict group is evidence of a clash, never a merge: no stage may merge its members on the
++  * shared identifier alone (CLAUDE.md, entity resolution). Test with [[isConflict]]; only a group
++  * that is neither a conflict nor truncated is a complete exact match.
++  */
++final case class ExactIdentifierGroup(
++    schemaVersion: Int,
++    identifierKey: String,
++    namespace: String,
++    members: List[GroupMember],
++    memberCount: Int,
++    truncated: Boolean,
++    sourceDatasets: List[SourceType],
++    conflictNamespaces: List[String],
++    provenance: Provenance
++) {
++  def isConflict: Boolean = conflictNamespaces.nonEmpty
++}
++
++object ExactIdentifierGroup {
++  implicit val rw: ReadWriter[ExactIdentifierGroup] = macroRW
++  implicit val validator: Validator[ExactIdentifierGroup] = new Validator[ExactIdentifierGroup] {
++    def validate(r: ExactIdentifierGroup): List[String] = {
++      val keys = r.members.map(m => ExactIdentifierRules.memberKey(m.entityKind, m.entityId))
++      Checks.all(
++        Checks.schema(r.schemaVersion),
++        ExactIdentifierRules.key("identifierKey", r.namespace, r.identifierKey),
++        if (r.members.size >= 2) Nil
++        else List("a group needs at least two members, got " + r.members.size),
++        Checks.each("members", r.members),
++        if (keys == ByteOrder.sortedDistinct(keys)) Nil
++        else List("members must be distinct and sorted by byte order of (kind, entityId)"),
++        if (r.memberCount >= r.members.size) Nil
++        else List("memberCount " + r.memberCount + " is below the member count " + r.members.size),
++        if (r.truncated == (r.memberCount > r.members.size)) Nil
++        else List("truncated must be true exactly when memberCount exceeds the listed members"),
++        if (r.sourceDatasets.nonEmpty) Nil else List("sourceDatasets must not be empty"),
++        if (r.sourceDatasets.distinct.size == r.sourceDatasets.size) Nil
++        else List("sourceDatasets must not contain duplicates"),
++        r.conflictNamespaces.flatMap(n =>
++          if (Ids.IdentifierNamespaces.contains(n)) Nil
++          else List("conflictNamespaces has unknown namespace " + n)
++        ),
++        if (r.conflictNamespaces == ByteOrder.sortedDistinct(r.conflictNamespaces)) Nil
++        else List("conflictNamespaces must be sorted and distinct"),
++        Checks.nested("provenance", r.provenance)
++      )
++    }
++  }
++}
++
++/** A group member beyond `hadoop.maxBlockSize` (J04 oversize output). Nothing is dropped. */
++final case class OversizeGroupMember(
++    schemaVersion: Int,
++    identifierKey: String,
++    entityKind: EntityKind,
++    entityId: String,
++    provenance: Provenance
++)
++
++object OversizeGroupMember {
++  implicit val rw: ReadWriter[OversizeGroupMember] = macroRW
++  implicit val validator: Validator[OversizeGroupMember] = new Validator[OversizeGroupMember] {
++    def validate(r: OversizeGroupMember): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.nonEmpty("identifierKey", r.identifierKey),
++      ExactIdentifierRules.entity("entityId", r.entityKind, r.entityId),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** The source fields of one source record that the core entity records do not carry, for the Spark
++  * export (J09): for DBLP pages, volume, publisher, editors and note text; for OpenAlex counts and
++  * source IDs; for Crossref ISSN, publisher and counts; for ORCID affiliation names. `fields` maps
++  * a field name to its values. The authors are not repeated here (they are [[AuthorMention]]).
++  *
++  * Privacy rule (Phase 3, dataset-manifest privacy_notes): abstracts are copyrighted text and raw
++  * affiliation strings are personal data, and neither may reach anything bound for S3. The
++  * validator therefore rejects a field name that contains `abstract` or `raw_affiliation`
++  * (case-insensitive, so `abstract`, `abstract_inverted_index` and `raw_affiliation_strings` are
++  * all refused). Abstracts stay only in the gitignored local cache. Topics, institutions and
++  * identifiers travel as typed records ([[WorkTopicLink]], [[AffiliationLink]], [[WorkLink]]), not
++  * here.
++  */
++final case class SourceRecordDetails(
++    schemaVersion: Int,
++    recordKey: String,
++    recordType: String,
++    mdate: Option[String],
++    publtype: Option[String],
++    fields: Map[String, List[String]],
++    provenance: Provenance
++)
++
++object SourceRecordDetails {
++  implicit val rw: ReadWriter[SourceRecordDetails] = macroRW
++
++  /** Lower-case markers a field name must not contain. */
++  val ForbiddenFieldMarkers: List[String] = List("abstract", "raw_affiliation")
++
++  implicit val validator: Validator[SourceRecordDetails] = new Validator[SourceRecordDetails] {
++    def validate(r: SourceRecordDetails): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.nonEmpty("recordKey", r.recordKey),
++      Checks.nonEmpty("recordType", r.recordType),
++      r.fields.toList.sortBy(_._1).flatMap { case (k, vs) =>
++        val lower = k.toLowerCase(java.util.Locale.ROOT)
++        Checks.all(
++          Checks.nonEmpty("field name", k),
++          ForbiddenFieldMarkers.filter(lower.contains).map { m =>
++            "field " + k + " is not allowed: '" + m + "' fields must not be carried"
++          },
++          if (vs.forall(v => v != null && v.trim.nonEmpty)) Nil
++          else List("field " + k + " has a blank value")
++        )
++      },
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** Work to topic link (OpenAlex topics and concepts). `topicId` is an `openalex:T...` ID or an
++  * `sc-topic` ID; the [[Topic]] record carries the label. `score` is the source's relevance score
++  * when it gives one.
++  */
++final case class WorkTopicLink(
++    schemaVersion: Int,
++    workId: String,
++    topicId: String,
++    score: Option[Double],
++    provenance: Provenance
++)
++
++object WorkTopicLink {
++  implicit val rw: ReadWriter[WorkTopicLink] = macroRW
++  implicit val validator: Validator[WorkTopicLink] = new Validator[WorkTopicLink] {
++    def validate(r: WorkTopicLink): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.idCheck("topicId", r.topicId, Ids.isTopicId),
++      r.score.toList.flatMap(s => Checks.finiteNonNegative("score", s)),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** Affiliation of an author to an institution. `subjectId` is a mention ID (an affiliation stated
++  * on one work) or a researcher ID (an affiliation stated on a person record, such as ORCID).
++  * `workId` is required for a mention and absent for a researcher. `institutionId` is an
++  * `openalex:I...` ID or an `sc-institution` ID; the [[Institution]] record carries the name and
++  * country. Raw affiliation strings are never carried (see [[SourceRecordDetails]]).
++  */
++final case class AffiliationLink(
++    schemaVersion: Int,
++    subjectId: String,
++    workId: Option[String],
++    institutionId: String,
++    provenance: Provenance
++)
++
++object AffiliationLink {
++  implicit val rw: ReadWriter[AffiliationLink] = macroRW
++  implicit val validator: Validator[AffiliationLink] = new Validator[AffiliationLink] {
++    def validate(r: AffiliationLink): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck(
++        "subjectId",
++        r.subjectId,
++        id => Ids.isMentionId(id) || Ids.isResearcherId(id)
++      ),
++      r.workId.toList.flatMap(w => Checks.idCheck("workId", w, Ids.isWorkId)),
++      if (r.subjectId != null && Ids.isMentionId(r.subjectId) && r.workId.isEmpty)
++        List("workId is required when subjectId is a mention")
++      else Nil,
++      if (r.subjectId != null && Ids.isResearcherId(r.subjectId) && r.workId.isDefined)
++        List("workId must be absent when subjectId is a researcher")
++      else Nil,
++      Checks.idCheck("institutionId", r.institutionId, Ids.isInstitutionId),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** A work to external location link: an electronic edition (`ee`), a landing-page URL, or the key
++  * of the parent record (`crossref`). `linkType` is a lower-case token (`ee`, `url`, `crossref`;
++  * new tokens need no schema change). Authoritative work identifiers (DOI, OpenAlex ID, DBLP key)
++  * are not links: they are in `WorkRecord.externalIds`.
++  */
++final case class WorkLink(
++    schemaVersion: Int,
++    workId: String,
++    linkType: String,
++    value: String,
++    provenance: Provenance
++)
++
++object WorkLink {
++  implicit val rw: ReadWriter[WorkLink] = macroRW
++  implicit val validator: Validator[WorkLink] = new Validator[WorkLink] {
++    def validate(r: WorkLink): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      if (r.linkType != null && r.linkType.matches("^[a-z][a-z0-9_]*$")) Nil
++      else List("linkType must be a lower-case token, got " + r.linkType),
++      Checks.nonEmpty("value", r.value),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/AffiliationLink.json b/modules/core/src/test/resources/wire/AffiliationLink.json
+new file mode 100644
+index 0000000..6ea482f
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AffiliationLink.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "subjectId": "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b",
++  "workId": "dblp:conf/x/Y20",
++  "institutionId": "sc-institution:v1:5a6a3b924d3a2ee1bf2c6357ceeca24feeb9e999e06115ebbf3759e55c3ad960",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/AffiliationLinkResearcher.json b/modules/core/src/test/resources/wire/AffiliationLinkResearcher.json
+new file mode 100644
+index 0000000..6385722
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AffiliationLinkResearcher.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "subjectId": "orcid:0000-0002-1825-0097",
++  "workId": null,
++  "institutionId": "sc-institution:v1:5a6a3b924d3a2ee1bf2c6357ceeca24feeb9e999e06115ebbf3759e55c3ad960",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "orcid:0000-0002-1825-0097",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/AuthorPaperRecord.json b/modules/core/src/test/resources/wire/AuthorPaperRecord.json
+new file mode 100644
+index 0000000..db53733
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AuthorPaperRecord.json
+@@ -0,0 +1,18 @@
++{
++  "schemaVersion": 1,
++  "mentionId": "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b",
++  "workId": "dblp:conf/x/Y20",
++  "position": 0,
++  "teamSize": 2,
++  "year": 2020,
++  "venueId": "sc-venue:v1:a9b8f4951c2c6852922991c812ff2da7e916416fc48bf7fc1d295aee72a7a570",
++  "normalizedName": "j smith",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/CanonicalResearcherDblpPerson.json b/modules/core/src/test/resources/wire/CanonicalResearcherDblpPerson.json
+new file mode 100644
+index 0000000..33b8c3f
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/CanonicalResearcherDblpPerson.json
+@@ -0,0 +1,15 @@
++{
++  "schemaVersion": 1,
++  "researcherId": "dblp:homepages/165/9102",
++  "displayName": "Wei Wang 0001",
++  "externalIds": ["dblp:homepages/165/9102", "orcid:0000-0002-1825-0097"],
++  "nameVariants": ["Wei Wang 0001", "Wang Wei 0001"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "homepages/165/9102",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/ExactIdentifierGroupConflict.json b/modules/core/src/test/resources/wire/ExactIdentifierGroupConflict.json
+new file mode 100644
+index 0000000..f4c4656
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/ExactIdentifierGroupConflict.json
+@@ -0,0 +1,31 @@
++{
++  "schemaVersion": 1,
++  "identifierKey": "orcid:0000-0002-1825-0097",
++  "namespace": "orcid",
++  "members": [
++    {
++      "entityKind": "RESEARCHER",
++      "entityId": "dblp:homepages/165/9102"
++    },
++    {
++      "entityKind": "RESEARCHER",
++      "entityId": "dblp:homepages/s/JSmith"
++    }
++  ],
++  "memberCount": 2,
++  "truncated": false,
++  "sourceDatasets": [
++    "dblp"
++  ],
++  "conflictNamespaces": [
++    "dblp"
++  ],
++  "provenance": {
++    "sourceDataset": "scholarchain",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "orcid:0000-0002-1825-0097",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "hadoop-j04-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/ExactIdentifierGroup.json b/modules/core/src/test/resources/wire/ExactIdentifierGroup.json
+new file mode 100644
+index 0000000..6f4ce58
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/ExactIdentifierGroup.json
+@@ -0,0 +1,30 @@
++{
++  "schemaVersion": 1,
++  "identifierKey": "doi:10.1000/x.2020.1",
++  "namespace": "doi",
++  "members": [
++    {
++      "entityKind": "WORK",
++      "entityId": "dblp:conf/x/Y20"
++    },
++    {
++      "entityKind": "WORK",
++      "entityId": "openalex:W2741809807"
++    }
++  ],
++  "memberCount": 2,
++  "truncated": false,
++  "sourceDatasets": [
++    "dblp",
++    "openalex"
++  ],
++  "conflictNamespaces": [],
++  "provenance": {
++    "sourceDataset": "scholarchain",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "doi:10.1000/x.2020.1",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "hadoop-j04-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/IdentifierIndexEntry.json b/modules/core/src/test/resources/wire/IdentifierIndexEntry.json
+new file mode 100644
+index 0000000..5c1322a
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/IdentifierIndexEntry.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "identifierKey": "doi:10.1000/x.2020.1",
++  "namespace": "doi",
++  "entityKind": "WORK",
++  "entityId": "dblp:conf/x/Y20",
++  "entityExternalIds": [
++    "dblp:conf/x/Y20",
++    "doi:10.1000/x.2020.1"
++  ],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/MatchCandidateWork.json b/modules/core/src/test/resources/wire/MatchCandidateWork.json
+new file mode 100644
+index 0000000..531d00c
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/MatchCandidateWork.json
+@@ -0,0 +1,18 @@
++{
++  "schemaVersion": 1,
++  "candidateId": "sc-candidate:v1:dec9eb50e63c2a210d2b573cbc9cd14edbe06fc80c59d1c0b44f6803916f79fd",
++  "leftId": "dblp:conf/x/Y20",
++  "rightId": "doi:10.1000/x.2020.1",
++  "blockingKey": "wk1|a study of x",
++  "features": {
++    "titleJaccard": 1
++  },
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/MentionTeam.json b/modules/core/src/test/resources/wire/MentionTeam.json
+new file mode 100644
+index 0000000..578d907
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/MentionTeam.json
+@@ -0,0 +1,27 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "year": 2020,
++  "teamSize": 2,
++  "oversize": false,
++  "members": [
++    {
++      "position": 0,
++      "mentionId": "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b",
++      "rawName": "J. Smith"
++    },
++    {
++      "position": 1,
++      "mentionId": "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++      "rawName": "A. Jones"
++    }
++  ],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/OversizeGroupMember.json b/modules/core/src/test/resources/wire/OversizeGroupMember.json
+new file mode 100644
+index 0000000..b99239e
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/OversizeGroupMember.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "identifierKey": "orcid:0000-0002-1825-0097",
++  "entityKind": "MENTION",
++  "entityId": "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/SourceRecordDetails.json b/modules/core/src/test/resources/wire/SourceRecordDetails.json
+new file mode 100644
+index 0000000..f8def14
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/SourceRecordDetails.json
+@@ -0,0 +1,23 @@
++{
++  "schemaVersion": 1,
++  "recordKey": "conf/x/Y20",
++  "recordType": "inproceedings",
++  "mdate": "2023-01-02",
++  "publtype": null,
++  "fields": {
++    "ee": [
++      "https://doi.org/10.1000/x.2020.1"
++    ],
++    "pages": [
++      "1-10"
++    ]
++  },
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/WorkLink.json b/modules/core/src/test/resources/wire/WorkLink.json
+new file mode 100644
+index 0000000..5961aee
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/WorkLink.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "linkType": "ee",
++  "value": "https://doi.org/10.1000/x.2020.1",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/WorkTopicLink.json b/modules/core/src/test/resources/wire/WorkTopicLink.json
+new file mode 100644
+index 0000000..547c344
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/WorkTopicLink.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "topicId": "sc-topic:v1:b0aa39dac666b07c1f559c22dde6abb1b448d3ef81ee948a89bcfea3939dc907",
++  "score": 0.82,
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}

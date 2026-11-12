@@ -1,0 +1,90 @@
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/datasets/dataset-manifest.yaml b/datasets/dataset-manifest.yaml
+index 8d3d7dd..972db98 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/datasets/dataset-manifest.yaml
++++ b/datasets/dataset-manifest.yaml
+@@ -135,7 +135,7 @@ datasets:
+       max_bytes: 4294967296
+       basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real .xml.gz is 1,116,142,729 bytes (MEASURED, see size_estimate), below that ceiling."
+     limitations:
+-      - "samples/dblp/dblp_real_sample.xml holds 23 real records copied byte-for-byte from the pinned dump (CC0). samples/dblp/dblp_synthetic_sample.xml stays for edge cases real data does not cover (see its edge_cases and schemas/dblp.md). The real sample has no multiline title, no person record and no non-ASCII byte because the pinned dump has none: count_dblp_venues.py found no title whose text before its first inline tag contains a newline, no person record and no byte above 0x7F in any of 13,073,341 records (MEASURED, dump_facts.json); non-ASCII characters appear only as DTD entities."
++      - "samples/dblp/dblp_real_sample.xml holds 25 real records copied byte-for-byte from the pinned dump (CC0). samples/dblp/dblp_synthetic_sample.xml stays for edge cases real data does not cover (see its edge_cases and schemas/dblp.md). The real sample has no multiline title, no person record and no non-ASCII byte because the pinned dump has none: count_dblp_venues.py found no title whose text before its first inline tag contains a newline, no person record and no byte above 0x7F in any of 13,073,341 records (MEASURED, dump_facts.json); non-ASCII characters appear only as DTD entities."
+       - "Record keys of the synthetic sample use the venue token 'synthetic' and match no real DBLP key."
+       - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD dblp-2023-06-28.dtd, which matters to Phase 4. The dump's DOCTYPE names the DTD by a relative file name."
+       - "The dump is not strictly one record per line: a closing tag can be followed by the next record's start tag on the same line. A line-based reader loses records (datasets/scripts/dblp_stream.py documents and handles this)."
+@@ -359,11 +359,11 @@ samples:
+     source_dataset: dblp
+     format: xml
+     synthetic: false
+-    sha256: 8cdd2a08b76426b2dac112eca5c37b2b1dfd254fbc6e34e5f25c1e2fa8fce593
+-    record_count: 23
++    sha256: 997b5ca042129b25f3b22a7faa8209e86fada4cf41fd3484d1bc65d4dcf2ddb1
++    record_count: 25
+     license: "CC0 1.0 Universal (dblp metadata, cited at datasets.dblp.license); records copied byte-for-byte from the pinned dump"
+-    provenance: "Extracted on 2026-11-11 by python3 -B datasets/scripts/extract_dblp_real_sample.py from dblp-2026-11-01.xml.gz (sha256 0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18, verified before reading), under the dump's own XML declaration and DOCTYPE. The first small record (at most 3500 bytes) that meets each criterion, in file order; the script prints the criterion each record satisfies. Record separators are newlines; record bytes are unchanged."
+-    edge_cases: "all record types except person (none in the dump): incollection, book, proceedings, mastersthesis, data, article, inproceedings, phdthesis, www; author orcid attributes (series/sapere/Freed13, conf/dac/RoquetSRTSK24, data/13/WangB26a); www with an orcid.org url and a disambiguated name variant (homepages/52/2402-2); www with several name variants (homepages/52/2073); disambiguated author names 0001/00NN (conf/dac/JiangLZWGWYLWHL25, conf/rlc/0001S024); entities in an author name (series/sci/GayB13), in a title (conf/dac/LevitanC09, a data title with &quot;), in a school (ms/Klaas2007) and in a www name (homepages/52/2402-2); inline markup in a title (reference/crypt/Kaliski11w); records without author, year, pages or ee (dblpnote/neverpublished, journals/cai/Nissan98, conf/dac/GordonO64); several ee links; a key venue prefix conf/rlc on an article; teams of 0, 1, 2, 3, 6, 7 and 11 authors. Not covered because absent from the dump: multiline title, person record, non-ASCII bytes."
++    provenance: "Extracted on 2026-11-11 by python3 -B datasets/scripts/extract_dblp_real_sample.py from dblp-2026-11-01.xml.gz (sha256 0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18, verified before reading), under the dump's own XML declaration and DOCTYPE. The first small record (at most 3500 bytes) that meets each criterion, in file order; the script prints the criterion each record satisfies. Record separators are newlines; record bytes are unchanged. Phase 4 repair-02 (P4-24) then added the two smallest www homepage records with publtype=\"disambiguation\" (homepages/27/0, 126 bytes) and publtype=\"group\" (homepages/439/8834, 120 bytes) from the same verified dump, inserted before the last article with the Edit tool and byte-compared with the dump's records (a one-off read-only streaming scan, not extract_dblp_real_sample.py, which does not select them)."
++    edge_cases: "all record types except person (none in the dump): incollection, book, proceedings, mastersthesis, data, article, inproceedings, phdthesis, www; author orcid attributes (series/sapere/Freed13, conf/dac/RoquetSRTSK24, data/13/WangB26a); www with an orcid.org url and a disambiguated name variant (homepages/52/2402-2); www with several name variants (homepages/52/2073); non-person www homepages with a publtype attribute, which are not persons (P4-24): publtype=\"disambiguation\" (homepages/27/0) and publtype=\"group\" (homepages/439/8834); disambiguated author names 0001/00NN (conf/dac/JiangLZWGWYLWHL25, conf/rlc/0001S024); entities in an author name (series/sci/GayB13), in a title (conf/dac/LevitanC09, a data title with &quot;), in a school (ms/Klaas2007) and in a www name (homepages/52/2402-2); inline markup in a title (reference/crypt/Kaliski11w); records without author, year, pages or ee (dblpnote/neverpublished, journals/cai/Nissan98, conf/dac/GordonO64); several ee links; a key venue prefix conf/rlc on an article; teams of 0, 1, 2, 3, 6, 7 and 11 authors. Not covered because absent from the dump: multiline title, person record, non-ASCII bytes."
+     record_types: [article, book, data, incollection, inproceedings, mastersthesis, phdthesis, proceedings, www]
+     record_keys:
+       - reference/vision/X14bd
+@@ -388,6 +388,8 @@ samples:
+       - conf/www/CibranVVSJ07
+       - homepages/52/2402-2
+       - homepages/52/2073
++      - homepages/27/0
++      - homepages/439/8834
+       - journals/cai/Nissan98
+   - path: samples/openalex/works_sample.jsonl
+     source_dataset: openalex
+@@ -415,7 +417,7 @@ samples:
+     provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, rebuilt offline from the local cache under decision P3-9 (zero new requests), trimmed to iD, names and affiliation names"
+ 
+ unresolved_questions:
+-  - "RESOLVED in phase 4 wave 0 (P3-20): the real DBLP sample (samples/dblp/dblp_real_sample.xml, 23 records) and the DBLP file names, sizes and checksums. Still open: dblp.org and dblp.uni-trier.de challenge scripted requests, so the dblp copyright page is not cited by dataset-engineer; the license rests on the Dagstuhl announcement. The MD5 values are cited through the human's P3-19 record, not fetched."
++  - "RESOLVED in phase 4 wave 0 (P3-20): the real DBLP sample (samples/dblp/dblp_real_sample.xml, 25 records) and the DBLP file names, sizes and checksums. Still open: dblp.org and dblp.uni-trier.de challenge scripted requests, so the dblp copyright page is not cited by dataset-engineer; the license rests on the Dagstuhl announcement. The MD5 values are cited through the human's P3-19 record, not fetched."
+   - "Subset parameters: Option D with tiers 2024, 2023-2024 and 2010-2024 was chosen by decision P4-5; measured pool sizes for the candidate sets are in datasets/subsets/venue-proposal.md. The 25k : 100k : 400k numbers of Phase 3 were only an example (P4-5). The tier files are cut under the gitignored datasets/raw/dblp/2026-11-01/subsets/ (P4-15); their counts and sha256 are in the repair-01 dataset-engineer report."
+   - "The pinned dump has no multiline title, no person record and no non-ASCII byte (MEASURED over all 13,073,341 records); the real sample therefore cannot cover them. The synthetic sample keeps the multiline title and numeric character references."
+   - "datasets/raw/dblp/2026-11-01/venue-counts/ is superseded output of a first line-based scan that lost records; venue-counts-v2/ is the valid one. Only the human may delete the old folder."
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/datasets/samples/dblp/dblp_real_sample.xml b/datasets/samples/dblp/dblp_real_sample.xml
+index c0e8ee1..ced4b02 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/datasets/samples/dblp/dblp_real_sample.xml
++++ b/datasets/samples/dblp/dblp_real_sample.xml
+@@ -246,6 +246,14 @@
+ <author>Tan-Feng Sun</author>
+ <title>Home Page</title>
+ </www>
++<www mdate="2024-12-29" key="homepages/27/0" publtype="disambiguation">
++<author>Yu Xu</author>
++<title>Home Page</title>
++</www>
++<www mdate="2026-09-25" key="homepages/439/8834" publtype="group">
++<author>Meta</author>
++<title>Home Page</title>
++</www>
+ <article mdate="2020-05-17" key="journals/cai/Nissan98">
+ <author>Ephraim Nissan</author>
+ <title>Special Issue on Intelligent Technologies for Nuclear and Electric Power Systems.</title>
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/datasets/schemas/dblp.md b/datasets/schemas/dblp.md
+index 9996234..aa95ccb 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/datasets/schemas/dblp.md
++++ b/datasets/schemas/dblp.md
+@@ -3,7 +3,7 @@
+ Dataset `dblp`, snapshot `dblp.xml.2026-11-01`. Manifest entry: `datasets.dblp`.
+ 
+ Status (phase 4, wave 0): these notes are read from the pinned DTD `dblp-2023-06-28.dtd` (obtained, sha256 in the
+-manifest), from 23 real records in `samples/dblp/dblp_real_sample.xml`, and from counts measured over the whole pinned
++manifest), from 25 real records in `samples/dblp/dblp_real_sample.xml`, and from counts measured over the whole pinned
+ dump (13,073,341 records, `count_dblp_venues.py`). The synthetic sample (`samples/dblp/dblp_synthetic_sample.xml`)
+ stays for edge cases the real dump does not contain.
+ 
+@@ -24,6 +24,10 @@ stays for edge cases the real dump does not contain.
+   4,051,478 of 13,073,341 records have at least one (article 2,390,253; inproceedings 1,605,628; data 23,039), but never
+   on `www` records. A `www` homepage record lists the person's name variants as `author` elements and may give an
+   `orcid.org` link as a `url` (254,738 of 4,230,393 `www` records).
++- A `www` homepage record that carries a `publtype` attribute (`disambiguation`, `group`, `noshow`) is not a person
++  (P4-24). `disambiguation` pages list colliding names, `group` pages describe a group. Real examples in the sample:
++  `homepages/27/0` (disambiguation) and `homepages/439/8834` (group). A whole-dump scan on 2026-11-12 found 35,695
++  disambiguation, 561 group and 104 noshow `www` records with a `homepages/` key.
+ - `data` records (software and datasets, Zenodo and similar) carry `stream` and `rel` children.
+ 
+ ## Reader hazards found in the real dump

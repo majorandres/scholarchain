@@ -1,0 +1,2140 @@
+diff --git a/datasets/README.md b/datasets/README.md
+index c21b658..c0b7c9d 100644
+--- a/datasets/README.md
++++ b/datasets/README.md
+@@ -4,17 +4,24 @@ Owner: dataset-engineer. The manifest `dataset-manifest.yaml` is the source of t
+ 
+ | Path | Tracked | Content |
+ |---|---|---|
+-| `dataset-manifest.yaml` | yes | DBLP, OpenAlex, Crossref, ORCID: license, snapshot, caps, linkage keys, samples |
++| `dataset-manifest.yaml` | yes | DBLP, OpenAlex, Crossref, ORCID: license, snapshot, caps, linkage keys, checksums, samples |
+ | `schemas/` | yes | schema notes and linkage-key tables per source |
+-| `samples/` | yes | small legal samples, each listed with sha256 in the manifest |
+-| `scripts/` | yes | `fetch_samples.py`, `download_dblp.sh`, `validate_manifest.py` |
+-| `raw/`, `downloads/`, `snapshots/` | no (gitignored) | request cache and log, full downloads. The cache keeps FULL responses (abstracts, ORCID biographies and keywords). It is never committed or uploaded, the scripts never overwrite it, and the human may delete it. Committed samples drop all of those. |
++| `samples/` | yes | small legal samples, each listed with sha256 in the manifest (DBLP: one real, one synthetic) |
++| `subsets/` | yes | `rule.yaml` (subset rule, venue list is a PLACEHOLDER), `venue-options.yaml` and `venue-proposal.md` (candidate venue sets with measured counts) |
++| `scripts/` | yes | `fetch_samples.py`, `download_dblp.sh`, `validate_manifest.py`, `dblp_stream.py`, `extract_dblp_real_sample.py`, `make_dblp_subsets.py`, `count_dblp_venues.py`, `analyze_venue_options.py` and the tests |
++| `raw/`, `downloads/`, `snapshots/` | no (gitignored) | the pinned DBLP dump and DTD (`raw/dblp/2026-11-01/`), derived venue tables, request cache and log. The cache keeps FULL responses (abstracts, ORCID biographies and keywords). It is never committed or uploaded, the scripts never overwrite it, and the human may delete it. Committed samples drop all of those. |
+ 
+-Commands (none needs a secret):
++Commands (none needs a secret, none uses the network):
+ 
+ - Run every script from the repository root as `python3 -B datasets/scripts/<script>.py` (no bytecode is written).
+-- `python3 -B datasets/scripts/validate_manifest.py` validates the manifest offline;
+-  `python3 -B datasets/scripts/test_validate_manifest.py` tests it and the ORCID rule.
++- `python3 -B datasets/scripts/validate_manifest.py` validates the manifest offline (`--verify-raw` also recomputes the
++  sha256 of the raw dump and DTD); `python3 -B datasets/scripts/test_validate_manifest.py` tests it and the ORCID rule.
++- `python3 -B datasets/scripts/test_make_dblp_subsets.py` tests the subset script and the record scanner on the real sample.
++- `python3 -B datasets/scripts/extract_dblp_real_sample.py` shows (dry run) how the real sample is selected from the
++  pinned dump; `--write` writes it. The dump is read, never modified.
++- `python3 -B datasets/scripts/make_dblp_subsets.py` dry-run counts for the tiers in `subsets/rule.yaml`; `--write`
++  is refused until the venue list is APPROVED by the human (P3-8). It reads the whole dump.
++- `python3 -B datasets/scripts/count_dblp_venues.py` and `analyze_venue_options.py` produced `subsets/venue-proposal.md`.
+ - `python3 -B datasets/scripts/fetch_samples.py` bounded sample mode: at most 50 requests per source per run,
+   1 request/second, cached, so a second run makes no request. Never downloads a corpus.
+ - `bash datasets/scripts/download_dblp.sh` prints the plan and the `aws s3 cp` commands. A full download needs
+diff --git a/datasets/dataset-manifest.yaml b/datasets/dataset-manifest.yaml
+index 67b136d..3e42700 100644
+--- a/datasets/dataset-manifest.yaml
++++ b/datasets/dataset-manifest.yaml
+@@ -33,7 +33,7 @@ sample_mode:
+ s3_layout:
+   raw: "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
+   status: PROJECT-CHOSEN
+-  sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
++  sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), dblp-real-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
+   core_config_mirror: "Core's config keys scholarchain.datasets.<source>.{maxRecords,maxBytes} (env SCHOLARCHAIN_DATASET_<SOURCE>_MAX_RECORDS and _MAX_BYTES) mirror each dataset's caps below. This manifest is the authority; core's defaults follow it (repair R-1)."
+ 
+ namespaces:
+@@ -57,6 +57,7 @@ datasets:
+       status: CITED
+       cite:
+         - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
++        - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 (the release page; the human downloaded the dump from it by hand on 2026-11-11, decision P3-19; dataset-engineer did not fetch it)"
+       note: "dblp.org/db/copyright was BLOCKED by Anubis bot protection for the orchestrator (Access Denied, Anubis v1.27.0). Our own scripted requests to https://dblp.org/rec/conf/kdd/ChenG16.xml and https://dblp.uni-trier.de/rec/conf/kdd/ChenG16.xml both returned HTTP 202 with a ~2983 byte body (a challenge page, not DBLP XML) on 2026-11-11. The block was recorded and not circumvented (D7)."
+     license:
+       value: "CC0 1.0 Universal; ODC-BY retained as a secondary license. Attribution is requested, not required."
+@@ -70,43 +71,61 @@ datasets:
+       cite:
+         - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
+     format:
+-      value: "XML (dblp.xml.gz plus dblp.dtd). The names are the conventional DBLP names; the DROPS page shows no file names."
+-      status: UNVERIFIED
+-      note: "File names, sizes and checksums for the pinned release were not visible on the collection page. The full-download script therefore takes the URLs from the human."
++      value: "XML, ISO-8859-1 (declared), one file dblp-2026-11-01.xml.gz plus the DTD dblp-2023-06-28.dtd that the file's DOCTYPE names (<!DOCTYPE dblp SYSTEM \"dblp-2023-06-28.dtd\">). Characters outside Latin-1 are DTD entities. The pinned dump sometimes puts the next record's start tag on the same line as the previous closing tag, so a reader must not assume one record per line. Layout observed in the dump header and records by datasets/scripts/dblp_stream.py."
++      status: MEASURED
++      measured_by: "python3 -B datasets/scripts/extract_dblp_real_sample.py and datasets/scripts/count_dblp_venues.py on 2026-11-11: both streamed dblp-2026-11-01.xml.gz (sha256 verified first); the declaration, DOCTYPE and the glued record boundaries are in datasets/samples/dblp/dblp_real_sample.xml and datasets/scripts/test_make_dblp_subsets.py"
++      note: "File names and the DOCTYPE come from the human's download (decision P3-19) and the measurement above. The earlier UNVERIFIED conventional names dblp.xml.gz and dblp.dtd are replaced by the real names."
+     size_estimate:
+-      value: "UNVERIFIED for the full dump. Samples: see samples[]. Subset targets (PROJECT-CHOSEN, not measured): 25k, 100k and 400k works."
+-      status: UNVERIFIED
++      value: "dblp-2026-11-01.xml.gz is 1,116,142,729 bytes (about 1.04 GiB); the DTD is 13,134 bytes. The dump holds 13,073,341 top-level records: article 4,500,269; inproceedings 3,994,940; www 4,230,393; phdthesis 158,401; incollection 71,247; proceedings 65,785; data 30,631; book 21,648; mastersthesis 27; person 0. Decompressed size was not measured. Subset targets (PROJECT-CHOSEN, not yet cut): about 25k, 100k and 400k works; the measured pool sizes are in datasets/subsets/venue-proposal.md."
++      status: MEASURED
++      measured_by: "bytes: dblp_stream.sha256_file during every script run (equal to the human's P3-19 sizes); record counts: python3 -B datasets/scripts/count_dblp_venues.py on 2026-11-11, one pass, datasets/raw/dblp/2026-11-01/venue-counts-v2/dump_facts.json (13,073,341 records read in 236.2 s)"
+     s3_prefixes:
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp.xml.gz, dblp.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp-2026-11-01.xml.gz, dblp-2023-06-28.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/subsets/<tier>/dblp-<tier>.xml.bz2   (subset tiers cut by datasets/scripts/make_dblp_subsets.py after the human approves the venue list; human upload; not cut yet)"
+       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-real-sample.2026-11-11/   (committed real sample; the label is PROJECT-CHOSEN)"
+     checksums:
+       value:
+-        dblp.xml.gz: UNVERIFIED
+-        dblp.dtd: UNVERIFIED
+-        policy: "download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to .over-cap.<...>) with a no-clobber move, so it is kept and never replaced by a later quarantined file. The script never computes a checksum and trusts it."
++        dblp-2026-11-01.xml.gz:
++          sha256: "0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18"
++          md5: "18ad5db59592406ec74289975c4b44cb"
++          bytes: 1116142729
++        dblp-2023-06-28.dtd:
++          sha256: "03ec35cb34a4227572a0e89da407b06b6e44a6cc23e19cabc3b49b702a5f897d"
++          md5: "96e4283e71886dec2173718957293648"
++          bytes: 13134
++        md5_source: "The two MD5 values are the ones the DROPS pages publish, checked by the human against the downloads (decision P3-19, docs/agent-runs/phase-03/decisions.md): https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 and https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.dtd.2023-06-28. dataset-engineer did not fetch those pages and did not recompute the MD5 (CITED via the human's record)."
++        sha256_source: "The sha256 values were computed by the human (P3-19) and recomputed by dataset-engineer on 2026-11-11 by streaming the files with hashlib (datasets/scripts/dblp_stream.py sha256_file in every script run, and python3 -B datasets/scripts/validate_manifest.py --verify-raw). They are MEASURED; DROPS publishes no sha256, so they are not cited to a page."
++        policy: "The scripts refuse unless the input sha256 and size equal these values (make_dblp_subsets.py, count_dblp_venues.py, extract_dblp_real_sample.py). download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to .over-cap.<...>) with a no-clobber move, so it is kept and never replaced by a later quarantined file. The raw files are never modified, moved, deleted or overwritten by any script."
+         samples: "see samples[].sha256"
+-      status: UNVERIFIED
++      status: MEASURED
++      measured_by: "sha256 and byte size recomputed by streaming on 2026-11-11 (python3 -B datasets/scripts/validate_manifest.py --verify-raw); the MD5 values are CITED in md5_source and are not recomputed"
++      cite:
++        - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 (MD5 of the .xml.gz, via the human's check, decision P3-19)"
++        - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.dtd.2023-06-28 (MD5 of the DTD, via the human's check, decision P3-19)"
+     subset_rule:
+-      id: dblp-subset-v1
++      id: dblp-subset-v2
+       status: PROJECT-CHOSEN
++      config: "datasets/subsets/rule.yaml (read by datasets/scripts/make_dblp_subsets.py)"
+       rule:
+-        - "Applied to the single pinned snapshot dblp.xml.2026-11-01."
+-        - "Pool = records of type article or inproceedings whose year is in [YEAR_FROM, YEAR_TO] and whose journal or booktitle is in the venue allowlist VENUES."
+-        - "Tier selection is deterministic and nested: sort the pool ascending by the lower-case hex sha256 of the DBLP record key (UTF-8), take the first N. Tier 25k is contained in tier 100k, which is contained in tier 400k."
++        - "Applied to the single pinned snapshot dblp.xml.2026-11-01, before Hadoop (decision H3): the subset script writes one bzip2 DBLP XML file per tier, records copied byte-for-byte; J01 parses whatever tier it is given."
++        - "Pool = records of type article or inproceedings whose venue key prefix (conf/<x> or journals/<x>) is in the approved venue list and whose year lies in the tier's year range."
++        - "Tiers are nested by year range inside the same venue set (decision P3-8): each tier's range contains the previous one's."
+         - "Enrichment is DOI driven: a DBLP work with an ee https://doi.org/... link gets OpenAlex and Crossref lookups; ORCID lookups follow ORCID iDs found in the OpenAlex and Crossref authorships."
+-      parameters_not_yet_fixed: "YEAR_FROM, YEAR_TO and VENUES are NOT fixed in this phase. They are an open question for the human (see unresolved_questions)."
++      parameters_not_yet_fixed: "VENUES is a placeholder (rule.yaml venues.status PLACEHOLDER-NOT-APPROVED) until the human approves an option from datasets/subsets/venue-proposal.md (P3-8). The year ranges in rule.yaml are placeholders too. make_dblp_subsets.py --write refuses to cut the real tiers while the list is not APPROVED. The v1 rule (first N by key hash) is retired."
+       tiers_estimates:
+-        - {name: tier-25k, target_works: 25000, status: "estimate, not measured"}
+-        - {name: tier-100k, target_works: 100000, status: "estimate, not measured; spec S2 minimum for the integrated functional run"}
+-        - {name: tier-400k, target_works: 400000, status: "estimate, not measured"}
+-      note: "Whether the pool for any venue/year choice contains 400k works with DOIs was not measured. The resulting edge counts are not known (S2 requires reporting actual counts)."
++        - {name: tier-25k, target_works: 25000, status: "target only; measured works for candidate windows are in datasets/subsets/venue-proposal.md"}
++        - {name: tier-100k, target_works: 100000, status: "target only; spec S2 minimum for the integrated functional run"}
++        - {name: tier-400k, target_works: 400000, status: "target only"}
++      note: "Measured (MEASURED, python3 -B datasets/scripts/count_dblp_venues.py then analyze_venue_options.py, 2026-11-11): no topical venue set reaches 400k works in 2015-2024; the volume-ranked broad option reaches 805,215 works with 5.3M distinct name pairs. The 25k : 100k : 400k ratio cannot come from year windows alone. See venue-proposal.md."
+     schema:
+       note: "schemas/dblp.md"
+-      summary: "<dblp> root; record elements article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www (+ data in newer dumps, UNVERIFIED); each has a key attribute and mdate; children author, editor, title, year, journal, booktitle, pages, ee, url, crossref and others. Described from the dblp.dtd convention; the pinned DTD itself was not obtained."
++      summary: "<dblp> root; top-level records of the DTD's ten kinds (article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www, person, data; person has 0 records in the pinned dump); each has key and mdate (mdate before key in the real dump); children author, editor, title, year, journal, booktitle, pages, ee, url, crossref, note, stream, rel and others. Read from the pinned DTD dblp-2023-06-28.dtd and the real sample."
+     linkage_keys:
+       - "dblp: record key (attribute key=) -> dblp:<key>"
++      - "dblp person: www record key homepages/... -> dblp:homepages/... (researcher id, decision H10); its author elements are the person's name variants (including the four-digit disambiguation suffix) and its url elements may hold an orcid.org link (254,738 of 4,230,393 www records, MEASURED by count_dblp_venues.py)"
+       - "doi: ee element https://doi.org/<doi> -> doi:<doi> (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
+-      - "orcid: author orcid= attribute -> orcid:<iD>. Existence of this attribute in the real dump is UNVERIFIED; the synthetic sample uses it."
++      - "orcid: author or editor orcid= attribute -> orcid:<iD>. MEASURED in the real dump: 4,051,478 of 13,073,341 records carry at least one orcid attribute (article 2,390,253; inproceedings 1,605,628; data 23,039; others fewer), none on www records (count_dblp_venues.py, dump_facts.json)"
+       - "author homonym suffix: names like 'Wei Wang 0001' are DBLP person disambiguation, not identifiers"
+     update_method:
+       value: "Monthly release pinned by label; never refreshed in place. A new month is a new snapshot label and a new S3 prefix. Download only through datasets/scripts/download_dblp.sh --full with human-supplied URLs and checksums."
+@@ -114,18 +133,24 @@ datasets:
+     caps:
+       max_records: 400000
+       max_bytes: 4294967296
+-      basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real file size is UNVERIFIED so the human confirms it before approving the download."
++      basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real .xml.gz is 1,116,142,729 bytes (MEASURED, see size_estimate), below that ceiling."
+     limitations:
+-      - "The sample is SYNTHETIC. Both dblp.org and dblp.uni-trier.de answered scripted requests with HTTP 202 challenge pages, so no real DBLP record is committed."
++      - "samples/dblp/dblp_real_sample.xml holds 23 real records copied byte-for-byte from the pinned dump (CC0). samples/dblp/dblp_synthetic_sample.xml stays for edge cases real data does not cover (see its edge_cases and schemas/dblp.md). The real sample has no multiline title, no person record and no non-ASCII byte because the pinned dump has none: count_dblp_venues.py found no title whose text before its first inline tag contains a newline, no person record and no byte above 0x7F in any of 13,073,341 records (MEASURED, dump_facts.json); non-ASCII characters appear only as DTD entities."
+       - "Record keys of the synthetic sample use the venue token 'synthetic' and match no real DBLP key."
+-      - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD, which matters to Phase 4."
+-      - "Author name strings are not identifiers; homonym suffixes exist."
++      - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD dblp-2023-06-28.dtd, which matters to Phase 4. The dump's DOCTYPE names the DTD by a relative file name."
++      - "The dump is not strictly one record per line: a closing tag can be followed by the next record's start tag on the same line. A line-based reader loses records (datasets/scripts/dblp_stream.py documents and handles this)."
++      - "Author name strings are not identifiers; homonym suffixes exist. orcid attributes are optional and mostly absent on older records."
++      - "Venue counts and tiers are specific to the pinned snapshot (datasets/subsets/venue-proposal.md)."
+     privacy_notes:
+       - "Personal data: author names and optional ORCID iDs of researchers; all published bibliographic metadata."
+-      - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump. CC0 allows reuse; dblp asks for attribution."
+-      - "The local cache holds no DBLP record (every scripted request was blocked); the committed sample is synthetic."
++      - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump, but www homepage records carry free-text affiliation notes and personal homepage URLs. CC0 allows reuse; dblp asks for attribution."
++      - "The committed real sample holds public bibliographic records only; its www records include affiliation notes and URLs as published by dblp. The gitignored raw folder holds the full dump and derived tables (venue counts, an author-name table with 3.2 million names); none of it is committed or uploaded by any script."
+     validation_commands:
+       - "python3 -B datasets/scripts/validate_manifest.py"
++      - "python3 -B datasets/scripts/validate_manifest.py --verify-raw   # also recomputes sha256 of the raw dump and DTD (streams 1.1 GB)"
++      - "python3 -B datasets/scripts/test_validate_manifest.py"
++      - "python3 -B datasets/scripts/test_make_dblp_subsets.py"
++      - "python3 -B datasets/scripts/make_dblp_subsets.py   # dry run: counts only; reads the whole dump; --write is refused until the venue list is APPROVED"
+       - "bash -n datasets/scripts/download_dblp.sh && shellcheck datasets/scripts/download_dblp.sh"
+       - "bash datasets/scripts/download_dblp.sh   # default: prints the plan, downloads nothing"
+ 
+@@ -330,6 +355,40 @@ samples:
+     license: "CC0 1.0, hand-written by the project (dataset-engineer); the bibliographic facts are public"
+     provenance: "Hand-built from the dblp.dtd convention because scripted DBLP access returned HTTP 202 challenges (D8). Not real DBLP data."
+     edge_cases: "DOCTYPE with external DTD; entities; multiline title; inline markup; numeric character references; missing optional fields; repeated author; homonym suffix; author orcid attribute; record types inproceedings, article, proceedings, incollection, phdthesis, book, www"
++  - path: samples/dblp/dblp_real_sample.xml
++    source_dataset: dblp
++    format: xml
++    synthetic: false
++    sha256: 8cdd2a08b76426b2dac112eca5c37b2b1dfd254fbc6e34e5f25c1e2fa8fce593
++    record_count: 23
++    license: "CC0 1.0 Universal (dblp metadata, cited at datasets.dblp.license); records copied byte-for-byte from the pinned dump"
++    provenance: "Extracted on 2026-11-11 by python3 -B datasets/scripts/extract_dblp_real_sample.py from dblp-2026-11-01.xml.gz (sha256 0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18, verified before reading), under the dump's own XML declaration and DOCTYPE. The first small record (at most 3500 bytes) that meets each criterion, in file order; the script prints the criterion each record satisfies. Record separators are newlines; record bytes are unchanged."
++    edge_cases: "all record types except person (none in the dump): incollection, book, proceedings, mastersthesis, data, article, inproceedings, phdthesis, www; author orcid attributes (series/sapere/Freed13, conf/dac/RoquetSRTSK24, data/13/WangB26a); www with an orcid.org url and a disambiguated name variant (homepages/52/2402-2); www with several name variants (homepages/52/2073); disambiguated author names 0001/00NN (conf/dac/JiangLZWGWYLWHL25, conf/rlc/0001S024); entities in an author name (series/sci/GayB13), in a title (conf/dac/LevitanC09, a data title with &quot;), in a school (ms/Klaas2007) and in a www name (homepages/52/2402-2); inline markup in a title (reference/crypt/Kaliski11w); records without author, year, pages or ee (dblpnote/neverpublished, journals/cai/Nissan98, conf/dac/GordonO64); several ee links; a key venue prefix conf/rlc on an article; teams of 0, 1, 2, 3, 6, 7 and 11 authors. Not covered because absent from the dump: multiline title, person record, non-ASCII bytes."
++    record_types: [article, book, data, incollection, inproceedings, mastersthesis, phdthesis, proceedings, www]
++    record_keys:
++      - reference/vision/X14bd
++      - reference/vision/2014
++      - reference/crypt/Kaliski11w
++      - reference/med/2013
++      - ms/Klaas2007
++      - data/13/WangB26a
++      - dblpnote/neverpublished
++      - series/sapere/Freed13
++      - series/sapere/BerkeleyR13
++      - series/sapere/BishopNC13
++      - series/ssw/Vougiouklis20
++      - series/sci/MizunoL15
++      - series/sci/GayB13
++      - conf/dac/RoquetSRTSK24
++      - conf/dac/GordonO64
++      - conf/dac/JiangLZWGWYLWHL25
++      - conf/dac/LevitanC09
++      - conf/rlc/0001S024
++      - conf/rlc/AyoubSZCGSS24
++      - conf/www/CibranVVSJ07
++      - homepages/52/2402-2
++      - homepages/52/2073
++      - journals/cai/Nissan98
+   - path: samples/openalex/works_sample.jsonl
+     source_dataset: openalex
+     format: jsonl
+@@ -356,9 +415,10 @@ samples:
+     provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, rebuilt offline from the local cache under decision P3-9 (zero new requests), trimmed to iD, names and affiliation names"
+ 
+ unresolved_questions:
+-  - "Real DBLP sample: dblp.org and dblp.uni-trier.de returned HTTP 202 challenge pages to scripted requests. Needs the human (for example a hand-downloaded record or the official release) before a real DBLP sample can be committed."
+-  - "DBLP release file names, sizes and checksums for dblp.xml.2026-11-01 are UNVERIFIED; the human must supply URLs and sha256 values to download_dblp.sh."
+-  - "Subset parameters YEAR_FROM, YEAR_TO and VENUES are undecided, so the pool size and the 25k/100k/400k tiers are not measured."
++  - "RESOLVED in phase 4 wave 0 (P3-20): the real DBLP sample (samples/dblp/dblp_real_sample.xml, 23 records) and the DBLP file names, sizes and checksums. Still open: dblp.org and dblp.uni-trier.de challenge scripted requests, so the dblp copyright page is not cited by dataset-engineer; the license rests on the Dagstuhl announcement. The MD5 values are cited through the human's P3-19 record, not fetched."
++  - "Subset parameters: the venue list and the year windows need the human's choice (P3-8). Measured pool sizes for four candidate sets are in datasets/subsets/venue-proposal.md. No topical set reaches 400k works, and 400k works means about 2.5M to 3M edges; the 25k : 100k : 400k ratio cannot come from nested year windows alone. rule.yaml holds a PLACEHOLDER list, and the real tiers are not cut."
++  - "The pinned dump has no multiline title, no person record and no non-ASCII byte (MEASURED over all 13,073,341 records); the real sample therefore cannot cover them. The synthetic sample keeps the multiline title and numeric character references."
++  - "datasets/raw/dblp/2026-11-01/venue-counts/ is superseded output of a first line-based scan that lost records; venue-counts-v2/ is the valid one. Only the human may delete the old folder."
+   - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
+   - "ORCID: whether the committed sample may be redistributed beyond the private repository under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented. The Public Data File CC0 page was cited by the human (P3-9) and not fetched by dataset-engineer."
+   - "Details labelled UNVERIFIED by repair-02 (finding 17): the ODC-BY version and the attribution wording for dblp, OpenAlex 429 triggers, the help.openalex.org/pricing 404, and the OpenAlex rate-limit header name."
+diff --git a/datasets/schemas/dblp.md b/datasets/schemas/dblp.md
+index a414e71..ee7cd5a 100644
+--- a/datasets/schemas/dblp.md
++++ b/datasets/schemas/dblp.md
+@@ -2,23 +2,50 @@
+ 
+ Dataset `dblp`, snapshot `dblp.xml.2026-11-01`. Manifest entry: `datasets.dblp`.
+ 
+-Status: these notes describe the DBLP XML shape as used by the committed SYNTHETIC sample
+-(`samples/dblp/dblp_synthetic_sample.xml`) and by general knowledge of `dblp.dtd`. The pinned
+-`dblp.dtd` for the November 2026 release was NOT obtained in this phase, so element lists are
+-UNVERIFIED against it. Phase 4 (hadoop-engineer) must re-check them against the real DTD.
++Status (phase 4, wave 0): these notes are read from the pinned DTD `dblp-2023-06-28.dtd` (obtained, sha256 in the
++manifest), from 23 real records in `samples/dblp/dblp_real_sample.xml`, and from counts measured over the whole pinned
++dump (13,073,341 records, `count_dblp_venues.py`). The synthetic sample (`samples/dblp/dblp_synthetic_sample.xml`)
++stays for edge cases the real dump does not contain.
+ 
+ ## Structure
+ 
+-- Root `<dblp>`, with an XML declaration (the dump is declared ISO-8859-1) and `<!DOCTYPE dblp SYSTEM "dblp.dtd">`.
+-- Record elements: `article`, `inproceedings`, `proceedings`, `book`, `incollection`, `phdthesis`,
+-  `mastersthesis`, `www` (homepage/person record). Newer dumps may add `data` (UNVERIFIED).
+-- Attributes: `key` (record key, the DBLP identifier), `mdate` (last modified).
+-- Common children: `author`, `editor`, `title`, `year`, `journal`, `booktitle`, `volume`, `number`,
+-  `pages`, `publisher`, `isbn`, `series`, `school`, `ee` (electronic edition, often `https://doi.org/<doi>`),
+-  `url`, `crossref` (key of the parent proceedings).
+-- `author` may carry an `orcid` attribute (UNVERIFIED for the real dump; present in the synthetic sample).
++- File: `dblp-2026-11-01.xml.gz`. XML declaration `<?xml version="1.0" encoding="ISO-8859-1"?>`, then
++  `<!DOCTYPE dblp SYSTEM "dblp-2023-06-28.dtd">`, then `<dblp>`. Characters outside Latin-1 are DTD entities. The pinned
++  dump holds no byte above 0x7F (MEASURED); everything non-ASCII is an entity (`&uuml;`) or a numeric reference.
++- The DTD's root allows ten record elements: `article`, `inproceedings`, `proceedings`, `book`, `incollection`,
++  `phdthesis`, `mastersthesis`, `www`, `person`, `data`. Counts in the pinned dump: article 4,500,269; www 4,230,393;
++  inproceedings 3,994,940; phdthesis 158,401; incollection 71,247; proceedings 65,785; data 30,631; book 21,648;
++  mastersthesis 27; person 0.
++- Record layout: attributes `key` (record key, the DBLP identifier), `mdate` (last modified; in the real dump it comes
++  BEFORE `key`), and optionally `publtype`, `cdate`. Children (the DTD's `field` list): `author`, `editor`, `title`,
++  `booktitle`, `pages`, `year`, `address`, `journal`, `volume`, `number`, `month`, `url`, `ee`, `cdrom`, `cite`,
++  `publisher`, `note`, `crossref`, `isbn`, `series`, `school`, `chapter`, `publnr`, `stream`, `rel`.
++- `author` and `editor` may carry `orcid`, `aux`, `bibtex`, `label`, `type`. `orcid` is common in the real dump:
++  4,051,478 of 13,073,341 records have at least one (article 2,390,253; inproceedings 1,605,628; data 23,039), but never
++  on `www` records. A `www` homepage record lists the person's name variants as `author` elements and may give an
++  `orcid.org` link as a `url` (254,738 of 4,230,393 `www` records).
++- `data` records (software and datasets, Zenodo and similar) carry `stream` and `rel` children.
+ 
+-## Parser edge cases (all present in the synthetic sample)
++## Reader hazards found in the real dump
++
++| Hazard | Evidence |
++|---|---|
++| NOT one record per line: a closing tag may be followed by the next record's start tag on the same line (`</incollection><incollection mdate=... key=...>`). A line-based reader silently loses records. | first venue-count pass (line based) lost records and was discarded; `dblp_stream.py` scans tags, not lines; `test_make_dblp_subsets.py` has a glued-records case |
++| `mdate` before `key`; `key` is not the first attribute | every record of the real sample |
++| DTD entities for every non-ASCII character (`&eacute;`, `&szlig;`, `&uuml;`, `&ccedil;`) and for `&quot;`, `&amp;` | real sample: `series/sci/GayB13`, `ms/Klaas2007`, `data/13/WangB26a` |
++| Inline markup in a title (`<i>`, `<sub>`, `<sup>`) | `reference/crypt/Kaliski11w` |
++| Missing optional fields: no author, year, pages or ee | `dblpnote/neverpublished`, `journals/cai/Nissan98`, `conf/dac/GordonO64` |
++| Record type does not follow the key prefix: an `article` with key `conf/rlc/...` | `conf/rlc/0001S024` |
++| Disambiguated names `Name 0001`: dblp person disambiguation, not an identifier; also inside `www` name variants | `conf/dac/JiangLZWGWYLWHL25`, `homepages/52/2402-2` |
++| Several `ee` links, only one a DOI | `conf/dac/RoquetSRTSK24` |
++| Records without a year: 4,230,376 of the 4,230,393 `www`, 2,905 `data`, 3 `article` (MEASURED) | `dump_facts.json` |
++| Large teams: up to 450 authors in the venue sets measured | `datasets/subsets/venue-proposal.md` |
++
++No title with a newline in its leading text, no `person` record and no non-ASCII byte exists in the pinned dump (MEASURED
++over all records). The synthetic sample keeps a multiline title, numeric character references and `&mdash;`, so
++the parser tests can still cover them.
++
++## Parser edge cases in the synthetic sample (hand written, not real)
+ 
+ | Case | Where in the sample |
+ |---|---|
+@@ -40,11 +67,19 @@ Because the real file uses DTD entities, a plain XML parser without the DTD fail
+ | Raw form | Normalized key |
+ |---|---|
+ | `key="conf/x/Y20"` | `dblp:conf/x/Y20` |
++| `<www key="homepages/52/3176">` | `dblp:homepages/52/3176` (researcher ID, decision H10) |
+ | `<ee>https://doi.org/10.1145/ABC</ee>` | `doi:10.1145/abc` |
+-| `<author orcid="0000-0002-1825-0097">` | `orcid:0000-0002-1825-0097` |
++| `<author orcid="0000-0002-1825-0097">` or `<editor orcid=...>` | `orcid:0000-0002-1825-0097` |
++| `<url>https://orcid.org/0000-0001-9057-8057</url>` in a `www` record | `orcid:0000-0001-9057-8057` (person-level link) |
+ 
+ The author name string (with its homonym suffix) is not an identifier.
+ 
++## Venue key and subsets
++
++Venue key = first two segments of the DBLP key when it starts with `conf/` or `journals/` (`conf/sigmod`,
++`journals/pvldb`). Subset tiers are cut from the dump by `scripts/make_dblp_subsets.py` using `subsets/rule.yaml`;
++candidate venue sets with measured sizes are in `subsets/venue-proposal.md`.
++
+ ## Provenance fields to carry
+ 
+ `source_dataset=dblp`, `snapshot=dblp.xml.2026-11-01`, source record ID = `key`, plus the run ID and schema
+diff --git a/datasets/scripts/test_validate_manifest.py b/datasets/scripts/test_validate_manifest.py
+index df6e0f4..d7c9162 100644
+--- a/datasets/scripts/test_validate_manifest.py
++++ b/datasets/scripts/test_validate_manifest.py
+@@ -106,6 +106,36 @@ def main():
+         save(root, m)
+         cases.append(("missing pacing value (sample_mode.min_seconds_between_requests_per_source)", root,
+                       "sample_mode.min_seconds_between_requests_per_source must be a positive number"))
++        def real_dblp(m):
++            return next(s for s in m["samples"] if s["source_dataset"] == "dblp" and s["synthetic"] is False)
++
++        root, m = scratch(tmp, "keys")
++        real_dblp(m)["record_keys"][0] = "reference/vision/WRONG"
++        save(root, m)
++        cases.append(("real DBLP sample: record_keys differ from the file", root,
++                      "record_keys do not match the keys in the file, in order"))
++        root, m = scratch(tmp, "types")
++        real_dblp(m)["record_types"] = real_dblp(m)["record_types"][1:]
++        save(root, m)
++        cases.append(("real DBLP sample: record_types differ from the file", root, "record_types"))
++        root, m = scratch(tmp, "nokeys")
++        del real_dblp(m)["record_keys"]
++        save(root, m)
++        cases.append(("real DBLP sample: record_keys missing", root, "a real DBLP sample needs record_keys and record_types"))
++        root, m = scratch(tmp, "dblpsha")
++        m["datasets"]["dblp"]["checksums"]["value"]["dblp-2026-11-01.xml.gz"]["sha256"] = "UNVERIFIED"
++        save(root, m)
++        cases.append(("DBLP dump sha256 not a hex digest", root,
++                      "dblp.checksums.dblp-2026-11-01.xml.gz.sha256 is not 64 lower-case hex digits"))
++        root, m = scratch(tmp, "dtdmissing")
++        del m["datasets"]["dblp"]["checksums"]["value"]["dblp-2023-06-28.dtd"]
++        save(root, m)
++        cases.append(("DBLP DTD checksum entry missing", root, "dblp.checksums.value lacks an entry for dblp-2023-06-28.dtd"))
++        root, m = scratch(tmp, "truncated")
++        save(root, m)
++        p = root / "samples" / "dblp" / "dblp_real_sample.xml"
++        p.write_bytes(p.read_bytes().replace(b"</dblp>\n", b""))
++        cases.append(("real DBLP sample without the closing </dblp>", root, "does not end with </dblp>"))
+         for label, root, expected in cases:
+             rc, out = run(root)
+             check("broken: %s" % label, rc == 1 and expected in out,
+@@ -117,6 +147,8 @@ def main():
+         ('<article mdate="2020-01-01" key="a/b/C2">', 1),
+         ("<inproceedings mdate='2020-01-01' publtype='x' key='a/b/C3'>", 1),
+         ('<www mdate="2020-01-01" key="homepages/x/Y">', 1),
++        ('<data mdate="2026-10-30" key="data/13/WangB26a">', 1),
++        ('<person key="homepages/x/Z" mdate="2020-01-01">', 1),
+         ('<article mdate="2020-01-01">', 0),
+         ('<article-x key="a">', 0),
+         ('<article mdate="k key=1">', 0),
+diff --git a/datasets/scripts/validate_manifest.py b/datasets/scripts/validate_manifest.py
+index 3f52976..42f2ef2 100644
+--- a/datasets/scripts/validate_manifest.py
++++ b/datasets/scripts/validate_manifest.py
+@@ -6,7 +6,11 @@ hard caps (records and bytes) are present and positive; the schema note exists;
+ is listed, exists, matches its sha256 and record count, and carries a license; synthetic samples are
+ labelled in the manifest and in the file; identifiers link across the four sources.
+ 
+-Usage: python3 -B datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE]
++Phase 4 additions: the DBLP checksum entries (sha256, md5, bytes of the pinned dump and DTD); every DBLP sample
++is a complete document (declaration, DOCTYPE, </dblp>); a real DBLP sample lists record_keys and record_types
++that match the file and holds at most 60 records; --verify-raw recomputes the sha256 of the raw files.
++
++Usage: python3 -B datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE] [--verify-raw]
+ Exit code 0 when valid, 1 when any check fails.
+ """
+ import argparse
+@@ -24,7 +28,7 @@ REQUIRED = ["source", "license", "snapshot", "format", "size_estimate", "s3_pref
+             "caps"]
+ FACT_FIELDS = ["source", "license", "snapshot", "format", "size_estimate", "checksums", "update_method"]
+ STATUSES = {"CITED", "UNVERIFIED", "PROJECT-CHOSEN", "MEASURED"}
+-DBLP_TYPES = "article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|data"
++DBLP_TYPES = "article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|person|data"
+ 
+ # A record start tag whose key attribute may be in any position (for example mdate before key).
+ _ATTR = r"""\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*')"""
+@@ -87,6 +91,83 @@ def count_records(path, text):
+     return len(re.findall(DBLP_RECORD_RE, text))
+ 
+ 
++def dblp_record_list(text):
++    """[(type, key)] in file order, using the same start-tag regex as count_records."""
++    out = []
++    for m in re.finditer(DBLP_RECORD_RE, text):
++        t = re.match(r"<([A-Za-z]+)", m.group(0)).group(1)
++        out.append((t, re.search(r"""key\s*=\s*["']([^"']*)["']""", m.group(0)).group(1)))
++    return out
++
++
++def check_dblp_sample(rel, s, text):
++    """A DBLP sample must be a valid DBLP document shell; a real one must list its record keys and types."""
++    if not text.startswith("<?xml"):
++        err("sample %s: does not start with an XML declaration" % rel)
++    if "<!DOCTYPE dblp SYSTEM" not in text:
++        err("sample %s: has no DOCTYPE dblp SYSTEM line" % rel)
++    if not text.rstrip().endswith("</dblp>"):
++        err("sample %s: does not end with </dblp>" % rel)
++    recs = dblp_record_list(text)
++    if s.get("synthetic") is False:
++        keys = s.get("record_keys")
++        types = s.get("record_types")
++        if not keys or not types:
++            err("sample %s: a real DBLP sample needs record_keys and record_types" % rel)
++            return
++        if len(recs) > 60:
++            err("sample %s: %d records, the limit is 60" % (rel, len(recs)))
++        if [k for _, k in recs] != list(keys):
++            err("sample %s: record_keys do not match the keys in the file, in order" % rel)
++        if sorted({t for t, _ in recs}) != sorted(types):
++            err("sample %s: record_types %s do not match the types in the file %s" % (
++                rel, sorted(types), sorted({t for t, _ in recs})))
++
++
++def check_dblp_checksums(ds):
++    """datasets.dblp.checksums must give sha256, bytes and md5 for the pinned dump and DTD (phase 4 P3-20)."""
++    v = (ds.get("dblp", {}).get("checksums") or {}).get("value")
++    if not isinstance(v, dict):
++        err("dblp.checksums.value must be a mapping")
++        return
++    for name in ("dblp-2026-11-01.xml.gz", "dblp-2023-06-28.dtd"):
++        e = v.get(name)
++        if not isinstance(e, dict):
++            err("dblp.checksums.value lacks an entry for %s" % name)
++            continue
++        if not re.fullmatch(r"[0-9a-f]{64}", str(e.get("sha256", ""))):
++            err("dblp.checksums.%s.sha256 is not 64 lower-case hex digits" % name)
++        if not re.fullmatch(r"[0-9a-f]{32}", str(e.get("md5", ""))):
++            err("dblp.checksums.%s.md5 is not 32 lower-case hex digits" % name)
++        if not (isinstance(e.get("bytes"), int) and e["bytes"] > 0):
++            err("dblp.checksums.%s.bytes must be a positive integer" % name)
++
++
++def verify_raw(ds, root):
++    """Optional (--verify-raw): recompute the sha256 of the gitignored raw files and compare with the manifest."""
++    v = (ds.get("dblp", {}).get("checksums") or {}).get("value") or {}
++    raw = root / "raw" / "dblp" / "2026-11-01"
++    for name in ("dblp-2023-06-28.dtd", "dblp-2026-11-01.xml.gz"):
++        e = v.get(name)
++        p = raw / name
++        if not isinstance(e, dict):
++            continue
++        if not p.is_file():
++            err("--verify-raw: %s is not present" % p)
++            continue
++        h = hashlib.sha256()
++        n = 0
++        with open(p, "rb") as f:
++            for chunk in iter(lambda: f.read(1 << 22), b""):
++                h.update(chunk)
++                n += len(chunk)
++        if h.hexdigest() != e.get("sha256") or n != e.get("bytes"):
++            err("--verify-raw: %s is %s, %d bytes; manifest says %s, %s bytes" % (
++                name, h.hexdigest(), n, e.get("sha256"), e.get("bytes")))
++        else:
++            print("verified raw file %s: sha256 %s, %d bytes" % (name, h.hexdigest(), n))
++
++
+ def dois_in(text, kind):
+     if kind == "xml":
+         return {m.lower() for m in re.findall(r"<ee>https?://(?:dx\.)?doi\.org/([^<\s]+)</ee>", text)}
+@@ -103,6 +184,8 @@ def main():
+     ap = argparse.ArgumentParser()
+     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+     ap.add_argument("--manifest")
++    ap.add_argument("--verify-raw", action="store_true",
++                    help="also recompute sha256 of the gitignored raw DBLP dump and DTD (streams about 1.1 GB)")
+     a = ap.parse_args()
+     root = Path(a.root)
+     mpath = Path(a.manifest) if a.manifest else root / "dataset-manifest.yaml"
+@@ -143,6 +226,9 @@ def main():
+                 p = sch.get("note")
+                 if not p or not (root / p).is_file():
+                     err("%s.schema.note %r does not exist under %s" % (name, p, root))
++    check_dblp_checksums(ds)
++    if a.verify_raw:
++        verify_raw(ds, root)
+     listed = set()
+     texts = {}
+     for s in m.get("samples") or []:
+@@ -172,6 +258,8 @@ def main():
+             err("sample %s: file says SYNTHETIC but the manifest marks it real" % rel)
+         if not isinstance(s.get("synthetic"), bool):
+             err("sample %s: 'synthetic' must be true or false" % rel)
++        if s.get("source_dataset") == "dblp":
++            check_dblp_sample(rel, s, text)
+     on_disk = {str(p.relative_to(root)) for p in (root / "samples").rglob("*") if p.is_file()}
+     for extra in sorted(on_disk - listed):
+         err("sample file %s is not listed in the manifest" % extra)
+diff --git a/datasets/samples/dblp/dblp_real_sample.xml b/datasets/samples/dblp/dblp_real_sample.xml
+new file mode 100644
+index 0000000..c0e8ee1
+--- /dev/null
++++ b/datasets/samples/dblp/dblp_real_sample.xml
+@@ -0,0 +1,258 @@
++<?xml version="1.0" encoding="ISO-8859-1"?>
++<!DOCTYPE dblp SYSTEM "dblp-2023-06-28.dtd">
++<dblp>
++<incollection mdate="2017-07-12" key="reference/vision/X14bd" publtype="encyclopedia">
++<title>Curvedness.</title>
++<pages>159</pages>
++<year>2014</year>
++<booktitle>Computer Vision, A Reference Guide</booktitle>
++<ee>https://doi.org/10.1007/978-0-387-31439-6_100117</ee>
++<url>db/reference/vision/vision2014.html#X14bd</url>
++</incollection>
++<book mdate="2017-05-16" key="reference/vision/2014">
++<editor>Katsushi Ikeuchi</editor>
++<title>Computer Vision, A Reference Guide</title>
++<publisher>Springer</publisher>
++<year>2014</year>
++<isbn>978-0-387-30771-8</isbn>
++<isbn>978-0-387-31439-6</isbn>
++<ee>https://doi.org/10.1007/978-0-387-31439-6</ee>
++<booktitle>Computer Vision, A Reference Guide</booktitle>
++<url>db/reference/vision/vision2014.html</url>
++</book>
++<incollection mdate="2017-07-12" key="reference/crypt/Kaliski11w" publtype="encyclopedia">
++<author>Burt Kaliski</author>
++<title><i>O</i>-Notation.</title>
++<pages>881-882</pages>
++<year>2011</year>
++<booktitle>Encyclopedia of Cryptography and Security (2nd Ed.)</booktitle>
++<ee>https://doi.org/10.1007/978-1-4419-5906-5_423</ee>
++<crossref>reference/crypt/2011</crossref>
++<url>db/reference/crypt/crypt2011.html#Kaliski11w</url>
++</incollection>
++<proceedings mdate="2017-05-16" key="reference/med/2013">
++<editor>Borko Furht</editor>
++<editor>Ankur Agarwal</editor>
++<title>Handbook of Medical and Healthcare Technologies</title>
++<year>2013</year>
++<publisher>Springer</publisher>
++<ee>https://doi.org/10.1007/978-1-4614-8495-0</ee>
++<isbn>978-1-4614-8494-3</isbn>
++<url>db/reference/med/med2013.html</url>
++</proceedings>
++<mastersthesis mdate="2020-03-12" key="ms/Klaas2007">
++<author>Vanessa C. Klaas</author>
++<title>Who's Who in the World Wide Web: Approaches to Name Disambiguation</title>
++<year>2007</year>
++<school>Diplomarbeit, LMU M&uuml;nchen, Informatik</school>
++<ee type="oa">http://www.pms.ifi.lmu.de/publikationen/diplomarbeiten/Vanessa.Klaas/thesis.pdf</ee>
++</mastersthesis>
++<data mdate="2026-10-30" key="data/13/WangB26a">
++<author orcid="0000-0003-0847-1029">Zhi-Wei Wang</author>
++<author orcid="0000-0003-4790-136X">Samuel Leon Braunstein</author>
++<title>Codes for &quot;Emergent Spacetime and the Large-angle CMB Anomalies: A Derived Primordial Cutoff&quot;.</title>
++<publisher>Zenodo</publisher>
++<year>2026</year>
++<month>August</month>
++<ee type="oa">https://doi.org/10.5281/zenodo.22115603</ee>
++<stream>streams/repo/zenodo</stream>
++<rel type="versionOf" uri="https://doi.org/10.5281/zenodo.22115602" label="Version 1" sort="1"></rel>
++</data>
++<article mdate="2017-06-08" key="dblpnote/neverpublished" publtype="informal">
++<title>(was never published)</title>
++</article>
++<inproceedings mdate="2022-10-02" key="series/sapere/Freed13">
++<author orcid="0000-0002-4182-3228">Sam Freed</author>
++<title>Practical Introspection as Inspiration for AI.</title>
++<pages>167-177</pages>
++<year>2011</year>
++<booktitle>PT-AI</booktitle>
++<ee>https://doi.org/10.1007/978-3-642-31674-6_12</ee>
++<crossref>series/sapere/2013-5</crossref>
++<url>db/series/sapere/sapere5.html#Freed13</url>
++</inproceedings>
++<inproceedings mdate="2023-09-30" key="series/sapere/BerkeleyR13">
++<author>Istvan S. N. Berkeley</author>
++<author orcid="0000-0002-4414-6920">Claiborne Rice</author>
++<title>Machine Mentality?</title>
++<pages>1-15</pages>
++<year>2011</year>
++<booktitle>PT-AI</booktitle>
++<ee>https://doi.org/10.1007/978-3-642-31674-6_1</ee>
++<crossref>series/sapere/2013-5</crossref>
++<url>db/series/sapere/sapere5.html#BerkeleyR13</url>
++</inproceedings>
++<inproceedings mdate="2025-09-06" key="series/sapere/BishopNC13">
++<author>John Mark Bishop</author>
++<author orcid="0000-0001-9414-9049">Slawomir J. Nasuto</author>
++<author>Bob Coecke</author>
++<title>'Quantum Linguistics' and Searle's Chinese Room Argument.</title>
++<pages>17-28</pages>
++<year>2011</year>
++<booktitle>PT-AI</booktitle>
++<ee>https://doi.org/10.1007/978-3-642-31674-6_2</ee>
++<crossref>series/sapere/2013-5</crossref>
++<url>db/series/sapere/sapere5.html#BishopNC13</url>
++</inproceedings>
++<phdthesis mdate="2021-07-17" key="series/ssw/Vougiouklis20">
++<author>Pavlos Vougiouklis</author>
++<title>Neural Generation of Textual Summaries from Knowledge Base Triples</title>
++<publisher>IOS Press</publisher>
++<year>2020</year>
++<series href="db/series/ssw/index.html">Studies on the Semantic Web</series>
++<volume>45</volume>
++<pages>1-152</pages>
++<school>University of Southampton, UK</school>
++<isbn>978-1-64368-066-8</isbn>
++<isbn>978-1-64368-067-5</isbn>
++<ee>https://doi.org/10.3233/SSW200006-mono</ee>
++<ee>https://d-nb.info/1210734702</ee>
++</phdthesis>
++<inproceedings mdate="2023-06-26" key="series/sci/MizunoL15">
++<author orcid="0000-0001-8061-7657">Osamu Mizuno</author>
++<author>Junwei Liang 0002</author>
++<title>Does a Code Review Tool Evolve as the Developer Intended?</title>
++<pages>59-74</pages>
++<year>2014</year>
++<booktitle>Software Engineering Research, Management and Applications</booktitle>
++<ee>https://doi.org/10.1007/978-3-319-11265-7_5</ee>
++<crossref>series/sci/2015-578</crossref>
++<url>db/series/sci/sci578.html#MizunoL15</url>
++</inproceedings>
++<inproceedings mdate="2017-05-16" key="series/sci/GayB13">
++<author>Dominique Gay</author>
++<author>Marc Boull&eacute;</author>
++<title>A Bayesian Criterion for Evaluating the Robustness of Classification Rules in Binary Data Sets.</title>
++<pages>3-21</pages>
++<year>2011</year>
++<booktitle>EGC (best of volume)</booktitle>
++<ee>https://doi.org/10.1007/978-3-642-35855-5_1</ee>
++<crossref>series/sci/2013-471</crossref>
++<url>db/series/sci/sci471.html#GayB13</url>
++</inproceedings>
++<inproceedings mdate="2025-01-19" key="conf/dac/RoquetSRTSK24">
++<author orcid="0009-0001-8458-516X">Lucas Roquet</author>
++<author orcid="0000-0002-3504-9862">Fernando Fernandes dos Santos</author>
++<author orcid="0000-0002-0821-1879">Paolo Rech</author>
++<author orcid="0000-0003-1484-5162">Marcello Traiola</author>
++<author orcid="0000-0003-4334-6418">Olivier Sentieys</author>
++<author orcid="0000-0002-9293-469X">Angeliki Kritikakou</author>
++<title>Cross-Layer Reliability Evaluation and Efficient Hardening of Large Vision Transformers Models.</title>
++<pages>291:1-291:6</pages>
++<year>2024</year>
++<booktitle>DAC</booktitle>
++<ee>https://doi.org/10.1145/3649329.3655688</ee>
++<ee>https://www.wikidata.org/entity/Q131132528</ee>
++<crossref>conf/dac/2024</crossref>
++<url>db/conf/dac/dac2024.html#RoquetSRTSK24</url>
++</inproceedings>
++<inproceedings mdate="2025-01-19" key="conf/dac/GordonO64">
++<author>Michael Gordon</author>
++<author>Arthur Oratorio</author>
++<title>Printer graphics: New horizons in graphic output on the IBM 1403 printer.</title>
++<year>1964</year>
++<booktitle>DAC</booktitle>
++<ee>https://doi.org/10.1145/800265.810750</ee>
++<ee>https://www.wikidata.org/entity/Q130970752</ee>
++<crossref>conf/dac/1964</crossref>
++<url>db/conf/dac/dac1964.html#GordonO64</url>
++</inproceedings>
++<inproceedings mdate="2026-05-07" key="conf/dac/JiangLZWGWYLWHL25">
++<author>Xun Jiang 0002</author>
++<author>Haoran Lu</author>
++<author orcid="0000-0001-5995-4763">Yuxuan Zhao 0001</author>
++<author>Jiarui Wang</author>
++<author>Zizheng Guo 0001</author>
++<author>Heng Wu 0007</author>
++<author>Bei Yu 0001</author>
++<author orcid="0000-0002-2267-5282">Sung Kyu Lim</author>
++<author>Runsheng Wang</author>
++<author>Ru Huang 0001</author>
++<author>Yibo Lin</author>
++<title>A Systematic Approach for Multi-objective Double-side Clock Tree Synthesis.</title>
++<pages>1-7</pages>
++<year>2025</year>
++<booktitle>DAC</booktitle>
++<ee>https://doi.org/10.1109/DAC63849.2025.11133160</ee>
++<crossref>conf/dac/2025</crossref>
++<url>db/conf/dac/dac2025.html#JiangLZWGWYLWHL25</url>
++<stream>streams/conf/dac</stream>
++</inproceedings>
++<inproceedings mdate="2018-11-06" key="conf/dac/LevitanC09">
++<author>Steven P. Levitan</author>
++<author>Donald M. Chiarulli</author>
++<title>Massively parallel processing: it's d&eacute;j&agrave; vu all over again.</title>
++<pages>534-538</pages>
++<year>2009</year>
++<booktitle>DAC</booktitle>
++<ee>https://doi.org/10.1145/1629911.1630050</ee>
++<crossref>conf/dac/2009</crossref>
++<url>db/conf/dac/dac2009.html#LevitanC09</url>
++</inproceedings>
++<article mdate="2025-03-26" key="conf/rlc/0001S024">
++<author>Alexander Levine 0001</author>
++<author>Peter Stone 0001</author>
++<author>Amy Zhang 0001</author>
++<title>Multistep Inverse Is Not All You Need.</title>
++<pages>884-925</pages>
++<year>2024</year>
++<journal>RLJ</journal>
++<volume>2</volume>
++<url>db/journals/rlj/rlj2.html#0001S024</url>
++<ee type="oa">https://rlj.cs.umass.edu/2024/papers/Paper117.html</ee>
++</article>
++<article mdate="2025-03-26" key="conf/rlc/AyoubSZCGSS24">
++<author>Alex Ayoub</author>
++<author>David Szepesvari</author>
++<author>Francesco Zanini</author>
++<author>Bryan Chan</author>
++<author>Dhawal Gupta</author>
++<author>Bruno Castro da Silva</author>
++<author>Dale Schuurmans</author>
++<title>Mitigating the Curse of Horizon in Monte-Carlo Returns.</title>
++<pages>563-572</pages>
++<year>2024</year>
++<journal>RLJ</journal>
++<volume>2</volume>
++<url>db/journals/rlj/rlj2.html#AyoubSZCGSS24</url>
++<ee type="oa">https://rlj.cs.umass.edu/2024/papers/Paper80.html</ee>
++</article>
++<article mdate="2017-05-23" key="conf/www/CibranVVSJ07">
++<author>Mar&iacute;a Agustina Cibr&aacute;n</author>
++<author>Bart Verheecke</author>
++<author>Wim Vanderperren</author>
++<author>Davy Suv&eacute;e</author>
++<author>Viviane Jonckers</author>
++<title>Aspect-oriented Programming for Dynamic Web Service Selection, Integration and Management.</title>
++<pages>211-242</pages>
++<year>2007</year>
++<journal>World Wide Web</journal>
++<number>3</number>
++<ee>https://doi.org/10.1007/s11280-006-0017-2</ee>
++<url>db/journals/www/www10.html#CibranVVSJ07</url>
++</article>
++<www mdate="2022-08-16" key="homepages/52/2402-2">
++<author>Joaquim Macedo 0002</author>
++<author>Joaquim Miguel Gon&ccedil;alves Macedo</author>
++<title>Home Page</title>
++<note type="affiliation">University of Aveiro, Portugal</note>
++<url>https://www.cienciavitae.pt//211E-C52E-5CE1</url>
++<url>https://orcid.org/0000-0001-9057-8057</url>
++<url>https://www.scopus.com/authid/detail.uri?authorId=39961884900</url>
++</www>
++<www mdate="2021-07-15" key="homepages/52/2073">
++<author>Tanfeng Sun</author>
++<author>TanFeng Sun</author>
++<author>Tan-Feng Sun</author>
++<title>Home Page</title>
++</www>
++<article mdate="2020-05-17" key="journals/cai/Nissan98">
++<author>Ephraim Nissan</author>
++<title>Special Issue on Intelligent Technologies for Nuclear and Electric Power Systems.</title>
++<year>1998</year>
++<volume>17</volume>
++<journal>Comput. Artif. Intell.</journal>
++<number>2-3</number>
++<url>db/journals/cai/cai17.html#Nissan98</url>
++</article>
++</dblp>
+diff --git a/datasets/scripts/dblp_stream.py b/datasets/scripts/dblp_stream.py
+new file mode 100644
+index 0000000..d7a7d30
+--- /dev/null
++++ b/datasets/scripts/dblp_stream.py
+@@ -0,0 +1,155 @@
++"""Shared streaming helpers for the DBLP scripts (make_dblp_subsets.py, count_dblp_venues.py,
++extract_dblp_real_sample.py). Standard library only. Never writes anything itself.
++
++The pinned release is fixed here, from the human download recorded in decision P3-19 and checked against the
++DROPS pages (see datasets/dataset-manifest.yaml, datasets.dblp.checksums).
++
++Record scanning rule (checked against the DBLP layout, DTD dblp-2023-06-28.dtd): a top-level record starts at
++`<TYPE` followed by whitespace or `>`, where TYPE is one of the DTD's record elements, and ends at the first
++following `</TYPE>`. It is NOT line oriented: the pinned dump sometimes puts the next record's start tag on the
++same line as the previous closing tag (for example `</incollection><incollection mdate=... key=...>`), found in
++phase 4 wave 0. Nested elements never use a record type name as their own name and `<` in text is escaped, so
++the scan cannot end a record early. A record is yielded as the exact bytes from its start tag to its closing tag
++(inclusive); the separator between records is not part of the record. Nothing is decoded, so ISO-8859-1 bytes
++and DTD entities pass through intact.
++"""
++import bz2
++import gzip
++import hashlib
++import re
++from pathlib import Path
++
++PINNED_SNAPSHOT = "dblp.xml.2026-11-01"
++PINNED_XML_GZ_NAME = "dblp-2026-11-01.xml.gz"
++PINNED_XML_GZ_SHA256 = "0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18"
++PINNED_XML_GZ_BYTES = 1116142729
++PINNED_DTD_SHA256 = "03ec35cb34a4227572a0e89da407b06b6e44a6cc23e19cabc3b49b702a5f897d"
++PINNED_DTD_BYTES = 13134
++
++# The DTD's full list of top-level record elements.
++RECORD_TYPES = ("article", "inproceedings", "proceedings", "book", "incollection", "phdthesis", "mastersthesis",
++                "www", "person", "data")
++_START = re.compile(rb"<(" + b"|".join(t.encode() for t in RECORD_TYPES) + rb")[\s>]")
++_KEY = re.compile(rb'\skey="([^"]*)"')
++_YEAR = re.compile(rb"<year>([0-9]+)</year>")
++_AUTHOR = re.compile(rb"<author(?:\s[^>]*)?>([^<]*)</author>")
++
++
++def sha256_file(path, chunk=1 << 22):
++    h = hashlib.sha256()
++    size = 0
++    with open(path, "rb") as f:
++        while True:
++            b = f.read(chunk)
++            if not b:
++                break
++            h.update(b)
++            size += len(b)
++    return h.hexdigest(), size
++
++
++def open_binary(path):
++    """Open `path` for streaming reads: .gz and .bz2 are decompressed in memory, anything else is read as is."""
++    p = str(path)
++    if p.endswith(".gz"):
++        return gzip.open(p, "rb")
++    if p.endswith(".bz2"):
++        return bz2.open(p, "rb")
++    return open(p, "rb")
++
++
++def records(fobj):
++    """Yield ('header', bytes) once (everything up to and including the <dblp ...> root start line), then
++    (type, key, record_bytes) for each top-level record, in file order. Raises ValueError on a truncated record
++    or a missing root element."""
++    header = []
++    rest = b""
++    for line in fobj:
++        if line.startswith(b"<dblp"):
++            end = line.find(b">") + 1
++            header.append(line[:end])
++            rest = line[end:]
++            if not rest.strip():
++                header[-1] += rest  # keep the dump's own line ending
++                rest = b""
++            break
++        header.append(line)
++    else:
++        raise ValueError("no <dblp> root element found")
++    hdr = b"".join(header)
++    if not hdr.endswith(b"\n"):
++        hdr += b"\n"
++    yield ("header", hdr)
++
++    def lines():
++        if rest:
++            yield rest
++        for ln in fobj:
++            yield ln
++
++    cur = None  # (type bytes, close tag, pieces)
++    for line in lines():
++        while True:
++            if cur is None:
++                m = _START.search(line)
++                if not m:
++                    break  # </dblp>, blank lines, whitespace between records
++                t = m.group(1)
++                cur = (t, b"</" + t + b">", [])
++                line = line[m.start():]
++            i = line.find(cur[1])
++            if i < 0:
++                cur[2].append(line)
++                break
++            end = i + len(cur[1])
++            cur[2].append(line[:end])
++            yield _make(cur[0], cur[2])
++            cur = None
++            line = line[end:]  # the dump may put the next record's start tag right after a closing tag
++    if cur is not None:
++        raise ValueError("truncated record at end of input (type %s)" % cur[0].decode())
++
++
++def _make(t, pieces):
++    rec = b"".join(pieces)
++    tag = rec[:rec.find(b">")]
++    m = _KEY.search(tag)
++    return (t.decode(), m.group(1).decode("latin-1") if m else None, rec)
++
++
++def year_of(rec):
++    m = _YEAR.search(rec)
++    return int(m.group(1)) if m else None
++
++
++def authors_of(rec):
++    """Raw author name bytes in order (entities not resolved, orcid attributes ignored)."""
++    return _AUTHOR.findall(rec)
++
++
++def venue_of_key(key):
++    """`conf/<x>/...` -> `conf/<x>`, `journals/<x>/...` -> `journals/<x>`; anything else -> None."""
++    if not key:
++        return None
++    parts = key.split("/")
++    if len(parts) >= 3 and parts[0] in ("conf", "journals"):
++        return parts[0] + "/" + parts[1]
++    return None
++
++
++def pairs(n):
++    return n * (n - 1) // 2
++
++
++def require_pinned_input(path):
++    """Refuse (SystemExit) unless `path` is the pinned dump: sha256 and size must match the constants above.
++    Streams the raw file once; the file is not decompressed here and never modified."""
++    digest, size = sha256_file(path)
++    if digest != PINNED_XML_GZ_SHA256 or size != PINNED_XML_GZ_BYTES:
++        raise SystemExit("REFUSED: %s is not the pinned DBLP dump (sha256 %s, %d bytes; expected %s, %d bytes)" % (
++            path, digest, size, PINNED_XML_GZ_SHA256, PINNED_XML_GZ_BYTES))
++    return digest
++
++
++def default_dump_path(repo_root):
++    return Path(repo_root) / "datasets" / "raw" / "dblp" / "2026-11-01" / PINNED_XML_GZ_NAME
+diff --git a/datasets/scripts/extract_dblp_real_sample.py b/datasets/scripts/extract_dblp_real_sample.py
+new file mode 100644
+index 0000000..8118674
+--- /dev/null
++++ b/datasets/scripts/extract_dblp_real_sample.py
+@@ -0,0 +1,141 @@
++#!/usr/bin/env python3
++"""Reproducible extraction of datasets/samples/dblp/dblp_real_sample.xml from the pinned DBLP dump (D-real).
++
++Streams the pinned .xml.gz once (no decompression to disk), refuses unless its sha256 matches, and copies
++the first small record that satisfies each criterion byte-for-byte, under the dump's own XML declaration and
++DOCTYPE. Stops as soon as every required criterion is met or --max-scan records have been read. At most
++--max-records (default 60) records are written. Selection is deterministic (first match in file order).
++
++Default is a dry run that prints the selection and writes nothing. --write writes the sample to --out
++(default datasets/samples/dblp/dblp_real_sample.xml) and refuses to overwrite an existing file.
++
++Usage: python3 -B datasets/scripts/extract_dblp_real_sample.py [--input FILE] [--write] [--out FILE]
++"""
++import argparse
++import hashlib
++import re
++import sys
++from pathlib import Path
++
++sys.dont_write_bytecode = True
++import dblp_stream as ds  # noqa: E402
++
++REPO = Path(__file__).resolve().parent.parent.parent
++MAX_BYTES = 3500  # a candidate record larger than this is skipped, to keep the sample small
++
++_ENT = re.compile(rb"&(?!amp;|lt;|gt;|quot;|apos;|#)[A-Za-z][A-Za-z0-9]*;")
++_DISAMB = re.compile(rb"<author[^>]*> ?[^<]* 00[0-9][0-9]</author>")
++_ORCID_ATTR = re.compile(rb"<(?:author|editor)\s[^>]*orcid=")
++_MULTILINE_TITLE = re.compile(rb"<title>[^<]*\n[^<]*</title>")
++_TITLE_MARKUP = re.compile(rb"<title>[^<]*<(?:i|sub|sup|b)>")
++
++
++def n_auth(rec):
++    return len(ds.authors_of(rec))
++
++
++def has(tag):
++    return lambda t, r: (b"<" + tag + b">") in r or (b"<" + tag + b" ") in r
++
++
++# (name, required, predicate(type, record_bytes)). Required criteria decide early exit.
++CRITERIA = (
++    [("type:" + t, t != "person", (lambda tt: lambda t, r: t == tt)(t)) for t in ds.RECORD_TYPES]
++    + [
++        ("www with an orcid.org url", True, lambda t, r: t == "www" and b"<url>https://orcid.org/" in r),
++        ("www with disambiguated name (0001)", True, lambda t, r: t == "www" and bool(_DISAMB.search(r))),
++        ("www with >=3 name elements", True, lambda t, r: t == "www" and n_auth(r) >= 3),
++        ("article/inproceedings author with orcid attribute", True,
++         lambda t, r: t in ("article", "inproceedings") and bool(_ORCID_ATTR.search(r))),
++        ("inproceedings with disambiguated author (0001)", True,
++         lambda t, r: t == "inproceedings" and bool(_DISAMB.search(r))),
++        ("article with disambiguated author (0001)", True, lambda t, r: t == "article" and bool(_DISAMB.search(r))),
++        ("entity in a title", True, lambda t, r: t in ("article", "inproceedings") and bool(
++            _ENT.search(re.search(rb"<title>[^<]*", r).group(0))) if re.search(rb"<title>[^<]*", r) else False),
++        ("entity in an author name", True, lambda t, r: t in ("article", "inproceedings") and any(
++            _ENT.search(a) for a in ds.authors_of(r))),
++        ("multiline title", False, lambda t, r: bool(_MULTILINE_TITLE.search(r))),
++        ("inline markup in a title", True, lambda t, r: bool(_TITLE_MARKUP.search(r))),
++        ("article without pages and ee", True,
++         lambda t, r: t == "article" and not has(b"pages")(t, r) and not has(b"ee")(t, r) and n_auth(r) >= 1),
++        ("inproceedings without pages", True,
++         lambda t, r: t == "inproceedings" and not has(b"pages")(t, r) and n_auth(r) >= 1),
++        ("record without year", False, lambda t, r: t in ("article", "inproceedings") and not has(b"year")(t, r)),
++        ("article with a DOI ee link", True,
++         lambda t, r: t == "article" and b"<ee>https://doi.org/" in r and n_auth(r) >= 2),
++        ("inproceedings with a DOI ee link", True,
++         lambda t, r: t == "inproceedings" and b"<ee>https://doi.org/" in r and n_auth(r) >= 2),
++        ("inproceedings with several ee links", True,
++         lambda t, r: t == "inproceedings" and r.count(b"<ee") >= 2 and n_auth(r) >= 2),
++        ("inproceedings with 1 author", True, lambda t, r: t == "inproceedings" and n_auth(r) == 1),
++        ("inproceedings with 2 authors", True, lambda t, r: t == "inproceedings" and n_auth(r) == 2),
++        ("inproceedings with 3 authors", True, lambda t, r: t == "inproceedings" and n_auth(r) == 3),
++        ("article with 7 or more authors", True, lambda t, r: t == "article" and n_auth(r) >= 7),
++        ("inproceedings with 10 or more authors", True, lambda t, r: t == "inproceedings" and n_auth(r) >= 10),
++        ("non-ASCII Latin-1 byte in a record", False, lambda t, r: t in ("article", "inproceedings") and bool(
++            re.search(rb"[\x80-\xff]", r))),
++    ]
++)
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--input", default=str(ds.default_dump_path(REPO)))
++    ap.add_argument("--write", action="store_true", help="write the sample (default: dry run)")
++    ap.add_argument("--out", default=str(REPO / "datasets" / "samples" / "dblp" / "dblp_real_sample.xml"))
++    ap.add_argument("--replace", action="store_true", help="overwrite an existing sample file under datasets/samples/ (a derived file, not a raw snapshot)")
++    ap.add_argument("--max-records", type=int, default=60)
++    ap.add_argument("--max-scan", type=int, default=4000000, help="stop after reading this many records")
++    a = ap.parse_args()
++
++    ds.require_pinned_input(a.input)
++    print("input sha256 verified: %s" % ds.PINNED_XML_GZ_SHA256)
++    out = Path(a.out)
++    samples_dir = (REPO / "datasets" / "samples").resolve()
++    if a.write and out.exists() and not (a.replace and samples_dir in out.resolve().parents):
++        raise SystemExit("REFUSED: %s exists; --replace overwrites only a file under datasets/samples/" % out)
++
++    selected = []  # (key, type, bytes, [criteria])
++    chosen = {}  # criterion -> key
++    pending = {name: (req, pred) for name, req, pred in CRITERIA}
++    header = None
++    scanned = 0
++    seen_types = {}
++    with ds.open_binary(a.input) as f:
++        for item in ds.records(f):
++            if item[0] == "header":
++                header = item[1]
++                continue
++            t, key, rec = item
++            scanned += 1
++            seen_types[t] = seen_types.get(t, 0) + 1
++            if len(rec) <= MAX_BYTES and len(selected) < a.max_records:
++                hit = [n for n, (_, p) in pending.items() if p(t, rec)]
++                if hit:
++                    selected.append((key, t, rec, hit))
++                    for n in hit:
++                        chosen[n] = key
++                        del pending[n]
++            required_left = [n for n, (req, _) in pending.items() if req]
++            if not required_left or scanned >= a.max_scan or len(selected) >= a.max_records:
++                break
++    print("scanned %d records; types seen in the scanned part: %s" % (scanned, dict(sorted(seen_types.items()))))
++    print("selected %d records" % len(selected))
++    for key, t, rec, hit in selected:
++        print("  %-14s %-40s %5d bytes  %s" % (t, key, len(rec), "; ".join(hit)))
++    unmet = [n for n in pending]
++    print("criteria not met (within the scanned part): %s" % (unmet or "none"))
++    body = header + b"".join(r + b"\n" for _, _, r, _ in selected) + b"</dblp>\n"
++    print("sample would be %d bytes, sha256 %s" % (len(body), hashlib.sha256(body).hexdigest()))
++    if a.write:
++        out.parent.mkdir(parents=True, exist_ok=True)
++        with open(out, "wb" if a.replace else "xb") as w:
++            w.write(body)
++        print("wrote %s" % out)
++    else:
++        print("dry run: nothing written (use --write)")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/scripts/make_dblp_subsets.py b/datasets/scripts/make_dblp_subsets.py
+new file mode 100644
+index 0000000..00acbdd
+--- /dev/null
++++ b/datasets/scripts/make_dblp_subsets.py
+@@ -0,0 +1,209 @@
++#!/usr/bin/env python3
++"""D-split: cut nested DBLP subset tiers from the pinned dump, before Hadoop (decision H3).
++
++Streams the pinned dblp-2026-11-01.xml.gz once (no decompression to disk) and applies the rule in
++datasets/subsets/rule.yaml: record types, venue key prefixes and nested year ranges. Each tier is written as a
++valid DBLP XML document (the dump's own XML declaration, DOCTYPE and <dblp> root, then the selected records
++copied byte-for-byte, then </dblp>) to
++  <out-root>/<tier>/dblp-<tier>.xml.bz2        (default out-root: datasets/raw/dblp/2026-11-01/subsets)
++bzip2 is splittable in Hadoop. Per tier it prints: works, distinct author names, and the sum of n(n-1)/2 over
++teams of 2..team_cap authors (plus the works above the cap and the pairs they would add, which are NOT in the sum).
++
++Safety:
++  * The input sha256 and size must equal the pinned values in dblp_stream.py, or the script refuses.
++  * Default is a dry run (counts only). --write cuts the tiers, and refuses on the pinned dump while
++    venues.status in rule.yaml is not APPROVED (P3-8: the human approves the venue list first).
++  * Existing output files are never overwritten (the script refuses); output goes to <file>.partial first and is
++    renamed only after the whole pass succeeds.
++  * Test fixture exception. A file that is not the pinned dump is accepted only with --fixture-sha256 HEX, and only
++    when ALL hold: the file is at most 1 MiB, it lies under datasets/samples/, its sha256 equals HEX, and
++    --out-root lies under datasets/raw/ but not under datasets/raw/dblp/2026-11-01/subsets. The pinned dump
++    (1,116,142,729 bytes, outside datasets/samples/) can never satisfy those conditions, and passing
++    --fixture-sha256 together with the pinned dump is an error rather than a silent no-op. Fixture runs skip the venue
++    approval gate, because the fixture is not the real dump.
++
++Usage: python3 -B datasets/scripts/make_dblp_subsets.py [--input FILE] [--rule FILE] [--write] [--out-root DIR]
++                                                         [--fixture-sha256 HEX]
++"""
++import argparse
++import bz2
++import json
++import os
++import sys
++from pathlib import Path
++
++sys.dont_write_bytecode = True
++import yaml  # noqa: E402
++
++import dblp_stream as ds  # noqa: E402
++
++REPO = Path(__file__).resolve().parent.parent.parent
++FIXTURE_MAX_BYTES = 1 << 20
++REAL_SUBSETS = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "subsets"
++
++
++def load_rule(path):
++    r = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
++    for k in ("rule_version", "snapshot", "record_types", "venues", "team_cap", "tiers"):
++        if k not in r:
++            raise SystemExit("REFUSED: rule %s misses '%s'" % (path, k))
++    if r["snapshot"] != ds.PINNED_SNAPSHOT:
++        raise SystemExit("REFUSED: rule snapshot %r is not %s" % (r["snapshot"], ds.PINNED_SNAPSHOT))
++    bad = [t for t in r["record_types"] if t not in ds.RECORD_TYPES]
++    if bad or not r["record_types"]:
++        raise SystemExit("REFUSED: bad record_types %r" % (r["record_types"],))
++    if not r["venues"].get("keys"):
++        raise SystemExit("REFUSED: venues.keys is empty")
++    cap = r["team_cap"]["value"]
++    if not (isinstance(cap, int) and cap >= 2):
++        raise SystemExit("REFUSED: team_cap.value must be an integer >= 2")
++    tiers = r["tiers"]
++    names = [t["name"] for t in tiers]
++    if len(set(names)) != len(names):
++        raise SystemExit("REFUSED: duplicate tier names")
++    for t in tiers:
++        if t["year_from"] > t["year_to"]:
++            raise SystemExit("REFUSED: tier %s has year_from > year_to" % t["name"])
++    for small, big in zip(tiers, tiers[1:]):  # nested: each next range contains the previous one
++        if not (big["year_from"] <= small["year_from"] and big["year_to"] >= small["year_to"]):
++            raise SystemExit("REFUSED: tier %s does not contain tier %s (tiers must be nested, smallest first)" % (
++                big["name"], small["name"]))
++    return r
++
++
++def check_input(path, fixture_sha, out_root):
++    """Returns 'pinned' or 'fixture'; raises SystemExit on any refusal."""
++    digest, size = ds.sha256_file(path)
++    if digest == ds.PINNED_XML_GZ_SHA256 and size == ds.PINNED_XML_GZ_BYTES:
++        if fixture_sha:
++            raise SystemExit("REFUSED: --fixture-sha256 given together with the pinned dump; it applies to fixtures only")
++        return "pinned"
++    if not fixture_sha:
++        raise SystemExit("REFUSED: %s is not the pinned DBLP dump (sha256 %s, %d bytes; expected %s, %d bytes)" % (
++            path, digest, size, ds.PINNED_XML_GZ_SHA256, ds.PINNED_XML_GZ_BYTES))
++    real = Path(path).resolve()
++    samples = (REPO / "datasets" / "samples").resolve()
++    raw = (REPO / "datasets" / "raw").resolve()
++    out = Path(out_root).resolve()
++    why = []
++    if size > FIXTURE_MAX_BYTES:
++        why.append("file is larger than %d bytes" % FIXTURE_MAX_BYTES)
++    if samples not in real.parents:
++        why.append("file is not under datasets/samples/")
++    if digest != fixture_sha:
++        why.append("sha256 %s differs from --fixture-sha256" % digest)
++    if raw not in out.parents:
++        why.append("--out-root is not under datasets/raw/")
++    if out == REAL_SUBSETS.resolve() or REAL_SUBSETS.resolve() in out.parents:
++        why.append("--out-root is the real subsets folder")
++    if why:
++        raise SystemExit("REFUSED fixture override: " + "; ".join(why))
++    return "fixture"
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--input", default=str(ds.default_dump_path(REPO)))
++    ap.add_argument("--rule", default=str(REPO / "datasets" / "subsets" / "rule.yaml"))
++    ap.add_argument("--write", action="store_true", help="cut the tiers (default: dry run, counts only)")
++    ap.add_argument("--out-root", default=str(REAL_SUBSETS))
++    ap.add_argument("--fixture-sha256", default=None, help="test fixture only; see the module docstring")
++    a = ap.parse_args()
++
++    rule = load_rule(a.rule)
++    mode = check_input(a.input, a.fixture_sha256, a.out_root)
++    print("input accepted (%s): %s" % (mode, a.input))
++    if a.write and mode == "pinned" and rule["venues"].get("status") != "APPROVED":
++        raise SystemExit("REFUSED: venues.status in %s is %r, not APPROVED (P3-8); the real tiers are not cut until the "
++                         "human approves a venue list" % (a.rule, rule["venues"].get("status")))
++    out_root = Path(a.out_root)
++    types = set(rule["record_types"])
++    venues = set(rule["venues"]["keys"])
++    cap = rule["team_cap"]["value"]
++    tiers = rule["tiers"]
++    paths = {}
++    if a.write:
++        for t in tiers:
++            final = out_root / t["name"] / ("dblp-%s.xml.bz2" % t["name"])
++            if final.exists() or Path(str(final) + ".partial").exists():
++                raise SystemExit("REFUSED: %s exists; this script never overwrites" % final)
++            paths[t["name"]] = final
++
++    stats = {t["name"]: {"works": 0, "authors": set(), "pairs": 0, "works_over_cap": 0, "pairs_over_cap": 0,
++                         "works_no_author": 0, "max_team": 0} for t in tiers}
++    writers = {}
++    try:
++        with ds.open_binary(a.input) as f:
++            header = None
++            for item in ds.records(f):
++                if item[0] == "header":
++                    header = item[1]
++                    if a.write:
++                        for name, final in paths.items():
++                            final.parent.mkdir(parents=True, exist_ok=True)
++                            w = bz2.open(str(final) + ".partial", "xb", compresslevel=9)
++                            w.write(header)
++                            writers[name] = w
++                    continue
++                t, key, rec = item
++                if t not in types or ds.venue_of_key(key) not in venues:
++                    continue
++                year = ds.year_of(rec)
++                if year is None:
++                    continue
++                names = ds.authors_of(rec)
++                n = len(names)
++                for tier in tiers:
++                    if tier["year_from"] <= year <= tier["year_to"]:
++                        s = stats[tier["name"]]
++                        s["works"] += 1
++                        s["authors"].update(names)
++                        s["max_team"] = max(s["max_team"], n)
++                        if n == 0:
++                            s["works_no_author"] += 1
++                        elif n > cap:
++                            s["works_over_cap"] += 1
++                            s["pairs_over_cap"] += ds.pairs(n)
++                        else:
++                            s["pairs"] += ds.pairs(n)
++                        if a.write:
++                            writers[tier["name"]].write(rec + b"\n")
++        if a.write:
++            for w in writers.values():
++                w.write(b"</dblp>\n")
++                w.close()
++            writers = {}
++            for name, final in paths.items():
++                os.rename(str(final) + ".partial", final)  # destination was checked absent above
++    except BaseException:
++        for w in writers.values():
++            w.close()  # leaves *.partial for inspection; never promoted to a final name
++        raise
++
++    print("rule %s, team_cap %d, venues %s (%s), record types %s" % (
++        rule["rule_version"], cap, sorted(venues), rule["venues"].get("status"), sorted(types)))
++    print("%-10s %-11s %10s %14s %16s %12s %14s %9s" % (
++        "tier", "years", "works", "distinct_authors", "pairs(n<=cap)", "works>cap", "pairs_over_cap", "max_team"))
++    summary = {}
++    for tier in tiers:
++        s = stats[tier["name"]]
++        print("%-10s %d-%d %10d %14d %16d %12d %14d %9d" % (
++            tier["name"], tier["year_from"], tier["year_to"], s["works"], len(s["authors"]), s["pairs"],
++            s["works_over_cap"], s["pairs_over_cap"], s["max_team"]))
++        summary[tier["name"]] = {"year_from": tier["year_from"], "year_to": tier["year_to"], "works": s["works"],
++                                 "distinct_author_names": len(s["authors"]), "pairs_up_to_cap": s["pairs"],
++                                 "works_over_cap": s["works_over_cap"], "pairs_over_cap": s["pairs_over_cap"],
++                                 "works_without_author": s["works_no_author"], "max_team": s["max_team"]}
++    if a.write:
++        for name, final in paths.items():
++            print("wrote %s (%d bytes)" % (final, final.stat().st_size))
++        with open(out_root / "counts.json", "xt", encoding="utf-8") as w:
++            json.dump({"rule_version": rule["rule_version"], "team_cap": cap, "mode": mode, "tiers": summary}, w,
++                      indent=2, sort_keys=True)
++    else:
++        print("dry run: nothing written (use --write)")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/scripts/test_make_dblp_subsets.py b/datasets/scripts/test_make_dblp_subsets.py
+new file mode 100644
+index 0000000..efb4f00
+--- /dev/null
++++ b/datasets/scripts/test_make_dblp_subsets.py
+@@ -0,0 +1,187 @@
++#!/usr/bin/env python3
++"""Tests for make_dblp_subsets.py and the record scanner in dblp_stream.py, on the committed REAL sample
++(datasets/samples/dblp/dblp_real_sample.xml). Never cuts the real tiers.
++
++Fixture output goes to a temporary folder under datasets/raw/dblp/fixture-test/ (gitignored) that the test removes.
++The expected counts are computed here with an independent regex pass over the sample text, not with dblp_stream.
++
++If the pinned dump is present, three more cases check that the pinned-dump guards refuse (they read the dump only
++to hash it, about a few seconds, and stop before any stream pass):
++  * --fixture-sha256 together with the pinned dump is refused;
++  * --write with the placeholder venue list is refused and creates no output;
++  * a wrong sha256 for any other file is refused.
++
++Usage: python3 -B datasets/scripts/test_make_dblp_subsets.py
++"""
++import bz2
++import hashlib
++import io
++import re
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++sys.dont_write_bytecode = True
++import yaml  # noqa: E402
++
++SCRIPTS = Path(__file__).resolve().parent
++REPO = SCRIPTS.parent.parent
++SCRIPT = SCRIPTS / "make_dblp_subsets.py"
++SAMPLE = REPO / "datasets" / "samples" / "dblp" / "dblp_real_sample.xml"
++DUMP = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "dblp-2026-11-01.xml.gz"
++FIXTURE_ROOT = REPO / "datasets" / "raw" / "dblp" / "fixture-test"
++sys.path.insert(0, str(SCRIPTS))
++import dblp_stream  # noqa: E402
++
++RULE = {
++    "rule_version": "test-rule", "snapshot": "dblp.xml.2026-11-01", "record_types": ["article", "inproceedings"],
++    "venues": {"status": "PLACEHOLDER-NOT-APPROVED", "keys": ["conf/dac", "conf/rlc", "conf/www", "journals/cai"]},
++    "team_cap": {"value": 8, "status": "TEST"},
++    "tiers": [{"name": "t-a", "year_from": 2024, "year_to": 2025}, {"name": "t-b", "year_from": 2020, "year_to": 2026},
++              {"name": "t-c", "year_from": 1960, "year_to": 2026}],
++}
++
++
++def run(*args):
++    p = subprocess.run([sys.executable, "-B", str(SCRIPT)] + [str(a) for a in args], capture_output=True, text=True)
++    return p.returncode, p.stdout + p.stderr
++
++
++def independent_expectation(text, rule):
++    """Per tier: records (as text) selected by a regex pass that shares no code with dblp_stream."""
++    full = [m.group(0) for m in re.finditer(r"<(article|inproceedings|proceedings|book|incollection|phdthesis|"
++                                            r"mastersthesis|www|data)\b.*?</\1>", text, flags=re.S)]
++    out = {t["name"]: [] for t in rule["tiers"]}
++    for r in full:
++        typ = re.match(r"<(\w+)", r).group(1)
++        key = re.search(r'key="([^"]*)"', r).group(1)
++        y = re.search(r"<year>(\d+)</year>", r)
++        venue = "/".join(key.split("/")[:2]) if key.split("/")[0] in ("conf", "journals") and key.count("/") >= 2 else None
++        if typ not in rule["record_types"] or venue not in rule["venues"]["keys"] or not y:
++            continue
++        for t in rule["tiers"]:
++            if t["year_from"] <= int(y.group(1)) <= t["year_to"]:
++                out[t["name"]].append(r)
++    return out
++
++
++def main():
++    failures = 0
++
++    def check(label, ok, detail=""):
++        nonlocal failures
++        print("%s: %s %s" % ("ok  " if ok else "FAIL", label, detail))
++        failures += not ok
++
++    sample_bytes = SAMPLE.read_bytes()
++    sample_sha = hashlib.sha256(sample_bytes).hexdigest()
++    text = sample_bytes.decode("latin-1")
++
++    # Scanner: the sample holds exactly the records the independent regex finds, and no record is lost.
++    scanned = [r for r in dblp_stream.records(open(SAMPLE, "rb")) if r[0] != "header"]
++    indep = re.findall(r"<(?:article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|data)\b",
++                       text)
++    check("scanner finds every record of the sample", len(scanned) == len(indep), "%d vs %d" % (len(scanned), len(indep)))
++    # Two records on one line must both be found (the pinned dump does this, see dblp_stream.py).
++    glued = (b'<?xml version="1.0"?>\n<!DOCTYPE dblp SYSTEM "x.dtd">\n<dblp>\n'
++             b'<www key="homepages/a/b">\n<author>A</author>\n</www><www key="homepages/a/c">\n<author>B</author>\n</www>\n'
++             b'</dblp>\n')
++    got = [r for r in dblp_stream.records(io.BytesIO(glued)) if r[0] != "header"]
++    check("scanner: two records glued on one line", [g[1] for g in got] == ["homepages/a/b", "homepages/a/c"],
++          str([g[1] for g in got]))
++    check("scanner: record bytes exclude the separator", all(g[2].endswith(b"</www>") for g in got))
++
++    FIXTURE_ROOT.mkdir(parents=True, exist_ok=True)
++    with tempfile.TemporaryDirectory(dir=str(FIXTURE_ROOT)) as tmp:
++        tmp = Path(tmp)
++        rule_path = tmp / "rule.yaml"
++        rule_path.write_text(yaml.safe_dump(RULE, sort_keys=False), encoding="utf-8")
++        out_root = tmp / "subsets"
++
++        rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", out_root)
++        check("dry run on the real sample succeeds and writes nothing", rc == 0 and "dry run" in out and not out_root.exists(),
++              "rc=%d" % rc)
++
++        rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", out_root,
++                      "--write")
++        check("--write on the real sample (fixture) succeeds", rc == 0 and "wrote" in out, "rc=%d" % rc)
++        print(out.rstrip())
++
++        want = independent_expectation(text, RULE)
++        header = sample_bytes[:sample_bytes.index(b"<dblp>") + len(b"<dblp>\n")]
++        prev = None
++        for t in RULE["tiers"]:
++            name = t["name"]
++            f = out_root / name / ("dblp-%s.xml.bz2" % name)
++            check("%s: file exists" % name, f.is_file())
++            if not f.is_file():
++                continue
++            data = bz2.decompress(f.read_bytes())
++            check("%s: starts with the dump's declaration, DOCTYPE and root" % name, data.startswith(header))
++            check("%s: ends with </dblp>" % name, data.endswith(b"</dblp>\n"))
++            body = data[len(header):-len(b"</dblp>\n")].decode("latin-1")
++            recs = [r[2].decode("latin-1") for r in dblp_stream.records(io.BytesIO(data)) if r[0] != "header"]
++            check("%s: record count equals the independent expectation" % name, len(recs) == len(want[name]),
++                  "%d vs %d" % (len(recs), len(want[name])))
++            check("%s: records are byte-for-byte copies, in file order" % name, recs == want[name])
++            check("%s: every record is a substring of the sample" % name, all(r in text for r in recs))
++            check("%s: records separated by newlines only" % name, body == "".join(r + "\n" for r in recs))
++            check("%s: has records" % name, len(recs) > 0)
++            if prev is not None:
++                check("%s contains %s" % (name, prev[0]), set(prev[1]) <= set(recs))
++            prev = (name, recs)
++            # well-formedness: undefined DTD entities replaced, then a real XML parser
++            import xml.etree.ElementTree as ET
++            fixed = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#))[A-Za-z0-9]+;", "X", data.decode("latin-1"))
++            fixed = re.sub(r"<!DOCTYPE[^>]*>", "", fixed).replace('encoding="ISO-8859-1"', 'encoding="utf-8"')
++            try:
++                ET.fromstring(fixed.encode("utf-8"))
++                check("%s: well-formed XML" % name, True)
++            except ET.ParseError as e:
++                check("%s: well-formed XML" % name, False, str(e))
++
++        rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", out_root,
++                      "--write")
++        check("second --write refuses to overwrite", rc != 0 and "never overwrites" in out, "rc=%d" % rc)
++
++        # Refusals.
++        rc, out = run("--input", SAMPLE, "--rule", rule_path)
++        check("sample without --fixture-sha256 is refused", rc != 0 and "not the pinned DBLP dump" in out, "rc=%d" % rc)
++        rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", "0" * 64, "--out-root", out_root)
++        check("wrong --fixture-sha256 is refused", rc != 0 and "differs from --fixture-sha256" in out, "rc=%d" % rc)
++        with tempfile.TemporaryDirectory() as elsewhere:  # the system temp dir, outside the repository
++            rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha,
++                          "--out-root", Path(elsewhere) / "x")
++        check("--out-root outside datasets/raw/ is refused", rc != 0 and "not under datasets/raw/" in out, "rc=%d" % rc)
++        real_subsets = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "subsets"
++        rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", real_subsets)
++        check("--out-root = the real subsets folder is refused", rc != 0 and "real subsets folder" in out, "rc=%d" % rc)
++        copy = tmp / "copy.xml"
++        copy.write_bytes(sample_bytes)
++        rc, out = run("--input", copy, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", tmp / "raw-like")
++        check("a copy outside datasets/samples/ is refused", rc != 0 and "not under datasets/samples/" in out, "rc=%d" % rc)
++        check("no real subsets folder was created", not real_subsets.exists())
++
++        bad = dict(RULE)
++        bad["tiers"] = [{"name": "a", "year_from": 2020, "year_to": 2024}, {"name": "b", "year_from": 2022, "year_to": 2024}]
++        (tmp / "bad.yaml").write_text(yaml.safe_dump(bad, sort_keys=False), encoding="utf-8")
++        rc, out = run("--input", SAMPLE, "--rule", tmp / "bad.yaml", "--fixture-sha256", sample_sha, "--out-root", out_root)
++        check("non-nested tiers are refused", rc != 0 and "must be nested" in out, "rc=%d" % rc)
++
++    if DUMP.is_file():
++        rc, out = run("--input", DUMP, "--fixture-sha256", sample_sha)
++        check("pinned dump with --fixture-sha256 is refused", rc != 0 and "fixtures only" in out, "rc=%d %s" % (rc, out.strip()[:90]))
++        real_subsets = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "subsets"
++        rc, out = run("--input", DUMP, "--write")
++        check("pinned dump --write with the placeholder venue list is refused", rc != 0 and "not APPROVED" in out
++              and not real_subsets.exists(), "rc=%d %s" % (rc, out.strip()[:90]))
++    else:
++        print("skip: pinned dump not present, pinned-dump guard cases not run")
++
++    print("RESULT:", "PASS" if failures == 0 else "FAIL (%d)" % failures)
++    return 1 if failures else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/scripts/count_dblp_venues.py b/datasets/scripts/count_dblp_venues.py
+new file mode 100644
+index 0000000..b14b2d4
+--- /dev/null
++++ b/datasets/scripts/count_dblp_venues.py
+@@ -0,0 +1,134 @@
++#!/usr/bin/env python3
++"""D-venues: ONE streaming pass over the pinned DBLP dump that measures what the venue proposal needs.
++
++Reads datasets/raw/dblp/2026-11-01/dblp-2026-11-01.xml.gz once (refuses unless its sha256 matches; nothing is
++decompressed to disk, nothing is modified). For records of every type it counts works per venue key prefix
++(conf/<x> or journals/<x>), year and record type, for years YEAR_FROM..YEAR_TO (default 2010..2024). For
++article and inproceedings works in that range it also writes one line per work (venue, year, type, team size,
++author ids), so that distinct author names and coauthor pairs can be computed for any venue set later by
++analyze_venue_options.py without reading the dump again. It also counts a few whole-dump format facts.
++
++Outputs (all under the gitignored datasets/raw/dblp/2026-11-01/venue-counts-v2/; the earlier venue-counts/ folder
++came from a line-based scanner that lost records and is superseded; existing files are never
++overwritten, the run refuses if the directory already holds output):
++  venue_year_type_counts.tsv   venue, year, type, works
++  works.tsv.gz                 venue, year, type, team size, comma-separated author ids
++  authors.tsv                  author id, raw author name (ISO-8859-1 decoded, DTD entities not resolved)
++  venue_labels.tsv             venue, first journal/booktitle text seen (entities not resolved)
++  dump_facts.json              whole-dump record counts per type and format facts
++  run_summary.json             wall-clock seconds, records read, input sha256
++
++Usage: python3 -B datasets/scripts/count_dblp_venues.py [--input FILE] [--out-dir DIR]
++"""
++import argparse
++import gzip
++import json
++import re
++import sys
++import time
++from collections import Counter
++from pathlib import Path
++
++sys.dont_write_bytecode = True
++import dblp_stream as ds  # noqa: E402
++
++REPO = Path(__file__).resolve().parent.parent.parent
++WORK_TYPES = ("article", "inproceedings")
++_LABEL = re.compile(rb"<(?:journal|booktitle)>([^<]*)</")
++_MULTILINE_TITLE = re.compile(rb"<title>[^<]*\n")
++_ORCID = re.compile(rb"<(?:author|editor)\s[^>]*orcid=")
++_NONASCII = re.compile(rb"[\x80-\xff]")
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--input", default=str(ds.default_dump_path(REPO)))
++    ap.add_argument("--out-dir", default=str(REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "venue-counts-v2"))
++    ap.add_argument("--year-from", type=int, default=2010)
++    ap.add_argument("--year-to", type=int, default=2024)
++    a = ap.parse_args()
++
++    t0 = time.time()
++    out = Path(a.out_dir)
++    if out.exists() and any(out.iterdir()):
++        raise SystemExit("REFUSED: %s already holds output; this script never overwrites" % out)
++    ds.require_pinned_input(a.input)
++    print("input sha256 verified: %s (%.1fs)" % (ds.PINNED_XML_GZ_SHA256, time.time() - t0), flush=True)
++    out.mkdir(parents=True, exist_ok=True)
++
++    type_totals = Counter()
++    facts = Counter()
++    counts = Counter()  # (venue, year, type) -> works
++    labels = {}
++    name_ids = {}
++    n_read = 0
++    wf = gzip.open(out / "works.tsv.gz", "xb", compresslevel=6)
++    with ds.open_binary(a.input) as f:
++        for item in ds.records(f):
++            if item[0] == "header":
++                continue
++            t, key, rec = item
++            n_read += 1
++            type_totals[t] += 1
++            if n_read % 1000000 == 0:
++                print("  %d records, %.0fs" % (n_read, time.time() - t0), flush=True)
++            if _MULTILINE_TITLE.search(rec):
++                facts["records_with_multiline_title"] += 1
++                facts["multiline_title_" + t] += 1
++            if _ORCID.search(rec):
++                facts["records_with_orcid_attribute"] += 1
++                facts["orcid_attribute_" + t] += 1
++            if t == "www" and b"<url>https://orcid.org/" in rec:
++                facts["www_with_orcid_url"] += 1
++            if _NONASCII.search(rec):
++                facts["records_with_non_ascii_byte"] += 1
++            venue = ds.venue_of_key(key)
++            year = ds.year_of(rec)
++            if year is None:
++                facts["records_without_year_" + t] += 1
++            if venue is None or year is None or year < a.year_from or year > a.year_to:
++                continue
++            counts[(venue, year, t)] += 1
++            if venue not in labels:
++                m = _LABEL.search(rec)
++                if m:
++                    labels[venue] = m.group(1).decode("latin-1")
++            if t in WORK_TYPES:
++                ids = []
++                for nm in ds.authors_of(rec):
++                    i = name_ids.get(nm)
++                    if i is None:
++                        i = len(name_ids)
++                        name_ids[nm] = i
++                    ids.append(i)
++                wf.write(("%s\t%d\t%s\t%d\t%s\n" % (venue, year, t, len(ids), ",".join(map(str, ids)))).encode("ascii"))
++    wf.close()
++
++    with open(out / "venue_year_type_counts.tsv", "xt", encoding="ascii") as w:
++        w.write("venue\tyear\ttype\tworks\n")
++        for (v, y, t), n in sorted(counts.items()):
++            w.write("%s\t%d\t%s\t%d\n" % (v, y, t, n))
++    with open(out / "authors.tsv", "xt", encoding="utf-8") as w:
++        for nm, i in name_ids.items():  # insertion order == id order
++            w.write("%d\t%s\n" % (i, nm.decode("latin-1")))
++    with open(out / "venue_labels.tsv", "xt", encoding="utf-8") as w:
++        for v in sorted(labels):
++            w.write("%s\t%s\n" % (v, labels[v]))
++    elapsed = time.time() - t0
++    with open(out / "dump_facts.json", "xt", encoding="utf-8") as w:
++        json.dump({"records_read": n_read, "records_per_type": dict(sorted(type_totals.items())),
++                   "facts": dict(sorted(facts.items()))}, w, indent=2, sort_keys=True)
++    with open(out / "run_summary.json", "xt", encoding="utf-8") as w:
++        json.dump({"input_sha256": ds.PINNED_XML_GZ_SHA256, "records_read": n_read, "wall_clock_seconds": round(elapsed, 1),
++                   "year_from": a.year_from, "year_to": a.year_to, "distinct_author_names_in_range": len(name_ids),
++                   "venue_year_type_cells": len(counts)}, w, indent=2)
++    print("records read: %d; per type: %s" % (n_read, dict(sorted(type_totals.items()))))
++    print("format facts: %s" % dict(sorted(facts.items())))
++    print("venue-year-type cells: %d; distinct author names (article+inproceedings %d-%d): %d" % (
++        len(counts), a.year_from, a.year_to, len(name_ids)))
++    print("wall clock: %.1f s" % elapsed)
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/scripts/analyze_venue_options.py b/datasets/scripts/analyze_venue_options.py
+new file mode 100644
+index 0000000..b47ab49
+--- /dev/null
++++ b/datasets/scripts/analyze_venue_options.py
+@@ -0,0 +1,165 @@
++#!/usr/bin/env python3
++"""D-venues, step 2: compute the venue-proposal figures from the derived tables written by count_dblp_venues.py.
++Reads only datasets/raw/dblp/2026-11-01/venue-counts-v2/ (never the dump), writes nothing.
++
++  --top N [--from Y --to Y]     list the N venues with the most article+inproceedings works in the year range,
++                                with their label, for choosing venue sets
++  --options FILE                evaluate the venue options in FILE (datasets/subsets/venue-options.yaml) for the
++                                nested year tiers given in FILE: works, distinct author names, coauthor pairs
++                                (sum of n(n-1)/2 over teams of 2..team_cap) and the pairs of teams above the cap
++
++Usage: python3 -B datasets/scripts/analyze_venue_options.py --top 60
++       python3 -B datasets/scripts/analyze_venue_options.py --options datasets/subsets/venue-options.yaml
++"""
++import argparse
++import csv
++import gzip
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++sys.dont_write_bytecode = True
++import yaml  # noqa: E402
++
++REPO = Path(__file__).resolve().parent.parent.parent
++DEFAULT_DIR = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "venue-counts-v2"
++
++
++def load_labels(d):
++    labels = {}
++    with open(d / "venue_labels.tsv", encoding="utf-8") as f:
++        for line in f:
++            v, _, lab = line.rstrip("\n").partition("\t")
++            labels[v] = lab
++    return labels
++
++
++def top(d, n, y0, y1):
++    works = Counter()
++    types = defaultdict(Counter)
++    with open(d / "venue_year_type_counts.tsv", encoding="ascii") as f:
++        r = csv.DictReader(f, delimiter="\t")
++        for row in r:
++            y = int(row["year"])
++            if y0 <= y <= y1 and row["type"] in ("article", "inproceedings"):
++                works[row["venue"]] += int(row["works"])
++                types[row["venue"]][row["type"]] += int(row["works"])
++    labels = load_labels(d)
++    print("top %d venues by article+inproceedings works, %d-%d (total works over all venues: %d)" % (
++        n, y0, y1, sum(works.values())))
++    for v, c in works.most_common(n):
++        print("%8d  %-28s %s" % (c, v, labels.get(v, "")))
++
++
++def evaluate(d, spec):
++    cap = spec["team_cap"]
++    tiers = spec["tiers"]
++    options = spec["options"]
++    by_id = {o["id"]: o for o in options}
++    for o in options:  # an option is an explicit key list, the top N venues by volume in a year range, or a union
++        if "union" in o:
++            o["venues"] = sorted({v for i in o["union"] for v in by_id[i]["venues"]})
++        if "top_n" in o:
++            tn = o["top_n"]
++            works = Counter()
++            with open(d / "venue_year_type_counts.tsv", encoding="ascii") as f:
++                for row in csv.DictReader(f, delimiter="\t"):
++                    if tn["from"] <= int(row["year"]) <= tn["to"] and row["type"] in ("article", "inproceedings"):
++                        works[row["venue"]] += int(row["works"])
++            for ex in tn.get("exclude", []):
++                works.pop(ex, None)
++            o["venues"] = [v for v, _ in works.most_common(tn["n"])]
++    wanted = set()
++    for o in options:
++        wanted.update(o["venues"])
++    # per option, per tier: stats. One pass over works.tsv.gz.
++    stats = {(o["id"], t["name"]): {"works": 0, "authors": set(), "pairs": 0, "over": 0, "pairs_over": 0, "max": 0,
++                                    "no_author": 0} for o in options for t in tiers}
++    venue_sets = {o["id"]: set(o["venues"]) for o in options}
++    pairmax = {o["id"]: {} for o in options}
++    if len({t["year_to"] for t in tiers}) != 1 or any(t["year_from"] > tiers[0]["year_to"] for t in tiers):
++        raise SystemExit("all tiers must end in the same year for the distinct-pair count")
++    y_end = tiers[0]["year_to"]
++    with gzip.open(d / "works.tsv.gz", "rt", encoding="ascii") as f:
++        for line in f:
++            venue, year, typ, n, ids = line.rstrip("\n").split("\t")
++            if venue not in wanted:
++                continue
++            year = int(year)
++            n = int(n)
++            for o in options:
++                if venue not in venue_sets[o["id"]]:
++                    continue
++                for t in tiers:
++                    if t["year_from"] <= year <= t["year_to"]:
++                        s = stats[(o["id"], t["name"])]
++                        s["works"] += 1
++                        if n:
++                            s["authors"].update(ids.split(","))
++                        s["max"] = max(s["max"], n)
++                        if n == 0:
++                            s["no_author"] += 1
++                        elif n > cap:
++                            s["over"] += 1
++                            s["pairs_over"] += n * (n - 1) // 2
++                        else:
++                            s["pairs"] += n * (n - 1) // 2
++                if 2 <= n <= cap:
++                    # distinct unordered pairs of author-name ids; a repeated name in one team gives no self-pair.
++                    # All tiers end in the same year, so a pair is in tier T exactly when its latest year >= T.year_from.
++                    a = sorted({int(x) for x in ids.split(",")})
++                    pm = pairmax[o["id"]]
++                    for i in range(len(a)):
++                        ai = a[i] * 4194304
++                        for j in range(i + 1, len(a)):
++                            k = ai + a[j]
++                            if pm.get(k, 0) < year:
++                                pm[k] = year
++    labels = load_labels(d)
++    # per-venue works for the largest tier, for the proposal table
++    big = max(tiers, key=lambda t: t["year_to"] - t["year_from"])
++    per_venue = Counter()
++    with open(d / "venue_year_type_counts.tsv", encoding="ascii") as f:
++        for row in csv.DictReader(f, delimiter="\t"):
++            y = int(row["year"])
++            if row["venue"] in wanted and big["year_from"] <= y <= big["year_to"] and row["type"] in ("article", "inproceedings"):
++                per_venue[row["venue"]] += int(row["works"])
++    print("team_cap=%d; tiers nested; works = article+inproceedings of the listed venues; authors = distinct raw name strings" % cap)
++    for o in options:
++        print()
++        print("OPTION %s: %s" % (o["id"], o["title"]))
++        for v in o["venues"]:
++            print("   %-26s %7d works %d-%d  %s" % (v, per_venue[v], big["year_from"], big["year_to"], labels.get(v, "?")))
++        print("   %-12s %-10s %9s %16s %14s %14s %10s %12s %9s" % (
++            "tier", "years", "works", "distinct_authors", "pairs(n<=cap)", "distinct_pairs", "works>cap", "pairs>cap",
++            "max_team"))
++        pm_values = list(pairmax[o["id"]].values())
++        for t in tiers:
++            s = stats[(o["id"], t["name"])]
++            distinct = sum(1 for y in pm_values if y >= t["year_from"])
++            print("   %-12s %d-%d %9d %16d %14d %14d %10d %12d %9d" % (
++                t["name"], t["year_from"], t["year_to"], s["works"], len(s["authors"]), s["pairs"], distinct, s["over"],
++                s["pairs_over"], s["max"]))
++        pairmax[o["id"]] = None  # free memory
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--dir", default=str(DEFAULT_DIR))
++    ap.add_argument("--top", type=int)
++    ap.add_argument("--from", dest="y0", type=int, default=2015)
++    ap.add_argument("--to", dest="y1", type=int, default=2024)
++    ap.add_argument("--options")
++    a = ap.parse_args()
++    d = Path(a.dir)
++    if a.top:
++        top(d, a.top, a.y0, a.y1)
++    if a.options:
++        evaluate(d, yaml.safe_load(Path(a.options).read_text(encoding="utf-8")))
++    if not a.top and not a.options:
++        ap.error("give --top N or --options FILE")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/subsets/rule.yaml b/datasets/subsets/rule.yaml
+new file mode 100644
+index 0000000..24df80c
+--- /dev/null
++++ b/datasets/subsets/rule.yaml
+@@ -0,0 +1,34 @@
++# DBLP subset rule, read by datasets/scripts/make_dblp_subsets.py (decisions P3-8, H3; phase-04 D-split).
++# Applied to the single pinned snapshot dblp.xml.2026-11-01. Status: PLACEHOLDER. The venue list below is NOT
++# approved: it is a labelled stand-in until the human picks an option from datasets/subsets/venue-proposal.md
++# (P3-8). make_dblp_subsets.py --write refuses to cut the real tiers while venues.status is not APPROVED.
++rule_version: dblp-subset-v2   # replaces dblp-subset-v1 (hash-sorted first-N) of the Phase 3 manifest
++snapshot: dblp.xml.2026-11-01
++
++# A work is selected when its record type is listed, its venue key prefix is in venues.keys, and its year
++# (the <year> element) lies in the tier's year range. Records are copied byte-for-byte, never rewritten.
++record_types: [article, inproceedings]
++
++# Venue key prefix = the first two path segments of the DBLP key: conf/<x> or journals/<x>.
++venues:
++  status: PLACEHOLDER-NOT-APPROVED   # change to APPROVED only after the human's choice (P3-8)
++  note: "Placeholder: five well-known data-management and data-mining venues, chosen only so the script has a rule to run. Not measured, not approved."
++  keys:
++    - conf/sigmod
++    - conf/vldb
++    - conf/icde
++    - conf/kdd
++    - journals/pvldb
++
++# Team cap used for the pair count the script prints (sum of n(n-1)/2 for teams with 2..team_cap authors).
++# A placeholder that mirrors the idea of H5 (the real cap is a core configuration value in Phase 4 wave 1).
++team_cap:
++  value: 50
++  status: PLACEHOLDER
++
++# Nested tiers: each tier's year range contains the previous one's, so tier N is a subset of tier N+1.
++# The names are size targets (works), not guarantees; the measured sizes are in venue-proposal.md.
++tiers:
++  - {name: tier-25k, year_from: 2023, year_to: 2024}
++  - {name: tier-100k, year_from: 2020, year_to: 2024}
++  - {name: tier-400k, year_from: 2015, year_to: 2024}
+diff --git a/datasets/subsets/venue-options.yaml b/datasets/subsets/venue-options.yaml
+new file mode 100644
+index 0000000..01dd4a6
+--- /dev/null
++++ b/datasets/subsets/venue-options.yaml
+@@ -0,0 +1,120 @@
++# Candidate venue sets for the DBLP subset (phase 4 D-venues; decision P3-8). Input of
++# datasets/scripts/analyze_venue_options.py, which evaluates them on the tables measured by
++# count_dblp_venues.py. These are PROPOSALS: nothing here is approved, and datasets/subsets/rule.yaml still holds
++# the placeholder list. A venue key is the first two path segments of the DBLP key (conf/<x> or journals/<x>);
++# one key covers every proceedings year of that conference series or every volume of that journal.
++team_cap: 50   # same placeholder as rule.yaml team_cap
++
++# Windows are nested and all end in 2024; the human picks the three that fit the experiment (P3-8 names
++# 2015-2019 and 2020-2024 as the experiment windows, so the largest must start in 2015 or earlier).
++tiers:
++  - {name: y2024, year_from: 2024, year_to: 2024}
++  - {name: y2023-2024, year_from: 2023, year_to: 2024}
++  - {name: y2022-2024, year_from: 2022, year_to: 2024}
++  - {name: y2021-2024, year_from: 2021, year_to: 2024}
++  - {name: y2020-2024, year_from: 2020, year_to: 2024}
++  - {name: y2015-2024, year_from: 2015, year_to: 2024}
++  - {name: y2010-2024, year_from: 2010, year_to: 2024}
++
++options:
++  - id: A
++    title: "Data management, data mining, information retrieval and the Web"
++    venues:
++      - conf/sigmod
++      - journals/pvldb          # VLDB conference papers appear as the journal PVLDB since 2008
++      - journals/pacmmod        # SIGMOD papers appear here since 2023 (conf/sigmod: 228 works in 2019, 68 in 2023)
++      - conf/icde
++      - conf/edbt
++      - conf/icdt
++      - conf/cidr
++      - conf/dasfaa
++      - conf/ssdbm
++      - conf/dexa
++      - conf/er
++      - conf/kdd
++      - conf/icdm
++      - conf/sdm
++      - conf/pkdd
++      - conf/pakdd
++      - conf/cikm
++      - conf/www
++      - conf/wsdm
++      - conf/sigir
++      - conf/ecir
++      - conf/recsys
++      - conf/icwsm
++      - conf/asunam
++      - conf/semweb
++      - conf/esws
++      - conf/gis
++      - journals/vldb
++      - journals/tkde
++      - journals/kais
++      - journals/is
++      - journals/dke
++      - journals/tods
++      - journals/tois
++      - journals/datamine
++      - journals/ipm
++      - journals/tweb
++      - journals/ws
++      - journals/www
++      - journals/jiis
++      - journals/sigmod
++      - journals/tkdd
++      - journals/debu
++  - id: B
++    title: "Artificial intelligence, machine learning, computer vision and language technology"
++    venues:
++      - conf/nips
++      - conf/icml
++      - conf/iclr
++      - conf/aaai
++      - conf/ijcai
++      - conf/aistats
++      - conf/uai
++      - conf/colt
++      - conf/ecai
++      - conf/atal
++      - conf/cvpr
++      - conf/iccv
++      - conf/eccv
++      - conf/wacv
++      - conf/bmvc
++      - conf/acl
++      - conf/emnlp
++      - conf/naacl
++      - conf/eacl
++      - conf/coling
++      - conf/lrec
++      - conf/conll
++      - conf/semeval
++      - conf/interspeech
++      - conf/icassp
++      - conf/ijcnn
++      - conf/icpr
++      - conf/mm
++      - conf/miccai
++      - journals/jmlr
++      - journals/ai
++      - journals/jair
++      - journals/pami
++      - journals/ijcv
++      - journals/tnn
++      - journals/nn
++      - journals/ml
++      - journals/pr
++      - journals/tip
++      - journals/tmlr
++      - journals/aamas
++      - journals/taslp
++  - id: C
++    title: "Broad computer science: the 60 venue keys with the most articles and inproceedings in 2015-2024, excluding CoRR (a rule, not a topic)"
++    top_n: {n: 60, from: 2015, to: 2024, exclude: [journals/corr]}
++  - id: D
++    title: "Data and AI together: the union of A and B (the venues of both communities)"
++    union: [A, B]
++  - id: REF-CoRR
++    title: "Reference only, not a proposal: journals/corr (arXiv computer science preprints) alone"
++    venues:
++      - journals/corr
+diff --git a/datasets/subsets/venue-proposal.md b/datasets/subsets/venue-proposal.md
+new file mode 100644
+index 0000000..c5390a4
+--- /dev/null
++++ b/datasets/subsets/venue-proposal.md
+@@ -0,0 +1,174 @@
++# DBLP venue proposal (phase 4, D-venues; decision P3-8)
++
++Status: PROPOSAL. The human picks an option, the venue list in `rule.yaml` changes from
++`PLACEHOLDER-NOT-APPROVED` to `APPROVED`, and only then are the tiers cut (`make_dblp_subsets.py --write`).
++Nothing here is approved.
++
++All numbers are MEASURED by one streaming pass over the pinned dump (`dblp-2026-11-01.xml.gz`, sha256
++`0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18`) with
++`python3 -B datasets/scripts/count_dblp_venues.py` (wall clock 236.2 s, 13,073,341 records read), then
++`python3 -B datasets/scripts/analyze_venue_options.py --options datasets/subsets/venue-options.yaml` on the derived
++tables (no second dump read). The option definitions are in `datasets/subsets/venue-options.yaml`.
++
++## What is counted
++
++- A work is a record of type `article` or `inproceedings` whose key starts with `conf/<x>/` or `journals/<x>/` (the
++  venue key is `conf/<x>` or `journals/<x>`) and that has a `<year>`.
++- `works`: those records in the window. Proceedings, books and other types are counted in the full table but not here.
++- `distinct_authors`: distinct author name strings, as written in the dump (entities not resolved). dblp's four-digit
++  suffix (`Wei Wang 0001`) already separates many namesakes, so this is close to the number of distinct dblp persons,
++  but it is not entity resolution.
++- `pairs(n<=cap)`: the sum of n(n-1)/2 over teams of 2 to 50 authors (the placeholder team cap of `rule.yaml`). This is
++  the number of pair candidates J08 would emit before duplicates are consolidated.
++- `distinct_pairs`: distinct unordered pairs of author name strings over the same teams. This is the edge count of
++  the coauthorship graph before entity resolution, a lower bound on the pair candidates and the figure to compare with
++  the "below 1M edges" scale.
++- `works>cap`, `pairs>cap`: teams above the cap (kept as publication teams, their pair expansion goes to the oversize
++  output, H5) and the pairs they would add. Not included in the two pair columns.
++- Windows are nested and all end in 2024. The experiment windows of P3-8 are 2015-2019 and 2020-2024: 2015-2019 is
++  the difference between the `y2015-2024` and `y2020-2024` rows for works; for pairs it is not a difference.
++
++## Findings that apply to every option
++
++1. Year windows alone cannot give the 1 : 4 : 16 ratio of about 25k, about 100k and at least 400k works. Yearly volume
++   is roughly flat, so works grow about linearly with the number of years (the 10-year window is about 3 to 4 times
++   the 2-year window, not 16 times). The three sizes need the tiers to differ in venues as well, or the human accepts the
++   nearest measured windows below.
++2. No topical option reaches 400k works. Only the volume-ranked Option C (and CoRR alone) does. In every option the
++   graph has about 6 to 7 distinct coauthor pairs per work (measured, 2015-2024), so 400k works means about 2.5 to 3
++   million edges, not below 1M. The scale
++   guideline in the work order ("a graph below 1M edges is acceptable if counts are reported") and the 400k-work target
++   are therefore in tension for every option.
++3. DBLP moved the SIGMOD conference papers to `journals/pacmmod` in 2023 (`conf/sigmod`: 228 works in 2019, 68 in
++   2023). Option A includes both keys. Other series may have similar moves; the per-venue-year table in the raw folder
++   shows them.
++4. Teams are heavy-tailed: the largest team is 450 authors in Options B and D and 279 in C (measured, any team size).
++   The cap matters for B and D (81 and 83 teams above 50 in 2015-2024).
++5. `journals/corr` (CoRR, arXiv computer science) holds 625,889 works in 2015-2024, 15% of all article and inproceedings
++   works of those years (4,145,078). It is excluded from C and kept out of A and B. It is listed only as a reference.
++
++## Options
++
++### Option A: data management, data mining, information retrieval and the Web
++
++43 venue keys (SIGMOD and PACMMOD, PVLDB, ICDE, EDBT, ICDT, CIDR, DASFAA, SSDBM, DEXA, ER, KDD, ICDM, SDM, PKDD,
++PAKDD, CIKM, WWW, WSDM, SIGIR, ECIR, RecSys, ICWSM, ASONAM, ISWC, ESWC, SIGSPATIAL, and the journals VLDB J., TKDE,
++KAIS, Inf. Syst., DKE, TODS, TOIS, DMKD, IP&M, TWEB, J. Web Semant., World Wide Web, JIIS, SIGMOD Record, TKDD, Data Eng.
++Bull.). Full list in `venue-options.yaml`. Closest to the project's subject (scholarly graphs and data).
++
++| window | works | distinct authors | pair candidates (n<=50) | distinct pairs (edges) | teams >50 |
++|---|---:|---:|---:|---:|---:|
++| 2024 | 9,061 | 26,785 | 113,242 | 96,907 | 0 |
++| 2023-2024 | 18,167 | 43,709 | 222,176 | 174,733 | 1 |
++| 2022-2024 | 25,785 | 54,908 | 304,626 | 229,210 | 2 |
++| 2021-2024 | 32,797 | 64,174 | 375,767 | 275,518 | 2 |
++| 2020-2024 | 39,650 | 72,776 | 440,562 | 317,745 | 2 |
++| 2015-2024 | 69,697 | 102,447 | 660,077 | 454,358 | 2 |
++| 2010-2024 | 95,279 | 121,399 | 804,124 | 540,766 | 2 |
++
++Nearest to the targets: about 25k = 2022-2024 (25,785). About 100k and at least 400k are not reachable (largest
++measured: 95,279 works for 2010-2024). The whole option stays below 1M edges (540,766 at most). Smallest option,
++lowest scalability stress.
++
++### Option B: artificial intelligence, machine learning, computer vision and language technology
++
++42 venue keys (NeurIPS, ICML, ICLR, AAAI, IJCAI, AISTATS, UAI, COLT, ECAI, AAMAS, CVPR, ICCV, ECCV, WACV, BMVC, ACL,
++EMNLP, NAACL, EACL, COLING, LREC, CoNLL, SemEval, Interspeech, ICASSP, IJCNN, ICPR, ACM MM, MICCAI, and the journals
++JMLR, AIJ, JAIR, TPAMI, IJCV, TNNLS, Neural Networks, Mach. Learn., Pattern Recognit., TIP, TMLR, JAAMAS, TASLP). Full
++list in `venue-options.yaml`. Many large teams (up to 450 authors).
++
++| window | works | distinct authors | pair candidates (n<=50) | distinct pairs (edges) | teams >50 |
++|---|---:|---:|---:|---:|---:|
++| 2024 | 47,284 | 110,740 | 638,473 | 515,464 | 22 |
++| 2023-2024 | 83,767 | 149,906 | 1,065,129 | 786,582 | 39 |
++| 2022-2024 | 114,855 | 177,171 | 1,402,159 | 988,165 | 56 |
++| 2021-2024 | 140,955 | 195,628 | 1,671,006 | 1,145,460 | 56 |
++| 2020-2024 | 168,124 | 215,831 | 1,924,900 | 1,296,300 | 67 |
++| 2015-2024 | 244,976 | 263,013 | 2,464,097 | 1,602,896 | 81 |
++| 2010-2024 | 299,434 | 295,564 | 2,741,142 | 1,763,869 | 82 |
++
++Nearest to the targets: about 25k is not reachable by windows (2024 alone is 47,284). About 100k = 2022-2024
++(114,855, 988,165 edges). At least 400k is not reachable (largest 299,434). Edges pass 1M from 2021-2024 on.
++
++### Option C: broad computer science, the 60 largest venue keys by volume (without CoRR)
++
++A rule, not a topic: the 60 venue keys with the most article and inproceedings works in 2015-2024, CoRR excluded
++(generated by `analyze_venue_options.py` from the measured table; the list is printed in its output and, if chosen,
++must be copied into `rule.yaml`). It is dominated by large open-access and IEEE journals (IEEE Access 89k, Sensors 64k,
++Remote Sensing 36k works in 2010-2024) and large conferences (IGARSS, NeurIPS, CVPR, ICASSP, HCI International, EMBC).
++Topically mixed (signal processing, remote sensing, biomedical engineering, AI), so author communities overlap little.
++
++| window | works | distinct authors | pair candidates (n<=50) | distinct pairs (edges) | teams >50 |
++|---|---:|---:|---:|---:|---:|
++| 2024 | 119,714 | 304,439 | 1,353,439 | 1,159,540 | 23 |
++| 2023-2024 | 225,563 | 465,621 | 2,447,294 | 1,968,750 | 42 |
++| 2022-2024 | 329,508 | 592,966 | 3,490,988 | 2,696,258 | 60 |
++| 2021-2024 | 424,060 | 698,419 | 4,402,945 | 3,324,059 | 65 |
++| 2020-2024 | 517,454 | 786,746 | 5,250,995 | 3,890,060 | 80 |
++| 2015-2024 | 805,215 | 1,008,293 | 7,476,394 | 5,307,499 | 99 |
++| 2010-2024 | 981,358 | 1,134,091 | 8,557,035 | 5,996,083 | 100 |
++
++Nearest to the targets: about 25k is not reachable (2024 alone is 119,714). About 100k = 2024 (119,714). At least
++400k = 2021-2024 (424,060; 3.3M edges) or 2015-2024 (805,215; 5.3M edges). The only option that reaches 400k works;
++it exceeds 1M edges in every window.
++
++### Option D: data and AI together (the union of A and B)
++
++Both communities' venues (85 keys). Two coherent areas that share many researchers (knowledge graphs, mining, retrieval
++and learning).
++
++| window | works | distinct authors | pair candidates (n<=50) | distinct pairs (edges) | teams >50 |
++|---|---:|---:|---:|---:|---:|
++| 2024 | 56,345 | 127,784 | 751,715 | 602,051 | 22 |
++| 2023-2024 | 101,934 | 176,084 | 1,287,305 | 938,707 | 40 |
++| 2022-2024 | 140,640 | 209,044 | 1,706,785 | 1,185,979 | 58 |
++| 2021-2024 | 173,752 | 232,383 | 2,046,773 | 1,382,124 | 58 |
++| 2020-2024 | 207,774 | 257,243 | 2,365,462 | 1,568,778 | 69 |
++| 2015-2024 | 314,673 | 322,876 | 3,124,174 | 1,995,688 | 83 |
++| 2010-2024 | 394,713 | 367,780 | 3,545,266 | 2,234,936 | 84 |
++
++Nearest to the targets: about 25k is not reachable (2024 alone is 56,345). About 100k = 2023-2024 (101,934; 938,707
++edges, below 1M). At least 400k: 2010-2024 reaches 394,713 (98.7%), but then the window extends before 2015 and the graph
++has 2.2M edges.
++
++### Reference only: CoRR
++
++| window | works | distinct authors | pair candidates (n<=50) | distinct pairs (edges) | teams >50 |
++|---|---:|---:|---:|---:|---:|
++| 2024 | 125,639 | 258,830 | 1,607,906 | 1,266,213 | 68 |
++| 2023-2024 | 225,280 | 358,554 | 2,723,828 | 1,981,007 | 105 |
++| 2021-2024 | 384,788 | 481,724 | 4,221,134 | 2,886,898 | 158 |
++| 2015-2024 | 625,889 | 618,276 | 5,917,037 | 3,885,310 | 187 |
++
++CoRR is arXiv preprints, not a venue, and has no DBLP-curated journal or conference identity. It is a size reference, not a
++proposal.
++
++## Choosing, in practice
++
++- If the graph must stay below 1M edges (the guideline), Option A at any window, B up to 2022-2024, or D up to
++  2023-2024 qualify; none of them reaches 400k works.
++- If 400k works is binding, only Option C (2021-2024 or longer) qualifies, with 3.3M or more edges.
++- Mixed tiers (venue sets that grow with the tier, for example A for about 25k, D for about 100k, C for at least 400k) would
++  reach all three sizes, but they break the P3-8 shape "same venue set, nested by year range". That is a human decision.
++
++## Reproduce
++
++```text
++python3 -B datasets/scripts/count_dblp_venues.py            # one pass over the dump, about 4 minutes
++python3 -B datasets/scripts/analyze_venue_options.py --top 70 --from 2015 --to 2024
++python3 -B datasets/scripts/analyze_venue_options.py --options datasets/subsets/venue-options.yaml
++```
++
++Derived tables (gitignored) are in `datasets/raw/dblp/2026-11-01/venue-counts-v2/`: `venue_year_type_counts.tsv`
++(works per venue key, year and record type, 2010-2024, all record types), `works.tsv.gz`, `authors.tsv`,
++`venue_labels.tsv`, `dump_facts.json`, `run_summary.json`, `options_report.txt`. The first output folder
++`venue-counts/` came from a scanner that lost records when two records share a line, and is superseded; it can be deleted
++by the human.
++
++## Caveats
++
++- Counts are from the pinned November 2026 snapshot only and shift with every monthly release.
++- A venue key can cover several differently named series (the label in the table is the first one seen; for example
++  `journals/jmlr` shows `AISTATS` because JMLR W&CP volumes share the key).
++- `distinct_authors` and `distinct_pairs` count raw name strings. Entity resolution (Phase 5) will merge or split some.
++- The pair columns use the placeholder cap of 50; the real cap is a core configuration value (H5).

@@ -1,0 +1,464 @@
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/AdvSupport.scala b/tests/adversarial/AdvSupport.scala
+index bc748a3..0fa8da3 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/AdvSupport.scala
++++ b/tests/adversarial/AdvSupport.scala
+@@ -120,21 +120,18 @@ object AdvSupport {
+       maxBlock: Int = 1000,
+       reducers: Int = 2
+   ): JobParams =
+-    // requireLabels = true (as on the command line): a J01 or J02 run without a label is refused
+-    JobParams
+-      .fromHadoopConfig(
+-        hadoopConfig(capEnv(maxTeam, maxBlock, reducers)),
+-        scratch.resolve("out").toString,
+-        Snapshot,
+-        runId(stage, attempt),
+-        Map(
+-          "dblp" -> DblpFixtureLabel,
+-          "openalex" -> "openalex-api.2026-11-11",
+-          "crossref" -> "crossref-api.2026-11-11",
+-          "orcid" -> "orcid-public-api-v3.0.2026-11-11"
+-        )
++    JobParams.fromHadoopConfig(
++      hadoopConfig(capEnv(maxTeam, maxBlock, reducers)),
++      scratch.resolve("out").toString,
++      Snapshot,
++      runId(stage, attempt),
++      Map(
++        "dblp" -> DblpFixtureLabel,
++        "openalex" -> "openalex-api.2026-11-11",
++        "crossref" -> "crossref-api.2026-11-11",
++        "orcid" -> "orcid-public-api-v3.0.2026-11-11"
+       )
+-      .copy(requireLabels = true)
++    )
+ 
+   def tempDir(prefix: String): Path = Files.createTempDirectory("scholarchain-adv-" + prefix)
+ 
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/DuplicateIdentifierSpec.scala b/tests/adversarial/DuplicateIdentifierSpec.scala
+index e4a5f6a..9ea35cf 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/DuplicateIdentifierSpec.scala
++++ b/tests/adversarial/DuplicateIdentifierSpec.scala
+@@ -180,7 +180,11 @@ class DuplicateIdentifierSpec extends SerialSuite {
+     // the same stage and attempt give the same run ID in every pipeline, so outputs are comparable
+     val p = params(dir, "dup", maxBlock = maxBlock)
+     val conf = localConf(dir)
+-    val j01 = ok(DblpExtractJob.run(conf, p, if (swap) List(b, a) else List(a, b)))
++    // P4-23: two inputs need one label each (here the same fixture label for both)
++    val inputs = if (swap) List(b, a) else List(a, b)
++    val j01 = ok(
++      DblpExtractJob.run(conf, p, inputs, inputLabels = inputs.map(_ => DblpFixtureLabel))
++    )
+     val j02 = ok(
+       SourceNormalizeJob.run(
+         conf,
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/ExactTruncationChainSpec.scala b/tests/adversarial/ExactTruncationChainSpec.scala
+index 4fccea5..098bb26 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/ExactTruncationChainSpec.scala
++++ b/tests/adversarial/ExactTruncationChainSpec.scala
+@@ -7,8 +7,10 @@ import org.scholarchain.hadoop.{
+   DblpExtractJob,
+   ExactIdentifierIndexJob,
+   ExactIdentifierJoinJob,
+-  PublicationTeamJob
++  PublicationTeamJob,
++  SourceNormalizeJob
+ }
++import org.scholarchain.core.SourceType
+ import org.scholarchain.tests.AdvSupport.*
+ 
+ /** Requirement ADV-9 (phase-04 repair-01, decisions P4-1 and P4-2): the chain J01, J03, J04, J07,
+@@ -44,17 +46,74 @@ class ExactTruncationChainSpec extends SerialSuite {
+   private lazy val p5 = params(dir, "trunc-chain", 2)
+   private lazy val conf = localConf(dir)
+ 
++  // P4-22 fixture (OpenAlex side). Scenario i has the shared surname `surname(i)` (one level-0
++  // researcher block per scenario) and four mentions, each on its own OpenAlex work:
++  //   e1, e2: OpenAlex author Aa_i, ORCID X_i     (a complete group Aa_i = {e1, e2})
++  //   e3:     OpenAlex author Ab_i, ORCID X_i     (a complete group Ab_i = {e3, h})
++  //   h:      OpenAlex author Ab_i, no ORCID
++  // ORCID X_i holds e1, e2, e3: three members over the J04 cap 2, so the group is truncated and
++  // the largest ID is evicted to `oversize-groups/`. Mention IDs are hashes, so which of the three
++  // is evicted, and whether the partner is smaller, is only known after J04. 24 scenarios make the
++  // two cases the test needs certain; the test asserts that both occurred (it does not rely on luck).
++  private val scenarios = 24
++
++  private def surname(i: Int): String =
++    "Zq" + ('a' + i / 26).toChar + ('a' + i % 26).toChar
++
++  private def orcidOf(i: Int): String = {
++    val first15 = "000000031" + "%06d".format(i)
++    val all = first15 + org.scholarchain.core.Ids.orcidCheckChar(first15)
++    all.grouped(4).mkString("-")
++  }
++
++  private def oaLine(work: Int, author: Int, name: String, orcid: Option[String]): String =
++    ujson
++      .Obj(
++        "id" -> ("https://openalex.org/W" + work),
++        "doi" -> ("https://doi.org/10.7000/adv9-" + work),
++        "title" -> ("OpenAlex fixture work " + work),
++        "publication_year" -> 2020,
++        "type" -> "article",
++        "authorships" -> ujson.Arr(
++          ujson.Obj(
++            "author" -> ujson.Obj(
++              "id" -> ("https://openalex.org/A" + author),
++              "display_name" -> name,
++              "orcid" -> orcid.map(o => ujson.Str("https://orcid.org/" + o)).getOrElse(ujson.Null)
++            ),
++            "institutions" -> ujson.Arr()
++          )
++        )
++      )
++      .render()
++
++  private def openAlexLines: List[String] = (0 until scenarios).toList.flatMap { i =>
++    val name = "Fa " + surname(i)
++    val x = Some(orcidOf(i))
++    val w = 1000 + 4 * i
++    List(
++      oaLine(w, 2000 + 2 * i, name, x),
++      oaLine(w + 1, 2000 + 2 * i, name, x),
++      oaLine(w + 2, 2001 + 2 * i, name, x),
++      oaLine(w + 3, 2001 + 2 * i, name, None)
++    )
++  }
++
+   private lazy val chainRun = {
+     val f = writeLatin1(dir.resolve("in").resolve("t.xml"), dblpDocument((1 to n).map(paper)*))
++    val oa = writeUtf8(dir.resolve("in").resolve("oa.jsonl"), openAlexLines.mkString("\n") + "\n")
+     val j01 = ok(
+       DblpExtractJob.run(conf, p4, List(f.toString), inputLabels = List(DblpFixtureLabel))
+     )
++    val j02 = ok(
++      SourceNormalizeJob.run(conf, p4, Map(SourceType.OpenAlex -> List(oa.toString)))
++    )
+     val j03 = ok(
+       ExactIdentifierIndexJob.run(
+         conf,
+         p4,
+-        List(j01.outputPath + "works"),
+-        List(j01.outputPath + "author-mentions"),
++        List(j01.outputPath + "works", j02.outputPath + "works"),
++        List(j01.outputPath + "author-mentions", j02.outputPath + "author-mentions"),
+         Nil
+       )
+     )
+@@ -63,8 +122,8 @@ class ExactTruncationChainSpec extends SerialSuite {
+       PublicationTeamJob.run(
+         conf,
+         p5,
+-        List(j01.outputPath + "works"),
+-        List(j01.outputPath + "author-mentions")
++        List(j01.outputPath + "works", j02.outputPath + "works"),
++        List(j01.outputPath + "author-mentions", j02.outputPath + "author-mentions")
+       )
+     )
+     val j05 = BlockingKeyJob.run(
+@@ -76,14 +135,14 @@ class ExactTruncationChainSpec extends SerialSuite {
+       List(j04.outputPath) // J04's output root
+     )
+     assert(j05.rounds.forall(_.success), j05.rounds.map(_.diagnostics).mkString("; "))
+-    (j01, j04, j05)
++    (j01, j04, j05, j02)
+   }
+ 
+   private val orcidKey = "orcid:" + orcid
+   private val doiKey = "doi:10.5555/trunc"
+ 
+   test("ADV-9.01 (P4-1) an over-cap group is never in exact-matches") {
+-    val (_, j04, _) = chainRun
++    val (_, j04, _, _) = chainRun
+     val matches = Out.groups(j04, "exact-matches")
+     assert(
+       !matches.exists(g => g.identifier == orcidKey || g.identifier == doiKey),
+@@ -93,7 +152,7 @@ class ExactTruncationChainSpec extends SerialSuite {
+   }
+ 
+   test("ADV-9.02 (P4-1) the ORCID group, with no clash, is in exact-truncated, truncated flagged") {
+-    val (_, j04, _) = chainRun
++    val (_, j04, _, _) = chainRun
+     val g = Out.groups(j04, "exact-truncated").find(_.identifier == orcidKey).get
+     assert(g.truncated)
+     assertEquals(g.memberCount, n)
+@@ -102,7 +161,7 @@ class ExactTruncationChainSpec extends SerialSuite {
+   }
+ 
+   test("ADV-9.03 (P4-1, conflict first) the DOI group is an exact conflict with truncated=true") {
+-    val (_, j04, _) = chainRun
++    val (_, j04, _, _) = chainRun
+     val g = Out.groups(j04, "exact-conflicts").find(_.identifier == doiKey).get
+     assert(g.truncated)
+     assertEquals(g.memberCount, n)
+@@ -110,12 +169,46 @@ class ExactTruncationChainSpec extends SerialSuite {
+   }
+ 
+   test("ADV-9.04 (P4-2) J05 given J04's root collapses nothing of a truncated or conflict group") {
+-    val (j01, _, j05) = chainRun
+-    assertEquals(j05.rounds.map(_.counter("EXACT_GROUP_MEMBERS_COLLAPSED")).sum, 0L)
++    val (j01, j04, j05, _) = chainRun
+     val blocks = j05.rounds
+       .flatMap(r => lines(r.outputPath, "blocks"))
+       .map(upickle.default.read[BlockRecord](_))
+     val inBlocks = blocks.flatMap(_.members.map(_.entityId)).toSet
++
++    // P4-22: a member that is in a complete group AND in a truncated group, listed in the
++    // `exact-truncated/` record or evicted to `oversize-groups/`, is never collapsed. An ID
++    // counts as "collapsible" when each complete group that holds it has a smaller member in the
++    // same level-0 block (every scenario member shares one surname), so J05 would drop it unless
++    // the truncated group protects it.
++    def mentions(ms: List[(String, String)]): List[String] =
++      ms.filter(_._1 == "MENTION").map(_._2)
++    val complete: List[List[String]] =
++      Out.groups(j04, "exact-matches").map(g => mentions(g.members)).filter(_.size >= 2)
++    val groupsOf: Map[String, List[List[String]]] =
++      complete.flatMap(g => g.map(_ -> g)).groupBy(_._1).map { case (k, v) => k -> v.map(_._2) }
++    def collapsible(m: String): Boolean =
++      groupsOf.get(m).exists(gs => gs.forall(_.exists(_ < m)))
++    val listed = Out.groups(j04, "exact-truncated").flatMap(g => mentions(g.members)).toSet
++    val conflictListed = Out.groups(j04, "exact-conflicts").flatMap(g => mentions(g.members)).toSet
++    val evicted = Out.oversize(j04).filter(_._2 == "MENTION").map(_._3).toSet
++    val listedAtRisk = listed.filter(collapsible)
++    val evictedAtRisk = evicted.filter(collapsible)
++    // the fixture must contain both kinds, or the test protects nothing
++    assert(listedAtRisk.nonEmpty, "fixture has no listed member of a truncated group at risk")
++    assert(evictedAtRisk.nonEmpty, "fixture has no evicted member of a truncated group at risk")
++    (listedAtRisk ++ evictedAtRisk).foreach(m =>
++      assert(inBlocks.contains(m), "member of a truncated group was collapsed: " + m)
++    )
++    // and the collapse still works where it is allowed: exactly the unprotected collapsible ones
++    val unprotected = complete.flatten.distinct
++      .filterNot(m => listed(m) || conflictListed(m) || evicted(m))
++      .filter(collapsible)
++    assertEquals(
++      j05.rounds.map(_.counter("EXACT_GROUP_MEMBERS_COLLAPSED")).sum,
++      unprotected.size.toLong
++    )
++    unprotected.foreach(m => assert(!inBlocks.contains(m), "collapse expected for " + m))
++
+     val mentionIds = lines(j01, "author-mentions")
+       .map(ujson.read(_))
+       .filter(_("rawName").str == "Ann Lee")
+@@ -129,7 +222,7 @@ class ExactTruncationChainSpec extends SerialSuite {
+   }
+ 
+   test("ADV-9.05 J04 oversize-groups hold the members that did not fit, once each") {
+-    val (_, j04, _) = chainRun
++    val (_, j04, _, _) = chainRun
+     val over = Out.oversize(j04)
+     val byKey = over.groupBy(_._1).view.mapValues(_.map(_._3)).toMap
+     assertEquals(byKey(orcidKey).size, n - 2)
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/MalformedXmlSpec.scala b/tests/adversarial/MalformedXmlSpec.scala
+index bc8d248..cb04a88 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/tests/adversarial/MalformedXmlSpec.scala
++++ b/tests/adversarial/MalformedXmlSpec.scala
+@@ -298,11 +298,14 @@ class MalformedXmlSpec extends SerialSuite {
+       dir.resolve("in").resolve("d-one.xml"),
+       dblpDocument(good("journals/adv/One", "One"))
+     )
++    val inputs = List(e, h, g, z).map(_.toString)
++    // P4-23: four inputs need four labels
+     val r = ok(
+       DblpExtractJob.run(
+         localConf(dir),
+         params(dir, "empty"),
+-        List(e, h, g, z).map(_.toString)
++        inputs,
++        inputLabels = inputs.map(_ => DblpFixtureLabel)
+       )
+     )
+     // random bytes may by chance contain a record start; none can be accepted as a work
+diff --git a/tests/adversarial/SpilledCollapseSpec.scala b/tests/adversarial/SpilledCollapseSpec.scala
+new file mode 100644
+index 0000000..da259cd
+--- /dev/null
++++ b/tests/adversarial/SpilledCollapseSpec.scala
+@@ -0,0 +1,187 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.Ids
++import org.scholarchain.hadoop.{
++  BlockRecord,
++  BlockingKeyJob,
++  DblpExtractJob,
++  ExactIdentifierIndexJob,
++  ExactIdentifierJoinJob,
++  PublicationTeamJob
++}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-10 (phase-04 repair-02, decision P4-21): a collapse is final only in a block
++  * that ends within the cap. Chain J01, J03, J04, J07, J05, with J04 and J05 both at maxBlockSize 2.
++  *
++  * Part A (a collapse in a spilled block, the reviewer's cap-2 example). Scenario i has the
++  * researcher p and q, the same ORCID (a complete J04 group of two), in different year buckets
++  * (1970 and 2010), and u_p and u_q with no ORCID, in the buckets of p and q. All four share one
++  * level-0 block. Its blocked members are min(p, q), u_p, u_q: three, above the cap 2, so the block
++  * spills and q (or p) is collapsed in it. At level 1 the pairs (p, u_p) and (q, u_q) must each be
++  * in a block together. Before P4-21 the collapsed member was dropped at the spill if it arrived
++  * before the third blocked one, and its pair never formed.
++  *
++  * Part B (the final level). Scenario j has the same ORCID pair and two fillers, all of year 2010,
++  * with no venue, coauthor or affiliation, so level 1 has no finer key. Level 0 spills, level 1
++  * spills, and `oversize-blocks/` must list all four members, the collapsed one too, so that
++  * nothing is a never-compared record without an account (P4-9).
++  */
++class SpilledCollapseSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private val scenarios = 12
++
++  private def orcid(kind: Int, i: Int): String = {
++    val first15 = "00000004" + kind + "%06d".format(i)
++    val all = first15 + Ids.orcidCheckChar(first15)
++    all.grouped(4).mkString("-")
++  }
++
++  private def letters(i: Int): String = ('a' + i / 26).toChar.toString + ('a' + i % 26).toChar
++
++  private def work(key: String, name: String, orcid: Option[String], year: Int, venue: Boolean) =
++    "<inproceedings mdate=\"2024-01-01\" key=\"" + key + "\"><author" +
++      orcid.map(o => " orcid=\"" + o + "\"").getOrElse("") + ">" + name + "</author>" +
++      "<title>Spill fixture " + key.replace('/', ' ') + "</title>" +
++      (if (venue) "<booktitle>SPILL</booktitle>" else "") + "<year>" + year + "</year>" +
++      "</inproceedings>"
++
++  private def surnameA(i: Int) = "Xq" + letters(i)
++  private def surnameB(j: Int) = "Yq" + letters(j)
++
++  private val worksA: List[String] = (0 until scenarios).toList.flatMap { i =>
++    val name = "Fa " + surnameA(i)
++    val o = Some(orcid(1, i))
++    List(
++      work("conf/sp/A" + i + "p", name, o, 1970, venue = true),
++      work("conf/sp/A" + i + "q", name, o, 2010, venue = true),
++      work("conf/sp/A" + i + "up", name, None, 1970, venue = true),
++      work("conf/sp/A" + i + "uq", name, None, 2010, venue = true)
++    )
++  }
++
++  private val worksB: List[String] = (0 until scenarios).toList.flatMap { j =>
++    val name = "Fa " + surnameB(j)
++    val o = Some(orcid(2, j))
++    List(
++      work("conf/sp/B" + j + "p", name, o, 2010, venue = false),
++      work("conf/sp/B" + j + "q", name, o, 2010, venue = false),
++      work("conf/sp/B" + j + "u1", name, None, 2010, venue = false),
++      work("conf/sp/B" + j + "u2", name, None, 2010, venue = false)
++    )
++  }
++
++  private lazy val dir = tempDir("spill-collapse")
++  private lazy val p4 = params(dir, "spill", 1, maxBlock = 2)
++  private lazy val p5 = params(dir, "spill", 2, maxBlock = 2)
++  private lazy val conf = localConf(dir)
++
++  private lazy val run = {
++    val f = writeLatin1(dir.resolve("in").resolve("s.xml"), dblpDocument((worksA ++ worksB)*))
++    val j01 = ok(
++      DblpExtractJob.run(conf, p4, List(f.toString), inputLabels = List(DblpFixtureLabel))
++    )
++    val j03 = ok(
++      ExactIdentifierIndexJob.run(
++        conf,
++        p4,
++        List(j01.outputPath + "works"),
++        List(j01.outputPath + "author-mentions"),
++        Nil
++      )
++    )
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p4, List(j03.outputPath + "identifier-index")))
++    val j07 = ok(
++      PublicationTeamJob.run(
++        conf,
++        p5,
++        List(j01.outputPath + "works"),
++        List(j01.outputPath + "author-mentions")
++      )
++    )
++    val j05 = BlockingKeyJob.run(
++      conf,
++      p5,
++      List(j07.outputPath + "mention-blocking-inputs"),
++      List(j07.outputPath + "work-blocking-inputs"),
++      Nil,
++      List(j04.outputPath)
++    )
++    assert(j05.rounds.forall(_.success), j05.rounds.map(_.diagnostics).mkString("; "))
++    val mentionOf: Map[String, String] = lines(j01, "author-mentions")
++      .map(ujson.read(_))
++      .map(v => v("workId").str -> v("mentionId").str)
++      .toMap
++    (j04, j05, mentionOf)
++  }
++
++  private def mention(key: String): String = run._3("dblp:conf/sp/" + key)
++
++  private def blockSets: List[Set[String]] =
++    run._2.rounds
++      .flatMap(r => lines(r.outputPath, "blocks"))
++      .map(upickle.default.read[BlockRecord](_))
++      .map(_.members.map(_.entityId).toSet)
++
++  private def oversizeListed: Set[String] =
++    run._2.rounds
++      .flatMap(r => lines(r.outputPath, "oversize-blocks"))
++      .map(l => ujson.read(l)("entityId").str)
++      .toSet
++
++  test("ADV-10.00 fixture: each ORCID pair is a complete J04 group, never truncated") {
++    val matches = Out.groups(run._1, "exact-matches")
++    (0 until scenarios).foreach { i =>
++      val g = matches.find(_.identifier == "orcid:" + orcid(1, i)).get
++      assertEquals(g.memberCount, 2)
++      assert(!g.truncated)
++      assert(matches.exists(_.identifier == "orcid:" + orcid(2, i)))
++    }
++  }
++
++  test("ADV-10.01 (P4-21) a member collapsed in a spilled block meets its no-ID partner later") {
++    val sets = blockSets
++    (0 until scenarios).foreach { i =>
++      val k = "A" + i
++      assert(
++        sets.exists(s => s(mention(k + "p")) && s(mention(k + "up"))),
++        "no block holds p and u_p of scenario " + i
++      )
++      assert(
++        sets.exists(s => s(mention(k + "q")) && s(mention(k + "uq"))),
++        "no block holds q and u_q of scenario " + i
++      )
++    }
++    // the level-0 block really spilled in every scenario (this is a spilled-block fixture)
++    assert(run._2.counter("OVERSIZE_BLOCKS") >= scenarios.toLong)
++    assert(run._2.counter("REKEYED_MEMBERS") >= (4 * scenarios).toLong)
++  }
++
++  test(
++    "ADV-10.02 (P4-21) the exact pair is still collapsed at the finer level, not blocked twice"
++  ) {
++    // p and q are in different year buckets, so they never share a final block
++    val sets = blockSets
++    (0 until scenarios).foreach { i =>
++      val k = "A" + i
++      assert(!sets.exists(s => s(mention(k + "p")) && s(mention(k + "q"))))
++    }
++  }
++
++  test("ADV-10.03 (P4-21) at the last level an oversize block lists its collapsed members too") {
++    val listed = oversizeListed
++    (0 until scenarios).foreach { j =>
++      List("p", "q", "u1", "u2").foreach { s =>
++        assert(listed(mention("B" + j + s)), "not listed in oversize-blocks: B" + j + s)
++      }
++    }
++    // none of them is in a bounded block: they are all accounted for in oversize-blocks only
++    val inBlocks = blockSets.flatten.toSet
++    (0 until scenarios).foreach(j =>
++      List("p", "q", "u1", "u2").foreach(s => assert(!inBlocks(mention("B" + j + s))))
++    )
++  }
++}

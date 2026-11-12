@@ -1,0 +1,260 @@
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index 49e79a4..658cde6 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -99,7 +99,12 @@ final case class DatasetsConfig(caps: Map[SourceType, DatasetCap])
+   *     base is derived from the storage bucket and the hadoop prefix, see [[resolvedOutputBase]].
+   *   - dblpMaxRecordBytes: longest DBLP record kept whole (P4-10).
+   *   - dblpMaxMarkupBytes: longest comment, declaration or CDATA section read as markup.
+-  *   - dblpLookBehindBytes: bytes read before a split start to recover the markup state.
++  *   - dblpLookBehindBytes: bytes read before a split start to recover the markup state. It must be
++  *     greater than dblpMaxMarkupBytes, so that the longest markup section that can cover a split
++  *     start is seen whole (P4-26 8b).
++  *
++  * There are no default argument values: every value comes from `scholarchain-defaults.conf`, the
++  * versioned file or the environment (P4-26 8b), so no second copy of a default exists in code.
+   *   - maxSideTableEntries: cap on each J05 side table.
+   *   - skipSameWorkPairs: J06 skips pairs of two authors of the same work.
+   */
+@@ -108,11 +113,11 @@ final case class HadoopConfig(
+     maxBlockSize: Int,
+     numReducers: Int,
+     outputBase: Option[String],
+-    dblpMaxRecordBytes: Int = 16777216,
+-    dblpMaxMarkupBytes: Int = 65536,
+-    dblpLookBehindBytes: Long = 262144L,
+-    maxSideTableEntries: Int = 5000000,
+-    skipSameWorkPairs: Boolean = true
++    dblpMaxRecordBytes: Int,
++    dblpMaxMarkupBytes: Int,
++    dblpLookBehindBytes: Long,
++    maxSideTableEntries: Int,
++    skipSameWorkPairs: Boolean
+ )
+ 
+ object HadoopConfig {
+@@ -431,6 +436,12 @@ object ConfigLoader {
+       Checks.positive("hadoop.dblpMaxMarkupBytes", c.hadoop.dblpMaxMarkupBytes),
+       if (c.hadoop.dblpLookBehindBytes >= 0L) Nil
+       else List("hadoop.dblpLookBehindBytes must be >= 0"),
++      if (c.hadoop.dblpLookBehindBytes > c.hadoop.dblpMaxMarkupBytes.toLong) Nil
++      else
++        List(
++          "hadoop.dblpLookBehindBytes must be greater than hadoop.dblpMaxMarkupBytes, got " +
++            c.hadoop.dblpLookBehindBytes + " and " + c.hadoop.dblpMaxMarkupBytes
++        ),
+       Checks.positive("hadoop.maxSideTableEntries", c.hadoop.maxSideTableEntries),
+       c.hadoop.outputBase.toList.flatMap(b => Checks.nonEmpty("hadoop.outputBase", b)),
+       SourceType.values
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/main/scala/org/scholarchain/core/Records.scala b/modules/core/src/main/scala/org/scholarchain/core/Records.scala
+index 8f418c7..fafbd75 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/main/scala/org/scholarchain/core/Records.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Records.scala
+@@ -247,7 +247,9 @@ object CoauthorPairCandidate {
+ 
+ /** Hadoop to entity resolution hand-off: a candidate pair from blocking. leftId sorts before
+   * rightId. Both endpoints are the same kind: two mention IDs, two researcher IDs (researcher
+-  * blocking), or two work IDs (work blocking). A mixed pair is invalid.
++  * blocking), or two work IDs (work blocking). A mixed pair is invalid. Not only "mention or
++  * researcher": work-work endpoints are ratified inside schemaVersion 1 (P4-25); no schema version
++  * or stable-ID formula changes.
+   */
+ final case class MatchCandidate(
+     schemaVersion: Int,
+@@ -280,7 +282,9 @@ object MatchCandidate {
+ }
+ 
+ /** Entity-resolution decision. chosenId, when present, is the matched identifier and must be one of
+-  * leftId or rightId: a decision never creates an identifier outside the candidates.
++  * leftId or rightId: a decision never creates an identifier outside the candidates. leftId and
++  * rightId are two IDs of the same kind: two mention IDs, two researcher IDs or two work IDs
++  * (ratified inside schemaVersion 1, P4-25); a mixed-kind pair is invalid.
+   */
+ final case class MatchDecision(
+     schemaVersion: Int,
+diff --git a/modules/core/src/test/resources/wire/MatchDecisionWork.json b/modules/core/src/test/resources/wire/MatchDecisionWork.json
+new file mode 100644
+index 0000000..b9efba9
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/MatchDecisionWork.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "decisionId": "sc-decision:v1:c54b40747698bb9b8b0827afdcf67d5cc9ed1b28322885aebab6ebed43993144",
++  "leftId": "dblp:conf/x/Y20",
++  "rightId": "doi:10.1000/x.2020.1",
++  "outcome": "ACCEPTED",
++  "confidence": 0.9,
++  "reasons": ["same title and year"],
++  "adjudicated": false,
++  "chosenId": "dblp:conf/x/Y20",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index 6eb522e..d5a0b6f 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -220,7 +220,10 @@ class ConfigSpec extends munit.FunSuite {
+ 
+   test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {
+     val d = loaded(fullEnv).hadoop
+-    assertEquals(d, HadoopConfig(50, 1000, 2, None))
++    assertEquals(
++      d,
++      HadoopConfig(50, 1000, 2, None, 16777216, 65536, 262144L, 5000000, true)
++    )
+     val o = loaded(
+       fullEnv ++ Map(
+         "SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> "3",
+@@ -229,7 +232,10 @@ class ConfigSpec extends munit.FunSuite {
+         "SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> "/tmp/sc-out/"
+       )
+     )
+-    assertEquals(o.hadoop, HadoopConfig(3, 4, 1, Some("/tmp/sc-out/")))
++    assertEquals(
++      o.hadoop,
++      d.copy(maxTeamSize = 3, maxBlockSize = 4, numReducers = 1, outputBase = Some("/tmp/sc-out/"))
++    )
+     assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> "1")).isLeft)
+     assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE" -> "0")).isLeft)
+     assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_NUM_REDUCERS" -> "0")).isLeft)
+@@ -250,18 +256,77 @@ class ConfigSpec extends munit.FunSuite {
+       fullEnv ++ Map(
+         "SCHOLARCHAIN_HADOOP_DBLP_MAX_RECORD_BYTES" -> "1000",
+         "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES" -> "100",
+-        "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "0",
++        "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "400",
+         "SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES" -> "7",
+         "SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS" -> "false"
+       )
+     ).hadoop
+     assertEquals(h.dblpMaxRecordBytes, 1000)
+     assertEquals(h.dblpMaxMarkupBytes, 100)
+-    assertEquals(h.dblpLookBehindBytes, 0L)
++    assertEquals(h.dblpLookBehindBytes, 400L)
+     assertEquals(h.maxSideTableEntries, 7)
+     assertEquals(h.skipSameWorkPairs, false)
+   }
+ 
++  test("P4-26 8b: look-behind must be greater than the markup limit") {
++    def problems(markup: String, lookBehind: String): Option[List[String]] =
++      load(
++        fullEnv ++ Map(
++          "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES" -> markup,
++          "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> lookBehind
++        )
++      ) match {
++        case Left(es) => Some(es)
++        case Right(_) => None
++      }
++    // raising only the markup limit above the default look-behind (262144) is rejected
++    val raised =
++      problems("300000", "262144").getOrElse(fail("markup 300000 over look-behind accepted"))
++    assert(raised.exists(_.contains("hadoop.dblpLookBehindBytes must be greater than")), raised)
++    // equal and below are rejected
++    assert(problems("100", "100").isDefined)
++    assert(problems("100", "99").isDefined)
++    assert(problems("100", "0").isDefined)
++    // a valid pair passes, and the shipped defaults are a valid pair
++    assertEquals(problems("100", "101"), None)
++    assertEquals(problems("300000", "1200000"), None)
++    val d = loaded(fullEnv).hadoop
++    assert(d.dblpLookBehindBytes > d.dblpMaxMarkupBytes.toLong)
++    // the direct validation path rejects it as well
++    val cfg = loaded(fullEnv)
++    val bad = cfg.copy(hadoop = cfg.hadoop.copy(dblpMaxMarkupBytes = 10, dblpLookBehindBytes = 10L))
++    assert(ConfigLoader.validate(bad).exists(_.contains("hadoop.dblpLookBehindBytes")))
++  }
++
++  test("P4-26 8b: Hadoop defaults live only in HOCON (no case-class default arguments)") {
++    // Scala emits a `$default$` method per default argument on the companion; there must be none.
++    val defaultMethods =
++      HadoopConfig.getClass.getMethods.map(_.getName).filter(_.contains("$default$"))
++    assertEquals(defaultMethods.toList, Nil)
++    // The loaded values are the file values: change the defaults file and the change is observed.
++    val file = ConfigLoader.classpathDefaults()
++    val changed = ConfigFactory
++      .parseString(
++        "scholarchain.hadoop { dblpMaxMarkupBytes = 11, dblpLookBehindBytes = 55, " +
++          "maxSideTableEntries = 3, skipSameWorkPairs = false, dblpMaxRecordBytes = 9 }"
++      )
++      .withFallback(file)
++    val h = ConfigLoader.load(changed, ConfigLoader.classpathVersioned(), fullEnv) match {
++      case Right(c) => c.hadoop
++      case Left(es) => fail("expected a valid configuration, got " + es)
++    }
++    assertEquals(h.dblpMaxMarkupBytes, 11)
++    assertEquals(h.dblpLookBehindBytes, 55L)
++    assertEquals(h.maxSideTableEntries, 3)
++    assertEquals(h.skipSameWorkPairs, false)
++    assertEquals(h.dblpMaxRecordBytes, 9)
++    // and the file values are exactly the ones the test above documents
++    val fromFile = file.getConfig("scholarchain.hadoop")
++    val loadedH = loaded(fullEnv).hadoop
++    assertEquals(loadedH.dblpMaxMarkupBytes, fromFile.getInt("dblpMaxMarkupBytes"))
++    assertEquals(loadedH.dblpLookBehindBytes, fromFile.getLong("dblpLookBehindBytes"))
++  }
++
+   test("invalid hadoop DBLP, side-table and same-work settings are rejected (P4-10)") {
+     def problems(k: String, v: String): List[String] =
+       load(fullEnv + (k -> v)) match {
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/test/scala/org/scholarchain/core/Samples.scala b/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+index d8e935d..12f32d5 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+@@ -252,6 +252,20 @@ object Samples {
+     prov("conf/x/Y20")
+   )
+ 
++  /** Work-level decision (P4-25): two work IDs of the same kind. */
++  val workDecision: MatchDecision = MatchDecision(
++    V,
++    StableIds.matchDecisionId(WorkId, OtherWorkId, "er-policy-v1"),
++    WorkId,
++    OtherWorkId,
++    MatchOutcome.Accepted,
++    0.9,
++    List("same title and year"),
++    false,
++    Some(WorkId),
++    prov("conf/x/Y20")
++  )
++
+   val edge: CoauthorEdge = CoauthorEdge(
+     V,
+     EdgeId,
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+index 22af567..d7f5abe 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+@@ -54,7 +54,23 @@ class WireContractSpec extends munit.FunSuite {
+   check("AffiliationLinkResearcher", Samples.researcherAffiliation)
+   check("WorkLink", Samples.workLink)
+   check("MatchDecision", Samples.decision)
++  check("MatchDecisionWork", Samples.workDecision)
+   check("CoauthorEdge", Samples.edge)
++
++  test("P4-25: WORK-WORK pairs are valid and a mixed-kind pair is still rejected") {
++    assertEquals(
++      Wire.read[MatchCandidate](Wire.write(Samples.workCandidate)),
++      Right(Samples.workCandidate)
++    )
++    assertEquals(
++      Wire.read[MatchDecision](Wire.write(Samples.workDecision)),
++      Right(Samples.workDecision)
++    )
++    val mixedCandidate = Samples.workCandidate.copy(rightId = Samples.ResearcherB)
++    val mixedDecision = Samples.workDecision.copy(rightId = Samples.MentionLow)
++    assert(Wire.read[MatchCandidate](Wire.write(mixedCandidate)).isLeft)
++    assert(Wire.read[MatchDecision](Wire.write(mixedDecision)).isLeft)
++  }
+   check("ResearcherMetrics", Samples.metrics)
+   check("Venue", Samples.venue)
+   check("Institution", Samples.institution)

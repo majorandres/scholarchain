@@ -1,0 +1,2788 @@
+diff --git a/tests/adversarial/AdvSupport.scala b/tests/adversarial/AdvSupport.scala
+new file mode 100644
+index 0000000..4aee87c
+--- /dev/null
++++ b/tests/adversarial/AdvSupport.scala
+@@ -0,0 +1,335 @@
++package org.scholarchain.tests
++
++import java.io.{BufferedReader, File, InputStreamReader}
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import java.util.zip.GZIPInputStream
++import org.apache.hadoop.conf.Configuration
++import org.scholarchain.core.{
++  ConfigLoader,
++  DatasetSnapshot,
++  HadoopConfig,
++  SourceType,
++  StableIds,
++  Validator,
++  Wire
++}
++import org.scholarchain.hadoop.{
++  CoauthorPairExpansionJob,
++  DblpExtractJob,
++  JobParams,
++  JobResult,
++  PublicationTeamJob
++}
++import scala.jdk.CollectionConverters.*
++
++/** One cross-module suite at a time. sbt runs the suites of a project in parallel inside one JVM
++  * whose default heap is 1 GiB, and every suite here starts real MapReduce jobs. Serializing them
++  * keeps the peak heap of `sbt check` bounded (a failure of memory looked like "job failed: NA").
++  */
++object SuiteGate {
++  private val permit = new java.util.concurrent.Semaphore(1)
++  def acquire(): Unit = permit.acquire()
++  def release(): Unit = permit.release()
++}
++
++trait SerialSuite extends munit.FunSuite {
++  override def beforeAll(): Unit = {
++    SuiteGate.acquire()
++    super.beforeAll()
++  }
++  override def afterAll(): Unit =
++    try super.afterAll()
++    finally SuiteGate.release()
++}
++
++/** Shared helpers of the cross-module tests (test-engineer, directory tests). Everything runs on
++  * Hadoop's LocalJobRunner over fixtures generated into temporary directories. Nothing reads the
++  * process environment, the network or AWS: configuration is built by core's `ConfigLoader` from an
++  * injected map of obviously fake values.
++  */
++object AdvSupport {
++
++  val Snapshot: String = "dblp.xml.2026-11-01"
++  val Commit: String = "0123456789abcdef0123456789abcdef01234567"
++  val ConfigHash: String = "sha256:" + "a" * 64
++
++  /** Fake values for every required key. They never name a real bucket, endpoint or model. */
++  val FakeEnv: Map[String, String] = Map(
++    "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
++    "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
++    "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
++    "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
++    "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
++    "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
++    "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
++    "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "test-adjudication-model",
++    "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
++    "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
++    "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "8",
++    "SCHOLARCHAIN_VOYAGE_SECRET_ID" -> "test/voyage-secret-id"
++  )
++
++  /** The `hadoop` section of core's configuration with optional environment overrides. */
++  def hadoopConfig(overrides: Map[String, String] = Map.empty): HadoopConfig =
++    ConfigLoader.load(FakeEnv ++ overrides) match {
++      case Right(c) => c.hadoop
++      case Left(es) => throw new AssertionError("configuration did not load: " + es)
++    }
++
++  def capEnv(maxTeam: Int, maxBlock: Int = 1000, reducers: Int = 2): Map[String, String] =
++    Map(
++      "SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> maxTeam.toString,
++      "SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE" -> maxBlock.toString,
++      "SCHOLARCHAIN_HADOOP_NUM_REDUCERS" -> reducers.toString
++    )
++
++  def runId(stage: String, attempt: Int): String =
++    StableIds.runId(
++      Commit,
++      ConfigHash,
++      stage,
++      attempt,
++      List(DatasetSnapshot(SourceType.Dblp, Snapshot))
++    )
++
++  /** Job parameters whose caps and reducer count come from `HadoopConfig` (never from literals). */
++  def params(
++      scratch: Path,
++      stage: String,
++      attempt: Int = 1,
++      maxTeam: Int = 50,
++      maxBlock: Int = 1000,
++      reducers: Int = 2
++  ): JobParams =
++    JobParams.fromHadoopConfig(
++      hadoopConfig(capEnv(maxTeam, maxBlock, reducers)),
++      scratch.resolve("out").toString,
++      Snapshot,
++      runId(stage, attempt),
++      Map(
++        "openalex" -> "openalex.sample.2026-11-11",
++        "crossref" -> "crossref.sample.2026-11-11",
++        "orcid" -> "orcid.sample.2026-11-11"
++      )
++    )
++
++  /** Test options of a known production defect. The test body states the correct behaviour, so it
++    * fails today and `.fail` keeps `sbt check` green while the defect stays visible. Run sbt with
++    * `-Dscholarchain.showDefects=true` to see the real assertion failure instead.
++    */
++  def defect(name: String): munit.TestOptions =
++    if (sys.props.contains("scholarchain.showDefects")) munit.TestOptions(name)
++    else munit.TestOptions(name).fail
++
++  def tempDir(prefix: String): Path = Files.createTempDirectory("scholarchain-adv-" + prefix)
++
++  /** A LocalJobRunner configuration that keeps scratch files under `scratch`. */
++  def localConf(scratch: Path): Configuration = {
++    val c = new Configuration()
++    c.set("fs.defaultFS", "file:///")
++    c.set("mapreduce.framework.name", "local")
++    c.set("hadoop.tmp.dir", scratch.resolve("hadoop-tmp").toString)
++    c.set("mapreduce.cluster.local.dir", scratch.resolve("local").toString)
++    c.setInt("mapreduce.local.map.tasks.maximum", 1)
++    // Hadoop's default map sort buffer is 100 MB per map task. Test suites run in parallel inside
++    // one sbt JVM, so a small buffer keeps the heap bounded (more spills, same results).
++    c.setInt("mapreduce.task.io.sort.mb", 8)
++    c.setBoolean("mapreduce.fileoutputcommitter.cleanup.skipped", true)
++    c
++  }
++
++  // ----- files -------------------------------------------------------------------------------
++
++  def writeBytes(path: Path, bytes: Array[Byte]): Path = {
++    Files.createDirectories(path.getParent)
++    Files.write(path, bytes)
++    path
++  }
++
++  /** Writes `text` as ISO-8859-1, like the DBLP dump. Characters above U+00FF must be entities. */
++  def writeLatin1(path: Path, text: String): Path =
++    writeBytes(path, text.getBytes(StandardCharsets.ISO_8859_1))
++
++  def writeUtf8(path: Path, text: String): Path =
++    writeBytes(path, text.getBytes(StandardCharsets.UTF_8))
++
++  val Header: String =
++    "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n" +
++      "<!DOCTYPE dblp SYSTEM \"dblp-2023-06-28.dtd\">\n<dblp>\n"
++
++  def dblpDocument(records: String*): String = Header + records.mkString("\n") + "\n</dblp>\n"
++
++  /** A small, valid inproceedings record. `authors` are XML snippets (name or name with attributes
++    * are written by the caller through [[author]]).
++    */
++  def inproc(
++      key: String,
++      authors: Seq[String],
++      title: String = "A Title",
++      year: Option[String] = Some("2020"),
++      booktitle: Option[String] = Some("ADV"),
++      mdate: String = "2024-01-01",
++      extra: String = ""
++  ): String =
++    "<inproceedings mdate=\"" + mdate + "\" key=\"" + key + "\">" +
++      authors.map(a => "<author>" + a + "</author>").mkString +
++      "<title>" + title + "</title>" +
++      booktitle.map(b => "<booktitle>" + b + "</booktitle>").getOrElse("") +
++      year.map(y => "<year>" + y + "</year>").getOrElse("") + extra + "</inproceedings>"
++
++  // ----- reading outputs ---------------------------------------------------------------------
++
++  def readGz(f: File): List[String] = {
++    val r = new BufferedReader(
++      new InputStreamReader(
++        new GZIPInputStream(Files.newInputStream(f.toPath)),
++        StandardCharsets.UTF_8
++      )
++    )
++    try r.lines().iterator().asScala.toList
++    finally r.close()
++  }
++
++  /** All lines of all `part-*.gz` files below `<out>/<dir>`; empty when the directory is absent. */
++  def lines(out: String, dir: String): List[String] = {
++    val root = new File(out, dir)
++    if (!root.isDirectory) Nil
++    else
++      root
++        .listFiles()
++        .toList
++        .filter(f => f.getName.startsWith("part-") && f.getName.endsWith(".gz"))
++        .sortBy(_.getName)
++        .flatMap(readGz)
++  }
++
++  def lines(r: JobResult, dir: String): List[String] = lines(r.outputPath, dir)
++
++  def rejectReasons(r: JobResult): List[String] = {
++    val root = new File(r.outputPath, "rejects")
++    if (!root.isDirectory) Nil else root.list().toList.sorted
++  }
++
++  /** The source record ID of a reject line, whether uPickle wrote the Option as a string or a list.
++    */
++  def srcId(v: ujson.Value): List[String] = v("sourceRecordId") match {
++    case ujson.Str(s) => List(s)
++    case a: ujson.Arr => a.value.toList.map(_.str)
++    case _            => Nil
++  }
++
++  def rejects(r: JobResult, reason: String): List[ujson.Value] =
++    lines(r, "rejects/" + reason).map(ujson.read(_))
++
++  /** Typed, validated read through core's wire format. */
++  def read[T](r: JobResult, dir: String)(implicit
++      rd: upickle.default.Reader[T],
++      v: Validator[T]
++  ): List[T] =
++    lines(r, dir).map(l =>
++      Wire.read[T](l).fold(e => throw new AssertionError(e.toString + l), identity)
++    )
++
++  /** Output lines with the run ID masked, sorted: for comparing two runs. */
++  def masked(r: JobResult, runId: String, dir: String): List[String] =
++    lines(r, dir).map(_.replace(runId, "RUN")).sorted
++
++  /** The output sub-directories (everything except `rejects`) that exist below a job output. */
++  def dirs(r: JobResult): List[String] = {
++    val root = new File(r.outputPath)
++    val top = root.list().toList.filter(n => new File(root, n).isDirectory).sorted
++    val rej = rejectReasons(r).map("rejects/" + _)
++    top.filterNot(_ == "rejects") ++ rej
++  }
++
++  // ----- job chains --------------------------------------------------------------------------
++
++  final case class Chain(j01: JobResult, j07: JobResult, j08: JobResult, params: JobParams)
++
++  def ok(r: JobResult): JobResult = {
++    if (!r.success) throw new AssertionError(r.job + " failed: " + r.diagnostics)
++    r
++  }
++
++  /** J01, then J07 over its works and mentions, then J08 over the teams. */
++  def chain(base: Path, inputs: Seq[String], p: JobParams, conf: Configuration): Chain = {
++    val j01 = ok(DblpExtractJob.run(conf, p, inputs))
++    val j07 = ok(
++      PublicationTeamJob.run(
++        conf,
++        p,
++        List(j01.outputPath + "works"),
++        List(j01.outputPath + "author-mentions")
++      )
++    )
++    val j08 = ok(CoauthorPairExpansionJob.run(conf, p, List(j07.outputPath + "publication-teams")))
++    Chain(j01, j07, j08, p)
++  }
++
++  // ----- generic access to hadoop-local outputs (stable field names; adjust here only) --------
++
++  object Out {
++    def str(v: ujson.Value, f: String): String = v(f).str
++    def strs(v: ujson.Value, f: String): List[String] = v(f).arr.map(_.str).toList
++
++    /** J07 `publication-teams`: workId, teamSize, oversize, members[{position, mentionId,
++      * rawName}].
++      */
++    final case class Team(
++        workId: String,
++        teamSize: Int,
++        oversize: Boolean,
++        positions: List[Int],
++        mentionIds: List[String],
++        rawNames: List[String]
++    )
++
++    def teams(r: JobResult): List[Team] =
++      lines(r, "publication-teams").map(ujson.read(_)).map { v =>
++        val ms = v("members").arr.toList
++        Team(
++          v("workId").str,
++          v("teamSize").num.toInt,
++          v("oversize").bool,
++          ms.map(_("position").num.toInt),
++          ms.map(_("mentionId").str),
++          ms.map(_("rawName").str)
++        )
++      }
++
++    /** J04 `exact-matches` and `exact-conflicts`. */
++    final case class Group(
++        identifier: String,
++        members: List[(String, String)],
++        memberCount: Int,
++        truncated: Boolean,
++        sourceDatasets: List[String],
++        conflictNamespaces: List[String]
++    )
++
++    def groups(r: JobResult, dir: String): List[Group] =
++      lines(r, dir).map(ujson.read(_)).map { v =>
++        Group(
++          v("identifierKey").str,
++          v("members").arr.toList.map(m => (m("entityKind").str, m("entityId").str)),
++          v("memberCount").num.toInt,
++          v("truncated").bool,
++          strs(v, "sourceDatasets"),
++          strs(v, "conflictNamespaces")
++        )
++      }
++
++    /** J04 `oversize-groups`: (identifierKey, entityKind, entityId). */
++    def oversize(r: JobResult): List[(String, String, String)] =
++      lines(r, "oversize-groups").map(ujson.read(_)).map { v =>
++        (v("identifierKey").str, v("entityKind").str, v("entityId").str)
++      }
++
++    /** J03 `identifier-index`: (identifierKey, entityKind, entityId). */
++    def index(r: JobResult): List[(String, String, String)] =
++      lines(r, "identifier-index").map(ujson.read(_)).map { v =>
++        (v("identifierKey").str, v("entityKind").str, v("entityId").str)
++      }
++  }
++}
+diff --git a/tests/adversarial/CommonNamesSpec.scala b/tests/adversarial/CommonNamesSpec.scala
+new file mode 100644
+index 0000000..467e27c
+--- /dev/null
++++ b/tests/adversarial/CommonNamesSpec.scala
+@@ -0,0 +1,132 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{AuthorMention, CoauthorPairCandidate}
++import org.scholarchain.hadoop.{C, DblpExtractJob, ExactIdentifierIndexJob, ExactIdentifierJoinJob}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-5 (phase-04 spec gate, wave 2): common names. Many mentions of "Wei Wang", with
++  * and without the DBLP disambiguation suffixes "0001" and "0002", stay distinct mentions. The
++  * suffixes are preserved, and nothing is merged by name: only an exact identifier (here an ORCID)
++  * links mentions, and then only those that carry it.
++  */
++class CommonNamesSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private val orcidX = "0000-0002-1825-0097"
++  private val orcidZ = "0000-0003-0847-1029"
++
++  private def au(name: String, orcid: Option[String] = None): String =
++    "<author" + orcid.map(o => " orcid=\"" + o + "\"").getOrElse("") + ">" + name + "</author>"
++
++  private def paper(key: String, authors: String*): String =
++    "<inproceedings mdate=\"2024-01-01\" key=\"" + key + "\">" + authors.mkString +
++      "<title>Paper " + key + "</title><booktitle>CN</booktitle><year>2021</year></inproceedings>"
++
++  private val Plain = 200
++
++  private val records: List[String] =
++    (1 to Plain).map(i => paper("conf/cn/W" + i, au("Wei Wang"), au("Coauthor " + i))).toList ++
++      List(
++        paper(
++          "conf/cn/Four",
++          au("Wei Wang 0001"),
++          au("Wei Wang 0002"),
++          au("Wei Wang"),
++          au("Wei Wang")
++        ),
++        paper("conf/cn/S1", au("Wei Wang 0001", Some(orcidX)), au("Other 1")),
++        paper("conf/cn/S2", au("Wei Wang 0001", Some(orcidX)), au("Other 2")),
++        paper("conf/cn/S3", au("Wei Wang 0002", Some(orcidZ)), au("Other 3")),
++        paper("conf/cn/S4", au("Wei Wang 0001"), au("Other 4"))
++      )
++
++  private lazy val dir = tempDir("common")
++  private lazy val c: Chain = {
++    val f = writeLatin1(dir.resolve("in").resolve("cn.xml"), dblpDocument(records*))
++    chain(dir, List(f.toString), params(dir, "common"), localConf(dir))
++  }
++  private lazy val mentions = read[AuthorMention](c.j01, "author-mentions")
++  private lazy val pairs = read[CoauthorPairCandidate](c.j08, "coauthor-pairs")
++
++  test("ADV-5.01 every mention is its own mention: as many distinct IDs as author elements") {
++    val expected = Plain * 2 + 4 + 4 * 2
++    assertEquals(mentions.size, expected)
++    assertEquals(mentions.map(_.mentionId).distinct.size, expected)
++    assertEquals(c.j01.counter(C.MentionsEmitted), expected.toLong)
++  }
++
++  test("ADV-5.02 the dblp suffixes 0001 and 0002 are preserved in the raw and normalized names") {
++    val raw = mentions.map(_.rawName).toSet
++    assert(
++      raw.contains("Wei Wang 0001") && raw.contains("Wei Wang 0002") && raw.contains("Wei Wang")
++    )
++    val norms = mentions.filter(_.rawName.startsWith("Wei Wang")).map(_.normalizedName).toSet
++    assertEquals(norms, Set("wei wang", "wei wang 0001", "wei wang 0002"))
++    // the suffix is never stripped to a bare "wei wang" for a suffixed mention
++    assert(mentions.filter(_.rawName.endsWith("0001")).forall(_.normalizedName == "wei wang 0001"))
++    assert(mentions.filter(_.rawName.endsWith("0002")).forall(_.normalizedName == "wei wang 0002"))
++  }
++
++  test("ADV-5.03 no researcher is created from a name; no mention shares an ID with another") {
++    assertEquals(c.j01.counter(C.ResearchersEmitted), 0L)
++    assertEquals(lines(c.j01, "researchers"), Nil)
++    // 200 'Wei Wang' mentions have the same normalized name and 200 different mention IDs
++    val plain = mentions.filter(_.normalizedName == "wei wang")
++    assertEquals(plain.size, Plain + 2)
++    assertEquals(plain.map(_.mentionId).distinct.size, Plain + 2)
++  }
++
++  test(
++    "ADV-5.04 four mentions of Wei Wang variants in one paper: four mentions, six pairs, no self-pair"
++  ) {
++    val team = Out.teams(c.j07).find(_.workId == "dblp:conf/cn/Four").get
++    assertEquals(team.rawNames, List("Wei Wang 0001", "Wei Wang 0002", "Wei Wang", "Wei Wang"))
++    assertEquals(team.mentionIds.distinct.size, 4)
++    val p = pairs.filter(_.workId == "dblp:conf/cn/Four")
++    assertEquals(p.size, 6)
++    assert(p.forall(x => x.researcherA != x.researcherB))
++    assertEquals(c.j08.counter(C.SelfPairsDropped), 0L)
++    // the two identical plain names (positions 2 and 3) are paired with each other, not collapsed
++    assert(p.exists(x => Set(x.positionA, x.positionB) == Set(2, 3)))
++  }
++
++  test("ADV-5.05 total pair count: 200 + 6 + 4 papers with two authors") {
++    assertEquals(pairs.size, Plain + 6 + 4)
++    assertEquals(c.j08.counter(C.EmittedPairs), (Plain + 6 + 4).toLong)
++  }
++
++  test(
++    "ADV-5.06 only an exact ORCID links mentions: 2 of the 'Wei Wang 0001' mentions, not S4 or the plain ones"
++  ) {
++    val dir2 = dir.resolve("ids")
++    val p = params(dir2, "common-ids")
++    val conf = localConf(dir2)
++    val j03 =
++      ok(ExactIdentifierIndexJob.run(conf, p, Nil, List(c.j01.outputPath + "author-mentions"), Nil))
++    assertEquals(j03.counter(C.IndexEntries), 3L) // orcid X twice, orcid Z once
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
++    val matches = Out.groups(j04, "exact-matches")
++    assertEquals(matches.map(_.identifier), List("orcid:" + orcidX))
++    assertEquals(Out.groups(j04, "exact-conflicts"), Nil)
++    val byId = mentions.map(m => m.mentionId -> m).toMap
++    val members = matches.head.members.map(m => byId(m._2))
++    assertEquals(members.map(_.workId).sorted, List("dblp:conf/cn/S1", "dblp:conf/cn/S2"))
++    assert(members.forall(_.rawName == "Wei Wang 0001"))
++    assertEquals(j04.counter("UNMATCHED_KEYS"), 1L) // orcid Z has one mention only
++    val inAnyGroup = matches.flatMap(_.members.map(_._2)).toSet
++    val s4 = mentions.find(m => m.workId == "dblp:conf/cn/S4" && m.rawName == "Wei Wang 0001").get
++    assert(
++      !inAnyGroup.contains(s4.mentionId),
++      "same name and suffix without ORCID must not be linked"
++    )
++  }
++
++  test("ADV-5.07 AuthorPaperRecords keep the name as the paper printed it") {
++    val papers = lines(c.j07, "author-papers").map(ujson.read(_))
++    assertEquals(papers.size, mentions.size)
++    val names = papers.map(_("normalizedName").str).toSet
++    assert(names.contains("wei wang 0001") && names.contains("wei wang 0002"))
++  }
++}
+diff --git a/tests/adversarial/DuplicateIdentifierSpec.scala b/tests/adversarial/DuplicateIdentifierSpec.scala
+new file mode 100644
+index 0000000..e4a5f6a
+--- /dev/null
++++ b/tests/adversarial/DuplicateIdentifierSpec.scala
+@@ -0,0 +1,424 @@
++package org.scholarchain.tests
++
++import java.io.File
++import java.nio.file.{Files, Path}
++import org.scholarchain.core.{SourceType, WorkRecord}
++import org.scholarchain.hadoop.{
++  C,
++  DblpExtractJob,
++  ExactIdentifierIndexJob,
++  ExactIdentifierJoinJob,
++  JobResult,
++  SourceNormalizeJob
++}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-4 (phase-04 spec gate, wave 2): duplicate IDs and conflicting identifiers.
++  *
++  *   - the same DBLP key twice (identical, and with differing content) is a counted duplicate or
++  *     conflict, and the kept version does not depend on file order;
++  *   - the same DOI or ORCID on several records across DBLP, OpenAlex, Crossref and ORCID forms an
++  *     exact-match group; conflicting authoritative IDs (two DBLP persons with one ORCID, two
++  *     OpenAlex works with one DOI) land in `exact-conflicts` and are never merged (J04).
++  */
++class DuplicateIdentifierSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private val orcidX = "0000-0002-1825-0097"
++  private val orcidY = "0000-0003-0847-1029"
++
++  /** Keys that occur twice with the same mdate and different content: the tie-break decides. */
++  private val Ties = 20
++
++  private def rec(tpe: String, key: String, mdate: String, body: String): String =
++    "<" + tpe + " mdate=\"" + mdate + "\" key=\"" + key + "\">" + body + "</" + tpe + ">"
++
++  private def paper(
++      key: String,
++      title: String,
++      authors: String,
++      ee: List[String] = Nil,
++      mdate: String = "2024-01-01"
++  ): String =
++    rec(
++      "inproceedings",
++      key,
++      mdate,
++      authors + "<title>" + title + "</title><booktitle>DUP</booktitle><year>2020</year>" +
++        ee.map(e => "<ee>" + e + "</ee>").mkString
++    )
++
++  private def au(name: String, orcid: Option[String] = None): String =
++    "<author" + orcid.map(o => " orcid=\"" + o + "\"").getOrElse("") + ">" + name + "</author>"
++
++  // file a.xml and file b.xml are both inputs of J01
++  private val fileA: List[String] = List(
++    paper("conf/dup/Same", "Same everywhere", au("S One") + au("S Two")),
++    paper("conf/dup/Same", "Same everywhere", au("S One") + au("S Two")), // twice in one file
++    paper("conf/dup/Diff", "Differing content A", au("D One"), Nil, "2024-01-01"),
++    paper("conf/dup/Mdate", "Old version", au("M One"), Nil, "2023-01-01"),
++    paper(
++      "conf/dup/DoiA",
++      "Shared DOI A",
++      au("Wei Wang 0001", Some(orcidX)),
++      List("https://doi.org/10.9999/Shared")
++    ),
++    paper("conf/dup/Ok", "Agreeing DOI", au("O One"), List("https://doi.org/10.8888/ok")),
++    rec(
++      "www",
++      "homepages/dup/a/Alpha",
++      "2024-01-01",
++      au("Alpha Person") + "<url>https://orcid.org/" + orcidY + "</url>"
++    )
++  ) ++ (1 to Ties).map(i => paper("conf/dup/Tie" + i, "Tie A " + i, au("T " + i)))
++  private val fileB: List[String] = List(
++    paper("conf/dup/Same", "Same everywhere", au("S One") + au("S Two")),
++    paper("conf/dup/Diff", "Differing content B", au("D One"), Nil, "2024-01-01"),
++    paper("conf/dup/Mdate", "New version", au("M One"), Nil, "2025-06-01"),
++    paper(
++      "conf/dup/DoiB",
++      "Shared DOI B",
++      au("Wei Wang 0002", Some(orcidX)),
++      List("http://dx.doi.org/10.9999/SHARED")
++    ),
++    rec(
++      "www",
++      "homepages/dup/b/Beta",
++      "2024-01-01",
++      au("Beta Person") + "<url>https://orcid.org/" + orcidY + "</url>"
++    )
++  ) ++ (1 to Ties).map(i => paper("conf/dup/Tie" + i, "Tie B " + i, au("T " + i)))
++
++  private def openAlexLine(
++      id: String,
++      doi: String,
++      title: String,
++      authorId: String,
++      orcid: Option[String]
++  ): String =
++    ujson
++      .Obj(
++        "id" -> ("https://openalex.org/" + id),
++        "doi" -> ("https://doi.org/" + doi),
++        "title" -> title,
++        "publication_year" -> 2020,
++        "type" -> "article",
++        "authorships" -> ujson.Arr(
++          ujson.Obj(
++            "author" -> ujson.Obj(
++              "id" -> ("https://openalex.org/" + authorId),
++              "display_name" -> "Wei Wang",
++              "orcid" -> orcid.map(o => ujson.Str("https://orcid.org/" + o)).getOrElse(ujson.Null)
++            ),
++            "institutions" -> ujson.Arr()
++          )
++        )
++      )
++      .render()
++
++  private val openAlex: List[String] = List(
++    openAlexLine("W1", "10.9999/shared", "OpenAlex one", "A1", Some(orcidX)),
++    openAlexLine("W2", "10.9999/SHARED", "OpenAlex two", "A2", None), // same DOI, other ID
++    openAlexLine("W3", "10.8888/ok", "OpenAlex agrees", "A3", None),
++    openAlexLine("W3", "10.8888/ok", "OpenAlex agrees", "A3", None), // identical duplicate
++    openAlexLine("W4", "10.7777/changed", "First wording", "A4", None),
++    openAlexLine("W4", "10.7777/changed", "Second wording", "A4", None) // same ID, other content
++  )
++
++  private def crossrefLine(doi: String, title: String): String =
++    ujson
++      .Obj(
++        "DOI" -> doi,
++        "title" -> ujson.Arr(title),
++        "author" -> ujson.Arr(
++          ujson.Obj("given" -> "C", "family" -> "Author", "sequence" -> "first")
++        ),
++        "container-title" -> ujson.Arr("Crossref Journal"),
++        "issued" -> ujson.Obj("date-parts" -> ujson.Arr(ujson.Arr(2020))),
++        "type" -> "journal-article"
++      )
++      .render()
++
++  private val crossref: List[String] =
++    List(
++      crossrefLine("10.8888/ok", "Crossref agrees"),
++      crossrefLine("10.9999/shared", "Crossref shared")
++    )
++
++  private def orcidLine(id: String, givenName: String, family: String): String =
++    ujson
++      .Obj(
++        "orcid" -> id,
++        "given_names" -> givenName,
++        "family_name" -> family,
++        "affiliation_names" -> ujson.Arr()
++      )
++      .render()
++
++  private val orcids: List[String] = List(orcidLine(orcidX, "Josiah", "Carberry"))
++
++  private def lineFile(dir: Path, name: String, ls: List[String]): String =
++    writeUtf8(dir.resolve("in").resolve(name), ls.mkString("\n") + "\n").toString
++
++  private def exists(r: JobResult, dirs: String*): List[String] =
++    dirs.filter(d => new File(r.outputPath, d).isDirectory).map(r.outputPath + _).toList
++
++  final case class Pipe(
++      j01: JobResult,
++      j02: JobResult,
++      j03: JobResult,
++      j04: JobResult,
++      runId: String
++  )
++
++  private def pipe(label: String, swap: Boolean, maxBlock: Int = 1000): Pipe = {
++    val dir = tempDir("dup-" + label)
++    val a = writeLatin1(dir.resolve("in").resolve("a.xml"), dblpDocument(fileA*)).toString
++    val b = writeLatin1(dir.resolve("in").resolve("b.xml"), dblpDocument(fileB*)).toString
++    // the same stage and attempt give the same run ID in every pipeline, so outputs are comparable
++    val p = params(dir, "dup", maxBlock = maxBlock)
++    val conf = localConf(dir)
++    val j01 = ok(DblpExtractJob.run(conf, p, if (swap) List(b, a) else List(a, b)))
++    val j02 = ok(
++      SourceNormalizeJob.run(
++        conf,
++        p,
++        Map(
++          SourceType.OpenAlex -> List(lineFile(dir, "oa.jsonl", openAlex)),
++          SourceType.Crossref -> List(lineFile(dir, "cr.jsonl", crossref)),
++          SourceType.Orcid -> List(lineFile(dir, "or.jsonl", orcids))
++        )
++      )
++    )
++    val j03 = ok(
++      ExactIdentifierIndexJob.run(
++        conf,
++        p,
++        exists(j01, "works") ++ exists(j02, "works"),
++        exists(j01, "author-mentions") ++ exists(j02, "author-mentions"),
++        exists(j01, "researchers") ++ exists(j02, "researchers")
++      )
++    )
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
++    Pipe(j01, j02, j03, j04, p.runId)
++  }
++
++  private lazy val normal: Pipe = pipe("normal", swap = false)
++  private lazy val swapped: Pipe = pipe("swapped", swap = true)
++
++  private def works(r: JobResult): Map[String, WorkRecord] =
++    read[WorkRecord](r, "works").map(w => w.workId -> w).toMap
++
++  test(
++    "ADV-4.01 the same DBLP key three times (identical): one work, two duplicates, mentions not tripled"
++  ) {
++    val r = normal.j01
++    assertEquals(works(r).keys.count(_ == "dblp:conf/dup/Same"), 1)
++    assertEquals(lines(r, "author-mentions").count(_.contains("conf/dup/Same")), 2)
++    val dups = rejects(r, "duplicate_record").filter(v => srcId(v) == List("conf/dup/Same"))
++    assertEquals(dups.size, 2)
++    assertEquals(r.counter(C.DuplicateRecords), 2L)
++  }
++
++  test(
++    "ADV-4.02 the same key with different content and mdate: the later mdate wins, conflict counted"
++  ) {
++    val r = normal.j01
++    assertEquals(works(r)("dblp:conf/dup/Mdate").title, "New version")
++    val c = rejects(r, "conflicting_record").filter(v => srcId(v) == List("conf/dup/Mdate"))
++    assertEquals(c.size, 1)
++  }
++
++  test("ADV-4.03 the same key with different content and the same mdate: deterministic tie-break") {
++    val a = works(normal.j01)("dblp:conf/dup/Diff").title
++    val b = works(swapped.j01)("dblp:conf/dup/Diff").title
++    assert(Set("Differing content A", "Differing content B").contains(a))
++    assertEquals(a, b, "the kept version must not depend on the order of the input files")
++    (1 to Ties).foreach { i =>
++      val k = "dblp:conf/dup/Tie" + i
++      val t = works(normal.j01)(k).title
++      assert(t == "Tie A " + i || t == "Tie B " + i, t)
++      assertEquals(works(swapped.j01)(k).title, t, k + " depends on the file order")
++    }
++    // Diff, Mdate and the ties: one conflict each, none lost
++    assertEquals(normal.j01.counter(C.ConflictRecords), (2 + Ties).toLong)
++    assertEquals(rejects(normal.j01, "conflicting_record").size, 2 + Ties)
++  }
++
++  test("ADV-4.04 file order does not change any J01 output (run ID masked)") {
++    assertEquals(
++      normal.j01.counters.filterNot(_._1.contains("@")),
++      swapped.j01.counters.filterNot(_._1.contains("@"))
++    )
++    List("works", "author-mentions", "researchers", "venues", "source-record-details").foreach {
++      d =>
++        assertEquals(masked(swapped.j01, swapped.runId, d), masked(normal.j01, normal.runId, d), d)
++    }
++    assertEquals(dirs(swapped.j01), dirs(normal.j01))
++    dirs(normal.j01).filter(_.startsWith("rejects/")).foreach { d =>
++      assertEquals(masked(swapped.j01, swapped.runId, d), masked(normal.j01, normal.runId, d), d)
++    }
++  }
++
++  test(
++    "ADV-4.05 J02: an identical OpenAlex line twice is a duplicate; a changed line is a conflict"
++  ) {
++    val r = normal.j02
++    assertEquals(r.counter(C.DuplicateRecords), 1L)
++    assertEquals(r.counter(C.ConflictRecords), 1L)
++    assertEquals(rejects(r, "duplicate_record").size, 1)
++    assertEquals(rejects(r, "conflicting_record").size, 1)
++    assertEquals(works(r).count(_._1 == "openalex:W3"), 1)
++    assertEquals(works(r).count(_._1 == "openalex:W4"), 1)
++  }
++
++  test(
++    "ADV-4.06 one DOI on DBLP, OpenAlex and Crossref works, case-insensitive: one group of 3 sources"
++  ) {
++    val g = Out.groups(normal.j04, "exact-matches").find(_.identifier == "doi:10.8888/ok").get
++    assertEquals(g.sourceDatasets, List("crossref", "dblp", "openalex"))
++    assertEquals(g.memberCount, 3)
++    assertEquals(
++      g.members.toSet,
++      Set(("WORK", "dblp:conf/dup/Ok"), ("WORK", "openalex:W3"), ("WORK", "doi:10.8888/ok"))
++    )
++    assertEquals(g.conflictNamespaces, Nil)
++  }
++
++  test("ADV-4.07 DOI spellings differing only in case/host form one identifier key") {
++    val keys = Out.index(normal.j03).map(_._1).filter(_.startsWith("doi:10.9999/"))
++    assertEquals(keys.distinct, List("doi:10.9999/shared"))
++    assert(!Out.index(normal.j03).exists(_._1.contains("SHARED")))
++  }
++
++  test(
++    "ADV-4.08 one DOI with different DBLP keys and different OpenAlex IDs is an exact CONFLICT, not a match"
++  ) {
++    val matches = Out.groups(normal.j04, "exact-matches").map(_.identifier)
++    val conflicts = Out.groups(normal.j04, "exact-conflicts")
++    assert(!matches.contains("doi:10.9999/shared"), "conflicting works must not be matched")
++    val g = conflicts.find(_.identifier == "doi:10.9999/shared").get
++    assertEquals(g.conflictNamespaces, List("dblp", "openalex"))
++    assertEquals(g.memberCount, 5) // DoiA, DoiB, W1, W2, doi:10.9999/shared
++    assert(g.members.forall(_._1 == "WORK"))
++    assertEquals(normal.j04.counter(C.ExactConflictGroups), conflicts.size.toLong)
++  }
++
++  test(
++    "ADV-4.09 two DBLP persons that share one ORCID are an exact conflict in the dblp namespace"
++  ) {
++    val conflicts = Out.groups(normal.j04, "exact-conflicts")
++    val g = conflicts.find(_.identifier == "orcid:" + orcidY).get
++    assertEquals(g.conflictNamespaces, List("dblp"))
++    assertEquals(
++      g.members.map(_._2).toSet,
++      Set("dblp:homepages/dup/a/Alpha", "dblp:homepages/dup/b/Beta")
++    )
++    assert(!Out.groups(normal.j04, "exact-matches").exists(_.identifier == "orcid:" + orcidY))
++  }
++
++  test(
++    "ADV-4.10 one ORCID on DBLP mentions, an OpenAlex mention and an ORCID record is one match group"
++  ) {
++    val g = Out.groups(normal.j04, "exact-matches").find(_.identifier == "orcid:" + orcidX).get
++    val kinds = g.members.groupBy(_._1).view.mapValues(_.size).toMap
++    assertEquals(kinds, Map("MENTION" -> 3, "RESEARCHER" -> 1))
++    assertEquals(g.sourceDatasets, List("dblp", "openalex", "orcid"))
++    assertEquals(g.conflictNamespaces, Nil)
++  }
++
++  test(
++    "ADV-4.11 nothing is merged by name: 'Wei Wang 0001/0002/plain' without IDs are not indexed"
++  ) {
++    val indexed = Out.index(normal.j03).filter(_._2 == "MENTION").map(_._3).toSet
++    val mentionsWithoutId = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions")
++      .filter(_.externalIds.isEmpty)
++      .map(_.mentionId)
++    assert(mentionsWithoutId.nonEmpty)
++    assert(mentionsWithoutId.forall(!indexed.contains(_)))
++    // the two DBLP Wei Wang mentions carry the same ORCID: they are grouped by ORCID, with their
++    // distinct names (suffix 0001 / 0002) untouched
++    val names = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions")
++      .filter(_.externalIds.contains("orcid:" + orcidX))
++      .map(_.rawName)
++      .sorted
++    assertEquals(names, List("Wei Wang 0001", "Wei Wang 0002"))
++  }
++
++  test("ADV-4.12 every identifier key appears in exactly one of exact-matches / exact-conflicts") {
++    val m = Out.groups(normal.j04, "exact-matches").map(_.identifier)
++    val c = Out.groups(normal.j04, "exact-conflicts").map(_.identifier)
++    assertEquals(m.toSet.intersect(c.toSet), Set.empty[String])
++    assertEquals(m.size, m.distinct.size)
++    assertEquals(c.size, c.distinct.size)
++  }
++
++  test("ADV-4.13 J04 is order independent: swapped DBLP file order gives the same groups") {
++    def canon(p: Pipe, d: String) =
++      Out
++        .groups(p.j04, d)
++        .map(g => (g.identifier, g.members.sorted, g.conflictNamespaces))
++        .sortBy(_._1)
++    assertEquals(canon(swapped, "exact-matches"), canon(normal, "exact-matches"))
++    assertEquals(canon(swapped, "exact-conflicts"), canon(normal, "exact-conflicts"))
++  }
++
++  test("ADV-4.14 J03 fed the same works twice reports duplicate_index_entry and keeps one entry") {
++    val dir = tempDir("dup-j03")
++    val p = params(dir, "dup-j03")
++    val conf = localConf(dir)
++    val j01 = normal.j01
++    // a byte copy of the works directory is a second input location
++    val copy = dir.resolve("works-copy")
++    Files.createDirectories(copy)
++    new File(j01.outputPath, "works").listFiles().filter(_.getName.endsWith(".gz")).foreach { f =>
++      Files.copy(f.toPath, copy.resolve(f.getName))
++    }
++    val j03 = ok(
++      ExactIdentifierIndexJob.run(conf, p, List(j01.outputPath + "works", copy.toString), Nil, Nil)
++    )
++    val once = ok(
++      ExactIdentifierIndexJob.run(
++        conf,
++        p.copy(runId = runId("dup-j03", 2)),
++        List(j01.outputPath + "works"),
++        Nil,
++        Nil
++      )
++    )
++    assertEquals(Out.index(j03).sorted, Out.index(once).sorted)
++    assert(j03.counter(C.DuplicateRecords) > 0L)
++    assertEquals(j03.counter(C.DuplicateRecords), once.counter(C.IndexEntries))
++    assert(rejectReasons(j03).contains("duplicate_index_entry"))
++  }
++
++  test(
++    "ADV-4.15 five works with one DOI and maxBlockSize 2: smallest members kept, nothing dropped"
++  ) {
++    val dir = tempDir("dup-block")
++    val recs = (1 to 5).map { i =>
++      paper("conf/blk/P" + i, "Block " + i, au("B " + i), List("https://doi.org/10.5555/block"))
++    }
++    val f = writeLatin1(dir.resolve("in").resolve("blk.xml"), dblpDocument(recs*)).toString
++    val p = params(dir, "dup-block", maxBlock = 2)
++    val conf = localConf(dir)
++    val j01 = ok(DblpExtractJob.run(conf, p, List(f)))
++    val j03 = ok(ExactIdentifierIndexJob.run(conf, p, List(j01.outputPath + "works"), Nil, Nil))
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
++    // five different DBLP keys on one DOI hold disjoint DBLP IDs: an exact conflict (never a merge)
++    assert(!Out.groups(j04, "exact-matches").exists(_.identifier == "doi:10.5555/block"))
++    val g = Out.groups(j04, "exact-conflicts").find(_.identifier == "doi:10.5555/block").get
++    assertEquals(g.conflictNamespaces, List("dblp"))
++    assertEquals(g.memberCount, 5)
++    assert(g.truncated)
++    assertEquals(g.members.size, 2)
++    assertEquals(g.members.map(_._2), List("dblp:conf/blk/P1", "dblp:conf/blk/P2"))
++    val over = Out.oversize(j04).filter(_._1 == "doi:10.5555/block").map(_._3).sorted
++    assertEquals(over, List("dblp:conf/blk/P3", "dblp:conf/blk/P4", "dblp:conf/blk/P5"))
++    assertEquals(j04.counter(C.OversizeBlocks), 1L)
++    assertEquals(j04.counter(C.LargestBlock), 5L)
++    assertEquals(g.members.map(_._2).toSet ++ over.toSet, (1 to 5).map("dblp:conf/blk/P" + _).toSet)
++  }
++}
+diff --git a/tests/adversarial/GiantTeamSpec.scala b/tests/adversarial/GiantTeamSpec.scala
+new file mode 100644
+index 0000000..7d614a8
+--- /dev/null
++++ b/tests/adversarial/GiantTeamSpec.scala
+@@ -0,0 +1,182 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{AuthorMention, CoauthorPairCandidate}
++import org.scholarchain.hadoop.{C, DblpExtractJob}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-6 (phase-04 spec gate, wave 2): giant teams and the team cap.
++  *
++  * A paper with several hundred authors is still a publication team with all its members. Above
++  * `hadoop.maxTeamSize` (core configuration, never a literal in the job) the pair expansion goes to
++  * `oversize-pairs/` with its counters; nothing is dropped, so normal plus oversize pairs are
++  * exactly n(n-1)/2. With a cap at or above the size, all pairs flow through the normal output.
++  */
++class GiantTeamSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(1800, "s")
++
++  private val N = 300
++  private def pairsOf(n: Int): Long = n.toLong * (n - 1) / 2
++
++  private def teamPaper(key: String, n: Int, nameOf: Int => String): String =
++    "<inproceedings mdate=\"2024-01-01\" key=\"" + key + "\">" +
++      (0 until n).map(i => "<author>" + nameOf(i) + "</author>").mkString +
++      "<title>Team " + key + "</title><booktitle>GT</booktitle><year>2022</year></inproceedings>"
++
++  // every tenth author is a "Wei Wang": the same name many times in one team
++  private def giantName(i: Int): String = if (i % 10 == 0) "Wei Wang" else "Author " + f"$i%04d"
++
++  private val small = teamPaper("conf/gt/Small3", 3, i => "Small " + i)
++  private val giant = teamPaper("conf/gt/Giant300", N, giantName)
++
++  private def run(label: String, records: List[String], cap: Int): Chain = {
++    val dir = tempDir("giant-" + label)
++    val f = writeLatin1(dir.resolve("in").resolve("g.xml"), dblpDocument(records*))
++    chain(dir, List(f.toString), params(dir, "giant-" + label, maxTeam = cap), localConf(dir))
++  }
++
++  private def pairKeys(c: Chain, dir: String): List[(String, String)] =
++    read[CoauthorPairCandidate](c.j08, dir).map(p => (p.researcherA, p.researcherB))
++
++  private lazy val defaultCap: Int = hadoopConfig().maxTeamSize
++  private lazy val overCap: Chain = run("over", List(small, giant), defaultCap)
++  private lazy val raised: Chain = run("raised", List(small, giant), N)
++
++  test("ADV-6.00 the cap used here is the configured default (not a literal)") {
++    assertEquals(defaultCap, 50)
++    assert(defaultCap < N)
++  }
++
++  test("ADV-6.01 J01 keeps all 300 authors, including 30 mentions of the same name") {
++    val ms = read[AuthorMention](overCap.j01, "author-mentions").filter(
++      _.workId == "dblp:conf/gt/Giant300"
++    )
++    assertEquals(ms.size, N)
++    assertEquals(ms.map(_.position).sorted, (0 until N).toList)
++    assertEquals(ms.map(_.mentionId).distinct.size, N)
++    assertEquals(ms.count(_.rawName == "Wei Wang"), N / 10)
++  }
++
++  test("ADV-6.02 J07: the giant team is emitted whole, flagged oversize, in author order") {
++    val teams = Out.teams(overCap.j07)
++    val t = teams.find(_.workId == "dblp:conf/gt/Giant300").get
++    assertEquals(t.teamSize, N)
++    assert(t.oversize)
++    assertEquals(t.positions, (0 until N).toList)
++    assertEquals(t.rawNames.map(identity), (0 until N).map(giantName).toList)
++    assert(!teams.find(_.workId == "dblp:conf/gt/Small3").get.oversize)
++    assertEquals(overCap.j07.counter(C.OversizeAuthorTeams), 1L)
++    assertEquals(overCap.j07.counter(C.TeamsEmitted), 2L)
++    assertEquals(overCap.j07.counter(C.AuthorPapersEmitted), (N + 3).toLong)
++    assertEquals(overCap.j07.counter(C.LargestTeam), N.toLong)
++  }
++
++  test(
++    "ADV-6.03 J08 over the cap: the 44850 pairs go to oversize-pairs, the normal output has the small team only"
++  ) {
++    val normalPairs = read[CoauthorPairCandidate](overCap.j08, "coauthor-pairs")
++    val over = read[CoauthorPairCandidate](overCap.j08, "oversize-pairs")
++    assertEquals(normalPairs.map(_.workId).toSet, Set("dblp:conf/gt/Small3"))
++    assertEquals(normalPairs.size, 3)
++    assertEquals(over.size.toLong, pairsOf(N))
++    assert(over.forall(_.workId == "dblp:conf/gt/Giant300"))
++    assertEquals(overCap.j08.counter(C.OversizeTeams), 1L)
++    assertEquals(overCap.j08.counter(C.OversizePairs), pairsOf(N))
++    assertEquals(overCap.j08.counter(C.EmittedPairs), 3L)
++    assertEquals(overCap.j08.counter(C.LargestTeam), N.toLong)
++    assertEquals(overCap.j08.counter(C.LargestExpansion), pairsOf(N))
++  }
++
++  test(
++    "ADV-6.04 the oversize pairs are exactly all n(n-1)/2 distinct position pairs, canonical, no self-pair"
++  ) {
++    val over = read[CoauthorPairCandidate](overCap.j08, "oversize-pairs")
++    val positions =
++      over.map(p => (math.min(p.positionA, p.positionB), math.max(p.positionA, p.positionB)))
++    assertEquals(positions.distinct.size.toLong, pairsOf(N))
++    assert(positions.forall { case (a, b) => a >= 0 && b < N && a < b })
++    assert(
++      over.forall(p => org.scholarchain.core.ByteOrder.compare(p.researcherA, p.researcherB) < 0)
++    )
++    assert(over.forall(p => p.researcherA != p.researcherB))
++    // each mention appears in exactly N-1 pairs
++    val degree =
++      over.flatMap(p => List(p.researcherA, p.researcherB)).groupBy(identity).view.mapValues(_.size)
++    assertEquals(degree.size, N)
++    assert(degree.values.forall(_ == N - 1))
++    assertEquals(overCap.j08.counter(C.SelfPairsDropped), 0L)
++  }
++
++  test("ADV-6.05 team-stats record the largest team, the largest expansion and the cap") {
++    val stats = lines(overCap.j08, "team-stats").map(ujson.read(_))
++    assertEquals(stats.map(_("largestTeamSize").num.toInt).max, N)
++    assertEquals(stats.map(_("largestPairExpansion").num.toLong).max, pairsOf(N))
++    assertEquals(stats.map(_("oversizeTeams").num.toLong).sum, 1L)
++    assertEquals(stats.map(_("oversizePairs").num.toLong).sum, pairsOf(N))
++    assert(stats.forall(_("maxTeamSize").num.toInt == defaultCap))
++  }
++
++  test("ADV-6.06 cap raised to the team size: exactly n(n-1)/2 pairs, none oversize") {
++    val normalPairs = pairKeys(raised, "coauthor-pairs")
++    assertEquals(normalPairs.size.toLong, pairsOf(N) + 3)
++    assertEquals(normalPairs.distinct.size, normalPairs.size, "no pair twice")
++    assertEquals(raised.j08.counter(C.EmittedPairs), pairsOf(N) + 3)
++    assertEquals(raised.j08.counter(C.OversizePairs), 0L)
++    assertEquals(raised.j08.counter(C.OversizeTeams), 0L)
++    assertEquals(lines(raised.j08, "oversize-pairs"), Nil)
++    assertEquals(raised.j07.counter(C.OversizeAuthorTeams), 0L)
++    assert(!Out.teams(raised.j07).exists(_.oversize))
++  }
++
++  test(
++    "ADV-6.07 raised-cap pairs and over-cap pairs are the same set (nothing dropped either way)"
++  ) {
++    val a = (pairKeys(overCap, "coauthor-pairs") ++ pairKeys(overCap, "oversize-pairs")).toSet
++    val b = pairKeys(raised, "coauthor-pairs").toSet
++    // mention IDs derive from snapshot, key and position, not from the run, so the sets compare
++    assertEquals(a.size, b.size)
++    assertEquals(a, b)
++  }
++
++  test("ADV-6.08 boundary: a team of exactly the cap is normal, one above the cap is oversize") {
++    val n = 20
++    val team = teamPaper("conf/gt/Edge", n, i => "Edge " + i)
++    val atCap = run("atcap", List(team), n)
++    assertEquals(atCap.j08.counter(C.EmittedPairs), pairsOf(n))
++    assertEquals(atCap.j08.counter(C.OversizeTeams), 0L)
++    val below = run("below", List(team), n - 1)
++    assertEquals(below.j08.counter(C.EmittedPairs), 0L)
++    assertEquals(below.j08.counter(C.OversizeTeams), 1L)
++    assertEquals(below.j08.counter(C.OversizePairs), pairsOf(n))
++    assertEquals(read[CoauthorPairCandidate](below.j08, "oversize-pairs").size.toLong, pairsOf(n))
++  }
++
++  test("ADV-6.09 team sizes 1 and 2: zero and one pair") {
++    val c = run(
++      "tiny",
++      List(teamPaper("conf/gt/One", 1, _ => "Only"), teamPaper("conf/gt/Two", 2, i => "T" + i)),
++      2
++    )
++    assertEquals(c.j08.counter(C.EmittedPairs), 1L)
++    assertEquals(
++      read[CoauthorPairCandidate](c.j08, "coauthor-pairs").map(_.workId),
++      List("dblp:conf/gt/Two")
++    )
++    // a cap of 2 is the smallest valid cap; a team of 2 is within it
++    assertEquals(c.j08.counter(C.OversizeTeams), 0L)
++  }
++
++  test("ADV-6.10 a cap below 2 is refused by core's configuration and by the job parameters") {
++    val bad = org.scholarchain.core.ConfigLoader.load(FakeEnvWith(capEnv(1)))
++    assert(bad.isLeft, "maxTeamSize 1 must not load")
++    val dir = tempDir("badcap")
++    val p = params(dir, "badcap").copy(maxTeamSize = 1)
++    val f = writeLatin1(dir.resolve("in").resolve("g.xml"), dblpDocument(small))
++    intercept[IllegalArgumentException] {
++      DblpExtractJob.run(localConf(dir), p, List(f.toString))
++    }
++  }
++
++  private def FakeEnvWith(extra: Map[String, String]): Map[String, String] = FakeEnv ++ extra
++}
+diff --git a/tests/adversarial/MalformedXmlSpec.scala b/tests/adversarial/MalformedXmlSpec.scala
+new file mode 100644
+index 0000000..c0f3e4d
+--- /dev/null
++++ b/tests/adversarial/MalformedXmlSpec.scala
+@@ -0,0 +1,465 @@
++package org.scholarchain.tests
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.Files
++import org.scholarchain.core.{AuthorMention, WorkRecord}
++import org.scholarchain.hadoop.{C, DblpExtractJob, JobResult}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-1 (phase-04 spec gate, wave 2): malformed DBLP XML never crashes J01, never
++  * loses a neighbouring good record, and every bad record lands in the documented
++  * `rejects/<reason>/` with the documented counter. Nothing is dropped silently.
++  *
++  * One job runs over a file that mixes good records with every kind of bad record; each case is
++  * then checked on its own, so a failure names the case.
++  */
++class MalformedXmlSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(600, "s")
++
++  private def good(key: String, title: String): String =
++    "<article mdate=\"2024-01-01\" key=\"" + key + "\"><author>Good Author</author><title>" +
++      title + "</title><journal>ADV</journal><year>2020</year></article>"
++
++  // XXE attempt: an internal-subset entity that points at a local file. The scanner skips the
++  // DOCTYPE; the parser must never resolve the entity.
++  private val Header =
++    "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n" +
++      "<!DOCTYPE dblp SYSTEM \"dblp-2023-06-28.dtd\" [ <!ENTITY xxe SYSTEM \"file:///etc/passwd\"> ]>\n" +
++      "<dblp>\n"
++
++  private val deepTitle = "<i>" * 3000 + "deep" + "</i>" * 3000
++
++  /** (key or marker, record text). Order matters: good records surround the bad ones. */
++  private val records: List[(String, String)] = List(
++    "journals/adv/G1" -> good("journals/adv/G1", "Good one"),
++    "journals/adv/Unclosed" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Unclosed\"><author>A</author><title>Never closed</article>",
++    "journals/adv/G2" -> good("journals/adv/G2", "Good two"),
++    "journals/adv/Entity" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Entity\"><title>Em&mdash;dash</title></article>",
++    "journals/adv/Xxe" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Xxe\"><title>&xxe;</title></article>",
++    "journals/adv/G3" -> good("journals/adv/G3", "Good three"),
++    "journals/adv/Cdata" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Cdata\"><title><![CDATA[a < b && c > d]]></title></article>",
++    "journals/adv/Cmt" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Cmt\"><!-- a comment --><title>With comment</title></article>",
++    "journals/adv/Gt" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Gt\" note=\"x>y\"><title>Gt in attribute</title></article>",
++    "MARK-NOKEY" ->
++      "<article mdate=\"2024-01-01\"><title>MARK-NOKEY</title></article>",
++    "MARK-EMPTYKEY" ->
++      "<article mdate=\"2024-01-01\" key=\"\"><title>MARK-EMPTYKEY</title></article>",
++    "journals/adv/has space" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/has space\"><title>Bad key</title></article>",
++    "journals/adv/Über" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Über\"><title>Non-ASCII key</title></article>",
++    "journals/adv/Dtd" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Dtd\"><!DOCTYPE a [<!ENTITY b \"INJECTED\">]><title>&b;</title></article>",
++    "journals/adv/DupAttr" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/DupAttr\" key=\"journals/adv/Other\"><title>dup attr</title></article>",
++    "journals/adv/Ctl" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Ctl\"><title>bad &#1; ref</title></article>",
++    "journals/adv/RawCtl" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/RawCtl\"><title>raw \u0001 byte</title></article>",
++    "journals/adv/RawNul" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/RawNul\"><title>raw \u0000 nul</title></article>",
++    "journals/adv/Selfc" -> "<article mdate=\"2024-01-01\" key=\"journals/adv/Selfc\"/>",
++    "journals/adv/EndSp" ->
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/EndSp\"><title>space in end tag</title></article >",
++    "journals/adv/Deep" ->
++      ("<article mdate=\"2024-01-01\" key=\"journals/adv/Deep\"><title>" + deepTitle + "</title></article>"),
++    "journals/adv/Booktitle" ->
++      "<inproceedings mdate=\"2024-01-01\" key=\"conf/adv/Booktitle\"><author>B Author</author><title>Has booktitle</title><booktitle>Proc. of the Book Club</booktitle><year>2021</year></inproceedings>",
++    "journals/adv/G4" -> good("journals/adv/G4", "Good four")
++  )
++
++  // garbage between records: none of it is a record, none of it may disturb the neighbours
++  private val garbage =
++    "@@ garbage &&& <<< ]]> \u0001 stray </article> <bookmark x=\"1\"> <booktitle>orphan</booktitle> " +
++      "<inproceedingsX key=\"nope\"> <foo key=\"nope2\">x</foo> <! bad decl -> trailing"
++
++  private def document: String = {
++    val body = new StringBuilder
++    records.zipWithIndex.foreach { case ((_, r), i) =>
++      body.append(r).append('\n')
++      if (i % 3 == 1) body.append(garbage).append('\n')
++    }
++    Header + body + "</dblp>\n"
++  }
++
++  private lazy val run: JobResult = {
++    val dir = tempDir("malformed")
++    val f = writeLatin1(dir.resolve("in").resolve("mixed.xml"), document)
++    ok(DblpExtractJob.run(localConf(dir), params(dir, "malformed"), List(f.toString)))
++  }
++
++  private lazy val works: Map[String, WorkRecord] =
++    read[WorkRecord](run, "works").map(w => w.workId -> w).toMap
++
++  private lazy val allRejects: List[(String, ujson.Value)] =
++    rejectReasons(run).flatMap(r => rejects(run, r).map(v => r -> v))
++
++  private def rejectFor(marker: String): List[String] =
++    allRejects.collect {
++      case (reason, v)
++          if v("excerpt").str.contains(marker) ||
++            srcId(v).contains(marker) =>
++        reason
++    }
++
++  private def assertGood(key: String, title: String)(implicit loc: munit.Location): Unit = {
++    val w = works.get("dblp:" + key)
++    assert(w.isDefined, "no work for " + key + "; rejects: " + rejectFor(key))
++    assertEquals(w.get.title, title)
++    assertEquals(rejectFor(key), Nil)
++  }
++
++  private def assertRejected(marker: String, reason: String)(implicit loc: munit.Location): Unit = {
++    assertEquals(rejectFor(marker), List(reason), "reject reason for " + marker)
++    assert(!works.contains("dblp:" + marker), "a rejected record must not be emitted: " + marker)
++  }
++
++  test("ADV-1.01 neighbouring good records survive every malformed record and the garbage") {
++    assertGood("journals/adv/G1", "Good one")
++    assertGood("journals/adv/G2", "Good two")
++    assertGood("journals/adv/G3", "Good three")
++    assertGood("journals/adv/G4", "Good four")
++  }
++
++  test("ADV-1.02 an unclosed element is rejected as malformed_xml") {
++    assertRejected("journals/adv/Unclosed", "malformed_xml")
++  }
++
++  test("ADV-1.03 an undeclared entity (&mdash; is not in the DTD) is rejected as malformed_xml") {
++    assertRejected("journals/adv/Entity", "malformed_xml")
++  }
++
++  test("ADV-1.04 XXE: an entity bound to file:///etc/passwd is never resolved") {
++    assertRejected("journals/adv/Xxe", "malformed_xml")
++    val everything = (allRejects.map(_._2.render()) ++ (for {
++      d <- dirs(run)
++      l <- lines(run, d)
++    } yield l)).mkString("\n")
++    assert(!everything.contains("root:"), "file content leaked into the output")
++  }
++
++  test("ADV-1.05 a DOCTYPE with an entity inside a record is rejected and not expanded") {
++    assertRejected("journals/adv/Dtd", "malformed_xml")
++    val everything =
++      (for { d <- dirs(run); l <- lines(run, d).filterNot(_.contains("\"excerpt\"")) } yield l)
++    assert(everything.forall(!_.contains("INJECTED")))
++  }
++
++  test("ADV-1.06 CDATA with markup characters is read as text") {
++    assertGood("journals/adv/Cdata", "a < b && c > d")
++  }
++
++  test("ADV-1.07 a comment inside a record is skipped") {
++    assertGood("journals/adv/Cmt", "With comment")
++  }
++
++  test("ADV-1.08 '>' inside an attribute value does not end the start tag") {
++    assertGood("journals/adv/Gt", "Gt in attribute")
++  }
++
++  test("ADV-1.09 a nested <booktitle> is not mistaken for a <book> record") {
++    val w = works.get("dblp:conf/adv/Booktitle")
++    assert(w.isDefined, "inproceedings with <booktitle> lost: " + rejectFor("conf/adv/Booktitle"))
++    assertEquals(w.get.title, "Has booktitle")
++  }
++
++  test("ADV-1.10 a record without key is rejected as missing_key and counted (MISSING_KEY)") {
++    assertRejected("MARK-NOKEY", "missing_key")
++    assertRejected("MARK-EMPTYKEY", "missing_key")
++    assertEquals(run.counter(C.MissingKey) >= 2L, true)
++  }
++
++  test("ADV-1.11 an invalid key (space, non-ASCII) is rejected as invalid_key") {
++    assertRejected("journals/adv/has space", "invalid_key")
++    assertRejected("journals/adv/Über", "invalid_key")
++  }
++
++  test(
++    "ADV-1.12 duplicate attribute, control character reference, raw control bytes are rejected"
++  ) {
++    assertRejected("journals/adv/DupAttr", "malformed_xml")
++    assertRejected("journals/adv/Ctl", "malformed_xml")
++    assertRejected("journals/adv/RawCtl", "malformed_xml")
++    assertRejected("journals/adv/RawNul", "malformed_xml")
++  }
++
++  test("ADV-1.13 a self-closing record has no title and is rejected as missing_title") {
++    assertRejected("journals/adv/Selfc", "missing_title")
++  }
++
++  test("ADV-1.14 white space inside the end tag is accepted") {
++    assertGood("journals/adv/EndSp", "space in end tag")
++  }
++
++  test("ADV-1.15 a 3000-level inline nesting is either accepted or rejected, never a crash") {
++    val key = "journals/adv/Deep"
++    val accepted = works.contains("dblp:" + key)
++    val rejected = rejectFor(key)
++    assert(accepted != rejected.nonEmpty, "exactly one of accepted/rejected: " + rejected)
++    if (accepted) assertEquals(works("dblp:" + key).title, "deep")
++    else assertEquals(rejected, List("malformed_xml"))
++  }
++
++  test("ADV-1.16 conservation: every record frame is accepted or rejected, none vanishes") {
++    val expectedGood = Set(
++      "journals/adv/G1",
++      "journals/adv/G2",
++      "journals/adv/G3",
++      "journals/adv/G4",
++      "journals/adv/Cdata",
++      "journals/adv/Cmt",
++      "journals/adv/Gt",
++      "journals/adv/EndSp",
++      "conf/adv/Booktitle"
++    )
++    // every expected-good key is a work; the 'deep' record is the only free case
++    expectedGood.foreach(k => assert(works.contains("dblp:" + k), k))
++    val frames = run.counter(C.InputRecords)
++    val accepted = run.counter(C.AcceptedRecords)
++    val mapperRejects = allRejects.count { case (reason, _) =>
++      reason != "duplicate_record" && reason != "conflicting_record" && reason != "invalid_value" &&
++      reason != "invalid_identifier"
++    }
++    assertEquals(frames, accepted + mapperRejects, "INPUT_RECORDS = ACCEPTED + rejected frames")
++    assertEquals(run.counter(C.RejectedRecords), allRejects.size.toLong)
++    // one counter per reason matches the number of lines in rejects/<reason>/
++    rejectReasons(run).foreach { reason =>
++      assertEquals(
++        run.counter("REJECT_" + reason.toUpperCase),
++        rejects(run, reason).size.toLong,
++        reason
++      )
++    }
++  }
++
++  test("ADV-1.17 garbage between records produces no record and no reject of its own") {
++    assertEquals(rejectFor("nope"), Nil)
++    assertEquals(rejectFor("nope2"), Nil)
++    assert(works.keys.forall(!_.contains("nope")))
++  }
++
++  test("ADV-1.18 a raw '<book ' inside text rejects that record; neighbours survive") {
++    val dir = tempDir("rawlt")
++    val doc = Header +
++      good("journals/adv/Before", "Before") + "\n" +
++      "<inproceedings mdate=\"2024-01-01\" key=\"conf/adv/RawLt\"><title>a <book club</title><year>2020</year></inproceedings>\n" +
++      good("journals/adv/After", "After") + "\n</dblp>\n"
++    val f = writeLatin1(dir.resolve("in").resolve("rawlt.xml"), doc)
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "rawlt"), List(f.toString)))
++    val titles = read[WorkRecord](r, "works").map(_.title).sorted
++    assertEquals(titles, List("After", "Before"))
++    assert(!read[WorkRecord](r, "works").exists(_.workId == "dblp:conf/adv/RawLt"))
++    val reasons = rejectReasons(r)
++    assert(reasons.nonEmpty, "the broken record must be rejected, not dropped")
++    assert(reasons.toSet.subsetOf(Set("malformed_xml", "unterminated_record")), reasons.toString)
++  }
++
++  test("ADV-1.19 a truncated final record (file ends inside the record) is unterminated_record") {
++    val dir = tempDir("trunc")
++    val doc = Header + good("journals/adv/Whole", "Whole") + "\n" +
++      "<article mdate=\"2024-01-01\" key=\"journals/adv/Trunc\"><author>Cu"
++    val f = writeLatin1(dir.resolve("in").resolve("trunc.xml"), doc)
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "trunc"), List(f.toString)))
++    assertEquals(read[WorkRecord](r, "works").map(_.workId), List("dblp:journals/adv/Whole"))
++    assertEquals(rejectReasons(r), List("unterminated_record"))
++    assertEquals(r.counter("REJECT_UNTERMINATED_RECORD"), 1L)
++    assertEquals(
++      srcId(rejects(r, "unterminated_record").head),
++      List("journals/adv/Trunc")
++    )
++  }
++
++  test("ADV-1.20 a file that ends inside a start tag yields unterminated_record, no crash") {
++    val dir = tempDir("trunc-tag")
++    val doc = Header + good("journals/adv/Whole", "Whole") + "\n<article mdate=\"2024-01-0"
++    val f = writeLatin1(dir.resolve("in").resolve("trunc.xml"), doc)
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "trunc-tag"), List(f.toString)))
++    assertEquals(read[WorkRecord](r, "works").size, 1)
++    assertEquals(rejectReasons(r), List("unterminated_record"))
++  }
++
++  test("ADV-1.21 empty file, header only, and random bytes produce no record and no failure") {
++    val dir = tempDir("empty")
++    val e = writeBytes(dir.resolve("in").resolve("a-empty.xml"), Array.emptyByteArray)
++    val h = writeLatin1(dir.resolve("in").resolve("b-header.xml"), Header + "</dblp>\n")
++    val rnd = new java.util.Random(441)
++    val junk = new Array[Byte](50000)
++    rnd.nextBytes(junk)
++    val g = writeBytes(dir.resolve("in").resolve("c-junk.xml"), junk)
++    val z = writeLatin1(
++      dir.resolve("in").resolve("d-one.xml"),
++      dblpDocument(good("journals/adv/One", "One"))
++    )
++    val r = ok(
++      DblpExtractJob.run(
++        localConf(dir),
++        params(dir, "empty"),
++        List(e, h, g, z).map(_.toString)
++      )
++    )
++    // random bytes may by chance contain a record start; none can be accepted as a work
++    assert(read[WorkRecord](r, "works").exists(_.workId == "dblp:journals/adv/One"))
++    assertEquals(read[WorkRecord](r, "works").size, 1)
++  }
++
++  test("ADV-1.22 a record above the size limit is oversize_record (counter), neighbours survive") {
++    val dir = tempDir("oversize")
++    val big = "<article mdate=\"2024-01-01\" key=\"journals/adv/Big\"><title>" + ("x" * 30000) +
++      "</title></article>"
++    val doc = dblpDocument(good("journals/adv/S1", "S1"), big, good("journals/adv/S2", "S2"))
++    val f = writeLatin1(dir.resolve("in").resolve("big.xml"), doc)
++    val conf = localConf(dir)
++    conf.setInt("scholarchain.dblp.input.maxRecordBytes", 2000)
++    val r = ok(DblpExtractJob.run(conf, params(dir, "oversize"), List(f.toString)))
++    assertEquals(read[WorkRecord](r, "works").map(_.title).sorted, List("S1", "S2"))
++    assertEquals(rejectReasons(r), List("oversize_record"))
++    assertEquals(r.counter(C.OversizeRecordBytes), 1L)
++    val rej = rejects(r, "oversize_record")
++    assertEquals(rej.size, 1)
++    assertEquals(srcId(rej.head), List("journals/adv/Big"))
++    // the reject is bounded: the excerpt is clipped, the 30 kB record is not copied
++    assert(rej.head("excerpt").str.length <= 410, rej.head("excerpt").str.length.toString)
++  }
++
++  test("ADV-1.23 size limit boundary: max-1 and max bytes are accepted, max+1 is oversize") {
++    val dir = tempDir("boundary")
++    def rec(key: String, pad: Int): String =
++      "<article mdate=\"2024-01-01\" key=\"" + key + "\"><title>" + ("p" * pad) +
++        "</title></article>"
++    val base = rec("journals/adv/B", 0).getBytes(StandardCharsets.ISO_8859_1).length
++    val limit = 1000
++    val under = rec("journals/adv/U", limit - base - 1)
++    val exact = rec("journals/adv/E", limit - base)
++    val over = rec("journals/adv/O", limit - base + 1)
++    List(under -> (limit - 1), exact -> limit, over -> (limit + 1)).foreach { case (s, n) =>
++      assertEquals(s.getBytes(StandardCharsets.ISO_8859_1).length, n)
++    }
++    val f = writeLatin1(dir.resolve("in").resolve("b.xml"), dblpDocument(under, exact, over))
++    val conf = localConf(dir)
++    conf.setInt("scholarchain.dblp.input.maxRecordBytes", limit)
++    val r = ok(DblpExtractJob.run(conf, params(dir, "boundary"), List(f.toString)))
++    assertEquals(
++      read[WorkRecord](r, "works").map(_.workId).sorted,
++      List("dblp:journals/adv/E", "dblp:journals/adv/U")
++    )
++    assertEquals(rejectReasons(r), List("oversize_record"))
++    assertEquals(
++      srcId(rejects(r, "oversize_record").head),
++      List("journals/adv/O")
++    )
++  }
++
++  test("ADV-1.24 a record type outside the configured set is unsupported_record_type") {
++    val dir = tempDir("types")
++    val f = writeLatin1(
++      dir.resolve("in").resolve("t.xml"),
++      dblpDocument(
++        good("journals/adv/Art", "An article"),
++        inproc("conf/adv/Inp", List("I Author"), "An inproceedings")
++      )
++    )
++    val r = ok(
++      DblpExtractJob.run(
++        localConf(dir),
++        params(dir, "types"),
++        List(f.toString),
++        recordTypes = Some(List("article"))
++      )
++    )
++    assertEquals(read[WorkRecord](r, "works").map(_.workId), List("dblp:journals/adv/Art"))
++    assertEquals(rejectReasons(r), List("unsupported_record_type"))
++    assertEquals(
++      srcId(rejects(r, "unsupported_record_type").head),
++      List("conf/adv/Inp")
++    )
++  }
++
++  test(
++    "ADV-1.25 an accepted work always has its mentions and a valid core record (no half records)"
++  ) {
++    val mentions = read[AuthorMention](run, "author-mentions")
++    assert(mentions.forall(m => works.contains(m.workId)), "orphan mention in J01 output")
++  }
++
++  // ----- known defects: the XML semantics are right, the behaviour is not --------------------
++
++  test(
++    defect("ADV-1.26 DEFECT (hadoop-engineer): CDATA is literal; &uuml; inside CDATA stays text")
++  ) {
++    val dir = tempDir("cdata-entity")
++    val f = writeLatin1(
++      dir.resolve("in").resolve("c.xml"),
++      dblpDocument(
++        "<article mdate=\"2024-01-01\" key=\"journals/adv/CdEnt\"><title><![CDATA[R&uuml;diger]]></title></article>"
++      )
++    )
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "cdent"), List(f.toString)))
++    // XML semantics: inside CDATA an entity reference is not expanded, so the title is literal.
++    assertEquals(read[WorkRecord](r, "works").map(_.title), List("R&uuml;diger"))
++  }
++
++  test(
++    defect("ADV-1.27 DEFECT (hadoop-engineer): </article> inside CDATA must not end the record")
++  ) {
++    val dir = tempDir("cdata-end")
++    val f = writeLatin1(
++      dir.resolve("in").resolve("c.xml"),
++      dblpDocument(
++        "<article mdate=\"2024-01-01\" key=\"journals/adv/CdEnd\"><title><![CDATA[x </article> y]]></title></article>"
++      )
++    )
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "cdend"), List(f.toString)))
++    assertEquals(read[WorkRecord](r, "works").map(_.title), List("x </article> y"))
++  }
++
++  test(
++    defect(
++      "ADV-1.28 DEFECT (hadoop-engineer): record injection through CDATA must not create a record"
++    )
++  ) {
++    val dir = tempDir("cdata-inject")
++    val f = writeLatin1(
++      dir.resolve("in").resolve("c.xml"),
++      dblpDocument(
++        "<article mdate=\"2024-01-01\" key=\"journals/adv/Host\"><title><![CDATA[</article><article mdate=\"2024-01-01\" key=\"journals/adv/Forged\"><title>Forged</title></article>]]></title></article>"
++      )
++    )
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "cdinj"), List(f.toString)))
++    assert(!read[WorkRecord](r, "works").exists(_.workId == "dblp:journals/adv/Forged"))
++  }
++
++  test(
++    defect(
++      "ADV-1.29 DEFECT (hadoop-engineer): records after an unterminated comment are lost silently"
++    )
++  ) {
++    val dir = tempDir("open-comment")
++    val f = writeLatin1(
++      dir.resolve("in").resolve("c.xml"),
++      Header + good("journals/adv/Before", "Before") + "\n<!-- never closed\n" +
++        good("journals/adv/Lost1", "Lost1") + "\n" + good("journals/adv/Lost2", "Lost2") +
++        "\n</dblp>\n"
++    )
++    val r = DblpExtractJob.run(localConf(dir), params(dir, "opencmt"), List(f.toString))
++    // acceptable outcomes: the records are read, or the loss is flagged (a reject or a failed job)
++    val titles =
++      if (r.success) read[WorkRecord](r, "works").map(_.title).toSet else Set.empty[String]
++    val flagged = !r.success || rejectReasons(r).nonEmpty
++    assert(titles.contains("Lost1") || flagged, "two records vanished with no counter, no reject")
++  }
++
++  test("ADV-1.30 J01 output never contains the NUL frame marks or the file path of the input") {
++    val everything = for { d <- dirs(run); l <- lines(run, d) } yield l
++    assert(everything.forall(!_.contains("OVERSIZE:")))
++    assert(everything.forall(!_.contains("UNTERMINATED:")))
++    assert(Files.exists(java.nio.file.Paths.get(run.outputPath)))
++  }
++}
+diff --git a/tests/adversarial/MissingFieldsSpec.scala b/tests/adversarial/MissingFieldsSpec.scala
+new file mode 100644
+index 0000000..a00918b
+--- /dev/null
++++ b/tests/adversarial/MissingFieldsSpec.scala
+@@ -0,0 +1,291 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{AuthorMention, CanonicalResearcher, CoauthorPairCandidate, WorkRecord}
++import org.scholarchain.hadoop.C
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-3 (phase-04 spec gate, wave 2): missing and odd fields. A record without a title
++  * or a key is rejected with its reason; a record that only lacks optional data (year, authors,
++  * links, venue) is accepted and the gap is visible, never invented. J01, J07 and J08 run in a
++  * chain.
++  */
++class MissingFieldsSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(600, "s")
++
++  private def rec(
++      tpe: String,
++      key: String,
++      body: String,
++      mdate: Option[String] = Some("2024-01-01")
++  ): String =
++    "<" + tpe + mdate.map(m => " mdate=\"" + m + "\"").getOrElse("") + " key=\"" + key + "\">" +
++      body + "</" + tpe + ">"
++
++  private def a(name: String): String = "<author>" + name + "</author>"
++  private val orcidOk = "0000-0002-1825-0097"
++  private val orcidBadCheck = "0000-0002-1825-0098"
++
++  private val records: List[String] = List(
++    rec(
++      "inproceedings",
++      "conf/mf/NoYear",
++      a("A One") + a("A Two") + "<title>No year</title><booktitle>MF</booktitle>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/BadYear",
++      a("B One") + a("B Two") + "<title>Bad year</title><year>20x5</year><booktitle>MF</booktitle>"
++    ),
++    rec("inproceedings", "conf/mf/NoTitle", a("C One") + "<year>2020</year>"),
++    rec("inproceedings", "conf/mf/EmptyTitle", a("D One") + "<title></title><year>2020</year>"),
++    rec("inproceedings", "conf/mf/WsTitle", a("E One") + "<title>   \n  </title><year>2020</year>"),
++    rec(
++      "article",
++      "journals/mf/NoAuthors",
++      "<title>Nobody wrote this</title><journal>MFJ</journal><year>2019</year>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/EmptyAuthor",
++      a("F One") + a("") + a(
++        "F Three"
++      ) + "<title>Hole in the team</title><year>2020</year><booktitle>MF</booktitle>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/WsOnly",
++      a("   ") + "<title>Only blank authors</title><year>2020</year><booktitle>MF</booktitle>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/NoEe",
++      a("G One") + "<title>No links</title><year>2020</year><booktitle>MF</booktitle>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/EeNonDoi",
++      a(
++        "H One"
++      ) + "<title>Not a DOI</title><year>2020</year><booktitle>MF</booktitle><ee>http://example.org/paper.pdf</ee><url>db/conf/mf/mf2020.html#x</url>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/EeDoi",
++      a(
++        "I One"
++      ) + "<title>Two DOI spellings</title><year>2020</year><booktitle>MF</booktitle><ee>https://doi.org/10.1000/ABC.Def</ee><ee>http://dx.doi.org/10.1000/ABC.DEF</ee>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/EeBad",
++      a(
++        "J One"
++      ) + "<title>Broken DOI</title><year>2020</year><booktitle>MF</booktitle><ee>https://doi.org/10.1000/%ZZ</ee>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/Orcid",
++      "<author orcid=\"" + orcidOk + "\">K Good</author>" +
++        "<author orcid=\"" + orcidBadCheck + "\">K Bad</author>" +
++        "<author orcid=\"https://orcid.org/" + orcidOk + "\">K Url</author>" +
++        "<author orcid=\"  \">K Blank</author>" +
++        "<title>ORCID attributes</title><year>2020</year><booktitle>MF</booktitle>"
++    ),
++    rec(
++      "proceedings",
++      "conf/mf/2020",
++      "<editor>E Ditor</editor><editor>O Ther</editor><title>Proceedings</title><booktitle>MF</booktitle><year>2020</year>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/NoVenue",
++      a("L One") + "<title>No venue</title><year>2020</year>"
++    ),
++    rec(
++      "inproceedings",
++      "conf/mf/NoMdate",
++      a("M One") + a("M Two") + "<title>No mdate</title><year>2020</year><booktitle>MF</booktitle>",
++      None
++    ),
++    rec("www", "homepages/mf/NoName", "<title>Home Page</title>"),
++    rec(
++      "www",
++      "homepages/mf/n/Named",
++      a("Named Person") + "<url>https://orcid.org/" + orcidOk + "</url>"
++    ),
++    rec("data", "data/mf/NoTitle", a("N One"))
++  )
++
++  private lazy val c: Chain = {
++    val dir = tempDir("missing")
++    val f = writeLatin1(dir.resolve("in").resolve("m.xml"), dblpDocument(records*))
++    chain(dir, List(f.toString), params(dir, "missing"), localConf(dir))
++  }
++
++  private lazy val works = read[WorkRecord](c.j01, "works").map(w => w.workId -> w).toMap
++  private lazy val mentions =
++    read[AuthorMention](c.j01, "author-mentions")
++      .groupBy(_.workId)
++      .view
++      .mapValues(_.sortBy(_.position))
++      .toMap
++  private lazy val pairs = read[CoauthorPairCandidate](c.j08, "coauthor-pairs")
++
++  private def w(key: String): WorkRecord = works("dblp:" + key)
++  private def reasonsOf(key: String): List[String] =
++    rejectReasons(c.j01).filter(r => rejects(c.j01, r).exists(v => srcId(v).contains(key)))
++
++  test("ADV-3.01 no year: accepted, year is None, pair year is None") {
++    assertEquals(w("conf/mf/NoYear").year, None)
++    val p = pairs.filter(_.workId == "dblp:conf/mf/NoYear")
++    assertEquals(p.size, 1)
++    assertEquals(p.head.year, None)
++  }
++
++  test("ADV-3.02 non-numeric year: work accepted without year, value rejected as invalid_value") {
++    assertEquals(w("conf/mf/BadYear").year, None)
++    assertEquals(reasonsOf("conf/mf/BadYear"), List("invalid_value"))
++    assert(c.j01.counter(C.InvalidYears) >= 1L)
++    assert(works.contains("dblp:conf/mf/BadYear"), "a bad year must not drop the work")
++  }
++
++  test(
++    defect(
++      "ADV-3.19 DEFECT (hadoop-engineer): INVALID_YEARS counts empty-author notes, not only years"
++    )
++  ) {
++    // One record has a non-numeric year. Two others have an empty author element. All three
++    // produce an invalid_value note, and J01 adds each to INVALID_YEARS (observed 3, expected 1).
++    assertEquals(c.j01.counter(C.InvalidYears), 1L)
++  }
++
++  test("ADV-3.03 no title, empty title, blank title: rejected as missing_title, not emitted") {
++    List("conf/mf/NoTitle", "conf/mf/EmptyTitle", "conf/mf/WsTitle", "data/mf/NoTitle").foreach {
++      k =>
++        assertEquals(reasonsOf(k), List("missing_title"), k)
++        assert(!works.contains("dblp:" + k), k)
++    }
++    assert(!mentions.keySet.exists(_.contains("mf/NoTitle")), "no mention of a rejected record")
++    assert(!mentions.contains("dblp:conf/mf/EmptyTitle"))
++  }
++
++  test("ADV-3.04 no authors: work accepted, team of size 0 written, no pair, counted") {
++    assert(works.contains("dblp:journals/mf/NoAuthors"))
++    assert(!mentions.contains("dblp:journals/mf/NoAuthors"))
++    val team = Out.teams(c.j07).find(_.workId == "dblp:journals/mf/NoAuthors").get
++    assertEquals(team.teamSize, 0)
++    assert(!pairs.exists(_.workId == "dblp:journals/mf/NoAuthors"))
++    // NoAuthors, the editors-only proceedings and the blank-authors-only record
++    assertEquals(c.j07.counter(C.WorksWithoutAuthors), 3L)
++  }
++
++  test("ADV-3.05 an empty author element is skipped with a reject; positions keep their place") {
++    val ms = mentions("dblp:conf/mf/EmptyAuthor")
++    assertEquals(ms.map(_.rawName), List("F One", "F Three"))
++    assertEquals(ms.map(_.position), List(0, 2))
++    assertEquals(reasonsOf("conf/mf/EmptyAuthor"), List("invalid_value"))
++    val p = pairs.filter(_.workId == "dblp:conf/mf/EmptyAuthor")
++    assertEquals(p.size, 1)
++    assertEquals(Set(p.head.positionA, p.head.positionB), Set(0, 2))
++    assertEquals(Out.teams(c.j07).find(_.workId == "dblp:conf/mf/EmptyAuthor").get.teamSize, 2)
++  }
++
++  test("ADV-3.06 blank-only authors give a work with no mention and a reject") {
++    assert(works.contains("dblp:conf/mf/WsOnly"))
++    assert(!mentions.contains("dblp:conf/mf/WsOnly"))
++    assertEquals(reasonsOf("conf/mf/WsOnly"), List("invalid_value"))
++  }
++
++  test("ADV-3.07 no ee or url: the only external ID is the DBLP work ID") {
++    assertEquals(w("conf/mf/NoEe").externalIds, List("dblp:conf/mf/NoEe"))
++  }
++
++  test("ADV-3.08 a non-DOI ee link is not an identifier") {
++    assertEquals(w("conf/mf/EeNonDoi").externalIds, List("dblp:conf/mf/EeNonDoi"))
++    assertEquals(reasonsOf("conf/mf/EeNonDoi"), Nil)
++  }
++
++  test("ADV-3.09 two spellings of one DOI give one lower-case normalized external ID") {
++    assertEquals(
++      w("conf/mf/EeDoi").externalIds,
++      List("dblp:conf/mf/EeDoi", "doi:10.1000/abc.def")
++    )
++  }
++
++  test("ADV-3.10 a DOI with a broken percent escape is rejected as invalid_identifier; work kept") {
++    assertEquals(w("conf/mf/EeBad").externalIds, List("dblp:conf/mf/EeBad"))
++    assertEquals(reasonsOf("conf/mf/EeBad"), List("invalid_identifier"))
++    assert(c.j01.counter(C.InvalidIdentifiers) >= 1L)
++  }
++
++  test("ADV-3.11 ORCID attributes: valid and URL forms normalize, bad check digit is rejected") {
++    val ms = mentions("dblp:conf/mf/Orcid")
++    assertEquals(ms.size, 4)
++    assertEquals(ms(0).externalIds, List("orcid:" + orcidOk))
++    assertEquals(ms(1).externalIds, Nil, "bad check digit must not become an identifier")
++    assertEquals(ms(2).externalIds, List("orcid:" + orcidOk))
++    assertEquals(ms(3).externalIds, Nil)
++    assertEquals(reasonsOf("conf/mf/Orcid"), List("invalid_identifier"))
++  }
++
++  test("ADV-3.12 editors are not authors: proceedings gets no mention; editors are counted") {
++    assert(works.contains("dblp:conf/mf/2020"))
++    assert(!mentions.contains("dblp:conf/mf/2020"))
++    assertEquals(c.j01.counter(C.EditorsNotEmitted), 2L)
++  }
++
++  test("ADV-3.13 no booktitle or journal: no venue ID is invented") {
++    assertEquals(w("conf/mf/NoVenue").venueId, None)
++  }
++
++  test("ADV-3.14 a record without mdate is accepted") {
++    assert(works.contains("dblp:conf/mf/NoMdate"))
++    assertEquals(mentions("dblp:conf/mf/NoMdate").size, 2)
++  }
++
++  test("ADV-3.15 www without a name is missing_name; a named www is a researcher with its ORCID") {
++    assertEquals(reasonsOf("homepages/mf/NoName"), List("missing_name"))
++    val rs = read[CanonicalResearcher](c.j01, "researchers")
++    assertEquals(rs.map(_.researcherId), List("dblp:homepages/mf/n/Named"))
++    assertEquals(rs.head.externalIds, List("dblp:homepages/mf/n/Named", "orcid:" + orcidOk))
++    assertEquals(rs.head.displayName, "Named Person")
++  }
++
++  test("ADV-3.16 conservation: accepted + rejected frames equal the input frames") {
++    val frames = records.size.toLong
++    assertEquals(c.j01.counter(C.InputRecords), frames)
++    val failedRecords = List(
++      "conf/mf/NoTitle",
++      "conf/mf/EmptyTitle",
++      "conf/mf/WsTitle",
++      "data/mf/NoTitle",
++      "homepages/mf/NoName"
++    ).size.toLong
++    assertEquals(c.j01.counter(C.AcceptedRecords), frames - failedRecords)
++    assertEquals(c.j01.counter(C.AcceptedRecords), (works.size + 1).toLong)
++  }
++
++  test("ADV-3.17 pairs: exactly the pairs of the teams with two or more members") {
++    val byWork = pairs.groupBy(_.workId).view.mapValues(_.size).toMap
++    assertEquals(
++      byWork,
++      Map(
++        "dblp:conf/mf/NoYear" -> 1,
++        "dblp:conf/mf/BadYear" -> 1,
++        "dblp:conf/mf/EmptyAuthor" -> 1,
++        "dblp:conf/mf/Orcid" -> 6, // 4 authors
++        "dblp:conf/mf/NoMdate" -> 1
++      )
++    )
++  }
++
++  test("ADV-3.18 the same ORCID on two authors of one paper does not create a self-pair") {
++    // K Good and K Url hold the same ORCID: they are two mentions, so their pair is kept, and no
++    // pair has equal endpoints.
++    val p = pairs.filter(_.workId == "dblp:conf/mf/Orcid")
++    assert(p.forall(x => x.researcherA != x.researcherB))
++    assertEquals(c.j08.counter(C.SelfPairsDropped), 0L)
++  }
++}
+diff --git a/tests/adversarial/resources/logback-test.xml b/tests/adversarial/resources/logback-test.xml
+new file mode 100644
+index 0000000..1060906
+--- /dev/null
++++ b/tests/adversarial/resources/logback-test.xml
+@@ -0,0 +1,11 @@
++<configuration>
++  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
++    <encoder>
++      <pattern>%d{HH:mm:ss} %-5level %logger{20} - %msg%n</pattern>
++    </encoder>
++  </appender>
++  <logger name="org.apache.hadoop.mapred.LocalJobRunner" level="WARN" />
++  <root level="ERROR">
++    <appender-ref ref="STDOUT" />
++  </root>
++</configuration>
+diff --git a/tests/adversarial/SplitBoundarySpec.scala b/tests/adversarial/SplitBoundarySpec.scala
+new file mode 100644
+index 0000000..f6d72a4
+--- /dev/null
++++ b/tests/adversarial/SplitBoundarySpec.scala
+@@ -0,0 +1,347 @@
++package org.scholarchain.tests
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import org.apache.hadoop.conf.Configuration
++import org.apache.hadoop.fs.{Path => HPath}
++import org.apache.hadoop.mapreduce.{InputSplit, Job, TaskAttemptID}
++import org.apache.hadoop.mapreduce.lib.input.{FileInputFormat, FileSplit}
++import org.apache.hadoop.mapreduce.task.TaskAttemptContextImpl
++import org.scholarchain.core.WorkRecord
++import org.scholarchain.hadoop.{C, DblpExtractJob}
++import org.scholarchain.hadoop.dblp.{DblpFrameMarks, DblpXmlInputFormat}
++import org.scholarchain.tests.AdvSupport.*
++import scala.collection.mutable.ListBuffer
++import scala.jdk.CollectionConverters.*
++
++/** Requirement ADV-7 (phase-04 spec gate, wave 2): a record that straddles a split boundary is read
++  * exactly once. The tests drive Hadoop's `DblpXmlInputFormat` and its record reader (the real
++  * `FileInputFormat.getSplits` and the real `RecordReader`), not the scanner alone:
++  *
++  *   - a small file with glued records, at every byte offset as a two-way split boundary;
++  *   - the same file at sampled triple boundaries and at every split size from 1 byte upward;
++  *   - J01 as a real job with tiny split sizes (many mappers);
++  *   - `.xml.bz2` files with many bzip2 blocks and more than one split, glued on one line.
++  *
++  * The expected record list is computed here from the generated text, not from the reader.
++  */
++class SplitBoundarySpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(1800, "s")
++
++  // ----- reading through the Hadoop input format --------------------------------------------
++
++  private def conf(): Configuration = {
++    val c = new Configuration()
++    c.set("fs.defaultFS", "file:///")
++    c
++  }
++
++  private def readSplit(split: FileSplit, c: Configuration): List[(Long, String)] = {
++    val reader = new DblpXmlInputFormat().createRecordReader(split, null)
++    val ctx = new TaskAttemptContextImpl(c, new TaskAttemptID())
++    reader.initialize(split, ctx)
++    val out = ListBuffer.empty[(Long, String)]
++    try
++      while (reader.nextKeyValue())
++        out += ((reader.getCurrentKey.get, reader.getCurrentValue.toString))
++    finally reader.close()
++    out.toList
++  }
++
++  private def range(file: Path, start: Long, length: Long, c: Configuration): List[(Long, String)] =
++    readSplit(new FileSplit(new HPath(file.toUri), start, length, Array.empty[String]), c)
++
++  private val KeyRe = "key=\"([^\"]*)\"".r
++  private def keyOf(frame: String): String = KeyRe.findFirstMatchIn(frame).get.group(1)
++
++  /** The splits Hadoop itself computes for `file` with at most `maxSize` bytes per split. */
++  private def hadoopSplits(file: Path, maxSize: Long): List[FileSplit] = {
++    val c = conf()
++    c.setLong("mapreduce.input.fileinputformat.split.maxsize", maxSize)
++    val job = Job.getInstance(c)
++    FileInputFormat.addInputPath(job, new HPath(file.toUri))
++    new DblpXmlInputFormat().getSplits(job).asScala.toList.map(s => s.asInstanceOf[FileSplit])
++  }
++
++  private def keysViaSplits(file: Path, maxSize: Long): (List[String], Int) = {
++    val splits = hadoopSplits(file, maxSize)
++    (splits.flatMap(s => readSplit(s, conf())).map(r => keyOf(r._2)), splits.size)
++  }
++
++  // ----- the small file ----------------------------------------------------------------------
++
++  private def r(tpe: String, key: String, body: String = ""): String =
++    "<" + tpe + " mdate=\"2024-01-01\" key=\"" + key + "\">" + body + "</" + tpe + ">"
++  private def t(s: String): String = "<title>" + s + "</title>"
++
++  /** (key, text) in file order. Record texts are glued or on their own lines as written below. */
++  private val smallRecords: List[(String, String)] = List(
++    "conf/sp/G1" -> r("inproceedings", "conf/sp/G1", "<author>G One</author>" + t("Glued 1")),
++    "conf/sp/G2" -> r("inproceedings", "conf/sp/G2", "<author>G Two</author>" + t("Glued 2")),
++    "conf/sp/G3" -> r("incollection", "conf/sp/G3", t("Glued 3")),
++    "journals/sp/Gt" -> ("<article mdate=\"2024-01-01\" key=\"journals/sp/Gt\" note=\"a>b\">" + t(
++      "Gt attr"
++    ) + "</article>"),
++    "homepages/sp/Self" -> "<www mdate=\"2024-01-01\" key=\"homepages/sp/Self\"/>",
++    "journals/sp/Latin" -> r(
++      "article",
++      "journals/sp/Latin",
++      "<author>Müller Ångström</author>" + t("Latin-1 éè")
++    ),
++    "conf/sp/Proc" -> r(
++      "proceedings",
++      "conf/sp/Proc",
++      t("Proceedings") + "<booktitle>Book Club</booktitle>"
++    ),
++    "books/sp/Book" -> r(
++      "book",
++      "books/sp/Book",
++      t("A book") + "<booktitle>Not a book tag</booktitle>"
++    ),
++    "journals/sp/Unt" -> "<article mdate=\"2024-01-01\" key=\"journals/sp/Unt\"><title>never closed",
++    "conf/sp/AfterUnt" -> r("inproceedings", "conf/sp/AfterUnt", t("After the unterminated one")),
++    "phd/sp/Last" -> r("phdthesis", "phd/sp/Last", "<author>L Last</author>" + t("Last record"))
++  )
++
++  private val smallDoc: String = {
++    val body = new StringBuilder
++    body.append(smallRecords(0)._2).append(smallRecords(1)._2).append(smallRecords(2)._2) // glued
++    body.append("\n<!-- a plain comment between records, no markup in it -->\n")
++    body.append(smallRecords(3)._2).append('\n')
++    body.append(smallRecords(4)._2).append(smallRecords(5)._2).append('\n') // glued
++    body.append(smallRecords(6)._2).append(smallRecords(7)._2).append('\n') // glued
++    body.append(smallRecords(8)._2).append('\n') // unterminated: the next start tag ends it
++    body.append(smallRecords(9)._2).append(smallRecords(10)._2).append('\n') // glued
++    "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n" +
++      "<!DOCTYPE dblp SYSTEM \"dblp-2023-06-28.dtd\" [ <!-- note --> ]>\n<dblp>\n" + body + "</dblp>\n"
++  }
++
++  private val expectedKeys: List[String] = smallRecords.map(_._1)
++
++  /** What a wrong read lost and what it read twice. */
++  private def diffKeys(got: List[String]): String =
++    "missing=" + expectedKeys.filterNot(got.contains) + " twice=" +
++      got.groupBy(identity).collect { case (k, v) if v.size > 1 => k }.toList.sorted +
++      " other=" + got.filterNot(expectedKeys.contains)
++
++  private lazy val smallFile: Path = {
++    val dir = tempDir("split-small")
++    writeLatin1(dir.resolve("small.xml"), smallDoc)
++  }
++  private lazy val size: Long = Files.size(smallFile)
++
++  test("ADV-7.00 the unsplit read finds each of the 11 frames once (independent expectation)") {
++    val recs = range(smallFile, 0, size, conf())
++    assertEquals(recs.map(r => keyOf(r._2)), expectedKeys)
++    assert(recs(8)._2.startsWith(DblpFrameMarks.Unterminated), "the unterminated frame is flagged")
++    // the offsets are strictly increasing: no frame is read twice
++    assertEquals(recs.map(_._1), recs.map(_._1).sorted.distinct)
++  }
++
++  test(
++    defect(
++      "ADV-7.10 DEFECT (hadoop-engineer): a split that starts inside a comment reads the record-like text in it as a record"
++    )
++  ) {
++    val dir = tempDir("split-comment")
++    val doc = dblpDocument(
++      r("article", "journals/sp/C1", t("before")),
++      "<!-- <article mdate=\"2024-01-01\" key=\"inside/comment\"><title>x</title></article> -->",
++      r("article", "journals/sp/C2", t("after"))
++    )
++    val f = writeLatin1(dir.resolve("c.xml"), doc)
++    val total = Files.size(f)
++    val whole = range(f, 0, total, conf()).map(x => keyOf(x._2))
++    assertEquals(
++      whole,
++      List("journals/sp/C1", "journals/sp/C2"),
++      "the unsplit read ignores the comment"
++    )
++    val phantom = (1L until total).filter { at =>
++      val got = (range(f, 0, at, conf()) ++ range(f, at, total - at, conf())).map(x => keyOf(x._2))
++      got != whole
++    }
++    assertEquals(phantom.toList, Nil, "split offsets that read a record out of the comment")
++  }
++
++  test("ADV-7.01 every byte offset as a two-way split boundary: each record exactly once") {
++    val expected = range(smallFile, 0, size, conf())
++    val failures = ListBuffer.empty[(Long, String)]
++    var at = 1L
++    while (at < size) {
++      val got = range(smallFile, 0, at, conf()) ++ range(smallFile, at, size - at, conf())
++      if (got != expected) failures += ((at, diffKeys(got.map(r => keyOf(r._2)))))
++      at += 1
++    }
++    assertEquals(failures.toList, Nil, "boundary offsets that changed the result (of " + size + ")")
++  }
++
++  test(
++    "ADV-7.02 the split with the start tag owns the record: a boundary inside a record loses nothing"
++  ) {
++    // choose boundaries inside the text of every record frame, at its tag name, attribute, and end
++    val text = new String(Files.readAllBytes(smallFile), StandardCharsets.ISO_8859_1)
++    val expected = range(smallFile, 0, size, conf())
++    smallRecords.foreach { case (key, rec) =>
++      val s = text.indexOf(rec)
++      List(1, 2, 5, rec.length / 2, rec.length - 2, rec.length - 1).filter(_ > 0).foreach { d =>
++        val at = (s + d).toLong
++        val first = range(smallFile, 0, at, conf())
++        val second = range(smallFile, at, size - at, conf())
++        assertEquals(first ++ second, expected, key + " split at +" + d)
++        assert(!second.exists(f => keyOf(f._2) == key), key + " was read by both splits at +" + d)
++      }
++    }
++  }
++
++  test("ADV-7.03 sampled three-way boundaries: each record exactly once") {
++    val expected = range(smallFile, 0, size, conf())
++    var bad = List.empty[(Long, Long)]
++    var a = 1L
++    while (a < size) {
++      var b = a + 1
++      while (b < size) {
++        val got = range(smallFile, 0, a, conf()) ++ range(smallFile, a, b - a, conf()) ++
++          range(smallFile, b, size - b, conf())
++        if (got != expected) bad ::= ((a, b))
++        b += 23
++      }
++      a += 19
++    }
++    assertEquals(bad.reverse, Nil)
++  }
++
++  test("ADV-7.04 Hadoop's own getSplits at every split size from 1 to 200 bytes: exactly once") {
++    val failures = ListBuffer.empty[(Long, Int, String)]
++    (1L to 200L).foreach { k =>
++      val (keys, n) = keysViaSplits(smallFile, k)
++      if (keys != expectedKeys) failures += ((k, n, diffKeys(keys)))
++    }
++    assertEquals(failures.toList, Nil)
++  }
++
++  test("ADV-7.05 getSplits with larger sizes, up to the whole file, exactly once") {
++    val failures = ListBuffer.empty[(Long, String)]
++    (201L to size + 50 by 13).foreach { k =>
++      val keys = keysViaSplits(smallFile, k)._1
++      if (keys != expectedKeys) failures += ((k, diffKeys(keys)))
++    }
++    assertEquals(failures.toList, Nil)
++  }
++
++  test("ADV-7.06 J01 as a real job with tiny splits (many mappers) equals the single-split job") {
++    def go(label: String, maxSize: Long) = {
++      val dir = tempDir("split-job-" + label)
++      val f = writeLatin1(dir.resolve("in").resolve("small.xml"), smallDoc)
++      val c = localConf(dir)
++      c.setLong("mapreduce.input.fileinputformat.split.maxsize", maxSize)
++      (
++        ok(DblpExtractJob.run(c, params(dir, "split-job"), List(f.toString))),
++        params(dir, "split-job").runId
++      )
++    }
++    val (whole, runWhole) = go("whole", 1L << 30)
++    val results = List(53L, 97L, 211L, 509L).map(k => k -> go("k" + k, k))
++    assertEquals(whole.counter(C.InputRecords), smallRecords.size.toLong)
++    results.foreach { case (k, (res, rid)) =>
++      assertEquals(res.counter(C.InputRecords), smallRecords.size.toLong, "split size " + k)
++      assertEquals(
++        res.counters.filterNot(_._1.contains("@")),
++        whole.counters.filterNot(_._1.contains("@")),
++        "counters, split size " + k
++      )
++      List("works", "author-mentions", "venues", "source-record-details").foreach { d =>
++        assertEquals(masked(res, rid, d), masked(whole, runWhole, d), d + ", split size " + k)
++      }
++      assertEquals(dirs(res), dirs(whole))
++    }
++    // the self-closing www has no name, the last unterminated article has no end tag
++    assertEquals(rejectReasons(whole), List("missing_name", "unterminated_record"))
++    assertEquals(read[WorkRecord](whole, "works").size, 9) // 11 frames minus those two
++  }
++
++  // ----- bzip2: splittable, many blocks ------------------------------------------------------
++
++  private def bz2File(dir: Path, name: String, n: Int, newlines: Boolean, seed: Long): Path = {
++    val rnd = new java.util.Random(seed)
++    val sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<dblp>")
++    (1 to n).foreach { i =>
++      val noise = (1 to 24).map(_ => Integer.toHexString(rnd.nextInt(1 << 20))).mkString
++      sb.append(
++        "<inproceedings mdate=\"2024-01-01\" key=\"conf/bz/R" + i + "\"><author>Author " + i +
++          "</author><title>" + noise + "</title><year>2020</year></inproceedings>"
++      )
++      if (newlines) sb.append('\n')
++    }
++    sb.append("</dblp>\n")
++    val raw = sb.toString.getBytes(StandardCharsets.ISO_8859_1)
++    val p = dir.resolve(name)
++    Files.createDirectories(p.getParent)
++    val os = new org.apache.hadoop.io.compress.bzip2.CBZip2OutputStream(Files.newOutputStream(p), 1)
++    os.write(raw)
++    os.close()
++    p
++  }
++
++  private def bzCases(label: String, newlines: Boolean): Unit = {
++    val n = 2500
++    lazy val dir = tempDir("bz-" + label.replace(' ', '-'))
++    lazy val file = bz2File(dir, "in/a.xml.bz2", n, newlines, 441L)
++    val expected = (1 to n).map("conf/bz/R" + _).toList
++
++    test(
++      "ADV-7.07 bzip2 (" + label + "): Hadoop splits of many sizes read each record exactly once"
++    ) {
++      val total = Files.size(file)
++      val rnd = new java.util.Random(7)
++      val sizes =
++        List(total / 2 + 1, total / 3 + 1, total / 5 + 1, total / 7 + 1, 4096L, 7777L, 10001L) ++
++          (1 to 25).map(_ => 1500L + rnd.nextInt((total / 2).toInt))
++      var multi = 0
++      sizes.foreach { k =>
++        val (keys, splitCount) = keysViaSplits(file, k)
++        if (splitCount > 1) multi += 1
++        assertEquals(
++          keys.size,
++          expected.size,
++          "record count, split size " + k + " (" + splitCount + " splits)"
++        )
++        assertEquals(keys, expected, "split size " + k)
++      }
++      assert(multi > 20, "most sizes must give more than one split, got " + multi)
++    }
++
++    test("ADV-7.08 bzip2 (" + label + "): two-way boundaries at sampled compressed offsets") {
++      val total = Files.size(file)
++      val whole = range(file, 0, total, conf()).map(r => keyOf(r._2))
++      assertEquals(whole, expected)
++      val rnd = new java.util.Random(11)
++      (1 to 40).foreach { _ =>
++        val at = 1L + rnd.nextInt((total - 1).toInt)
++        val got =
++          (range(file, 0, at, conf()) ++ range(file, at, total - at, conf())).map(r => keyOf(r._2))
++        assertEquals(got, expected, "boundary at compressed byte " + at)
++      }
++    }
++
++    test("ADV-7.09 bzip2 (" + label + "): J01 with several splits emits every work once") {
++      val dirJob = tempDir("bz-job-" + label.replace(' ', '-'))
++      val c = localConf(dirJob)
++      c.setLong("mapreduce.input.fileinputformat.split.maxsize", Files.size(file) / 5 + 1)
++      val res = ok(DblpExtractJob.run(c, params(dirJob, "bz-job-" + label), List(file.toString)))
++      assertEquals(res.counter(C.InputRecords), n.toLong)
++      assertEquals(res.counter(C.WorksEmitted), n.toLong)
++      assertEquals(res.counter(C.DuplicateRecords), 0L)
++      assertEquals(rejectReasons(res), Nil)
++      assertEquals(
++        read[WorkRecord](res, "works").map(_.workId).sorted,
++        expected.map("dblp:" + _).sorted
++      )
++    }
++  }
++
++  bzCases("glued on one line", newlines = false)
++  bzCases("one record per line", newlines = true)
++}
+diff --git a/tests/adversarial/UnicodeEntitySpec.scala b/tests/adversarial/UnicodeEntitySpec.scala
+new file mode 100644
+index 0000000..869e7bb
+--- /dev/null
++++ b/tests/adversarial/UnicodeEntitySpec.scala
+@@ -0,0 +1,240 @@
++package org.scholarchain.tests
++
++import java.nio.charset.StandardCharsets
++import org.scholarchain.core.{AuthorMention, Hashing, StableIds, Venue, WorkRecord}
++import org.scholarchain.hadoop.{DblpExtractJob, JobResult}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-2 (phase-04 spec gate, wave 2): Unicode, character and entity handling in J01.
++  *
++  * The DBLP dump is ISO-8859-1 with DTD named entities. Raw bytes, named entities, numeric
++  * references, decomposed and precomposed forms and confusable characters must decode to the right
++  * strings. IDs built from strings follow core's NFC rule (`Hashing.nfc`, `Hashing.normalizeKey`).
++  */
++class UnicodeEntitySpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(600, "s")
++
++  private val Mueller = "Müller" // precomposed u with diaeresis
++  private val MuellerDecomposed = "Müller" // u + combining diaeresis
++  private val Jose = "José"
++  private val Angstroem = "Ångström"
++
++  private def art(
++      key: String,
++      authors: Seq[String],
++      title: String,
++      journal: String = "ADV"
++  ): String =
++    "<article mdate=\"2024-01-01\" key=\"" + key + "\">" +
++      authors.map(a => "<author>" + a + "</author>").mkString + "<title>" + title + "</title>" +
++      "<journal>" + journal + "</journal><year>2022</year></article>"
++
++  // The text is written as ISO-8859-1, so the raw cases hold characters up to U+00FF only.
++  private val records: List[String] = List(
++    // raw Latin-1 bytes
++    art("journals/uni/Raw", List(Mueller, Jose, Angstroem), "Raw " + Mueller + " title"),
++    // the same strings as DTD named entities
++    art(
++      "journals/uni/Named",
++      List("M&uuml;ller", "Jos&eacute;", "&Aring;ngstr&ouml;m", "Stra&szlig;e"),
++      "Named M&uuml;ller title"
++    ),
++    // numeric references: decimal, hex, astral plane, CJK
++    art(
++      "journals/uni/Numeric",
++      List("M&#252;ller", "M&#xFC;ller", "&#x5F20;&#x4F1F;"),
++      "Emoji &#x1F600; and CJK &#x5F20;&#x4F1F;"
++    ),
++    // decomposed form through numeric references
++    art("journals/uni/Decomposed", List("Mu&#x308;ller"), "Decomposed Mu&#x308;ller"),
++    // confusables: Cyrillic a (U+0430), fullwidth W (U+FF37)
++    art(
++      "journals/uni/Confusable",
++      List("Wei Wang", "Wei W&#x430;ng", "&#xFF37;ei Wang", "Wei  Wang"),
++      "Confusables"
++    ),
++    // venue spelled three ways
++    art("journals/uni/V1", List("V One"), "Venue one", "Universit&eacute; de Paris"),
++    art("journals/uni/V2", List("V Two"), "Venue two", "Universite&#x301; de Paris"),
++    art("journals/uni/V3", List("V Three"), "Venue three", "UNIVERSIT&Eacute; DE PARIS"),
++    // an escaped ampersand is not decoded twice
++    art("journals/uni/Amp", List("A &amp; B"), "A &amp;uuml; B &lt;b&gt; &amp;#252; &quot;q&quot;"),
++    // white space: CRLF, tab, runs of spaces collapse to one space
++    art("journals/uni/Ws", List("Line\r\n  Break"), "Multi\r\nline\ttitle   with   gaps"),
++    // invalid references and entities
++    art("journals/uni/Nul", List("N"), "ref &#0; here"),
++    art("journals/uni/Surrogate", List("N"), "ref &#xD800; here"),
++    art("journals/uni/TooBig", List("N"), "ref &#x110000; here"),
++    art("journals/uni/NonChar", List("N"), "ref &#xFFFE; here"),
++    art("journals/uni/NoSemi", List("N"), "entity &uuml without semicolon"),
++    art("journals/uni/EmptyEnt", List("N"), "empty &; entity"),
++    art("journals/uni/EmptyNum", List("N"), "empty &#; entity"),
++    art("journals/uni/Unknown", List("N"), "unknown &notanentity; here"),
++    art("journals/uni/Tail", List("T Author"), "Tail record survives")
++  )
++
++  private lazy val run: JobResult = {
++    val dir = tempDir("unicode")
++    val f = writeLatin1(dir.resolve("in").resolve("u.xml"), dblpDocument(records*))
++    ok(DblpExtractJob.run(localConf(dir), params(dir, "unicode"), List(f.toString)))
++  }
++
++  private lazy val works: Map[String, WorkRecord] =
++    read[WorkRecord](run, "works").map(w => w.workId -> w).toMap
++
++  private lazy val mentions: Map[String, List[AuthorMention]] =
++    read[AuthorMention](run, "author-mentions")
++      .groupBy(_.workId)
++      .view
++      .mapValues(_.sortBy(_.position))
++      .toMap
++
++  private lazy val venues: Map[String, Venue] =
++    read[Venue](run, "venues").map(v => v.venueId -> v).toMap
++
++  private def names(key: String): List[String] = mentions("dblp:" + key).map(_.rawName)
++
++  test("ADV-2.01 raw ISO-8859-1 bytes (0xFC, 0xE9, 0xC5, 0xF6) decode to the right characters") {
++    assertEquals(names("journals/uni/Raw"), List(Mueller, Jose, Angstroem))
++    assertEquals(works("dblp:journals/uni/Raw").title, "Raw " + Mueller + " title")
++  }
++
++  test("ADV-2.02 DTD named entities decode to the same strings as the raw bytes") {
++    assertEquals(
++      names("journals/uni/Named"),
++      List(Mueller, Jose, Angstroem, "Straße")
++    )
++    assertEquals(works("dblp:journals/uni/Named").title, "Named " + Mueller + " title")
++  }
++
++  test("ADV-2.03 numeric references: decimal, hex, astral plane and CJK") {
++    assertEquals(names("journals/uni/Numeric"), List(Mueller, Mueller, "张伟"))
++    assertEquals(
++      works("dblp:journals/uni/Numeric").title,
++      "Emoji 😀 and CJK 张伟"
++    )
++  }
++
++  test("ADV-2.04 a decomposed name keeps its raw form but its normalized name is the NFC form") {
++    val m = mentions("dblp:journals/uni/Decomposed").head
++    assertEquals(m.rawName, MuellerDecomposed, "raw form is kept verbatim")
++    assertNotEquals(m.rawName, Mueller)
++    assertEquals(m.normalizedName, Hashing.normalizeKey(Mueller))
++    assertEquals(m.normalizedName, Hashing.normalizeKey(MuellerDecomposed))
++    assertEquals(m.normalizedName, Hashing.nfc(MuellerDecomposed).toLowerCase)
++    // precomposed and decomposed authors of different papers get the same normalized name
++    val precomposed = mentions("dblp:journals/uni/Raw").head
++    assertEquals(precomposed.normalizedName, m.normalizedName)
++    // ... but they are different mentions with different IDs (identity is entity resolution's job)
++    assertNotEquals(precomposed.mentionId, m.mentionId)
++  }
++
++  test(
++    "ADV-2.05 confusable characters are not folded: distinct normalized names, distinct mentions"
++  ) {
++    val ms = mentions("dblp:journals/uni/Confusable")
++    assertEquals(ms.size, 4)
++    assertEquals(ms(0).normalizedName, "wei wang")
++    assertEquals(ms(1).rawName, "Wei Wаng")
++    assertEquals(ms(1).normalizedName, "wei wаng")
++    assertNotEquals(ms(0).normalizedName, ms(1).normalizedName)
++    assertEquals(ms(2).rawName, "Ｗei Wang")
++    assertNotEquals(ms(0).normalizedName, ms(2).normalizedName)
++    // an inner double space is collapsed by the XML text rule, so it is the same name as ms(0)
++    assertEquals(ms(3).rawName, "Wei Wang")
++    assertEquals(ms(3).normalizedName, ms(0).normalizedName)
++    // four mentions: four IDs, nothing merged by name
++    assertEquals(ms.map(_.mentionId).distinct.size, 4)
++  }
++
++  test("ADV-2.06 venue IDs follow the NFC rule: three spellings of one venue give one venue") {
++    val ids = List("journals/uni/V1", "journals/uni/V2", "journals/uni/V3").map(k =>
++      works("dblp:" + k).venueId.get
++    )
++    assertEquals(ids.distinct.size, 1, ids.toString)
++    assertEquals(ids.head, StableIds.venueId("Université de Paris"))
++    assertEquals(ids.head, StableIds.venueId("Université de Paris"))
++    assert(venues.contains(ids.head), "the venue record exists once")
++    assertEquals(venues.values.count(_.venueId == ids.head), 1)
++  }
++
++  test("ADV-2.07 &amp; is decoded once: no double decoding of &amp;uuml; or &amp;#252;") {
++    val w = works("dblp:journals/uni/Amp")
++    assertEquals(w.title, "A &uuml; B <b> &#252; \"q\"")
++    assertEquals(names("journals/uni/Amp"), List("A & B"))
++  }
++
++  test("ADV-2.08 CRLF, tab and runs of spaces collapse to single spaces") {
++    assertEquals(works("dblp:journals/uni/Ws").title, "Multi line title with gaps")
++    assertEquals(names("journals/uni/Ws"), List("Line Break"))
++  }
++
++  test(
++    "ADV-2.09 invalid character references and malformed entities are rejected as malformed_xml"
++  ) {
++    val bad =
++      List("Nul", "Surrogate", "TooBig", "NonChar", "NoSemi", "EmptyEnt", "EmptyNum", "Unknown")
++    bad.foreach { k =>
++      val key = "journals/uni/" + k
++      assert(!works.contains("dblp:" + key), "accepted although invalid: " + k)
++      val hits = rejectReasons(run).filter(r => rejects(run, r).exists(v => srcId(v).contains(key)))
++      assertEquals(hits, List("malformed_xml"), k)
++    }
++  }
++
++  test("ADV-2.10 the record after every invalid one is still read") {
++    assertEquals(works("dblp:journals/uni/Tail").title, "Tail record survives")
++  }
++
++  test("ADV-2.11 mention IDs do not depend on how a name is spelled (same key and position)") {
++    // Raw, Named and Numeric are different records, but the formula only uses source, snapshot,
++    // record key and position: the ID is stable under re-spelling of the name.
++    val a = mentions("dblp:journals/uni/Raw").head
++    assertEquals(
++      a.mentionId,
++      StableIds.mentionId(
++        org.scholarchain.core.SourceType.Dblp,
++        AdvSupport.Snapshot,
++        "journals/uni/Raw",
++        0
++      )
++    )
++  }
++
++  test("ADV-2.12 output is valid UTF-8 JSON; an astral character survives the round trip") {
++    val line = lines(run, "works").find(_.contains("journals/uni/Numeric")).get
++    val bytes = line.getBytes(StandardCharsets.UTF_8)
++    assertEquals(new String(bytes, StandardCharsets.UTF_8), line)
++    assertEquals(ujson.read(line)("title").str, "Emoji 😀 and CJK 张伟")
++  }
++
++  test("ADV-2.13 a UTF-8 file is decoded correctly when the input charset is configured") {
++    val dir = tempDir("utf8")
++    val doc = dblpDocument(art("journals/uni/Utf8", List(Mueller, "张伟"), "UTF-8 😀"))
++    val f = writeUtf8(dir.resolve("in").resolve("u.xml"), doc)
++    val conf = localConf(dir)
++    conf.set("scholarchain.dblp.input.charset", "UTF-8")
++    val r = ok(DblpExtractJob.run(conf, params(dir, "utf8"), List(f.toString)))
++    assertEquals(read[WorkRecord](r, "works").map(_.title), List("UTF-8 😀"))
++    assertEquals(
++      read[AuthorMention](r, "author-mentions").sortBy(_.position).map(_.rawName),
++      List(Mueller, "张伟")
++    )
++  }
++
++  test(
++    "ADV-2.14 the default input charset is ISO-8859-1 (documented): UTF-8 bytes are not guessed"
++  ) {
++    val dir = tempDir("utf8-default")
++    val doc = dblpDocument(art("journals/uni/Moji", List("x"), Mueller))
++    val f = writeUtf8(dir.resolve("in").resolve("u.xml"), doc)
++    val r = ok(DblpExtractJob.run(localConf(dir), params(dir, "utf8d"), List(f.toString)))
++    val title = read[WorkRecord](r, "works").map(_.title).head
++    assertEquals(
++      title,
++      new String(Mueller.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1)
++    )
++  }
++}
+diff --git a/tests/integration/PipelineDeterminismSpec.scala b/tests/integration/PipelineDeterminismSpec.scala
+new file mode 100644
+index 0000000..5f65d07
+--- /dev/null
++++ b/tests/integration/PipelineDeterminismSpec.scala
+@@ -0,0 +1,301 @@
++package org.scholarchain.tests
++
++import java.nio.file.{Files, Path, Paths}
++import org.scholarchain.core.SourceType
++import org.scholarchain.hadoop.{
++  CoauthorPairExpansionJob,
++  C,
++  DblpExtractJob,
++  ExactIdentifierIndexJob,
++  ExactIdentifierJoinJob,
++  JobResult,
++  PublicationTeamJob,
++  SourceNormalizeJob
++}
++import org.scholarchain.tests.AdvSupport.*
++import java.io.File
++
++/** Requirement ADV-8 (phase-04 spec gate, wave 2): determinism. The Hadoop stage (J01, J02, J03,
++  * J04, J07, J08) over the repository samples plus an adversarial DBLP file is run three times: two
++  * run IDs, and a third run with a different reducer count, reversed input order and a reversed
++  * record order inside the adversarial file. With the run ID masked and the lines sorted, every
++  * output directory (including every `rejects/<reason>/`) and every counter is equal.
++  */
++class PipelineDeterminismSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(1800, "s")
++
++  private lazy val repoRoot: Path = {
++    var p = Paths.get(System.getProperty("user.dir")).toAbsolutePath
++    while (p != null && !Files.isDirectory(p.resolve("datasets").resolve("samples")))
++      p = p.getParent
++    require(p != null, "repository root with datasets/samples not found")
++    p
++  }
++
++  private def sample(rel: String): String =
++    repoRoot.resolve("datasets").resolve("samples").resolve(rel).toString
++
++  private def au(name: String, orcid: Option[String] = None): String =
++    "<author" + orcid.map(o => " orcid=\"" + o + "\"").getOrElse("") + ">" + name + "</author>"
++
++  private def paper(
++      key: String,
++      mdate: String,
++      title: String,
++      authors: String,
++      ee: String = ""
++  ): String =
++    "<inproceedings mdate=\"" + mdate + "\" key=\"" + key + "\">" + authors + "<title>" + title +
++      "</title><booktitle>DET</booktitle><year>2021</year>" + ee + "</inproceedings>"
++
++  /** Adversarial records: duplicate, conflict, malformed, unicode, shared DOI and ORCID, a team
++    * above the default cap of 50, and a common name.
++    */
++  private val adversarial: List[String] = List(
++    paper("conf/det/Dup", "2024-01-01", "Duplicate", au("D One") + au("D Two")),
++    paper("conf/det/Dup", "2024-01-01", "Duplicate", au("D One") + au("D Two")),
++    paper("conf/det/Conf", "2023-01-01", "Conflict old", au("C One")),
++    paper("conf/det/Conf", "2024-05-05", "Conflict new", au("C One")),
++    "<article mdate=\"2024-01-01\" key=\"journals/det/Broken\"><title>never closed</article>",
++    paper(
++      "conf/det/Uni",
++      "2024-01-01",
++      "Caf&eacute; &#x5F20;",
++      au("M&uuml;ller") + au("Mu&#x308;ller")
++    ),
++    paper(
++      "conf/det/DoiA",
++      "2024-01-01",
++      "Doi A",
++      au("Wei Wang 0001", Some("0000-0002-1825-0097")),
++      "<ee>https://doi.org/10.4242/Det</ee>"
++    ),
++    paper(
++      "conf/det/DoiB",
++      "2024-01-01",
++      "Doi B",
++      au("Wei Wang 0002", Some("0000-0002-1825-0097")),
++      "<ee>https://doi.org/10.4242/det</ee>"
++    ),
++    paper(
++      "conf/det/Big70",
++      "2024-01-01",
++      "Seventy authors",
++      (0 until 70).map(i => au(if (i % 7 == 0) "Wei Wang" else "Big " + f"$i%03d")).mkString
++    )
++  )
++
++  /** Directories whose lines carry a content hash of a payload that includes the run ID: they are
++    * covered by the defect test ADV-8.08 and left out of ADV-8.02 and ADV-8.04.
++    */
++  private val HashCarrying: Set[String] = Set(
++    "j01/rejects/conflicting_record",
++    "j01/rejects/duplicate_record",
++    "j02/rejects/conflicting_record",
++    "j02/rejects/duplicate_record",
++    // team-stats rows carry a Hadoop local task ID as source record ID (defect ADV-8.10), and one
++    // row per J08 map task, so their number follows the number of J07 part files
++    "j08/team-stats"
++  )
++
++  private def outputs(
++      c: ChainAll,
++      includeHashCarrying: Boolean = false
++  ): Map[String, List[String]] = {
++    val jobs = List(
++      "j01" -> c.j01,
++      "j02" -> c.j02,
++      "j03" -> c.j03,
++      "j04" -> c.j04,
++      "j07" -> c.j07,
++      "j08" -> c.j08
++    )
++    jobs
++      .flatMap { case (n, r) =>
++        dirs(r).map(d => (n + "/" + d) -> masked(r, c.runId, d))
++      }
++      .toMap
++      .filter { case (k, _) => includeHashCarrying || !HashCarrying.contains(k) }
++  }
++
++  private def counters(c: ChainAll): Map[String, Map[String, Long]] =
++    List(
++      "j01" -> c.j01,
++      "j02" -> c.j02,
++      "j03" -> c.j03,
++      "j04" -> c.j04,
++      "j07" -> c.j07,
++      "j08" -> c.j08
++    ).map { case (n, r) => n -> r.counters.filterNot(_._1.contains("@")) }.toMap
++
++  final case class ChainAll(
++      j01: JobResult,
++      j02: JobResult,
++      j03: JobResult,
++      j04: JobResult,
++      j07: JobResult,
++      j08: JobResult,
++      runId: String
++  )
++
++  private def existing(r: JobResult, ds: String*): List[String] =
++    ds.filter(d => new File(r.outputPath, d).isDirectory).map(r.outputPath + _).toList
++
++  private def run(label: String, attempt: Int, reducers: Int, reversed: Boolean): ChainAll = {
++    val dir = tempDir("det-" + label)
++    val advRecords = if (reversed) adversarial.reverse else adversarial
++    val adv = writeLatin1(dir.resolve("in").resolve("adv.xml"), dblpDocument(advRecords*)).toString
++    val dblpInputs0 =
++      List(sample("dblp/dblp_real_sample.xml"), sample("dblp/dblp_synthetic_sample.xml"), adv)
++    val dblpInputs = if (reversed) dblpInputs0.reverse else dblpInputs0
++    val p = params(dir, "det", attempt, reducers = reducers)
++    val conf = localConf(dir)
++    val j01 = ok(DblpExtractJob.run(conf, p, dblpInputs))
++    val j02 = ok(
++      SourceNormalizeJob.run(
++        conf,
++        p,
++        Map(
++          SourceType.OpenAlex -> List(sample("openalex/works_sample.jsonl")),
++          SourceType.Crossref -> List(sample("crossref/works_sample.jsonl")),
++          SourceType.Orcid -> List(sample("orcid/records_sample.jsonl"))
++        )
++      )
++    )
++    def both(ds: String*) = (existing(j01, ds*) ++ existing(j02, ds*)).sorted
++    val w = if (reversed) both("works").reverse else both("works")
++    val j03 = ok(
++      ExactIdentifierIndexJob.run(conf, p, w, both("author-mentions"), both("researchers"))
++    )
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
++    val j07 = ok(PublicationTeamJob.run(conf, p, w, both("author-mentions")))
++    val j08 = ok(CoauthorPairExpansionJob.run(conf, p, List(j07.outputPath + "publication-teams")))
++    ChainAll(j01, j02, j03, j04, j07, j08, p.runId)
++  }
++
++  private lazy val a = run("a", 1, 2, reversed = false)
++  private lazy val b = run("b", 2, 2, reversed = false)
++  private lazy val c = run("c", 3, 3, reversed = true)
++
++  test("ADV-8.01 the three runs have three different run IDs") {
++    assertEquals(Set(a.runId, b.runId, c.runId).size, 3)
++  }
++
++  test("ADV-8.02 same input, two run IDs: every output directory is equal with the run ID masked") {
++    val oa = outputs(a)
++    val ob = outputs(b)
++    assertEquals(ob.keySet, oa.keySet)
++    oa.keys.toList.sorted.foreach(k => assertEquals(ob(k), oa(k), k))
++    assert(oa.size > 20, "expected many output directories, got " + oa.size)
++  }
++
++  test("ADV-8.03 same input, two run IDs: every counter is equal") {
++    assertEquals(counters(b), counters(a))
++  }
++
++  test("ADV-8.04 other reducer count and reversed input and record order: same logical output") {
++    val oa = outputs(a)
++    val oc = outputs(c)
++    assertEquals(oc.keySet, oa.keySet)
++    oa.keys.toList.sorted.foreach(k => assertEquals(oc(k), oa(k), k))
++  }
++
++  test("ADV-8.05 other reducer count and reversed order: every counter is equal") {
++    assertEquals(counters(c), counters(a))
++  }
++
++  test("ADV-8.06 a run ID never appears in another run's output") {
++    val all = for {
++      (n, r) <- List("j01" -> a.j01, "j03" -> a.j03, "j07" -> a.j07, "j08" -> a.j08)
++      d <- dirs(r)
++      l <- lines(r, d)
++    } yield l
++    assert(all.nonEmpty)
++    assert(all.forall(l => !l.contains(b.runId) && !l.contains(c.runId)))
++    assert(all.exists(_.contains(a.runId)), "provenance carries this run's ID")
++  }
++
++  private val TaskId = "task_local[0-9]+_[0-9]+_m_[0-9]+".r
++
++  private def statsRows(r: ChainAll): List[ujson.Value] =
++    lines(r.j08, "team-stats").map(ujson.read(_))
++
++  test(
++    "ADV-8.09 team-stats: same input and configuration give the same rows once task IDs are masked"
++  ) {
++    def canon(r: ChainAll) =
++      masked(r.j08, r.runId, "team-stats").map(l => TaskId.replaceAllIn(l, "TASK")).sorted
++    assertEquals(canon(b), canon(a))
++  }
++
++  test("ADV-8.11 team-stats: totals and maxima are equal for another reducer count and order") {
++    def total(r: ChainAll, f: String) = statsRows(r).map(_(f).num.toLong).sum
++    def top(r: ChainAll, f: String) = statsRows(r).map(_(f).num.toLong).max
++    List("teams", "pairsEmitted", "oversizeTeams", "oversizePairs").foreach { f =>
++      assertEquals(total(c, f), total(a, f), f)
++    }
++    List("largestTeamSize", "largestPairExpansion").foreach { f =>
++      assertEquals(top(c, f), top(a, f), f)
++    }
++  }
++
++  test(
++    defect(
++      "ADV-8.10 DEFECT (hadoop-engineer): team-stats provenance.sourceRecordId is a Hadoop local task ID, so identical runs differ"
++    )
++  ) {
++    assertEquals(masked(b.j08, b.runId, "team-stats"), masked(a.j08, a.runId, "team-stats"))
++  }
++
++  test("ADV-8.07 the adversarial file produced what it was built to produce") {
++    assertEquals(a.j01.counter(C.DuplicateRecords), 1L)
++    assertEquals(a.j01.counter(C.ConflictRecords), 1L) // Conf
++    assert(rejectReasons(a.j01).contains("malformed_xml"))
++    assertEquals(a.j07.counter(C.OversizeAuthorTeams), 1L) // the 70-author paper, cap 50
++    assertEquals(a.j08.counter(C.OversizeTeams), 1L)
++    assertEquals(a.j08.counter(C.OversizePairs), 70L * 69L / 2L)
++    // the newer mdate wins in every run
++    List(a, b, c).foreach { r =>
++      val w = lines(r.j01, "works").map(ujson.read(_)).find(_("workId").str == "dblp:conf/det/Conf")
++      assertEquals(w.map(_("title").str), Some("Conflict new"))
++    }
++  }
++
++  test(
++    defect(
++      "ADV-8.08 DEFECT (hadoop-engineer): the kept version of a same-mdate conflict, and the conflict reject text, depend on the run ID"
++    )
++  ) {
++    // The version string of a source record is `mdate|sha256(payload)` and the payload includes the
++    // record's provenance, which carries the run ID. Two runs of the same input can therefore keep
++    // different versions of a conflicting record, and write different reject details.
++    val ties = 24
++    val recs = (1 to ties).flatMap { i =>
++      List(
++        paper("conf/tie/T" + i, "2024-01-01", "Version A " + i, au("T " + i)),
++        paper("conf/tie/T" + i, "2024-01-01", "Version B " + i, au("T " + i))
++      )
++    }.toList ++ adversarial
++    def go(attempt: Int): (JobResult, String) = {
++      val dir = tempDir("det-tie-" + attempt)
++      val f = writeLatin1(dir.resolve("in").resolve("t.xml"), dblpDocument(recs*)).toString
++      val p = params(dir, "det-tie", attempt)
++      (ok(DblpExtractJob.run(localConf(dir), p, List(f))), p.runId)
++    }
++    val runs = (1 to 3).map(go)
++    val (first, firstId) = runs.head
++    runs.tail.foreach { case (r, id) =>
++      assertNotEquals(id, firstId)
++      assertEquals(
++        masked(r, id, "works"),
++        masked(first, firstId, "works"),
++        "works differ between run IDs"
++      )
++      List("rejects/conflicting_record", "rejects/duplicate_record").foreach { d =>
++        assertEquals(masked(r, id, d), masked(first, firstId, d), d + " differ between run IDs")
++      }
++    }
++  }
++}

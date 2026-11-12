@@ -1,0 +1,149 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/hadoop/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] running (fork) org.scholarchain.hadoop.DblpExtractJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --input /home/majorandres/scholarchain/datasets/samples/dblp/dblp_real_sample.xml,/home/majorandres/scholarchain/datasets/samples/dblp/dblp_synthetic_sample.xml
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j01-dblp-extract SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 33
+[info]   AFFILIATION_LINKS_EMITTED = 1
+[info]   DETAILS_EMITTED = 33
+[info]   EDITOR_ELEMENTS_NOT_EMITTED = 5
+[info]   INPUT_RECORDS = 34
+[info]   INSTITUTIONS_EMITTED = 1
+[info]   MENTIONS_EMITTED = 68
+[info]   REJECTED_RECORDS = 1
+[info]   REJECT_MALFORMED_XML = 1
+[info]   RESEARCHERS_EMITTED = 3
+[info]   VENUES_EMITTED = 13
+[info]   WORKS_EMITTED = 30
+[info]   WORK_LINKS_EMITTED = 59
+[success] Total time: 10 s, completed Nov 12, 2026, 12:54:29 AM
+[info] running (fork) org.scholarchain.hadoop.SourceNormalizeJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --openalex /home/majorandres/scholarchain/datasets/samples/openalex/works_sample.jsonl --crossref /home/majorandres/scholarchain/datasets/samples/crossref/works_sample.jsonl --orcid /home/majorandres/scholarchain/datasets/samples/orcid/records_sample.jsonl
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j02-source-normalize SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 16
+[info]   AFFILIATION_LINKS_EMITTED = 35
+[info]   DETAILS_EMITTED = 16
+[info]   INPUT_RECORDS = 16
+[info]   INSTITUTIONS_EMITTED = 21
+[info]   MENTIONS_EMITTED = 24
+[info]   RESEARCHERS_EMITTED = 6
+[info]   VENUES_EMITTED = 6
+[info]   WORKS_EMITTED = 10
+[success] Total time: 2 s, completed Nov 12, 2026, 12:54:32 AM
+[info] running (fork) org.scholarchain.hadoop.ExactIdentifierIndexJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --works /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/works,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/works --mentions /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/author-mentions,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/author-mentions --researchers /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/researchers,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/researchers
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j03-exact-identifier-index SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j03-exact-identifier-index/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 141
+[info]   INDEX_ENTRIES = 111
+[info]   INPUT_RECORDS = 141
+[success] Total time: 3 s, completed Nov 12, 2026, 12:54:34 AM
+[info] running (fork) org.scholarchain.hadoop.ExactIdentifierJoinJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --index /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j03-exact-identifier-index/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/identifier-index
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j04-exact-identifier-join SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j04-exact-identifier-join/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 12
+[info]   EXACT_MATCH_GROUPS = 12
+[info]   INPUT_RECORDS = 111
+[info]   LARGEST_GROUP_SIZE = 3
+[info]   LARGEST_GROUP_SIZE@task_local2068323798_0001_r_000000 = 3
+[info]   LARGEST_GROUP_SIZE@task_local2068323798_0001_r_000001 = 3
+[info]   UNMATCHED_KEYS = 77
+[success] Total time: 2 s, completed Nov 12, 2026, 12:54:36 AM
+[info] running (fork) org.scholarchain.hadoop.PublicationTeamJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --works /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/works,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/works --mentions /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/author-mentions,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/author-mentions
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j07-publication-team SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j07-publication-team/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 40
+[info]   AUTHOR_PAPERS_EMITTED = 92
+[info]   INPUT_RECORDS = 132
+[info]   LARGEST_TEAM_SIZE = 11
+[info]   LARGEST_TEAM_SIZE@task_local225032828_0001_r_000000 = 11
+[info]   LARGEST_TEAM_SIZE@task_local225032828_0001_r_000001 = 7
+[info]   TEAMS_EMITTED = 40
+[info]   WORKS_WITHOUT_AUTHORS = 5
+[success] Total time: 3 s, completed Nov 12, 2026, 12:54:39 AM
+[info] running (fork) org.scholarchain.hadoop.CoauthorPairExpansionJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --teams /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j07-publication-team/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/publication-teams
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j08-coauthor-pair-expansion SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j08-coauthor-pair-expansion/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 40
+[info]   EMITTED_PAIRS = 143
+[info]   INPUT_RECORDS = 40
+[info]   LARGEST_PAIR_EXPANSION = 55
+[info]   LARGEST_PAIR_EXPANSION@task_local394641725_0001_m_000000 = 21
+[info]   LARGEST_PAIR_EXPANSION@task_local394641725_0001_m_000001 = 55
+[info]   LARGEST_TEAM_SIZE = 11
+[info]   LARGEST_TEAM_SIZE@task_local394641725_0001_m_000000 = 7
+[info]   LARGEST_TEAM_SIZE@task_local394641725_0001_m_000001 = 11
+[success] Total time: 3 s, completed Nov 12, 2026, 12:54:41 AM
+[info] running (fork) org.scholarchain.hadoop.BlockingKeyJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --mention-inputs /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j07-publication-team/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/mention-blocking-inputs --work-inputs /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j07-publication-team/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/work-blocking-inputs --venues /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/venues,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/venues --exact-matches /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j04-exact-identifier-join/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/exact-matches,/home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j04-exact-identifier-join/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/exact-conflicts
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j05-blocking-key SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j05-blocking-key/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 116
+[info]   BLOCKS_EMITTED = 11
+[info]   BLOCK_KEYS_EMITTED = 116
+[info]   BLOCK_MEMBERS_EMITTED = 31
+[info]   EXACT_MATCHED_EXCLUDED = 16
+[info]   INPUT_RECORDS = 132
+[info]   LARGEST_BLOCK_AFTER_REKEY = 5
+[info]   LARGEST_BLOCK_BEFORE_REKEY = 5
+[info]   LARGEST_GROUP_SIZE = 5
+[info]   LARGEST_OVERSIZE_BLOCK = 0
+[info]   SINGLETON_BLOCKS = 85
+[success] Total time: 2 s, completed Nov 12, 2026, 12:54:43 AM
+[info] running (fork) org.scholarchain.hadoop.CandidateJoinJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --j05-output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j05-blocking-key/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j06-candidate-join SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j06-candidate-join/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 11
+[info]   CANDIDATES_EMITTED = 31
+[info]   INPUT_RECORDS = 11
+[info]   PAIRS_EXPANDED = 31
+[info]   SAME_WORK_PAIRS_SKIPPED = 1
+[success] Total time: 2 s, completed Nov 12, 2026, 12:54:46 AM
+[info] running (fork) org.scholarchain.hadoop.GraphCandidateExportJob --snapshot 2026-11-01 --run-id sc-run:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output-base /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A --max-team-size 50 --max-block-size 1000 --reducers 2 --j01 /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j01-dblp-extract/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --j02 /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j02-source-normalize/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --j04 /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j04-exact-identifier-join/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --j06 /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j06-candidate-join/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --j07 /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j07-publication-team/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --j08 /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j08-coauthor-pair-expansion/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j09-graph-candidate-export SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/wave3/run-A/j09-graph-candidate-export/snapshot=2026-11-01/run=sc-run-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+[info]   ACCEPTED_RECORDS = 595
+[info]   EXPORTED_AFFILIATION_LINKS = 36
+[info]   EXPORTED_AUTHOR_MENTIONS = 92
+[info]   EXPORTED_AUTHOR_PAPERS = 92
+[info]   EXPORTED_COAUTHOR_PAIR_CANDIDATES = 143
+[info]   EXPORTED_EXACT_IDENTIFIER_GROUPS = 12
+[info]   EXPORTED_INSTITUTIONS = 22
+[info]   EXPORTED_MATCH_CANDIDATES = 31
+[info]   EXPORTED_MENTION_TEAMS = 40
+[info]   EXPORTED_RESEARCHERS = 9
+[info]   EXPORTED_VENUES = 19
+[info]   EXPORTED_WORKS = 40
+[info]   EXPORTED_WORK_LINKS = 59
+[info]   INPUT_RECORDS = 595
+[success] Total time: 4 s, completed Nov 12, 2026, 12:54:50 AM

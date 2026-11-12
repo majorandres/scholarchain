@@ -1,0 +1,178 @@
+=== J01 start 16:13:49
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.DblpExtractJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --input /home/majorandres/scholarchain/datasets/raw/dblp/2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2 --input-snapshots dblp.xml.2026-11-01
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j01-dblp-extract SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 183056
+[info]   AFFILIATION_LINKS_EMITTED = 43342
+[info]   DETAILS_EMITTED = 183056
+[info]   EDITOR_ELEMENTS_NOT_EMITTED = 0
+[info]   INPUT_RECORDS = 183056
+[info]   INSTITUTIONS_EMITTED = 19264
+[info]   INVALID_IDENTIFIERS = 2
+[info]   MENTIONS_EMITTED = 281190
+[info]   REJECTED_RECORDS = 2
+[info]   REJECT_INVALID_IDENTIFIER = 2
+[info]   RESEARCHERS_EMITTED = 126711
+[info]   VENUES_EMITTED = 362
+[info]   WORKS_EMITTED = 56345
+[info]   WORK_LINKS_EMITTED = 171329
+[success] Total time: 66 s (0:01:06.0), completed Nov 12, 2026, 10:15:01 AM
+=== J01 wall_seconds 72
+=== J03 start 16:15:01
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.ExactIdentifierIndexJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --works /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/works --mentions /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/author-mentions --researchers /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/researchers
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j03-exact-identifier-index SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j03-exact-identifier-index/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 464246
+[info]   INDEX_ENTRIES = 336875
+[info]   INPUT_RECORDS = 464246
+[success] Total time: 18 s, completed Nov 12, 2026, 10:15:24 AM
+=== J03 wall_seconds 24
+=== J04 start 16:15:25
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.ExactIdentifierJoinJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --index /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j03-exact-identifier-index/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/identifier-index
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j04-exact-identifier-join SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j04-exact-identifier-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 24606
+[info]   EXACT_MATCH_GROUPS = 24606
+[info]   INPUT_RECORDS = 336875
+[info]   UNMATCHED_KEYS = 262728
+[info]   job maxima from _task-stats/ (2 tasks)
+[info]   max LARGEST_GROUP_SIZE = 76
+[success] Total time: 17 s, completed Nov 12, 2026, 10:15:48 AM
+=== J04 wall_seconds 23
+=== J07 start 16:15:48
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.PublicationTeamJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --works /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/works --mentions /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/author-mentions
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j07-publication-team SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 56345
+[info]   AUTHOR_PAPERS_EMITTED = 281190
+[info]   COAUTHORS_TRUNCATED = 1685
+[info]   INPUT_RECORDS = 337535
+[info]   OVERSIZE_AUTHOR_TEAMS = 22
+[info]   REJECTED_RECORDS = 5
+[info]   REJECT_REPEATED_AUTHOR_IN_TEAM = 5
+[info]   REPEATED_AUTHOR_NAMES = 5
+[info]   TEAMS_EMITTED = 56345
+[info]   WORKS_WITHOUT_AUTHORS = 27
+[info]   job maxima from _task-stats/ (2 tasks)
+[info]   max LARGEST_TEAM_SIZE = 133
+[success] Total time: 32 s, completed Nov 12, 2026, 10:16:25 AM
+=== J07 wall_seconds 38
+=== J08 start 16:16:26
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.CoauthorPairExpansionJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --teams /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/publication-teams
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j08-coauthor-pair-expansion SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j08-coauthor-pair-expansion/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 56345
+[info]   EMITTED_PAIRS = 751715
+[info]   INPUT_RECORDS = 56345
+[info]   OVERSIZE_PAIRS = 69106
+[info]   OVERSIZE_TEAMS = 22
+[info]   job maxima from _task-stats/ (2 tasks)
+[info]   max LARGEST_PAIR_EXPANSION = 8778
+[info]   max LARGEST_TEAM_SIZE = 133
+[success] Total time: 51 s, completed Nov 12, 2026, 10:17:22 AM
+=== J08 wall_seconds 56
+=== J05 start 16:17:22
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.BlockingKeyJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --mention-inputs /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/mention-blocking-inputs --work-inputs /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/work-blocking-inputs --venues /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/venues --j04-output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j04-exact-identifier-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j05-blocking-key SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j05-blocking-key/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 373646
+[info]   BLOCKS_EMITTED = 22828
+[info]   BLOCK_KEYS_EMITTED = 409757
+[info]   BLOCK_MEMBERS_EMITTED = 229308
+[info]   DUPLICATE_MEMBERS = 24074
+[info]   EXACT_GROUP_MEMBERS_COLLAPSED = 29528
+[info]   INPUT_RECORDS = 373646
+[info]   OVERSIZE_BLOCKS = 27
+[info]   REKEYED_BLOCKS = 27
+[info]   REKEYED_MEMBERS = 36111
+[info]   SINGLETON_BLOCKS = 90736
+[info]   job maxima from _task-stats/ (6 tasks)
+[info]   max LARGEST_BLOCK_AFTER_REKEY = 992
+[info]   max LARGEST_BLOCK_BEFORE_REKEY = 1893
+[info]   max LARGEST_GROUP_SIZE = 1893
+[info]   max LARGEST_OVERSIZE_BLOCK = 0
+[success] Total time: 42 s, completed Nov 12, 2026, 10:18:09 AM
+=== J05 wall_seconds 47
+=== J06 start 16:18:09
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.CandidateJoinJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --j05-output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j05-blocking-key/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[info] job j06-candidate-join SUCCEEDED
+[info] output /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j06-candidate-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/
+[info]   ACCEPTED_RECORDS = 22828
+[info]   CANDIDATES_EMITTED = 15894873
+[info]   DUPLICATE_CANDIDATES = 294828
+[info]   INPUT_RECORDS = 22828
+[info]   PAIRS_EXPANDED = 16189701
+[info]   REJECTED_RECORDS = 294828
+[info]   REJECT_DUPLICATE_CANDIDATE = 294828
+[info]   SAME_WORK_PAIRS_SKIPPED = 1450
+[success] Total time: 1843 s (0:30:43.0), completed Nov 12, 2026, 10:48:58 AM
+=== J06 wall_seconds 1849
+=== J09 start 16:48:58
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running (fork) org.scholarchain.hadoop.GraphCandidateExportJob --snapshot dblp.xml.2026-11-01 --run-id sc-run:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --output-base /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1 --reducers 2 --j01 /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --j04 /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j04-exact-identifier-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --j06 /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j06-candidate-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --j07 /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --j08 /home/majorandres/scholarchain/modules/hadoop/target/tier-chain/run-T1/j08-coauthor-pair-expansion/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+[error] SLF4J(W): No SLF4J providers were found.
+[error] SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+[error] SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[error] nonzero exit code returned from runner: 143
+[error] (hadoop / Test / runMain) nonzero exit code returned from runner: 143
+[error] Total time: 1558 s (0:25:58.0), completed Nov 12, 2026, 11:15:01 AM

@@ -1,0 +1,764 @@
+diff --git a/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala
+new file mode 100644
+index 0000000..3e60eb7
+--- /dev/null
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala
+@@ -0,0 +1,49 @@
++package org.scholarchain.hadoop
++
++import java.nio.file.{Files, Path}
++import org.scholarchain.core.{EntityKind, ExactIdentifierGroup, GroupMember, SourceType, Wire}
++
++/** J05 side table of exact-matched entities (the entities left out of blocking).
++  *
++  * Rule: excluded = (non-first members of non-conflict groups) minus (all members of conflict
++  * groups), whatever order the groups are read in. A conflict must reach blocking and Phase 5.
++  */
++class BlockSideTablesSpec extends munit.FunSuite {
++
++  private def prov =
++    Jobs.provenance(SourceType.Dblp, "s", "r", "sc-run:v1:" + "a" * 64, "test")
++
++  private def group(key: String, ids: List[String], conflict: Boolean): ExactIdentifierGroup =
++    ExactIdentifierGroup(
++      1,
++      key,
++      "doi",
++      ids.map(i => GroupMember(EntityKind.MentionEntity, i)),
++      ids.size,
++      false,
++      List(SourceType.Dblp),
++      if (conflict) List("orcid") else Nil,
++      prov
++    )
++
++  private def excludedWith(first: String, second: String): Set[String] = {
++    val dir: Path = TestSupport.tempDir("sidetables")
++    val match1 = group("doi:10.1/x", List("m1", "m2", "m3"), conflict = false)
++    val clash = group("orcid:0000-0000-0000-0001", List("m2", "m9"), conflict = true)
++    val a = Files.createDirectory(dir.resolve(first))
++    val b = Files.createDirectory(dir.resolve(second))
++    def put(d: Path, g: ExactIdentifierGroup): Unit =
++      Files.writeString(d.resolve("part-r-00000"), Wire.write(g) + "\n")
++    if (first == "a-matches") { put(a, match1); put(b, clash) }
++    else { put(a, clash); put(b, match1) }
++    val conf = TestSupport.localConf(dir)
++    conf.set(BlockingKeysConf.ExactMatches, a.toString + "," + b.toString)
++    BlockSideTables.load(conf).excluded
++  }
++
++  test("a member of a conflict group is never excluded, in either reading order") {
++    // m1 represents the match group; m2 and m3 would be excluded, but m2 is also in a conflict
++    assertEquals(excludedWith("a-matches", "b-conflicts"), Set("m3"))
++    assertEquals(excludedWith("a-conflicts", "b-matches"), Set("m3"))
++  }
++}
+diff --git a/modules/hadoop/src/test/scala/org/scholarchain/hadoop/RunCompare.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/RunCompare.scala
+new file mode 100644
+index 0000000..a74d92a
+--- /dev/null
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/RunCompare.scala
+@@ -0,0 +1,97 @@
++package org.scholarchain.hadoop
++
++import java.io.{BufferedReader, File, FileInputStream, InputStreamReader}
++import java.nio.charset.StandardCharsets
++import java.util.zip.GZIPInputStream
++import scala.collection.mutable
++
++/** Wave 3 tool: logical equivalence of two pipeline runs, run as
++  * `sbt "hadoop/Test/runMain org.scholarchain.hadoop.RunCompare <baseA> <runIdA> <baseB> <runIdB>"`.
++  *
++  * For every directory below `<base>/<job>/snapshot=<s>/run=<segment>/` that holds data files, it
++  * reads all files (gzip by extension; `.crc`, `_SUCCESS` and names starting with `.` skipped),
++  * sorts the lines and compares the two runs line by line. The ONLY masking is a literal text
++  * replacement of the run's own ID (`sc-run:v1:<hex>`) and run segment (`sc-run-v1-<hex>`) by
++  * `<RUN>`, which is exactly the run ID and the path segment derived from it. No other field is
++  * touched; a hash or ID that differs between the runs therefore shows up as a difference.
++  */
++object RunCompare {
++
++  private def isData(f: File): Boolean =
++    f.isFile && !f.getName.startsWith(".") && !f.getName.startsWith("_SUCCESS") &&
++      !f.getName.endsWith(".crc")
++
++  private def readLines(f: File): List[String] = {
++    val raw = new FileInputStream(f)
++    val in = if (f.getName.endsWith(".gz")) new GZIPInputStream(raw) else raw
++    val r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))
++    try Iterator.continually(r.readLine()).takeWhile(_ != null).toList
++    finally r.close()
++  }
++
++  /** Relative directory (below the run directory, prefixed by job) -> its files. */
++  private def directories(base: File): Map[String, List[File]] = {
++    val out = mutable.TreeMap.empty[String, List[File]]
++    for {
++      job <- Option(base.listFiles()).toList.flatten.filter(_.isDirectory).sortBy(_.getName)
++      snap <- Option(job.listFiles()).toList.flatten.filter(_.isDirectory)
++      run <- Option(snap.listFiles()).toList.flatten.filter(_.isDirectory)
++    } {
++      def walk(d: File, rel: String): Unit = {
++        val kids = Option(d.listFiles()).toList.flatten
++        val files = kids.filter(isData).sortBy(_.getName)
++        if (files.nonEmpty) out(job.getName + "/" + (if (rel.isEmpty) "." else rel)) = files
++        kids
++          .filter(_.isDirectory)
++          .sortBy(_.getName)
++          .foreach(k => walk(k, if (rel.isEmpty) k.getName else rel + "/" + k.getName))
++      }
++      walk(run, "")
++    }
++    out.toMap
++  }
++
++  def main(args: Array[String]): Unit = {
++    val Array(baseA, idA, baseB, idB) = args
++    // also masked: the local output base directory (it differs only because the two runs were
++    // written to two base directories; the manifest and the `file:` paths in J09 name it)
++    def mask(id: String, base: String): String => String = {
++      val seg = id.replace(':', '-')
++      val b = base.stripSuffix("/")
++      s => s.replace(id, "<RUN>").replace(seg, "<RUN>").replace(b, "<BASE>")
++    }
++    val (maskA, maskB) = (mask(idA, baseA), mask(idB, baseB))
++    val da = directories(new File(baseA))
++    val db = directories(new File(baseB))
++    var allEqual = da.keySet == db.keySet
++    if (da.keySet != db.keySet)
++      println(
++        "DIRECTORY SETS DIFFER: onlyA=" + (da.keySet -- db.keySet) + " onlyB=" + (db.keySet -- da.keySet)
++      )
++    println("directory\trecordsA\trecordsB\tequal\tmaskedRunIdA\tmaskedRunIdB")
++    (da.keySet ++ db.keySet).toList.sorted.foreach { dir =>
++      val ra = da.getOrElse(dir, Nil).flatMap(readLines)
++      val rb = db.getOrElse(dir, Nil).flatMap(readLines)
++      val ma = ra.map(maskA).sorted
++      val mb = rb.map(maskB).sorted
++      val eq = ma == mb
++      allEqual &&= eq
++      val hitsA = ra.count(l => maskA(l) != l)
++      val hitsB = rb.count(l => maskB(l) != l)
++      println(
++        dir + "\t" + ra.size + "\t" + rb.size + "\t" + (if (eq) "yes"
++                                                        else "NO") + "\t" + hitsA + "\t" + hitsB
++      )
++      if (!eq) {
++        val sa = ma.toSet
++        val sb = mb.toSet
++        ma.filterNot(sb).take(3).foreach(l => println("  only in A: " + l.take(400)))
++        mb.filterNot(sa).take(3).foreach(l => println("  only in B: " + l.take(400)))
++      }
++    }
++    println(
++      "ALL EQUAL: " + allEqual + " (directories compared: " + (da.keySet ++ db.keySet).size + ")"
++    )
++    if (!allEqual) sys.exit(1)
++  }
++}
+diff --git a/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+new file mode 100644
+index 0000000..f1b0e18
+--- /dev/null
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+@@ -0,0 +1,600 @@
++package org.scholarchain.hadoop
++
++import org.apache.hadoop.conf.Configuration
++import org.apache.hadoop.fs.Path
++import org.apache.hadoop.io.{LongWritable, Text}
++import org.apache.hadoop.mapreduce.Job
++import org.apache.hadoop.mapreduce.lib.input.{FileInputFormat, MultipleInputs, TextInputFormat}
++import org.apache.hadoop.mapreduce.lib.output.FileOutputFormat
++import org.scholarchain.core.{
++  ByteOrder,
++  EntityKind,
++  ExactIdentifierGroup,
++  Provenance,
++  SchemaVersions,
++  SourceType,
++  Venue
++}
++import org.scholarchain.entityresolution.keys.{
++  BlockingKeys,
++  BlockingScheme,
++  KeyResult,
++  ResearcherKeyInput,
++  WorkKeyInput
++}
++import scala.collection.mutable
++
++/** Configuration keys of J05. Paths are comma-separated; none is a literal bucket. */
++object BlockingKeysConf {
++
++  /** J01 and J02 `venues/` directories: venue ID to venue name. */
++  val Venues: String = "scholarchain.j05.venues"
++
++  /** J04 `exact-matches/` directories: members of an exact group other than the smallest are
++    * blocked through that smallest member.
++    */
++  val ExactMatches: String = "scholarchain.j05.exactMatches"
++
++  /** Largest number of entries of a side table; a bigger table fails the task. */
++  val MaxSideTableEntries: String = "scholarchain.j05.maxSideTableEntries"
++  val DefaultMaxSideTableEntries: Int = 5000000
++}
++
++/** The two kinds of blocked records and their key schemes (entityResolutionKeys, `k1`). */
++object BlockKinds {
++  val Researcher: String = "researcher"
++  val Work: String = "work"
++
++  val ResearcherScheme: BlockingScheme[ResearcherKeyInput] = BlockingKeys.ResearcherV1
++  val WorkScheme: BlockingScheme[WorkKeyInput] = BlockingKeys.WorkV1
++
++  def researcherInput(m: BlockMember): ResearcherKeyInput =
++    ResearcherKeyInput(m.name, m.year, m.venue, m.people, m.affiliation)
++
++  def workInput(m: BlockMember): WorkKeyInput =
++    WorkKeyInput(m.name, m.year, m.venue, m.people.headOption)
++
++  def keysAt(kind: String, level: Int, m: BlockMember): KeyResult =
++    if (kind == Researcher) ResearcherScheme.keysAt(level, researcherInput(m))
++    else WorkScheme.keysAt(level, workInput(m))
++
++  def hasNextLevel(kind: String, level: Int): Boolean =
++    if (kind == Researcher) ResearcherScheme.hasNextLevel(level)
++    else WorkScheme.hasNextLevel(level)
++
++  /** The first finer level than `level` at which the member has keys. */
++  def refine(kind: String, level: Int, m: BlockMember): Option[Int] =
++    (if (kind == Researcher) ResearcherScheme.refine(researcherInput(m), level)
++     else WorkScheme.refine(workInput(m), level)).map(_._1)
++
++  def levelCount(kind: String): Int =
++    if (kind == Researcher) ResearcherScheme.levelCount else WorkScheme.levelCount
++}
++
++/** The tables a J05 mapper joins with: venue names, and the entities that an exact match already
++  * covers. Read once in `setup`, never changed afterwards.
++  */
++final class BlockSideTables(val venueNames: Map[String, String], val excluded: Set[String])
++
++object BlockSideTables {
++
++  def load(conf: Configuration): BlockSideTables = {
++    val cap =
++      conf.getInt(BlockingKeysConf.MaxSideTableEntries, BlockingKeysConf.DefaultMaxSideTableEntries)
++    def guard(n: Int, what: String): Unit =
++      if (n > cap)
++        throw new IllegalStateException(
++          what + " has more than " + cap + " entries (" + BlockingKeysConf.MaxSideTableEntries + ")"
++        )
++
++    val venues = mutable.HashMap.empty[String, String]
++    SideInputs.foreachLine(conf, SideInputs.paths(conf, BlockingKeysConf.Venues)) { line =>
++      val v = upickle.default.read[Venue](line)
++      // the same venue ID from two sources: the byte-order smallest name, so the choice is stable
++      venues.get(v.venueId) match {
++        case Some(old) if ByteOrder.compare(old, v.name) <= 0 => ()
++        case _                                                => venues(v.venueId) = v.name
++      }
++      guard(venues.size, "the venue table")
++    }
++
++    // excluded = non-first members of non-conflict groups, minus every member of a conflict group,
++    // whatever order the groups are read in: a conflict must reach blocking
++    val excluded = mutable.HashSet.empty[String]
++    val inConflict = mutable.HashSet.empty[String]
++    SideInputs.foreachLine(conf, SideInputs.paths(conf, BlockingKeysConf.ExactMatches)) { line =>
++      val g = upickle.default.read[ExactIdentifierGroup](line)
++      if (g.isConflict) {
++        g.members.foreach(m => inConflict += m.entityId)
++        guard(inConflict.size, "the exact-conflict table")
++      } else {
++        // members are sorted by (kind, ID): the first member of each kind represents the group
++        List(EntityKind.MentionEntity, EntityKind.WorkEntity).foreach { kind =>
++          g.members.filter(_.entityKind == kind).drop(1).foreach(m => excluded += m.entityId)
++        }
++        guard(excluded.size, "the exact-matched table")
++      }
++    }
++    new BlockSideTables(venues.toMap, excluded.toSet -- inConflict)
++  }
++}
++
++/** Base of the J05 mappers: reads the side tables and emits a member under its keys. */
++abstract class BlockMapperBase extends BaseMapper {
++  override protected def jobName: String = JobNames.J05
++  override protected def policyVersion: String = PolicyVersions.J05
++
++  protected var tables: BlockSideTables = null
++
++  override def setup(context: Ctx): Unit = {
++    super.setup(context)
++    tables = BlockSideTables.load(context.getConfiguration)
++  }
++
++  /** Emits `entry` under every key of its level. A member with no key at that level is rejected as
++    * `missing_blocking_key` and counted as MISSING_KEY.
++    */
++  protected def emit(entry: BlockEntry, context: Ctx): Unit =
++    BlockKinds.keysAt(entry.kind, entry.level, entry.member) match {
++      case KeyResult.Keys(keys) =>
++        // composite key `<blocking key>\u0000<entity ID>`: the partitioner and the grouping
++        // comparator use the blocking key, the sort orders the members of a group by ID
++        val value = new Text(Json.write(entry))
++        keys.foreach { k =>
++          context.write(new Text(k + "\u0000" + entry.member.entityId), value)
++          count(context, C.BlockKeysEmitted)
++        }
++      case KeyResult.Missing(reason) =>
++        count(context, C.MissingKey)
++        rejector.reject(
++          "missing_blocking_key",
++          SourceType.ScholarChain,
++          Some(entry.member.entityId),
++          "no " + entry.kind + " blocking key at level " + entry.level + ": " + reason,
++          Json.write(entry.member)
++        )
++    }
++
++  protected def venueName(venueId: Option[String], context: Ctx): Option[String] =
++    venueId.flatMap { id =>
++      val n = tables.venueNames.get(id)
++      if (n.isEmpty) count(context, C.MissingVenueName)
++      n
++    }
++
++  protected def schemaFailure(err: Exception, line: String, context: Ctx): Unit = {
++    count(context, C.SchemaFailures)
++    rejector.reject(
++      "schema_failure",
++      SourceType.ScholarChain,
++      None,
++      String.valueOf(err.getMessage).take(300),
++      line
++    )
++  }
++}
++
++/** J05 map, round 0: a mention to its level-0 researcher keys. A mention that J04 matched exactly,
++  * and that is not the smallest of its group, is skipped and counted (EXACT_MATCHED_EXCLUDED).
++  *
++  * Input: key = byte offset, value = MentionBlockingInput JSON (J07). Output: key = blocking key,
++  * value = BlockEntry JSON.
++  */
++class MentionBlockMapper extends BlockMapperBase {
++  override def map(key: LongWritable, value: Text, context: Ctx): Unit = {
++    val line = value.toString
++    if (line.trim.nonEmpty) {
++      count(context, C.InputRecords)
++      val parsed =
++        try Right(upickle.default.read[MentionBlockingInput](line))
++        catch { case e: Exception => Left(e) }
++      parsed match {
++        case Left(e)   => schemaFailure(e, line, context)
++        case Right(in) =>
++          if (tables.excluded.contains(in.mentionId)) count(context, C.ExactMatchedExcluded)
++          else {
++            count(context, C.AcceptedRecords)
++            emit(
++              BlockEntry(
++                BlockKinds.Researcher,
++                0,
++                BlockMember(
++                  in.mentionId,
++                  in.workId,
++                  in.name,
++                  in.year,
++                  venueName(in.venueId, context),
++                  in.coauthors,
++                  in.affiliation,
++                  in.externalIds
++                )
++              ),
++              context
++            )
++          }
++      }
++    }
++  }
++}
++
++/** J05 map, round 0: a work to its level-0 work keys. A work that J04 matched exactly, and that is
++  * not the smallest of its group, is skipped and counted.
++  *
++  * Input: key = byte offset, value = WorkBlockingInput JSON (J07). Output as
++  * [[MentionBlockMapper]].
++  */
++class WorkBlockMapper extends BlockMapperBase {
++  override def map(key: LongWritable, value: Text, context: Ctx): Unit = {
++    val line = value.toString
++    if (line.trim.nonEmpty) {
++      count(context, C.InputRecords)
++      val parsed =
++        try Right(upickle.default.read[WorkBlockingInput](line))
++        catch { case e: Exception => Left(e) }
++      parsed match {
++        case Left(e)   => schemaFailure(e, line, context)
++        case Right(in) =>
++          if (tables.excluded.contains(in.workId)) count(context, C.ExactMatchedExcluded)
++          else {
++            count(context, C.AcceptedRecords)
++            emit(
++              BlockEntry(
++                BlockKinds.Work,
++                0,
++                BlockMember(
++                  in.workId,
++                  in.workId,
++                  in.title,
++                  in.year,
++                  venueName(in.venueId, context),
++                  in.authors,
++                  None,
++                  in.externalIds
++                )
++              ),
++              context
++            )
++          }
++      }
++    }
++  }
++}
++
++/** J05 map, rounds 1 and later: a member that an earlier round re-keyed, to its keys at the finer
++  * level it was given.
++  *
++  * Input: key = byte offset, value = BlockEntry JSON (`pending/` of the previous round).
++  */
++class PendingBlockMapper extends BlockMapperBase {
++  override def map(key: LongWritable, value: Text, context: Ctx): Unit = {
++    val line = value.toString
++    if (line.trim.nonEmpty) {
++      count(context, C.InputRecords)
++      val parsed =
++        try Right(upickle.default.read[BlockEntry](line))
++        catch { case e: Exception => Left(e) }
++      parsed match {
++        case Left(e)      => schemaFailure(e, line, context)
++        case Right(entry) =>
++          count(context, C.AcceptedRecords)
++          emit(entry, context)
++      }
++    }
++  }
++}
++
++/** Groups the J05 map-output keys by the blocking key, the part before the first U+0000. The sort
++  * order is the byte order of the whole key, so the members of a group arrive in byte order of
++  * their IDs: copies of one member are next to each other and are removed without a table, and the
++  * output does not depend on the arrival order.
++  */
++class BlockGroupingComparator extends org.apache.hadoop.io.WritableComparator(classOf[Text], true) {
++  private def blockingKey(w: org.apache.hadoop.io.WritableComparable[?]): Array[Byte] = {
++    val t = w.asInstanceOf[Text]
++    val bytes = t.getBytes
++    var end = 0
++    while (end < t.getLength && bytes(end) != 0) end += 1
++    java.util.Arrays.copyOfRange(bytes, 0, end)
++  }
++
++  override def compare(
++      a: org.apache.hadoop.io.WritableComparable[?],
++      b: org.apache.hadoop.io.WritableComparable[?]
++  ): Int = java.util.Arrays.compareUnsigned(blockingKey(a), blockingKey(b))
++}
++
++/** J05 reduce: all members that share one blocking key.
++  *
++  *   - One member: nothing to compare (SINGLETON_BLOCKS).
++  *   - 2 to `maxBlockSize` members: one [[BlockRecord]] in `blocks/`.
++  *   - More than `maxBlockSize` members (OVERSIZE_BLOCKS): the group is never held. The first
++  *     `maxBlockSize` + 1 members that were buffered, and every member after them, are re-keyed
++  *     with the next finer level that gives the member a key (`pending/`, REKEYED_MEMBERS) or, when
++  *     the member has none or the level was the finest, written to `oversize-blocks/`
++  *     (OVERSIZE_MEMBERS). A summary record per oversize group goes to `oversize-block-summaries/`.
++  *
++  * The reducer buffers at most `maxBlockSize` + 1 members, so a giant group cannot exhaust the
++  * heap. The members of a group arrive sorted by ID (secondary sort, see
++  * [[BlockGroupingComparator]]), so copies of one member are adjacent and are removed with
++  * DUPLICATE_MEMBERS, in a small group and in an oversize group alike. A member that was re-keyed
++  * from several oversize groups leaves one copy in each of them.
++  */
++class BlockReducer extends BaseReducer {
++  override protected def jobName: String = JobNames.J05
++  override protected def policyVersion: String = PolicyVersions.J05
++
++  private var largestGroup = 0L
++  private var largestBeforeRekey = 0L
++  private var largestAfterRekey = 0L
++  private var largestOversize = 0L
++
++  private def provenance(key: String): Provenance =
++    Provenance(
++      SourceType.ScholarChain,
++      params.snapshot,
++      key,
++      params.runId,
++      policyVersion,
++      SchemaVersions.Records
++    )
++
++  override def reduce(key: Text, values: java.lang.Iterable[Text], context: RCtx): Unit = {
++    val composite = key.toString
++    val blockingKey = composite.substring(0, composite.indexOf('\u0000'))
++    val cap = params.maxBlockSize
++    val buffer = mutable.ArrayBuffer.empty[BlockEntry]
++    var previousId: String = null
++    var kind = ""
++    var level = 0
++    var total = 0L
++    var rekeyed = 0L
++    var oversized = 0L
++    var spilling = false
++
++    def spill(e: BlockEntry): Unit = {
++      val next =
++        if (BlockKinds.hasNextLevel(e.kind, e.level)) BlockKinds.refine(e.kind, e.level, e.member)
++        else None
++      next match {
++        case Some(l2) =>
++          sink.writeJson("pending", BlockEntry(e.kind, l2, e.member))
++          rekeyed += 1
++          count(context, C.RekeyedMembers)
++        case None =>
++          sink.writeJson(
++            "oversize-blocks",
++            OversizeBlockMember(
++              SchemaVersions.Records,
++              blockingKey,
++              e.kind,
++              e.level,
++              e.member.entityId,
++              if (BlockKinds.hasNextLevel(e.kind, e.level)) "no_finer_key"
++              else "last_level_oversize",
++              provenance(blockingKey)
++            )
++          )
++          oversized += 1
++          count(context, C.OversizeMembers)
++      }
++    }
++
++    val it = values.iterator()
++    while (it.hasNext) {
++      val e = upickle.default.read[BlockEntry](it.next().toString)
++      kind = e.kind
++      level = e.level
++      if (e.member.entityId == previousId) count(context, C.DuplicateMembers)
++      else {
++        previousId = e.member.entityId
++        total += 1
++        if (spilling) spill(e)
++        else {
++          buffer += e
++          if (total > cap) {
++            spilling = true
++            count(context, C.OversizeBlocks)
++            buffer.foreach(spill)
++            buffer.clear()
++          }
++        }
++      }
++    }
++
++    if (total > largestGroup) largestGroup = total
++    if (level == 0 && total > largestBeforeRekey) largestBeforeRekey = total
++    if (spilling) {
++      if (rekeyed > 0) count(context, C.RekeyedBlocks)
++      if (oversized > 0) {
++        count(context, C.OversizeFinalBlocks)
++        if (total > largestOversize) largestOversize = total
++      }
++      sink.writeJson(
++        "oversize-block-summaries",
++        OversizeBlockSummary(
++          SchemaVersions.Records,
++          blockingKey,
++          kind,
++          level,
++          total,
++          rekeyed,
++          oversized,
++          provenance(blockingKey)
++        )
++      )
++    } else if (total == 1) count(context, C.SingletonBlocks)
++    else if (total >= 2) {
++      val members =
++        buffer.toList.map(_.member).sortBy(_.entityId)(ByteOrder.ordering)
++      sink.writeJson(
++        "blocks",
++        BlockRecord(
++          SchemaVersions.Records,
++          blockingKey,
++          kind,
++          level,
++          members.size,
++          members,
++          provenance(blockingKey)
++        )
++      )
++      count(context, C.BlocksEmitted)
++      count(context, C.BlockMembersEmitted, members.size.toLong)
++      if (members.size > largestAfterRekey) largestAfterRekey = members.size.toLong
++    }
++  }
++
++  override def cleanup(context: RCtx): Unit = {
++    Jobs.setMaximum(context, C.LargestBlock, largestGroup)
++    Jobs.setMaximum(context, C.LargestBlockBeforeRekey, largestBeforeRekey)
++    Jobs.setMaximum(context, C.LargestBlockAfterRekey, largestAfterRekey)
++    Jobs.setMaximum(context, C.LargestOversizeBlock, largestOversize)
++    super.cleanup(context)
++  }
++}
++
++/** All rounds of J05 together. */
++final case class BlockingResult(rounds: List[JobResult], outputPath: String) {
++  def success: Boolean = rounds.nonEmpty && rounds.forall(_.success)
++
++  /** Counters of the whole run: sums over the rounds, and maxima for the largest-group counters. */
++  def counters: Map[String, Long] = {
++    val maxNames = Set(
++      C.LargestBlock,
++      C.LargestBlockBeforeRekey,
++      C.LargestBlockAfterRekey,
++      C.LargestOversizeBlock
++    )
++    rounds
++      .flatMap(_.counters.toList)
++      .filterNot(_._1.contains("@"))
++      .groupBy(_._1)
++      .map { case (name, xs) =>
++        name -> (if (maxNames.contains(name)) xs.map(_._2).max else xs.map(_._2).sum)
++      }
++  }
++
++  def counter(name: String): Long = counters.getOrElse(name, 0L)
++  def asJobResult: JobResult = JobResult(JobNames.J05, success, outputPath, counters)
++
++  /** The `blocks/` directories of every round. */
++  def blockDirs: List[String] = rounds.map(r => r.outputPath + "/blocks")
++}
++
++/** J05 BlockingKeyJob: records that J04 did not match exactly to bounded candidate blocks.
++  *
++  * It runs in rounds, each a MapReduce job. Round 0 keys every mention and work at level 0. A group
++  * above `maxBlockSize` is re-keyed in the next round at a finer level (a re-key needs a new
++  * shuffle), until every group is bounded or a member has no finer key. At most one round per key
++  * level runs. Output of round `N` is `<base>/j05-blocking-key/snapshot=<s>/run=<r>/round=NN/` with
++  * `blocks/`, `pending/` (input of round N+1), `oversize-blocks/`, `oversize-block-summaries/` and
++  * `rejects/<reason>/`.
++  */
++object BlockingKeyJob {
++
++  def roundPath(params: JobParams, round: Int): String =
++    params.outputPath(JobNames.J05) + "round=" + "%02d".format(round)
++
++  /** Round 0 reads the J07 blocking inputs; later rounds read the previous round's `pending/`. */
++  def configureRound(
++      base: Configuration,
++      params: JobParams,
++      round: Int,
++      mentionInputs: Seq[String],
++      workInputs: Seq[String],
++      pending: Option[String],
++      venues: Seq[String],
++      exactMatches: Seq[String]
++  ): (Job, String) = {
++    val job = Jobs.newJob(base, JobNames.J05 + " round " + round, params)
++    job.getConfiguration.set(BlockingKeysConf.Venues, venues.mkString(","))
++    job.getConfiguration.set(BlockingKeysConf.ExactMatches, exactMatches.mkString(","))
++    job.setJarByClass(classOf[BlockReducer])
++    job.setReducerClass(classOf[BlockReducer])
++    job.setGroupingComparatorClass(classOf[BlockGroupingComparator])
++    pending match {
++      case None =>
++        mentionInputs.foreach(p =>
++          MultipleInputs
++            .addInputPath(job, new Path(p), classOf[TextInputFormat], classOf[MentionBlockMapper])
++        )
++        workInputs.foreach(p =>
++          MultipleInputs
++            .addInputPath(job, new Path(p), classOf[TextInputFormat], classOf[WorkBlockMapper])
++        )
++      case Some(p) =>
++        job.setInputFormatClass(classOf[TextInputFormat])
++        job.setMapperClass(classOf[PendingBlockMapper])
++        FileInputFormat.addInputPath(job, new Path(p))
++    }
++    val out = roundPath(params, round)
++    FileOutputFormat.setOutputPath(job, new Path(out))
++    (job, out)
++  }
++
++  def run(
++      base: Configuration,
++      params: JobParams,
++      mentionInputs: Seq[String],
++      workInputs: Seq[String],
++      venues: Seq[String],
++      exactMatches: Seq[String]
++  ): BlockingResult = {
++    val maxRounds =
++      math.max(BlockKinds.levelCount(BlockKinds.Researcher), BlockKinds.levelCount(BlockKinds.Work))
++    val rounds = scala.collection.mutable.ListBuffer.empty[JobResult]
++    var pending: Option[String] = None
++    var round = 0
++    var go = true
++    while (go) {
++      val (job, out) =
++        configureRound(
++          base,
++          params,
++          round,
++          mentionInputs,
++          workInputs,
++          pending,
++          venues,
++          exactMatches
++        )
++      val result = Jobs.run(job, JobNames.J05, out)
++      rounds += result
++      round += 1
++      pending =
++        if (result.success && result.counter(C.RekeyedMembers) > 0) Some(out + "/pending") else None
++      go = pending.isDefined && round < maxRounds
++    }
++    if (pending.isDefined) // cannot happen: each round moves a member to a strictly finer level
++      rounds += JobResult(
++        JobNames.J05,
++        success = false,
++        roundPath(params, round),
++        Map.empty,
++        "members still re-keyed after " + maxRounds + " rounds"
++      )
++    BlockingResult(rounds.toList, params.outputPath(JobNames.J05))
++  }
++
++  def main(args: Array[String]): Unit = {
++    val cli = Cli.parse(args)
++    def paths(name: String): Seq[String] = cli.optional(name).map(_.split(",").toSeq).getOrElse(Nil)
++    val result = cli.jobParams(sys.env).flatMap { params =>
++      val (mentions, works) = (paths("mention-inputs"), paths("work-inputs"))
++      if (mentions.isEmpty && works.isEmpty)
++        Left("give at least one of --mention-inputs, --work-inputs (J07 output directories)")
++      else
++        Right(
++          run(
++            new Configuration(),
++            params,
++            mentions,
++            works,
++            paths("venues"),
++            paths("exact-matches")
++          ).asJobResult
++        )
++    }
++    Cli.finish(result)
++  }
++}

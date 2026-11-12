@@ -1,0 +1,616 @@
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/dataset-manifest.yaml b/datasets/dataset-manifest.yaml
+index 3e42700..8d3d7dd 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/dataset-manifest.yaml
++++ b/datasets/dataset-manifest.yaml
+@@ -112,11 +112,11 @@ datasets:
+         - "Pool = records of type article or inproceedings whose venue key prefix (conf/<x> or journals/<x>) is in the approved venue list and whose year lies in the tier's year range."
+         - "Tiers are nested by year range inside the same venue set (decision P3-8): each tier's range contains the previous one's."
+         - "Enrichment is DOI driven: a DBLP work with an ee https://doi.org/... link gets OpenAlex and Crossref lookups; ORCID lookups follow ORCID iDs found in the OpenAlex and Crossref authorships."
+-      parameters_not_yet_fixed: "VENUES is a placeholder (rule.yaml venues.status PLACEHOLDER-NOT-APPROVED) until the human approves an option from datasets/subsets/venue-proposal.md (P3-8). The year ranges in rule.yaml are placeholders too. make_dblp_subsets.py --write refuses to cut the real tiers while the list is not APPROVED. The v1 rule (first N by key hash) is retired."
++      parameters_fixed: "Venue list: Option D of datasets/subsets/venue-options.yaml (data and AI, 85 venue keys), rule.yaml venues.status APPROVED by decision P4-5 (docs/agent-runs/phase-04/decisions.md). team_cap 50 (P4-6). Person homepages (www records under homepages/) join a tier when an author name equals an author name of a selected work of that tier (P4-4). make_dblp_subsets.py --write still refuses the pinned dump while the status is not APPROVED. The v1 rule (first N by key hash) is retired."
+       tiers_estimates:
+-        - {name: tier-25k, target_works: 25000, status: "target only; measured works for candidate windows are in datasets/subsets/venue-proposal.md"}
+-        - {name: tier-100k, target_works: 100000, status: "target only; spec S2 minimum for the integrated functional run"}
+-        - {name: tier-400k, target_works: 400000, status: "target only"}
++        - {name: tier-small, years: "2024", works_measured: 56345, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; DBLP-only scalability run"}
++        - {name: tier-main, years: "2023-2024", works_measured: 101934, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; integrated functional run (at least 100k works, P3-6)"}
++        - {name: tier-large, years: "2010-2024", works_measured: 394713, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; DBLP-only scalability run"}
+       note: "Measured (MEASURED, python3 -B datasets/scripts/count_dblp_venues.py then analyze_venue_options.py, 2026-11-11): no topical venue set reaches 400k works in 2015-2024; the volume-ranked broad option reaches 805,215 works with 5.3M distinct name pairs. The 25k : 100k : 400k ratio cannot come from year windows alone. See venue-proposal.md."
+     schema:
+       note: "schemas/dblp.md"
+@@ -350,7 +350,7 @@ samples:
+     source_dataset: dblp
+     format: xml
+     synthetic: true
+-    sha256: 6d792ac3c9b677ebd8a8cb3231bab8ab310657eb5a86fc5d6e3323ac0cd4f5f9
++    sha256: 308a78e8acf84baa6ec73b0ebb07947b06c515c03a0330f6e720ac98f9c8690d
+     record_count: 11
+     license: "CC0 1.0, hand-written by the project (dataset-engineer); the bibliographic facts are public"
+     provenance: "Hand-built from the dblp.dtd convention because scripted DBLP access returned HTTP 202 challenges (D8). Not real DBLP data."
+@@ -416,7 +416,7 @@ samples:
+ 
+ unresolved_questions:
+   - "RESOLVED in phase 4 wave 0 (P3-20): the real DBLP sample (samples/dblp/dblp_real_sample.xml, 23 records) and the DBLP file names, sizes and checksums. Still open: dblp.org and dblp.uni-trier.de challenge scripted requests, so the dblp copyright page is not cited by dataset-engineer; the license rests on the Dagstuhl announcement. The MD5 values are cited through the human's P3-19 record, not fetched."
+-  - "Subset parameters: the venue list and the year windows need the human's choice (P3-8). Measured pool sizes for four candidate sets are in datasets/subsets/venue-proposal.md. No topical set reaches 400k works, and 400k works means about 2.5M to 3M edges; the 25k : 100k : 400k ratio cannot come from nested year windows alone. rule.yaml holds a PLACEHOLDER list, and the real tiers are not cut."
++  - "Subset parameters: Option D with tiers 2024, 2023-2024 and 2010-2024 was chosen by decision P4-5; measured pool sizes for the candidate sets are in datasets/subsets/venue-proposal.md. The 25k : 100k : 400k numbers of Phase 3 were only an example (P4-5). The tier files are cut under the gitignored datasets/raw/dblp/2026-11-01/subsets/ (P4-15); their counts and sha256 are in the repair-01 dataset-engineer report."
+   - "The pinned dump has no multiline title, no person record and no non-ASCII byte (MEASURED over all 13,073,341 records); the real sample therefore cannot cover them. The synthetic sample keeps the multiline title and numeric character references."
+   - "datasets/raw/dblp/2026-11-01/venue-counts/ is superseded output of a first line-based scan that lost records; venue-counts-v2/ is the valid one. Only the human may delete the old folder."
+   - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/README.md b/datasets/README.md
+index c0b7c9d..2033e37 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/README.md
++++ b/datasets/README.md
+@@ -7,7 +7,7 @@ Owner: dataset-engineer. The manifest `dataset-manifest.yaml` is the source of t
+ | `dataset-manifest.yaml` | yes | DBLP, OpenAlex, Crossref, ORCID: license, snapshot, caps, linkage keys, checksums, samples |
+ | `schemas/` | yes | schema notes and linkage-key tables per source |
+ | `samples/` | yes | small legal samples, each listed with sha256 in the manifest (DBLP: one real, one synthetic) |
+-| `subsets/` | yes | `rule.yaml` (subset rule, venue list is a PLACEHOLDER), `venue-options.yaml` and `venue-proposal.md` (candidate venue sets with measured counts) |
++| `subsets/` | yes | `rule.yaml` (subset rule: Option D venue list APPROVED by decision P4-5, tiers small, main, large), `venue-options.yaml` and `venue-proposal.md` (candidate venue sets with measured counts) |
+ | `scripts/` | yes | `fetch_samples.py`, `download_dblp.sh`, `validate_manifest.py`, `dblp_stream.py`, `extract_dblp_real_sample.py`, `make_dblp_subsets.py`, `count_dblp_venues.py`, `analyze_venue_options.py` and the tests |
+ | `raw/`, `downloads/`, `snapshots/` | no (gitignored) | the pinned DBLP dump and DTD (`raw/dblp/2026-11-01/`), derived venue tables, request cache and log. The cache keeps FULL responses (abstracts, ORCID biographies and keywords). It is never committed or uploaded, the scripts never overwrite it, and the human may delete it. Committed samples drop all of those. |
+ 
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/samples/dblp/dblp_synthetic_sample.xml b/datasets/samples/dblp/dblp_synthetic_sample.xml
+index 5dd25ce..e25fe9c 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/samples/dblp/dblp_synthetic_sample.xml
++++ b/datasets/samples/dblp/dblp_synthetic_sample.xml
+@@ -76,7 +76,7 @@
+ <author>Gerhard M&uuml;ller</author>
+ <author>Wei Wang 0001</author>
+ <author>&#x5F20;&#x4F1F;</author>
+-<title>Unicode &amp; entity handling in bibliographic records: caf&eacute; &mdash; na&iuml;ve test.</title>
++<title>Unicode &amp; entity handling in bibliographic records: caf&eacute; &times; na&iuml;ve test.</title>
+ <journal>CoRR</journal>
+ <volume>abs/2001.00000</volume>
+ <year>2020</year>
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/schemas/dblp.md b/datasets/schemas/dblp.md
+index ee7cd5a..9996234 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/schemas/dblp.md
++++ b/datasets/schemas/dblp.md
+@@ -42,7 +42,7 @@ stays for edge cases the real dump does not contain.
+ | Large teams: up to 450 authors in the venue sets measured | `datasets/subsets/venue-proposal.md` |
+ 
+ No title with a newline in its leading text, no `person` record and no non-ASCII byte exists in the pinned dump (MEASURED
+-over all records). The synthetic sample keeps a multiline title, numeric character references and `&mdash;`, so
++over all records). The synthetic sample keeps a multiline title, numeric character references and entities that the pinned DTD declares (`&times;`, decision P4-14; `&mdash;` is not declared there), so
+ the parser tests can still cover them.
+ 
+ ## Parser edge cases in the synthetic sample (hand written, not real)
+@@ -50,7 +50,7 @@ the parser tests can still cover them.
+ | Case | Where in the sample |
+ |---|---|
+ | DOCTYPE with external DTD | file header |
+-| Character entities `&eacute; &uuml; &iuml; &mdash; &amp;` | `GarciaB20` |
++| Character entities `&eacute; &uuml; &iuml; &times; &amp;` (all declared by the pinned DTD) | `GarciaB20` |
+ | Numeric references `&#xED;`, `&#x5F20;&#x4F1F;` (outside ISO-8859-1) | `GarciaB20` |
+ | Multiline title | `ChenG16` |
+ | Inline markup in a title (`<i>`) | `GroverL16` |
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/scripts/dblp_stream.py b/datasets/scripts/dblp_stream.py
+index d7a7d30..3107b05 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/scripts/dblp_stream.py
++++ b/datasets/scripts/dblp_stream.py
+@@ -16,6 +16,7 @@ and DTD entities pass through intact.
+ import bz2
+ import gzip
+ import hashlib
++import html
+ import re
+ from pathlib import Path
+ 
+@@ -33,6 +34,7 @@ _START = re.compile(rb"<(" + b"|".join(t.encode() for t in RECORD_TYPES) + rb")[
+ _KEY = re.compile(rb'\skey="([^"]*)"')
+ _YEAR = re.compile(rb"<year>([0-9]+)</year>")
+ _AUTHOR = re.compile(rb"<author(?:\s[^>]*)?>([^<]*)</author>")
++_ORCID = re.compile(rb"orcid\.org/|<author\s[^>]*orcid=\"")
+ 
+ 
+ def sha256_file(path, chunk=1 << 22):
+@@ -127,6 +129,24 @@ def authors_of(rec):
+     return _AUTHOR.findall(rec)
+ 
+ 
++def decode_name(raw):
++    """Decoded author name (str): bytes read as ISO-8859-1, then character references and entities resolved.
++    dblp gives each person one unique name string (with a four-digit suffix when names collide), so exact equality
++    of decoded names is dblp's identity rule (decision P4-4). An entity that html does not know stays as written,
++    identically on both sides of a comparison."""
++    return html.unescape(raw.decode("latin-1"))
++
++
++def has_orcid(rec):
++    """True when a record names an ORCID: an orcid.org URL (homepage records) or an orcid attribute on <author>."""
++    return _ORCID.search(rec) is not None
++
++
++def is_homepage(typ, key):
++    """A person homepage record: element www with a key under homepages/ (other www records are not persons)."""
++    return typ == "www" and bool(key) and key.startswith("homepages/")
++
++
+ def venue_of_key(key):
+     """`conf/<x>/...` -> `conf/<x>`, `journals/<x>/...` -> `journals/<x>`; anything else -> None."""
+     if not key:
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/scripts/make_dblp_subsets.py b/datasets/scripts/make_dblp_subsets.py
+index 00acbdd..fe4cd49 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/scripts/make_dblp_subsets.py
++++ b/datasets/scripts/make_dblp_subsets.py
+@@ -1,20 +1,28 @@
+ #!/usr/bin/env python3
+ """D-split: cut nested DBLP subset tiers from the pinned dump, before Hadoop (decision H3).
+ 
+-Streams the pinned dblp-2026-11-01.xml.gz once (no decompression to disk) and applies the rule in
++Streams the pinned dblp-2026-11-01.xml.gz twice (no decompression to disk) and applies the rule in
+ datasets/subsets/rule.yaml: record types, venue key prefixes and nested year ranges. Each tier is written as a
+ valid DBLP XML document (the dump's own XML declaration, DOCTYPE and <dblp> root, then the selected records
+ copied byte-for-byte, then </dblp>) to
+   <out-root>/<tier>/dblp-<tier>.xml.bz2        (default out-root: datasets/raw/dblp/2026-11-01/subsets)
+-bzip2 is splittable in Hadoop. Per tier it prints: works, distinct author names, and the sum of n(n-1)/2 over
+-teams of 2..team_cap authors (plus the works above the cap and the pairs they would add, which are NOT in the sum).
++bzip2 is splittable in Hadoop.
++
++Pass 1 selects the works (record type, venue key, year range) and collects each tier's decoded author names.
++Pass 2 selects the person homepages (decision P4-4): a www record whose key starts with homepages/ goes into a tier
++when at least one of its <author> names equals, exactly (decoded, with dblp's four-digit suffix), an author name of
++a selected work of that tier. Tiers nest by year, so the homepage sets nest too. Other www records stay out.
++Per tier it prints: works, distinct author names, the sum of n(n-1)/2 over teams of 2..team_cap authors (plus the
++works above the cap and the pairs they would add, which are NOT in the sum), works without an author, homepage
++records, homepage records with an ORCID, and tier author names that no homepage record names. Records of the
++selected venues and types that have no <year> belong to no tier and are counted (decision P4-13, item 10).
+ 
+ Safety:
+   * The input sha256 and size must equal the pinned values in dblp_stream.py, or the script refuses.
+-  * Default is a dry run (counts only). --write cuts the tiers, and refuses on the pinned dump while
++  * Default is a dry run (counts only, both passes). --write cuts the tiers, and refuses on the pinned dump while
+     venues.status in rule.yaml is not APPROVED (P3-8: the human approves the venue list first).
+   * Existing output files are never overwritten (the script refuses); output goes to <file>.partial first and is
+-    renamed only after the whole pass succeeds.
++    renamed only after both passes succeed.
+   * Test fixture exception. A file that is not the pinned dump is accepted only with --fixture-sha256 HEX, and only
+     when ALL hold: the file is at most 1 MiB, it lies under datasets/samples/, its sha256 equals HEX, and
+     --out-root lies under datasets/raw/ but not under datasets/raw/dblp/2026-11-01/subsets. The pinned dump
+@@ -30,6 +38,7 @@ import bz2
+ import json
+ import os
+ import sys
++import time
+ from pathlib import Path
+ 
+ sys.dont_write_bytecode = True
+@@ -101,6 +110,76 @@ def check_input(path, fixture_sha, out_root):
+     return "fixture"
+ 
+ 
++def cut(open_input, rule, make_writers=None):
++    """Run the two passes. open_input() returns a fresh binary stream of the dump each call. make_writers(header)
++    returns {tier name: object with write(bytes)} or is None for a dry run; the caller closes the writers.
++    Returns (stats per tier name, selected-venue records without a year)."""
++    types = set(rule["record_types"])
++    venues = set(rule["venues"]["keys"])
++    cap = rule["team_cap"]["value"]
++    tiers = rule["tiers"]
++    stats = {t["name"]: {"works": 0, "authors": set(), "pairs": 0, "works_over_cap": 0, "pairs_over_cap": 0,
++                         "works_no_author": 0, "max_team": 0, "homepages": 0, "homepages_orcid": 0,
++                         "matched_names": set()} for t in tiers}
++    no_year = 0
++    writers = None
++    # Pass 1: works.
++    with open_input() as f:
++        for item in ds.records(f):
++            if item[0] == "header":
++                if make_writers is not None:
++                    writers = make_writers(item[1])
++                continue
++            t, key, rec = item
++            if t not in types or ds.venue_of_key(key) not in venues:
++                continue
++            year = ds.year_of(rec)
++            if year is None:
++                no_year += 1  # selected venue and type, but it cannot be placed in a year tier (P4-13 item 10)
++                continue
++            names = [ds.decode_name(x) for x in ds.authors_of(rec)]
++            n = len(names)
++            for tier in tiers:
++                if tier["year_from"] <= year <= tier["year_to"]:
++                    s = stats[tier["name"]]
++                    s["works"] += 1
++                    s["authors"].update(names)
++                    s["max_team"] = max(s["max_team"], n)
++                    if n == 0:
++                        s["works_no_author"] += 1
++                    elif n > cap:
++                        s["works_over_cap"] += 1
++                        s["pairs_over_cap"] += ds.pairs(n)
++                    else:
++                        s["pairs"] += ds.pairs(n)
++                    if writers is not None:
++                        writers[tier["name"]].write(rec + b"\n")
++    # Pass 2: person homepages whose author names are author names of a tier's works (P4-4).
++    with open_input() as f:
++        for item in ds.records(f):
++            if item[0] == "header":
++                continue
++            t, key, rec = item
++            if not ds.is_homepage(t, key):
++                continue
++            names = {ds.decode_name(x) for x in ds.authors_of(rec)}
++            if not names:
++                continue
++            orcid = ds.has_orcid(rec)
++            for tier in tiers:
++                s = stats[tier["name"]]
++                hit = names & s["authors"]
++                if hit:
++                    s["homepages"] += 1
++                    s["homepages_orcid"] += 1 if orcid else 0
++                    s["matched_names"] |= hit
++                    if writers is not None:
++                        writers[tier["name"]].write(rec + b"\n")
++    for s in stats.values():
++        s["names_without_homepage"] = len(s["authors"]) - len(s["matched_names"])
++    return stats, no_year
++
++
+ def main():
+     ap = argparse.ArgumentParser()
+     ap.add_argument("--input", default=str(ds.default_dump_path(REPO)))
+@@ -110,6 +189,7 @@ def main():
+     ap.add_argument("--fixture-sha256", default=None, help="test fixture only; see the module docstring")
+     a = ap.parse_args()
+ 
++    started = time.time()
+     rule = load_rule(a.rule)
+     mode = check_input(a.input, a.fixture_sha256, a.out_root)
+     print("input accepted (%s): %s" % (mode, a.input))
+@@ -129,50 +209,23 @@ def main():
+                 raise SystemExit("REFUSED: %s exists; this script never overwrites" % final)
+             paths[t["name"]] = final
+ 
+-    stats = {t["name"]: {"works": 0, "authors": set(), "pairs": 0, "works_over_cap": 0, "pairs_over_cap": 0,
+-                         "works_no_author": 0, "max_team": 0} for t in tiers}
+     writers = {}
++
++    def make_writers(header):
++        for name, final in paths.items():
++            final.parent.mkdir(parents=True, exist_ok=True)
++            w = bz2.open(str(final) + ".partial", "xb", compresslevel=9)
++            w.write(header)
++            writers[name] = w
++        return writers
++
+     try:
+-        with ds.open_binary(a.input) as f:
+-            header = None
+-            for item in ds.records(f):
+-                if item[0] == "header":
+-                    header = item[1]
+-                    if a.write:
+-                        for name, final in paths.items():
+-                            final.parent.mkdir(parents=True, exist_ok=True)
+-                            w = bz2.open(str(final) + ".partial", "xb", compresslevel=9)
+-                            w.write(header)
+-                            writers[name] = w
+-                    continue
+-                t, key, rec = item
+-                if t not in types or ds.venue_of_key(key) not in venues:
+-                    continue
+-                year = ds.year_of(rec)
+-                if year is None:
+-                    continue
+-                names = ds.authors_of(rec)
+-                n = len(names)
+-                for tier in tiers:
+-                    if tier["year_from"] <= year <= tier["year_to"]:
+-                        s = stats[tier["name"]]
+-                        s["works"] += 1
+-                        s["authors"].update(names)
+-                        s["max_team"] = max(s["max_team"], n)
+-                        if n == 0:
+-                            s["works_no_author"] += 1
+-                        elif n > cap:
+-                            s["works_over_cap"] += 1
+-                            s["pairs_over_cap"] += ds.pairs(n)
+-                        else:
+-                            s["pairs"] += ds.pairs(n)
+-                        if a.write:
+-                            writers[tier["name"]].write(rec + b"\n")
++        stats, no_year = cut(lambda: ds.open_binary(a.input), rule, make_writers if a.write else None)
+         if a.write:
+             for w in writers.values():
+                 w.write(b"</dblp>\n")
+                 w.close()
+-            writers = {}
++            writers.clear()
+             for name, final in paths.items():
+                 os.rename(str(final) + ".partial", final)  # destination was checked absent above
+     except BaseException:
+@@ -180,28 +233,35 @@ def main():
+             w.close()  # leaves *.partial for inspection; never promoted to a final name
+         raise
+ 
+-    print("rule %s, team_cap %d, venues %s (%s), record types %s" % (
+-        rule["rule_version"], cap, sorted(venues), rule["venues"].get("status"), sorted(types)))
+-    print("%-10s %-11s %10s %14s %16s %12s %14s %9s" % (
+-        "tier", "years", "works", "distinct_authors", "pairs(n<=cap)", "works>cap", "pairs_over_cap", "max_team"))
++    print("rule %s, team_cap %d, venues %d keys (%s), record types %s" % (
++        rule["rule_version"], cap, len(venues), rule["venues"].get("status"), sorted(types)))
++    print("%-11s %-9s %9s %16s %16s %10s %15s %9s %9s %10s %12s %13s %15s" % (
++        "tier", "years", "works", "distinct_authors", "pairs(n<=cap)", "works>cap", "pairs_over_cap", "max_team",
++        "no_author", "no_year*", "homepages", "hp_with_orcid", "names_no_hp"))
+     summary = {}
+     for tier in tiers:
+         s = stats[tier["name"]]
+-        print("%-10s %d-%d %10d %14d %16d %12d %14d %9d" % (
++        print("%-11s %d-%d %9d %16d %16d %10d %15d %9d %9d %10d %12d %13d %15d" % (
+             tier["name"], tier["year_from"], tier["year_to"], s["works"], len(s["authors"]), s["pairs"],
+-            s["works_over_cap"], s["pairs_over_cap"], s["max_team"]))
++            s["works_over_cap"], s["pairs_over_cap"], s["max_team"], s["works_no_author"], no_year, s["homepages"],
++            s["homepages_orcid"], s["names_without_homepage"]))
+         summary[tier["name"]] = {"year_from": tier["year_from"], "year_to": tier["year_to"], "works": s["works"],
+                                  "distinct_author_names": len(s["authors"]), "pairs_up_to_cap": s["pairs"],
+                                  "works_over_cap": s["works_over_cap"], "pairs_over_cap": s["pairs_over_cap"],
+-                                 "works_without_author": s["works_no_author"], "max_team": s["max_team"]}
++                                 "works_without_author": s["works_no_author"], "max_team": s["max_team"],
++                                 "homepage_records": s["homepages"], "homepage_records_with_orcid": s["homepages_orcid"],
++                                 "author_names_without_homepage": s["names_without_homepage"]}
++    print("* no_year: records of the selected types and venues with no <year>; they are in no tier, so the value is "
++          "the same on every row: %d" % no_year)
+     if a.write:
+         for name, final in paths.items():
+             print("wrote %s (%d bytes)" % (final, final.stat().st_size))
+         with open(out_root / "counts.json", "xt", encoding="utf-8") as w:
+-            json.dump({"rule_version": rule["rule_version"], "team_cap": cap, "mode": mode, "tiers": summary}, w,
+-                      indent=2, sort_keys=True)
++            json.dump({"rule_version": rule["rule_version"], "team_cap": cap, "mode": mode,
++                       "selected_venue_records_without_year": no_year, "tiers": summary}, w, indent=2, sort_keys=True)
+     else:
+         print("dry run: nothing written (use --write)")
++    print("wall time: %.1f s" % (time.time() - started))
+     return 0
+ 
+ 
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/scripts/test_make_dblp_subsets.py b/datasets/scripts/test_make_dblp_subsets.py
+index efb4f00..3b806e4 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/scripts/test_make_dblp_subsets.py
++++ b/datasets/scripts/test_make_dblp_subsets.py
+@@ -8,7 +8,7 @@ The expected counts are computed here with an independent regex pass over the sa
+ If the pinned dump is present, three more cases check that the pinned-dump guards refuse (they read the dump only
+ to hash it, about a few seconds, and stop before any stream pass):
+   * --fixture-sha256 together with the pinned dump is refused;
+-  * --write with the placeholder venue list is refused and creates no output;
++  * --write with a not-approved venue list (a test rule, since rule.yaml is APPROVED) is refused and creates no output;
+   * a wrong sha256 for any other file is refused.
+ 
+ Usage: python3 -B datasets/scripts/test_make_dblp_subsets.py
+@@ -33,6 +33,7 @@ DUMP = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "dblp-2026-11-01.xml.
+ FIXTURE_ROOT = REPO / "datasets" / "raw" / "dblp" / "fixture-test"
+ sys.path.insert(0, str(SCRIPTS))
+ import dblp_stream  # noqa: E402
++import make_dblp_subsets  # noqa: E402
+ 
+ RULE = {
+     "rule_version": "test-rule", "snapshot": "dblp.xml.2026-11-01", "record_types": ["article", "inproceedings"],
+@@ -92,6 +93,55 @@ def main():
+           str([g[1] for g in got]))
+     check("scanner: record bytes exclude the separator", all(g[2].endswith(b"</www>") for g in got))
+ 
++    # Homepage selection (P4-4), in memory: the real sample's two homepage records plus added works and one extra
++    # www record. "Joaquim Macedo 0002" is the first name of the Macedo homepage; the added work uses the SECOND name
++    # variant, written with a numeric reference where the homepage has the entity (&#231; versus &ccedil;).
++    macedo = [r for r in dblp_stream.records(open(SAMPLE, "rb")) if r[0] == "www" and r[1] == "homepages/52/2402-2"]
++    sun = [r for r in dblp_stream.records(open(SAMPLE, "rb")) if r[0] == "www" and r[1] == "homepages/52/2073"]
++    check("sample holds the Macedo and Sun homepage records", len(macedo) == 1 and len(sun) == 1)
++    hdr = [r for r in dblp_stream.records(open(SAMPLE, "rb")) if r[0] == "header"][0][1]
++    work = (b'<inproceedings mdate="2024-01-01" key="conf/www/Macedo24">\n'
++            b'<author>Someone Else</author>\n<author>Joaquim Miguel Gon&#231;alves Macedo</author>\n'
++            b'<title>T.</title>\n<year>2024</year>\n</inproceedings>')
++    old_work = work.replace(b"Macedo24", b"Old19").replace(b"2024", b"2019")
++    notperson = (b'<www mdate="2024-01-01" key="conf/www/notaperson">\n'
++                 b'<author>Joaquim Miguel Gon&ccedil;alves Macedo</author>\n<title>Not a homepage</title>\n</www>')
++    data = hdr + b"\n".join([work, old_work, macedo[0][2], sun[0][2], notperson]) + b"\n</dblp>\n"
++    hrule = dict(RULE)
++    hrule["tiers"] = [{"name": "t-a", "year_from": 2024, "year_to": 2024},
++                      {"name": "t-b", "year_from": 2019, "year_to": 2024}]
++    outs = {}
++
++    def mk(_header):
++        outs.update({t["name"]: io.BytesIO() for t in hrule["tiers"]})
++        for o in outs.values():
++            o.write(_header)
++        return outs
++
++    hs, hno_year = make_dblp_subsets.cut(lambda: io.BytesIO(data), hrule, mk)
++    check("homepage matches through the second name variant, in the tier of the work",
++          hs["t-a"]["homepages"] == 1 and hs["t-b"]["homepages"] == 1, str((hs["t-a"]["homepages"], hs["t-b"]["homepages"])))
++    check("homepage with no matching author is not selected", macedo[0][2] in outs["t-a"].getvalue()
++          and sun[0][2] not in outs["t-a"].getvalue() and sun[0][2] not in outs["t-b"].getvalue())
++    check("a www record outside homepages/ stays out even when a name matches", b"notaperson" not in outs["t-a"].getvalue())
++    check("homepage record is a byte-for-byte copy", (macedo[0][2] + b"\n") in outs["t-a"].getvalue())
++    check("homepage counters: orcid and names without homepage",
++          hs["t-a"]["homepages_orcid"] == 1 and hs["t-a"]["names_without_homepage"] == 1
++          and hs["t-b"]["names_without_homepage"] == 1, "%s %s" % (hs["t-a"]["names_without_homepage"],
++                                                                   hs["t-b"]["names_without_homepage"]))
++    # Nesting: a work only in the larger tier brings its author's homepage only to the larger tier.
++    older = work.replace(b"Macedo24", b"Sun19").replace(b"2024", b"2019").replace(
++        b"Joaquim Miguel Gon&#231;alves Macedo", b"Tan-Feng Sun")
++    data2 = hdr + b"\n".join([older, work, macedo[0][2], sun[0][2]]) + b"\n</dblp>\n"
++    hs2, _ = make_dblp_subsets.cut(lambda: io.BytesIO(data2), hrule, None)
++    check("homepage sets nest: Sun only in the larger tier, Macedo in both",
++          hs2["t-a"]["homepages"] == 1 and hs2["t-b"]["homepages"] == 2, str((hs2["t-a"]["homepages"], hs2["t-b"]["homepages"])))
++    # Works of selected venues without a year are counted, not skipped uncounted (P4-13 item 10).
++    noyear = work.replace(b"<year>2024</year>\n", b"").replace(b"Macedo24", b"NoYear")
++    _, ny = make_dblp_subsets.cut(lambda: io.BytesIO(hdr + noyear + b"\n</dblp>\n"), hrule, None)
++    check("a selected-venue record without <year> is counted", ny == 1, str(ny))
++    check("hno_year is zero when every record has a year", hno_year == 0, str(hno_year))
++
+     FIXTURE_ROOT.mkdir(parents=True, exist_ok=True)
+     with tempfile.TemporaryDirectory(dir=str(FIXTURE_ROOT)) as tmp:
+         tmp = Path(tmp)
+@@ -155,13 +205,14 @@ def main():
+                           "--out-root", Path(elsewhere) / "x")
+         check("--out-root outside datasets/raw/ is refused", rc != 0 and "not under datasets/raw/" in out, "rc=%d" % rc)
+         real_subsets = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "subsets"
++        subsets_existed = real_subsets.exists()  # true after the tiers are cut (P4-15); the test must not change it
+         rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", real_subsets)
+         check("--out-root = the real subsets folder is refused", rc != 0 and "real subsets folder" in out, "rc=%d" % rc)
+         copy = tmp / "copy.xml"
+         copy.write_bytes(sample_bytes)
+         rc, out = run("--input", copy, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", tmp / "raw-like")
+         check("a copy outside datasets/samples/ is refused", rc != 0 and "not under datasets/samples/" in out, "rc=%d" % rc)
+-        check("no real subsets folder was created", not real_subsets.exists())
++        check("no real subsets folder was created by the refused runs", real_subsets.exists() == subsets_existed)
+ 
+         bad = dict(RULE)
+         bad["tiers"] = [{"name": "a", "year_from": 2020, "year_to": 2024}, {"name": "b", "year_from": 2022, "year_to": 2024}]
+@@ -173,9 +224,15 @@ def main():
+         rc, out = run("--input", DUMP, "--fixture-sha256", sample_sha)
+         check("pinned dump with --fixture-sha256 is refused", rc != 0 and "fixtures only" in out, "rc=%d %s" % (rc, out.strip()[:90]))
+         real_subsets = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "subsets"
+-        rc, out = run("--input", DUMP, "--write")
+-        check("pinned dump --write with the placeholder venue list is refused", rc != 0 and "not APPROVED" in out
+-              and not real_subsets.exists(), "rc=%d %s" % (rc, out.strip()[:90]))
++        # rule.yaml is APPROVED now, so the refusal is tested with a copy of the test rule (status not APPROVED).
++        with tempfile.TemporaryDirectory(dir=str(FIXTURE_ROOT)) as tmp2:
++            unapproved = Path(tmp2) / "rule.yaml"
++            unapproved.write_text(yaml.safe_dump(dict(RULE, snapshot="dblp.xml.2026-11-01"), sort_keys=False),
++                                  encoding="utf-8")
++            existed = real_subsets.exists()
++            rc, out = run("--input", DUMP, "--rule", unapproved, "--write")
++            check("pinned dump --write with a not-approved venue list is refused", rc != 0 and "not APPROVED" in out
++                  and real_subsets.exists() == existed, "rc=%d %s" % (rc, out.strip()[:90]))
+     else:
+         print("skip: pinned dump not present, pinned-dump guard cases not run")
+ 
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/subsets/rule.yaml b/datasets/subsets/rule.yaml
+index 24df80c..6ce66d4 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/datasets/subsets/rule.yaml
++++ b/datasets/subsets/rule.yaml
+@@ -1,34 +1,116 @@
+ # DBLP subset rule, read by datasets/scripts/make_dblp_subsets.py (decisions P3-8, H3; phase-04 D-split).
+-# Applied to the single pinned snapshot dblp.xml.2026-11-01. Status: PLACEHOLDER. The venue list below is NOT
+-# approved: it is a labelled stand-in until the human picks an option from datasets/subsets/venue-proposal.md
+-# (P3-8). make_dblp_subsets.py --write refuses to cut the real tiers while venues.status is not APPROVED.
++# Applied to the single pinned snapshot dblp.xml.2026-11-01. Status: APPROVED by decision P4-5 (Option D, data and AI,
++# 85 venue keys, nested year tiers; docs/agent-runs/phase-04/decisions.md). The venue list is the union of options A
++# and B of datasets/subsets/venue-options.yaml; the counts were measured in datasets/subsets/venue-proposal.md.
+ rule_version: dblp-subset-v2   # replaces dblp-subset-v1 (hash-sorted first-N) of the Phase 3 manifest
+ snapshot: dblp.xml.2026-11-01
+ 
+ # A work is selected when its record type is listed, its venue key prefix is in venues.keys, and its year
+ # (the <year> element) lies in the tier's year range. Records are copied byte-for-byte, never rewritten.
++# Person homepages (www records with a key under homepages/) are added to a tier when one of their <author> names
++# equals an author name of a selected work of that tier (decision P4-4). Other www records stay out.
+ record_types: [article, inproceedings]
+ 
+ # Venue key prefix = the first two path segments of the DBLP key: conf/<x> or journals/<x>.
+ venues:
+-  status: PLACEHOLDER-NOT-APPROVED   # change to APPROVED only after the human's choice (P3-8)
+-  note: "Placeholder: five well-known data-management and data-mining venues, chosen only so the script has a rule to run. Not measured, not approved."
++  status: APPROVED   # decision P4-5 (docs/agent-runs/phase-04/decisions.md): Option D
++  note: "Option D of venue-options.yaml (union of A and B): data management, data mining, retrieval and the Web, plus AI, machine learning, vision and language technology. 85 keys, sorted. Approved by P4-5."
+   keys:
+-    - conf/sigmod
+-    - conf/vldb
++    - conf/aaai
++    - conf/acl
++    - conf/aistats
++    - conf/asunam
++    - conf/atal
++    - conf/bmvc
++    - conf/cidr
++    - conf/cikm
++    - conf/coling
++    - conf/colt
++    - conf/conll
++    - conf/cvpr
++    - conf/dasfaa
++    - conf/dexa
++    - conf/eacl
++    - conf/ecai
++    - conf/eccv
++    - conf/ecir
++    - conf/edbt
++    - conf/emnlp
++    - conf/er
++    - conf/esws
++    - conf/gis
++    - conf/icassp
++    - conf/iccv
+     - conf/icde
++    - conf/icdm
++    - conf/icdt
++    - conf/iclr
++    - conf/icml
++    - conf/icpr
++    - conf/icwsm
++    - conf/ijcai
++    - conf/ijcnn
++    - conf/interspeech
+     - conf/kdd
++    - conf/lrec
++    - conf/miccai
++    - conf/mm
++    - conf/naacl
++    - conf/nips
++    - conf/pakdd
++    - conf/pkdd
++    - conf/recsys
++    - conf/sdm
++    - conf/semeval
++    - conf/semweb
++    - conf/sigir
++    - conf/sigmod
++    - conf/ssdbm
++    - conf/uai
++    - conf/wacv
++    - conf/wsdm
++    - conf/www
++    - journals/aamas
++    - journals/ai
++    - journals/datamine
++    - journals/debu
++    - journals/dke
++    - journals/ijcv
++    - journals/ipm
++    - journals/is
++    - journals/jair
++    - journals/jiis
++    - journals/jmlr
++    - journals/kais
++    - journals/ml
++    - journals/nn
++    - journals/pacmmod
++    - journals/pami
++    - journals/pr
+     - journals/pvldb
++    - journals/sigmod
++    - journals/taslp
++    - journals/tip
++    - journals/tkdd
++    - journals/tkde
++    - journals/tmlr
++    - journals/tnn
++    - journals/tods
++    - journals/tois
++    - journals/tweb
++    - journals/vldb
++    - journals/ws
++    - journals/www
+ 
+ # Team cap used for the pair count the script prints (sum of n(n-1)/2 for teams with 2..team_cap authors).
+-# A placeholder that mirrors the idea of H5 (the real cap is a core configuration value in Phase 4 wave 1).
++# Confirmed by decision P4-6 (default team size 50; teams above it send their pairs to oversize-pairs/, H5).
+ team_cap:
+   value: 50
+-  status: PLACEHOLDER
++  status: CONFIRMED   # P4-6
+ 
+-# Nested tiers: each tier's year range contains the previous one's, so tier N is a subset of tier N+1.
+-# The names are size targets (works), not guarantees; the measured sizes are in venue-proposal.md.
++# Nested tiers: each tier's year range contains the previous one's, so tier N is a subset of tier N+1 (decision P4-5).
++# tier-main is the integrated functional run; tier-small and tier-large are DBLP-only scalability runs.
+ tiers:
+-  - {name: tier-25k, year_from: 2023, year_to: 2024}
+-  - {name: tier-100k, year_from: 2020, year_to: 2024}
+-  - {name: tier-400k, year_from: 2015, year_to: 2024}
++  - {name: tier-small, year_from: 2024, year_to: 2024}
++  - {name: tier-main, year_from: 2023, year_to: 2024}
++  - {name: tier-large, year_from: 2010, year_to: 2024}

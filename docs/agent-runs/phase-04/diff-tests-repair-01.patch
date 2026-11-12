@@ -1,0 +1,341 @@
+diff --git a/tests/adversarial/ExactTruncationChainSpec.scala b/tests/adversarial/ExactTruncationChainSpec.scala
+new file mode 100644
+index 0000000..4fccea5
+--- /dev/null
++++ b/tests/adversarial/ExactTruncationChainSpec.scala
+@@ -0,0 +1,139 @@
++package org.scholarchain.tests
++
++import org.scholarchain.hadoop.{
++  BlockRecord,
++  BlockingKeyJob,
++  C,
++  DblpExtractJob,
++  ExactIdentifierIndexJob,
++  ExactIdentifierJoinJob,
++  PublicationTeamJob
++}
++import org.scholarchain.tests.AdvSupport.*
++
++/** Requirement ADV-9 (phase-04 repair-01, decisions P4-1 and P4-2): the chain J01, J03, J04, J07,
++  * J05 over a group that is larger than the J04 cap. J05 is given J04's output root (the
++  * `--j04-output` form), not a single directory.
++  *
++  * Fixture: five works with one DOI (five different DBLP keys: an exact conflict), each with the
++  * author "Ann Lee" holding one ORCID (five mentions on one ORCID: a complete group). J04 runs with
++  * maxBlockSize 2, so both groups are over the cap.
++  *
++  * Decided behaviour: an over-cap group is never in `exact-matches/` (P4-1). The ORCID group has no
++  * clash among its kept members, so it is in `exact-truncated/`. The DOI group's kept members clash
++  * and the human's "conflict first" answer applies: it is in `exact-conflicts/`, `truncated=true`.
++  * J05 collapses nothing of a truncated or conflict group (P4-2): every mention and work reaches a
++  * block.
++  */
++class ExactTruncationChainSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private val orcid = "0000-0002-1825-0097"
++  private val n = 5
++
++  private def paper(i: Int): String =
++    "<inproceedings mdate=\"2024-01-01\" key=\"conf/tr/P" + i + "\">" +
++      "<author orcid=\"" + orcid + "\">Ann Lee</author><author>Partner " + i + "</author>" +
++      "<title>Same Title</title><booktitle>TR</booktitle><year>2021</year>" +
++      "<ee>https://doi.org/10.5555/trunc</ee></inproceedings>"
++
++  private lazy val dir = tempDir("trunc-chain")
++  private lazy val p4 = params(dir, "trunc-chain", 1, maxBlock = 2)
++  private lazy val p5 = params(dir, "trunc-chain", 2)
++  private lazy val conf = localConf(dir)
++
++  private lazy val chainRun = {
++    val f = writeLatin1(dir.resolve("in").resolve("t.xml"), dblpDocument((1 to n).map(paper)*))
++    val j01 = ok(
++      DblpExtractJob.run(conf, p4, List(f.toString), inputLabels = List(DblpFixtureLabel))
++    )
++    val j03 = ok(
++      ExactIdentifierIndexJob.run(
++        conf,
++        p4,
++        List(j01.outputPath + "works"),
++        List(j01.outputPath + "author-mentions"),
++        Nil
++      )
++    )
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p4, List(j03.outputPath + "identifier-index")))
++    val j07 = ok(
++      PublicationTeamJob.run(
++        conf,
++        p5,
++        List(j01.outputPath + "works"),
++        List(j01.outputPath + "author-mentions")
++      )
++    )
++    val j05 = BlockingKeyJob.run(
++      conf,
++      p5,
++      List(j07.outputPath + "mention-blocking-inputs"),
++      List(j07.outputPath + "work-blocking-inputs"),
++      Nil,
++      List(j04.outputPath) // J04's output root
++    )
++    assert(j05.rounds.forall(_.success), j05.rounds.map(_.diagnostics).mkString("; "))
++    (j01, j04, j05)
++  }
++
++  private val orcidKey = "orcid:" + orcid
++  private val doiKey = "doi:10.5555/trunc"
++
++  test("ADV-9.01 (P4-1) an over-cap group is never in exact-matches") {
++    val (_, j04, _) = chainRun
++    val matches = Out.groups(j04, "exact-matches")
++    assert(
++      !matches.exists(g => g.identifier == orcidKey || g.identifier == doiKey),
++      matches.toString
++    )
++    assert(matches.forall(g => !g.truncated && g.members.size == g.memberCount), matches.toString)
++  }
++
++  test("ADV-9.02 (P4-1) the ORCID group, with no clash, is in exact-truncated, truncated flagged") {
++    val (_, j04, _) = chainRun
++    val g = Out.groups(j04, "exact-truncated").find(_.identifier == orcidKey).get
++    assert(g.truncated)
++    assertEquals(g.memberCount, n)
++    assertEquals(g.members.size, 2)
++    assertEquals(j04.counter("EXACT_TRUNCATED_GROUPS") >= 1L, true)
++  }
++
++  test("ADV-9.03 (P4-1, conflict first) the DOI group is an exact conflict with truncated=true") {
++    val (_, j04, _) = chainRun
++    val g = Out.groups(j04, "exact-conflicts").find(_.identifier == doiKey).get
++    assert(g.truncated)
++    assertEquals(g.memberCount, n)
++    assert(!Out.groups(j04, "exact-truncated").exists(_.identifier == doiKey))
++  }
++
++  test("ADV-9.04 (P4-2) J05 given J04's root collapses nothing of a truncated or conflict group") {
++    val (j01, _, j05) = chainRun
++    assertEquals(j05.rounds.map(_.counter("EXACT_GROUP_MEMBERS_COLLAPSED")).sum, 0L)
++    val blocks = j05.rounds
++      .flatMap(r => lines(r.outputPath, "blocks"))
++      .map(upickle.default.read[BlockRecord](_))
++    val inBlocks = blocks.flatMap(_.members.map(_.entityId)).toSet
++    val mentionIds = lines(j01, "author-mentions")
++      .map(ujson.read(_))
++      .filter(_("rawName").str == "Ann Lee")
++      .map(_("mentionId").str)
++    assertEquals(mentionIds.size, n)
++    mentionIds.foreach(m => assert(inBlocks.contains(m), "mention missing from blocks: " + m))
++    (1 to n).foreach { i =>
++      val w = "dblp:conf/tr/P" + i
++      assert(inBlocks.contains(w), "work missing from blocks: " + w)
++    }
++  }
++
++  test("ADV-9.05 J04 oversize-groups hold the members that did not fit, once each") {
++    val (_, j04, _) = chainRun
++    val over = Out.oversize(j04)
++    val byKey = over.groupBy(_._1).view.mapValues(_.map(_._3)).toMap
++    assertEquals(byKey(orcidKey).size, n - 2)
++    assertEquals(byKey(orcidKey).distinct.size, n - 2)
++    assertEquals(byKey(doiKey).size, n - 2)
++  }
++}
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/tests/adversarial/AdvSupport.scala b/tests/adversarial/AdvSupport.scala
+index 58000d5..bc748a3 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/tests/adversarial/AdvSupport.scala
++++ b/tests/adversarial/AdvSupport.scala
+@@ -57,6 +57,18 @@ trait SerialSuite extends munit.FunSuite {
+ object AdvSupport {
+ 
+   val Snapshot: String = "dblp.xml.2026-11-01"
++
++  /** P4-3: the snapshot label of every synthetic adversarial DBLP fixture given to J01. It is a
++    * clearly labelled test label, not a manifest label.
++    */
++  val DblpFixtureLabel: String = "dblp-adversarial-fixture.test"
++
++  /** P4-3: the manifest labels of the committed samples, verbatim from
++    * `datasets/dataset-manifest.yaml` (`sample_snapshot_labels`).
++    */
++  val DblpRealSampleLabel: String = "dblp-real-sample.2026-11-11"
++  val DblpSyntheticSampleLabel: String = "dblp-synthetic-sample.2026-11-11"
++
+   val Commit: String = "0123456789abcdef0123456789abcdef01234567"
+   val ConfigHash: String = "sha256:" + "a" * 64
+ 
+@@ -108,17 +120,21 @@ object AdvSupport {
+       maxBlock: Int = 1000,
+       reducers: Int = 2
+   ): JobParams =
+-    JobParams.fromHadoopConfig(
+-      hadoopConfig(capEnv(maxTeam, maxBlock, reducers)),
+-      scratch.resolve("out").toString,
+-      Snapshot,
+-      runId(stage, attempt),
+-      Map(
+-        "openalex" -> "openalex.sample.2026-11-11",
+-        "crossref" -> "crossref.sample.2026-11-11",
+-        "orcid" -> "orcid.sample.2026-11-11"
++    // requireLabels = true (as on the command line): a J01 or J02 run without a label is refused
++    JobParams
++      .fromHadoopConfig(
++        hadoopConfig(capEnv(maxTeam, maxBlock, reducers)),
++        scratch.resolve("out").toString,
++        Snapshot,
++        runId(stage, attempt),
++        Map(
++          "dblp" -> DblpFixtureLabel,
++          "openalex" -> "openalex-api.2026-11-11",
++          "crossref" -> "crossref-api.2026-11-11",
++          "orcid" -> "orcid-public-api-v3.0.2026-11-11"
++        )
+       )
+-    )
++      .copy(requireLabels = true)
+ 
+   def tempDir(prefix: String): Path = Files.createTempDirectory("scholarchain-adv-" + prefix)
+ 
+@@ -252,7 +268,9 @@ object AdvSupport {
+ 
+   /** J01, then J07 over its works and mentions, then J08 over the teams. */
+   def chain(base: Path, inputs: Seq[String], p: JobParams, conf: Configuration): Chain = {
+-    val j01 = ok(DblpExtractJob.run(conf, p, inputs))
++    val j01 = ok(
++      DblpExtractJob.run(conf, p, inputs, inputLabels = inputs.map(_ => DblpFixtureLabel))
++    )
+     val j07 = ok(
+       PublicationTeamJob.run(
+         conf,
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/tests/adversarial/UnicodeEntitySpec.scala b/tests/adversarial/UnicodeEntitySpec.scala
+index 869e7bb..374c4c0 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/tests/adversarial/UnicodeEntitySpec.scala
++++ b/tests/adversarial/UnicodeEntitySpec.scala
+@@ -196,7 +196,7 @@ class UnicodeEntitySpec extends SerialSuite {
+       a.mentionId,
+       StableIds.mentionId(
+         org.scholarchain.core.SourceType.Dblp,
+-        AdvSupport.Snapshot,
++        AdvSupport.DblpFixtureLabel,
+         "journals/uni/Raw",
+         0
+       )
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/tests/integration/PipelineDeterminismSpec.scala b/tests/integration/PipelineDeterminismSpec.scala
+index 1626b02..a5d1c27 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/ed06497a-a732-4a80-9d84-7da06121abc3/scratchpad/baseline/tests/integration/PipelineDeterminismSpec.scala
++++ b/tests/integration/PipelineDeterminismSpec.scala
+@@ -87,22 +87,23 @@ class PipelineDeterminismSpec extends SerialSuite {
+     )
+   )
+ 
+-  /** Directories whose lines carry a content hash of a payload that includes the run ID: they are
+-    * covered by the defect test ADV-8.08 and left out of ADV-8.02 and ADV-8.04.
++  /** P4-13 item 12: the conflict and duplicate reject directories of J01 and J02 used to be left
++    * out because their lines carried a content hash of a payload that included the run ID, and
++    * `j08/team-stats` because its rows carried a Hadoop local task ID (defect ADV-8.10). Both were
++    * fixed in hadoop wave 2. All of them are now compared in ADV-8.02 (two run IDs) and, except for
++    * the one directory below, in ADV-8.04.
++    *
++    * Left out of ADV-8.04 only: `j08/team-stats` holds one row per J08 map task, and J08 has one
++    * map task per J07 part file, so with another reducer count (3 instead of 2) the number of rows
++    * and the totals in each row differ (observed: 2 rows with teams 21 and 26 against 3 rows with
++    * teams 19, 13 and 15, and `sourceRecordId` `team-stats:part-r-00000.gz@0` ..`-00002`). Its
++    * logical content (totals and maxima) is compared across reducer counts by ADV-8.11.
+     */
+-  private val HashCarrying: Set[String] = Set(
+-    "j01/rejects/conflicting_record",
+-    "j01/rejects/duplicate_record",
+-    "j02/rejects/conflicting_record",
+-    "j02/rejects/duplicate_record",
+-    // team-stats rows carry a Hadoop local task ID as source record ID (defect ADV-8.10), and one
+-    // row per J08 map task, so their number follows the number of J07 part files
+-    "j08/team-stats"
+-  )
++  private val ReducerCountDependent: Set[String] = Set("j08/team-stats")
+ 
+   private def outputs(
+       c: ChainAll,
+-      includeHashCarrying: Boolean = false
++      acrossReducerCounts: Boolean = false
+   ): Map[String, List[String]] = {
+     val jobs = List(
+       "j01" -> c.j01,
+@@ -117,7 +118,7 @@ class PipelineDeterminismSpec extends SerialSuite {
+         dirs(r).map(d => (n + "/" + d) -> masked(r, c.runId, d))
+       }
+       .toMap
+-      .filter { case (k, _) => includeHashCarrying || !HashCarrying.contains(k) }
++      .filter { case (k, _) => !acrossReducerCounts || !ReducerCountDependent.contains(k) }
+   }
+ 
+   private def counters(c: ChainAll): Map[String, Map[String, Long]] =
+@@ -147,12 +148,23 @@ class PipelineDeterminismSpec extends SerialSuite {
+     val dir = tempDir("det-" + label)
+     val advRecords = if (reversed) adversarial.reverse else adversarial
+     val adv = writeLatin1(dir.resolve("in").resolve("adv.xml"), dblpDocument(advRecords*)).toString
+-    val dblpInputs0 =
+-      List(sample("dblp/dblp_real_sample.xml"), sample("dblp/dblp_synthetic_sample.xml"), adv)
++    // P4-3: one explicit label per input (manifest labels for the samples, a test label for adv)
++    val dblpInputs0 = List(
++      sample("dblp/dblp_real_sample.xml") -> DblpRealSampleLabel,
++      sample("dblp/dblp_synthetic_sample.xml") -> DblpSyntheticSampleLabel,
++      adv -> DblpFixtureLabel
++    )
+     val dblpInputs = if (reversed) dblpInputs0.reverse else dblpInputs0
+     val p = params(dir, "det", attempt, reducers = reducers)
+     val conf = localConf(dir)
+-    val j01 = ok(DblpExtractJob.run(conf, p, dblpInputs))
++    val j01 = ok(
++      DblpExtractJob.run(
++        conf,
++        p,
++        dblpInputs.map(_._1),
++        inputLabels = dblpInputs.map(_._2)
++      )
++    )
+     val j02 = ok(
+       SourceNormalizeJob.run(
+         conf,
+@@ -189,6 +201,12 @@ class PipelineDeterminismSpec extends SerialSuite {
+     assertEquals(ob.keySet, oa.keySet)
+     oa.keys.toList.sorted.foreach(k => assertEquals(ob(k), oa(k), k))
+     assert(oa.size > 20, "expected many output directories, got " + oa.size)
++    // P4-13 item 12: nothing is excluded any more
++    List(
++      "j01/rejects/conflicting_record",
++      "j01/rejects/duplicate_record",
++      "j08/team-stats"
++    ).foreach(k => assert(oa.get(k).exists(_.nonEmpty), k + " must be compared, not skipped"))
+   }
+ 
+   test("ADV-8.03 same input, two run IDs: every counter is equal") {
+@@ -196,9 +214,13 @@ class PipelineDeterminismSpec extends SerialSuite {
+   }
+ 
+   test("ADV-8.04 other reducer count and reversed input and record order: same logical output") {
+-    val oa = outputs(a)
+-    val oc = outputs(c)
++    val oa = outputs(a, acrossReducerCounts = true)
++    val oc = outputs(c, acrossReducerCounts = true)
+     assertEquals(oc.keySet, oa.keySet)
++    // P4-13 item 12: the reject directories whose content hash once included the run ID
++    List("j01/rejects/conflicting_record", "j01/rejects/duplicate_record").foreach { k =>
++      assert(oa.contains(k) && oa(k).nonEmpty, k + " must be compared, not skipped")
++    }
+     oa.keys.toList.sorted.foreach(k => assertEquals(oc(k), oa(k), k))
+   }
+ 
+@@ -277,7 +299,10 @@ class PipelineDeterminismSpec extends SerialSuite {
+       val dir = tempDir("det-tie-" + attempt)
+       val f = writeLatin1(dir.resolve("in").resolve("t.xml"), dblpDocument(recs*)).toString
+       val p = params(dir, "det-tie", attempt)
+-      (ok(DblpExtractJob.run(localConf(dir), p, List(f))), p.runId)
++      (
++        ok(DblpExtractJob.run(localConf(dir), p, List(f), inputLabels = List(DblpFixtureLabel))),
++        p.runId
++      )
+     }
+     val runs = (1 to 3).map(go)
+     val (first, firstId) = runs.head

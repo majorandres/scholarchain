@@ -1,0 +1,41 @@
+diff --git a/build.sbt b/build.sbt
+index 637f15b..49626fe 100644
+--- a/build.sbt
++++ b/build.sbt
+@@ -32,6 +32,18 @@ lazy val commonSettings = Seq(
+   Test / testOptions += Tests.Argument(new TestFramework("munit.Framework"), "--exclude-tags=Aws")
+ )
+ 
++// Decision H9: tests that run real MapReduce jobs on the LocalJobRunner run in a forked JVM with an
++// explicit heap, instead of the sbt JVM's default 1 GiB. The fork's working directory is the
++// repository root, because the tests read datasets/ and modules/ files by relative path.
++// Test / baseDirectory is left alone, because integrationTests derives its test source directories
++// from it.
++lazy val forkedHadoopTestSettings = Seq(
++  Test / fork := true,
++  Test / javaOptions += "-Xmx2g",
++  Test / forkOptions := (Test / forkOptions).value
++    .withWorkingDirectory((ThisBuild / baseDirectory).value)
++)
++
+ // Project to be compiled for exactly one Scala version.
+ lazy val scala3Only = Seq(crossScalaVersions := Seq(Versions.scala3))
+ 
+@@ -74,7 +86,7 @@ lazy val entityResolutionKeys = (project in file("modules/entity-resolution/keys
+ 
+ lazy val hadoop = (project in file("modules/hadoop"))
+   .dependsOn(core, entityResolutionKeys)
+-  .settings(commonSettings, scala3Only, assemblySettings)
++  .settings(commonSettings, scala3Only, assemblySettings, forkedHadoopTestSettings)
+   .settings(
+     name := "scholarchain-hadoop",
+     libraryDependencies ++= Seq(hadoopClientApi, hadoopClientRuntime, slf4jApiProvided)
+@@ -168,7 +180,7 @@ lazy val services = (project in file("modules/services"))
+ // Nothing depends on it. Hadoop is Provided in hadoop, so its jars are added in Test scope here.
+ lazy val integrationTests = (project in file("tests"))
+   .dependsOn(core, hadoop, entityResolutionKeys, entityResolution, storage, rag, services)
+-  .settings(commonSettings, scala3Only)
++  .settings(commonSettings, scala3Only, forkedHadoopTestSettings)
+   .settings(
+     name := "scholarchain-integration-tests",
+     publish / skip := true,

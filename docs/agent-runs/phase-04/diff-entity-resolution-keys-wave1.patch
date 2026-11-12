@@ -1,0 +1,1980 @@
+diff --git a/modules/entity-resolution/keys/README.md b/modules/entity-resolution/keys/README.md
+new file mode 100644
+index 0000000..49b0fdf
+--- /dev/null
++++ b/modules/entity-resolution/keys/README.md
+@@ -0,0 +1,102 @@
++# entityResolutionKeys: blocking keys and match features
++
++Pure, deterministic, dependency-free (depends only on `core`). No I/O, clock, randomness, Hadoop,
++Spark, AWS or `storage`. Package `org.scholarchain.entityresolution.keys`. Scala 3 only.
++No scoring, thresholds or accept/reject decision lives here (Phase 5).
++
++Versions: normalization `n1` (`Text.NormalizationVersion`), key definitions `k1`
++(`BlockingKeys.KeyVersion`), features `f1` (`MatchFeatures.FeatureVersion`). A change to any
++rule changes its version, so a policy change is visible in the data.
++
++## Normalization (`Text`, `Names`, `ExactIds`)
++
++| Function | Purpose |
++|---|---|
++| `Text.fold(s)` | NFKC, lower-case (ROOT), NFD, drop combining marks on Latin/Greek/Cyrillic bases, drop format chars, fixed folds (ss, ae, oe, o-stroke, d-stroke, eth, l-stroke, dotless i, thorn, final sigma), NFC. Cross-script confusables and umlaut transliteration (Mueller vs Muller) are NOT folded. |
++| `Text.words(s)` | fold, drop apostrophes, other non-letter/digit becomes a separator, split |
++| `Text.normalizeLabel(s)` | `words` joined by one space (venues, affiliations) |
++| `Text.stripMarkup(s)` | remove tags (`<i>`, `<sub>`, `<sup>`...) without a space; decode five XML entities and numeric refs once |
++| `Text.normalizeTitle(s)`, `titleTokens(s)`, `significantTitleTokens(s)` | markup stripped; stopword-free tokens (never empty for a non-empty title) |
++| `Text.clip(s, n)`, `firstCodePoint(t)` | surrogate-safe helpers |
++| `Names.parse(raw, detectDblpSuffix = true): ParsedName` | "Family, Given" and "Given Family" give the same parse; dblp 4-digit suffix stripped from `family`/`givenNames` and kept in `dblpSuffix`; particles (lower-case van, de, dos...) join the family; Jr/Sr/II dropped; single token = family only |
++| `ParsedName` | `family`, `givenNames`, `dblpSuffix`, `familyKey`, `givenKey`, `initials`, `firstInitial`, `canonical`, `canonicalWithSuffix`, `familyInitialKey`, `isEmpty` |
++| `ExactIds.canonical(raw): Option[String]` | `doi:`, `orcid:`, `openalex:`, `dblp:` IDs, normalized by core `StableIds`; URL forms accepted; malformed gives None |
++| `ExactIds.byNamespace(ids)` | canonical IDs grouped by namespace |
++
++## Blocking keys (`BlockingKeys`)
++
++A scheme is `BlockingScheme[I]` with ordered `levels`. API: `keysAt(level, input): KeyResult`,
++`refine(input, afterLevel): Option[(levelIndex, keys)]` (first finer level that yields a key),
++`hasNextLevel`, `levelCount`. `KeyResult` is `Keys(non-empty sorted distinct list)` or
++`Missing(reason)`; reasons are in `MissingReason`. A key is never empty. A record is emitted
++under every key in `Keys` (several keys happen at levels 1, 2 and 3), so the same pair can be
++found under several keys: de-duplicate candidates by the (left, right) pair.
++
++Key format: `<prefix>|<level>|<component>|...` with prefix `rk1` (researchers) or `wk1` (works).
++Components never contain `|` and are clipped to `KeyParams.componentMaxCodePoints`.
++Max block size is NOT here: it is core `HadoopConfig.maxBlockSize`. Suggested J05 use: key at
++level 0; a block above the cap is re-keyed with `refine(record, 0)`, then `refine(record, l)`
++for blocks still above the cap; a record with `refine = None`, or a block still oversize at the
++last level, goes to the oversize output (H5). `Missing` at level 0 increments the missing-key
++counter. `KeyParams.V1` = year bucket 5, 8 coauthor keys, 4 title tokens, 48 code points.
++
++Researchers: `BlockingKeys.ResearcherV1` (or `researcherScheme(KeyParams)`), input
++`ResearcherKeyInput(name, year, venue, coauthors, affiliation)`.
++
++| Level | Name | Key | Missing when |
++|---|---|---|---|
++| 0 | `fi` | `rk1\|0\|wang\|w` (family key, first initial; `_` when no given name) | empty name |
++| 1 | `fi+year` | level 0 + year bucket; 2 keys: `2015` and `2020h` (half-shifted), so years at most 2 apart share a key | no year |
++| 2 | `fi+year+venue` | level 1 keys + normalized venue (spaces to `-`) | no year, no venue |
++| 3 | `fi+coauthor` | level 0 + `family:initial` of each coauthor (self excluded), smallest first, at most `maxCoauthorKeys` | no coauthors |
++| 4 | `fi+affiliation` | level 0 + smallest significant affiliation token (3+ letters, not a generic word) | no affiliation |
++
++Works: `BlockingKeys.WorkV1` (or `workScheme(KeyParams)`), input
++`WorkKeyInput(title, year, venue, firstAuthor)`.
++
++| Level | Name | Key | Missing when |
++|---|---|---|---|
++| 0 | `title+year` | `wk1\|0\|bayesian-criterion-evaluating-robustness\|2009` (first 4 significant tokens; year or `ny`) | empty title |
++| 1 | `title+year+venue` | level 0 + normalized venue | no venue |
++| 2 | `title+year+author` | level 0 + `family:initial` of the first author | no first author |
++| 3 | `fulltitle+year` | `wk1\|3\|<16 hex of SHA-256 of the normalized title>\|<year or ny>` | empty title |
++
++## Match features (`MatchFeatures`, version `f1`)
++
++Output goes to `MatchCandidate.features`. All names start with `f1.`, all values are finite and
++`>= 0`, and every function is symmetric: `f(a, b) == f(b, a)`. A feature whose input is unknown
++on either side is ABSENT (absence means unknown, not zero). The `id_*` features and the three
++`dblp_suffix_*` features are always present.
++
++Functions: `researcherFeatures(a: ResearcherProfile, b: ResearcherProfile)`,
++`workFeatures(a: WorkProfile, b: WorkProfile)`, and the same on `PreparedResearcher` /
++`PreparedWork` (`MatchFeatures.prepare(profile)`; prepare once per record in a block, then
++compare pairs). `exactIdFeatures(a, b)` on `ExactIds.byNamespace` maps.
++`ResearcherFeatureNames` and `WorkFeatureNames` list every name each function can emit.
++
++Researcher features: `f1.name_family_exact`, `f1.name_family_jw` (Jaro-Winkler on family key),
++`f1.name_given_jw`, `f1.name_trigram_dice`, `f1.name_exact` (family and given key equal),
++`f1.name_single_token` (1 when either name has no given part), `f1.given_initial_match`,
++`f1.given_initials_compatible` (initial sequences agree over the shorter one),
++`f1.given_full_conflict` (both first given names are full and differ),
++`f1.dblp_suffix_equal`, `f1.dblp_suffix_conflict` (both have a suffix, differ),
++`f1.dblp_suffix_one_sided`, `f1.year_distance`, `f1.venue_equal`, `f1.coauthor_overlap_count`,
++`f1.coauthor_jaccard` (own names excluded), `f1.affiliation_equal`,
++`f1.affiliation_token_jaccard`.
++
++Work features: `f1.title_exact`, `f1.title_token_jaccard`, `f1.title_trigram_dice`,
++`f1.title_length_ratio`, `f1.year_distance`, `f1.venue_equal`, `f1.first_author_key_equal`,
++`f1.author_key_jaccard`, `f1.author_count_equal`.
++
++Exact IDs (both entity types), for each namespace `ns` in `dblp, doi, openalex, orcid`:
++`f1.id_<ns>_agree` (a shared canonical ID), `f1.id_<ns>_conflict` (both sides have IDs in the
++namespace and share none), plus `f1.id_any_agree` and `f1.id_any_conflict`. These report facts.
++Nothing here merges or rejects; an authoritative conflict is for the Phase 5 policy to emit.
++
++## Known limits
++
++- "Wang Z." (family first, no comma) is parsed as "Given Family".
++- Year buckets and work years are exact; a preprint/publication year gap can separate a pair at
++  work level 0.
++- Coauthor and affiliation levels are heuristics for splitting oversize blocks, not recall
++  guarantees.
+diff --git a/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/BlockingKeys.scala b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/BlockingKeys.scala
+new file mode 100644
+index 0000000..34f1448
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/BlockingKeys.scala
+@@ -0,0 +1,347 @@
++package org.scholarchain.entityresolution.keys
++
++import org.scholarchain.core.Hashing
++
++/** The result of one key level for one record. Never an empty key: a record that cannot produce a
++  * key at a level gets [[KeyResult.Missing]] with a stable reason, which the job counts.
++  */
++sealed trait KeyResult
++
++object KeyResult {
++
++  /** One or more keys: non-empty, distinct, sorted by `String.compareTo`. A record is emitted under
++    * every key. Candidate pairs found under several keys must be de-duplicated by the pair.
++    */
++  final case class Keys(keys: List[String]) extends KeyResult
++
++  /** No key at this level. `reason` is one of [[MissingReason]]. */
++  final case class Missing(reason: String) extends KeyResult
++}
++
++object MissingReason {
++  val EmptyName = "empty-name"
++  val NoYear = "no-year"
++  val NoVenue = "no-venue"
++  val NoCoauthors = "no-coauthors"
++  val NoAffiliation = "no-affiliation"
++  val EmptyTitle = "empty-title"
++  val NoFirstAuthor = "no-first-author"
++  val NoSuchLevel = "no-such-level"
++}
++
++/** One level of a scheme. Level 0 is the coarsest. */
++final case class KeyLevel[I](index: Int, name: String, keysFor: I => KeyResult)
++
++/** An ordered list of key levels. J05 starts at level 0. A block above `maxBlockSize` (a
++  * configuration value, never a constant here) is re-keyed with [[refine]]; a record that has no
++  * finer key, or a block that is still oversize at the last level, goes to the oversize output.
++  */
++final class BlockingScheme[I](val kind: String, val levels: Vector[KeyLevel[I]]) {
++
++  def levelCount: Int = levels.size
++
++  def keysAt(level: Int, input: I): KeyResult =
++    if (level < 0 || level >= levels.size) KeyResult.Missing(MissingReason.NoSuchLevel)
++    else levels(level).keysFor(input)
++
++  def hasNextLevel(level: Int): Boolean = level + 1 < levels.size
++
++  /** The keys at the first level after `afterLevel` that produces any, with that level's index.
++    * None when no finer level applies to this record.
++    */
++  def refine(input: I, afterLevel: Int): Option[(Int, List[String])] = {
++    var l = afterLevel + 1
++    var out: Option[(Int, List[String])] = None
++    while (out.isEmpty && l < levels.size) {
++      levels(l).keysFor(input) match {
++        case KeyResult.Keys(ks) => out = Some((l, ks))
++        case _                  => ()
++      }
++      l += 1
++    }
++    out
++  }
++}
++
++/** Parameters of a key scheme. They are part of the key definition: changing one changes the keys
++  * and needs a new [[BlockingKeys.KeyVersion]]. `V1` is the definition of key version `k1`. Tests
++  * and jobs may pass others for low-cap fixtures.
++  *
++  * @param yearBucketWidth
++  *   width of a researcher year bucket, at least 2. Two overlapping bucketings are emitted, so
++  *   years at most `width / 2` apart share a key.
++  * @param maxCoauthorKeys
++  *   at most this many coauthor keys per mention (smallest first)
++  * @param titlePrefixTokens
++  *   number of leading significant title tokens in work keys
++  * @param componentMaxCodePoints
++  *   each key component is clipped to this many code points, so keys stay bounded
++  */
++final case class KeyParams(
++    yearBucketWidth: Int,
++    maxCoauthorKeys: Int,
++    titlePrefixTokens: Int,
++    componentMaxCodePoints: Int
++) {
++  require(yearBucketWidth >= 2, "yearBucketWidth must be >= 2")
++  require(maxCoauthorKeys >= 1, "maxCoauthorKeys must be >= 1")
++  require(titlePrefixTokens >= 1, "titlePrefixTokens must be >= 1")
++  require(componentMaxCodePoints >= 4, "componentMaxCodePoints must be >= 4")
++}
++
++object KeyParams {
++  val V1: KeyParams = KeyParams(5, 8, 4, 48)
++}
++
++final case class ResearcherKeyInput(
++    name: String,
++    year: Option[Int],
++    venue: Option[String],
++    coauthors: List[String],
++    affiliation: Option[String]
++)
++
++final case class WorkKeyInput(
++    title: String,
++    year: Option[Int],
++    venue: Option[String],
++    firstAuthor: Option[String]
++)
++
++/** Blocking keys. Pure and deterministic. Every key starts with a version prefix (`rk1` for
++  * researchers, `wk1` for works) and the level index, then `|`-separated components that contain no
++  * `|`. Key level definitions are in the README.
++  */
++object BlockingKeys {
++
++  /** Key definition version. Appears in every key as the second and third character. */
++  val KeyVersion: String = "k1"
++  val ResearcherPrefix: String = "r" + KeyVersion
++  val WorkPrefix: String = "w" + KeyVersion
++
++  private val AffiliationStopwords: Set[String] = Set(
++    "the",
++    "and",
++    "for",
++    "univ",
++    "university",
++    "universite",
++    "universitat",
++    "institute",
++    "inst",
++    "department",
++    "dept",
++    "school",
++    "college",
++    "laboratory",
++    "lab",
++    "labs",
++    "center",
++    "centre",
++    "research",
++    "national",
++    "faculty"
++  )
++
++  private def mk(prefix: String, level: Int, comps: Seq[String]): String =
++    comps.mkString(prefix + "|" + level + "|", "|", "")
++
++  private def comp(p: KeyParams, s: String): String =
++    Text.clip(s.replace("|", ""), p.componentMaxCodePoints)
++
++  private def sortedKeys(ks: Iterable[String]): KeyResult =
++    KeyResult.Keys(ks.toList.distinct.sorted)
++
++  // ----- researchers -----------------------------------------------------------------------
++
++  /** Researcher scheme, levels in order:
++    *   - 0 `fi`: family key and first initial. `rk1|0|wang|w`.
++    *   - 1 `fi+year`: level 0 plus a year bucket; two keys per mention.
++    *   - 2 `fi+year+venue`: level 1 keys plus the normalized venue.
++    *   - 3 `fi+coauthor`: level 0 plus one key per coauthor (family:initial), smallest first, at
++    *     most `maxCoauthorKeys`.
++    *   - 4 `fi+affiliation`: level 0 plus the smallest significant affiliation token.
++    */
++  def researcherScheme(p: KeyParams): BlockingScheme[ResearcherKeyInput] = {
++    def base(in: ResearcherKeyInput): Either[String, ParsedName] = {
++      val n = Names.parse(in.name)
++      if (n.family.isEmpty) Left(MissingReason.EmptyName) else Right(n)
++    }
++    def core(n: ParsedName): Seq[String] =
++      Seq(comp(p, n.familyKey), comp(p, n.firstInitial.getOrElse(Names.NoInitial)))
++    def yearTokens(y: Int): List[String] = {
++      val a = Math.floorDiv(y, p.yearBucketWidth) * p.yearBucketWidth
++      val shifted = y + p.yearBucketWidth / 2
++      val b = Math.floorDiv(shifted, p.yearBucketWidth) * p.yearBucketWidth
++      List(a.toString, b.toString + "h").distinct
++    }
++    def venueToken(v: String): Option[String] =
++      Some(Text.normalizeLabel(v).replace(' ', '-')).filter(_.nonEmpty).map(comp(p, _))
++
++    val l0 = KeyLevel[ResearcherKeyInput](
++      0,
++      "fi",
++      in =>
++        base(in) match {
++          case Left(r)  => KeyResult.Missing(r)
++          case Right(n) => KeyResult.Keys(List(mk(ResearcherPrefix, 0, core(n))))
++        }
++    )
++    val l1 = KeyLevel[ResearcherKeyInput](
++      1,
++      "fi+year",
++      in =>
++        base(in) match {
++          case Left(r)  => KeyResult.Missing(r)
++          case Right(n) =>
++            in.year match {
++              case None    => KeyResult.Missing(MissingReason.NoYear)
++              case Some(y) =>
++                sortedKeys(yearTokens(y).map(t => mk(ResearcherPrefix, 1, core(n) :+ t)))
++            }
++        }
++    )
++    val l2 = KeyLevel[ResearcherKeyInput](
++      2,
++      "fi+year+venue",
++      in =>
++        base(in) match {
++          case Left(r)  => KeyResult.Missing(r)
++          case Right(n) =>
++            (in.year, in.venue.flatMap(venueToken)) match {
++              case (None, _)          => KeyResult.Missing(MissingReason.NoYear)
++              case (_, None)          => KeyResult.Missing(MissingReason.NoVenue)
++              case (Some(y), Some(v)) =>
++                sortedKeys(yearTokens(y).map(t => mk(ResearcherPrefix, 2, core(n) ++ Seq(t, v))))
++            }
++        }
++    )
++    val l3 = KeyLevel[ResearcherKeyInput](
++      3,
++      "fi+coauthor",
++      in =>
++        base(in) match {
++          case Left(r)  => KeyResult.Missing(r)
++          case Right(n) =>
++            val own = n.familyInitialKey
++            val cos = in.coauthors
++              .map(c => Names.parse(c))
++              .filter(_.family.nonEmpty)
++              .map(c => c.familyKey + ":" + c.firstInitial.getOrElse(Names.NoInitial))
++              .filter(_ != own.replace('|', ':'))
++              .distinct
++              .sorted
++              .take(p.maxCoauthorKeys)
++            if (cos.isEmpty) KeyResult.Missing(MissingReason.NoCoauthors)
++            else sortedKeys(cos.map(c => mk(ResearcherPrefix, 3, core(n) :+ comp(p, c))))
++        }
++    )
++    val l4 = KeyLevel[ResearcherKeyInput](
++      4,
++      "fi+affiliation",
++      in =>
++        base(in) match {
++          case Left(r)  => KeyResult.Missing(r)
++          case Right(n) =>
++            val tok = in.affiliation.toList
++              .flatMap(Text.words)
++              .filter(t => t.codePointCount(0, t.length) >= 3 && !AffiliationStopwords.contains(t))
++              .sorted
++              .headOption
++            tok match {
++              case None    => KeyResult.Missing(MissingReason.NoAffiliation)
++              case Some(t) => KeyResult.Keys(List(mk(ResearcherPrefix, 4, core(n) :+ comp(p, t))))
++            }
++        }
++    )
++    new BlockingScheme("researcher", Vector(l0, l1, l2, l3, l4))
++  }
++
++  val ResearcherV1: BlockingScheme[ResearcherKeyInput] = researcherScheme(KeyParams.V1)
++
++  // ----- works -----------------------------------------------------------------------------
++
++  /** Work scheme, levels in order:
++    *   - 0 `title+year`: the first `titlePrefixTokens` significant title tokens joined by `-`, and
++    *     the year (`ny` when unknown). `wk1|0|bayesian-criterion-evaluating-robustness|2009`.
++    *   - 1 `title+year+venue`: level 0 plus the normalized venue.
++    *   - 2 `title+year+author`: level 0 plus the first author's family key and initial.
++    *   - 3 `fulltitle+year`: first 16 hex characters of the SHA-256 of the whole normalized title,
++    *     and the year. It splits any prefix block into groups of identical titles.
++    */
++  def workScheme(p: KeyParams): BlockingScheme[WorkKeyInput] = {
++    def prefix(in: WorkKeyInput): Option[String] = {
++      val toks = Text.significantTitleTokens(in.title).take(p.titlePrefixTokens)
++      if (toks.isEmpty) None else Some(comp(p, toks.mkString("-")))
++    }
++    def yr(in: WorkKeyInput): String = in.year.map(_.toString).getOrElse("ny")
++
++    val l0 = KeyLevel[WorkKeyInput](
++      0,
++      "title+year",
++      in =>
++        prefix(in) match {
++          case None    => KeyResult.Missing(MissingReason.EmptyTitle)
++          case Some(t) => KeyResult.Keys(List(mk(WorkPrefix, 0, Seq(t, yr(in)))))
++        }
++    )
++    val l1 = KeyLevel[WorkKeyInput](
++      1,
++      "title+year+venue",
++      in =>
++        prefix(in) match {
++          case None    => KeyResult.Missing(MissingReason.EmptyTitle)
++          case Some(t) =>
++            in.venue.map(v => Text.normalizeLabel(v).replace(' ', '-')).filter(_.nonEmpty) match {
++              case None    => KeyResult.Missing(MissingReason.NoVenue)
++              case Some(v) =>
++                KeyResult.Keys(List(mk(WorkPrefix, 1, Seq(t, yr(in), comp(p, v)))))
++            }
++        }
++    )
++    val l2 = KeyLevel[WorkKeyInput](
++      2,
++      "title+year+author",
++      in =>
++        prefix(in) match {
++          case None    => KeyResult.Missing(MissingReason.EmptyTitle)
++          case Some(t) =>
++            val a = in.firstAuthor.map(Names.parse(_)).filter(_.family.nonEmpty)
++            a match {
++              case None    => KeyResult.Missing(MissingReason.NoFirstAuthor)
++              case Some(n) =>
++                KeyResult.Keys(
++                  List(
++                    mk(
++                      WorkPrefix,
++                      2,
++                      Seq(
++                        t,
++                        yr(in),
++                        comp(p, n.familyKey) + ":" + n.firstInitial.getOrElse(Names.NoInitial)
++                      )
++                    )
++                  )
++                )
++            }
++        }
++    )
++    val l3 = KeyLevel[WorkKeyInput](
++      3,
++      "fulltitle+year",
++      in => {
++        val norm = Text.normalizeTitle(in.title)
++        if (norm.isEmpty) KeyResult.Missing(MissingReason.EmptyTitle)
++        else {
++          val h = Hashing
++            .sha256Hex(norm.getBytes(java.nio.charset.StandardCharsets.UTF_8))
++            .substring(0, 16)
++          KeyResult.Keys(List(mk(WorkPrefix, 3, Seq(h, yr(in)))))
++        }
++      }
++    )
++    new BlockingScheme("work", Vector(l0, l1, l2, l3))
++  }
++
++  val WorkV1: BlockingScheme[WorkKeyInput] = workScheme(KeyParams.V1)
++}
+diff --git a/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/ExactIds.scala b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/ExactIds.scala
+new file mode 100644
+index 0000000..44ac564
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/ExactIds.scala
+@@ -0,0 +1,61 @@
++package org.scholarchain.entityresolution.keys
++
++import org.scholarchain.core.{Ids, StableIds}
++
++/** Canonical form of external identifiers for exact agreement and conflict features. DOI, ORCID and
++  * OpenAlex normalization is core's [[StableIds]]; nothing is duplicated here. A malformed
++  * identifier gives None and never throws.
++  */
++object ExactIds {
++
++  /** The namespaces compared, in feature order. */
++  val Namespaces: Vector[String] = Vector("dblp", "doi", "openalex", "orcid")
++
++  private val UrlForms: List[(String, String)] = List(
++    "(?i)^https?://(dx\\.)?doi\\.org/" -> "doi:",
++    "(?i)^https?://(www\\.)?orcid\\.org/" -> "orcid:",
++    "(?i)^https?://openalex\\.org/" -> "openalex:"
++  )
++
++  /** `namespace:value` in core's canonical form, or None if the input is not a valid ID. Accepts
++    * `ns:value` and bare URL forms (doi.org, orcid.org, openalex.org).
++    */
++  def canonical(raw: String): Option[String] = {
++    val t = raw.trim
++    val withNs = UrlForms
++      .collectFirst {
++        case (re, ns) if t.matches(re + ".*") => ns + t
++      }
++      .getOrElse(t)
++    val idx = withNs.indexOf(':')
++    if (idx <= 0) None
++    else {
++      val ns = withNs.substring(0, idx).toLowerCase(java.util.Locale.ROOT)
++      val value = withNs.substring(idx + 1)
++      try {
++        val id = ns match {
++          case "doi"      => Some("doi:" + StableIds.normalizeDoi(value))
++          case "orcid"    => Some("orcid:" + StableIds.normalizeOrcid(value))
++          case "openalex" => Some("openalex:" + StableIds.normalizeOpenAlex(value))
++          case "dblp"     => Some("dblp:" + value.trim)
++          case _          => None
++        }
++        id.filter(valid)
++      } catch {
++        case _: IllegalArgumentException => None
++      }
++    }
++  }
++
++  private def valid(id: String): Boolean =
++    id.startsWith("doi:") && Ids.isDoi(id) ||
++      id.startsWith("orcid:") && Ids.isOrcid(id) ||
++      id.startsWith("openalex:") && (Ids.isWorkId(id) || Ids.isResearcherId(id)) ||
++      id.startsWith("dblp:") && Ids.isDblp(id)
++
++  def namespaceOf(canonicalId: String): String = canonicalId.substring(0, canonicalId.indexOf(':'))
++
++  /** Canonical IDs grouped by namespace. Malformed entries are dropped. */
++  def byNamespace(raw: List[String]): Map[String, Set[String]] =
++    raw.flatMap(canonical).toSet.groupBy(namespaceOf)
++}
+diff --git a/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/MatchFeatures.scala b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/MatchFeatures.scala
+new file mode 100644
+index 0000000..75d07ae
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/MatchFeatures.scala
+@@ -0,0 +1,286 @@
++package org.scholarchain.entityresolution.keys
++
++/** Raw attributes of one researcher mention. Strings are untrusted source text. */
++final case class ResearcherProfile(
++    name: String,
++    year: Option[Int],
++    venue: Option[String],
++    coauthors: List[String],
++    affiliation: Option[String],
++    externalIds: List[String]
++)
++
++/** Raw attributes of one work. `authors` are in author order. */
++final case class WorkProfile(
++    title: String,
++    year: Option[Int],
++    venue: Option[String],
++    authors: List[String],
++    externalIds: List[String]
++)
++
++/** A researcher profile parsed once, so that block-internal pair loops do not re-parse. */
++final case class PreparedResearcher(
++    name: ParsedName,
++    nameText: String,
++    year: Option[Int],
++    venue: Option[String],
++    coauthorKeys: Set[String],
++    affiliation: Option[String],
++    affiliationTokens: Set[String],
++    ids: Map[String, Set[String]]
++)
++
++final case class PreparedWork(
++    titleNorm: String,
++    titleTokens: Set[String],
++    year: Option[Int],
++    venue: Option[String],
++    authorKeys: Vector[String],
++    ids: Map[String, Set[String]]
++)
++
++/** Deterministic match features (feature version `f1`). Each function returns a
++  * `Map[String, Double]` for `MatchCandidate.features`. Every feature is finite and symmetric:
++  * `f(a, b) == f(b, a)`.
++  *
++  * A feature whose inputs are unknown on either side is absent from the map; absence means
++  * "unknown", never zero. Only the exact-ID and flag features whose zero is a real fact (no shared
++  * ID, no conflict) are always present. There is no score, threshold or decision here (Phase 5).
++  */
++object MatchFeatures {
++
++  /** Feature definition version. Every feature name starts with `f1.`. */
++  val FeatureVersion: String = "f1"
++
++  private def n(s: String): String = FeatureVersion + "." + s
++
++  private def flag(b: Boolean): Double = if (b) 1.0 else 0.0
++
++  // ----- feature names ---------------------------------------------------------------------
++
++  object Name {
++    val NameFamilyExact: String = n("name_family_exact")
++    val NameFamilyJw: String = n("name_family_jw")
++    val NameGivenJw: String = n("name_given_jw")
++    val NameTrigramDice: String = n("name_trigram_dice")
++    val NameExact: String = n("name_exact")
++    val NameSingleToken: String = n("name_single_token")
++    val GivenInitialMatch: String = n("given_initial_match")
++    val GivenInitialsCompatible: String = n("given_initials_compatible")
++    val GivenFullConflict: String = n("given_full_conflict")
++    val DblpSuffixEqual: String = n("dblp_suffix_equal")
++    val DblpSuffixConflict: String = n("dblp_suffix_conflict")
++    val DblpSuffixOneSided: String = n("dblp_suffix_one_sided")
++    val YearDistance: String = n("year_distance")
++    val VenueEqual: String = n("venue_equal")
++    val CoauthorOverlapCount: String = n("coauthor_overlap_count")
++    val CoauthorJaccard: String = n("coauthor_jaccard")
++    val AffiliationEqual: String = n("affiliation_equal")
++    val AffiliationTokenJaccard: String = n("affiliation_token_jaccard")
++    val TitleExact: String = n("title_exact")
++    val TitleTokenJaccard: String = n("title_token_jaccard")
++    val TitleTrigramDice: String = n("title_trigram_dice")
++    val TitleLengthRatio: String = n("title_length_ratio")
++    val FirstAuthorKeyEqual: String = n("first_author_key_equal")
++    val AuthorKeyJaccard: String = n("author_key_jaccard")
++    val AuthorCountEqual: String = n("author_count_equal")
++    val IdAnyAgree: String = n("id_any_agree")
++    val IdAnyConflict: String = n("id_any_conflict")
++    def idAgree(ns: String): String = n("id_" + ns + "_agree")
++    def idConflict(ns: String): String = n("id_" + ns + "_conflict")
++  }
++
++  private val IdNames: List[String] =
++    ExactIds.Namespaces.toList.flatMap(ns => List(Name.idAgree(ns), Name.idConflict(ns))) ++
++      List(Name.IdAnyAgree, Name.IdAnyConflict)
++
++  /** Every name `researcherFeatures` can emit, sorted. */
++  val ResearcherFeatureNames: List[String] = (List(
++    Name.NameFamilyExact,
++    Name.NameFamilyJw,
++    Name.NameGivenJw,
++    Name.NameTrigramDice,
++    Name.NameExact,
++    Name.NameSingleToken,
++    Name.GivenInitialMatch,
++    Name.GivenInitialsCompatible,
++    Name.GivenFullConflict,
++    Name.DblpSuffixEqual,
++    Name.DblpSuffixConflict,
++    Name.DblpSuffixOneSided,
++    Name.YearDistance,
++    Name.VenueEqual,
++    Name.CoauthorOverlapCount,
++    Name.CoauthorJaccard,
++    Name.AffiliationEqual,
++    Name.AffiliationTokenJaccard
++  ) ++ IdNames).sorted
++
++  /** Every name `workFeatures` can emit, sorted. */
++  val WorkFeatureNames: List[String] = (List(
++    Name.TitleExact,
++    Name.TitleTokenJaccard,
++    Name.TitleTrigramDice,
++    Name.TitleLengthRatio,
++    Name.YearDistance,
++    Name.VenueEqual,
++    Name.FirstAuthorKeyEqual,
++    Name.AuthorKeyJaccard,
++    Name.AuthorCountEqual
++  ) ++ IdNames).sorted
++
++  // ----- exact identifiers -------------------------------------------------------------------
++
++  /** Agreement and conflict per namespace. Agree: a shared canonical ID. Conflict: both sides have
++    * IDs in the namespace and share none. These are facts for the policy; this function does not
++    * merge or reject.
++    */
++  def exactIdFeatures(
++      a: Map[String, Set[String]],
++      b: Map[String, Set[String]]
++  ): Map[String, Double] = {
++    val per = ExactIds.Namespaces.toList.map { ns =>
++      val x = a.getOrElse(ns, Set.empty[String])
++      val y = b.getOrElse(ns, Set.empty[String])
++      val agree = x.intersect(y).nonEmpty
++      val conflict = x.nonEmpty && y.nonEmpty && !agree
++      (ns, agree, conflict)
++    }
++    per.flatMap { case (ns, ag, co) =>
++      List(Name.idAgree(ns) -> flag(ag), Name.idConflict(ns) -> flag(co))
++    }.toMap ++ Map(
++      Name.IdAnyAgree -> flag(per.exists(_._2)),
++      Name.IdAnyConflict -> flag(per.exists(_._3))
++    )
++  }
++
++  // ----- researchers -------------------------------------------------------------------------
++
++  def prepare(p: ResearcherProfile): PreparedResearcher = {
++    val parsed = Names.parse(p.name)
++    val cos = p.coauthors
++      .map(Names.parse(_))
++      .filter(_.family.nonEmpty)
++      .map(c => c.familyKey + ":" + c.firstInitial.getOrElse(Names.NoInitial))
++      .toSet
++    val aff = p.affiliation.map(Text.normalizeLabel).filter(_.nonEmpty)
++    PreparedResearcher(
++      parsed,
++      (parsed.family ++ parsed.givenNames).mkString(" "),
++      p.year,
++      p.venue.map(Text.normalizeLabel).filter(_.nonEmpty),
++      cos,
++      aff,
++      aff.map(_.split(" ").toSet).getOrElse(Set.empty),
++      ExactIds.byNamespace(p.externalIds)
++    )
++  }
++
++  private def ownKey(n: ParsedName): String =
++    n.familyKey + ":" + n.firstInitial.getOrElse(Names.NoInitial)
++
++  def researcherFeatures(a: ResearcherProfile, b: ResearcherProfile): Map[String, Double] =
++    researcherFeatures(prepare(a), prepare(b))
++
++  def researcherFeatures(a: PreparedResearcher, b: PreparedResearcher): Map[String, Double] = {
++    val out = scala.collection.mutable.Map.empty[String, Double]
++    val na = a.name
++    val nb = b.name
++
++    if (na.family.nonEmpty && nb.family.nonEmpty) {
++      out(Name.NameFamilyExact) = flag(na.familyKey == nb.familyKey)
++      out(Name.NameFamilyJw) = Similarity.jaroWinkler(na.familyKey, nb.familyKey)
++      out(Name.NameExact) = flag(na.familyKey == nb.familyKey && na.givenKey == nb.givenKey)
++      Similarity.dice(Similarity.trigrams(a.nameText), Similarity.trigrams(b.nameText)).foreach {
++        out(Name.NameTrigramDice) = _
++      }
++      out(Name.NameSingleToken) = flag(na.givenNames.isEmpty || nb.givenNames.isEmpty)
++    }
++    if (na.givenNames.nonEmpty && nb.givenNames.nonEmpty) {
++      out(Name.NameGivenJw) = Similarity.jaroWinkler(na.givenKey, nb.givenKey)
++      out(Name.GivenInitialMatch) = flag(na.initials.head == nb.initials.head)
++      val ia = na.initials
++      val ib = nb.initials
++      val k = math.min(ia.size, ib.size)
++      out(Name.GivenInitialsCompatible) = flag(ia.take(k) == ib.take(k))
++      val fa = na.givenNames.head
++      val fb = nb.givenNames.head
++      val fullA = fa.codePointCount(0, fa.length) > 1
++      val fullB = fb.codePointCount(0, fb.length) > 1
++      out(Name.GivenFullConflict) = flag(fullA && fullB && fa != fb)
++    }
++    out(Name.DblpSuffixEqual) = flag(na.dblpSuffix.nonEmpty && na.dblpSuffix == nb.dblpSuffix)
++    out(Name.DblpSuffixConflict) = flag(
++      na.dblpSuffix.nonEmpty && nb.dblpSuffix.nonEmpty && na.dblpSuffix != nb.dblpSuffix
++    )
++    out(Name.DblpSuffixOneSided) = flag(na.dblpSuffix.isEmpty != nb.dblpSuffix.isEmpty)
++
++    for (x <- a.year; y <- b.year) out(Name.YearDistance) = math.abs(x.toLong - y.toLong).toDouble
++    for (x <- a.venue; y <- b.venue) out(Name.VenueEqual) = flag(x == y)
++
++    val selfKeys = Set(ownKey(na), ownKey(nb))
++    val ca = a.coauthorKeys -- selfKeys
++    val cb = b.coauthorKeys -- selfKeys
++    if (ca.nonEmpty && cb.nonEmpty) {
++      out(Name.CoauthorOverlapCount) = ca.intersect(cb).size.toDouble
++      Similarity.jaccard(ca, cb).foreach(out(Name.CoauthorJaccard) = _)
++    }
++
++    for (x <- a.affiliation; y <- b.affiliation) out(Name.AffiliationEqual) = flag(x == y)
++    Similarity.jaccard(a.affiliationTokens, b.affiliationTokens).foreach {
++      out(Name.AffiliationTokenJaccard) = _
++    }
++
++    out ++= exactIdFeatures(a.ids, b.ids)
++    out.toMap
++  }
++
++  // ----- works -------------------------------------------------------------------------------
++
++  /** Titles longer than this many code points are truncated for the trigram measure only. */
++  private val TrigramTitleCap = 1024
++
++  def prepare(w: WorkProfile): PreparedWork = {
++    val toks = Text.titleTokens(w.title)
++    PreparedWork(
++      toks.mkString(" "),
++      toks.toSet,
++      w.year,
++      w.venue.map(Text.normalizeLabel).filter(_.nonEmpty),
++      w.authors.map(Names.parse(_)).filter(_.family.nonEmpty).map(ownKey).toVector,
++      ExactIds.byNamespace(w.externalIds)
++    )
++  }
++
++  def workFeatures(a: WorkProfile, b: WorkProfile): Map[String, Double] =
++    workFeatures(prepare(a), prepare(b))
++
++  def workFeatures(a: PreparedWork, b: PreparedWork): Map[String, Double] = {
++    val out = scala.collection.mutable.Map.empty[String, Double]
++    if (a.titleNorm.nonEmpty && b.titleNorm.nonEmpty) {
++      out(Name.TitleExact) = flag(a.titleNorm == b.titleNorm)
++      Similarity.jaccard(a.titleTokens, b.titleTokens).foreach(out(Name.TitleTokenJaccard) = _)
++      Similarity
++        .dice(
++          Similarity.trigrams(Text.clip(a.titleNorm, TrigramTitleCap)),
++          Similarity.trigrams(Text.clip(b.titleNorm, TrigramTitleCap))
++        )
++        .foreach(out(Name.TitleTrigramDice) = _)
++      val la = a.titleNorm.codePointCount(0, a.titleNorm.length).toDouble
++      val lb = b.titleNorm.codePointCount(0, b.titleNorm.length).toDouble
++      out(Name.TitleLengthRatio) = math.min(la, lb) / math.max(la, lb)
++    }
++    for (x <- a.year; y <- b.year) out(Name.YearDistance) = math.abs(x.toLong - y.toLong).toDouble
++    for (x <- a.venue; y <- b.venue) out(Name.VenueEqual) = flag(x == y)
++    for (x <- a.authorKeys.headOption; y <- b.authorKeys.headOption)
++      out(Name.FirstAuthorKeyEqual) = flag(x == y)
++    Similarity.jaccard(a.authorKeys.toSet, b.authorKeys.toSet).foreach {
++      out(Name.AuthorKeyJaccard) = _
++    }
++    if (a.authorKeys.nonEmpty && b.authorKeys.nonEmpty)
++      out(Name.AuthorCountEqual) = flag(a.authorKeys.size == b.authorKeys.size)
++    out ++= exactIdFeatures(a.ids, b.ids)
++    out.toMap
++  }
++}
+diff --git a/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Names.scala b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Names.scala
+new file mode 100644
+index 0000000..eda0768
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Names.scala
+@@ -0,0 +1,145 @@
++package org.scholarchain.entityresolution.keys
++
++import java.text.Normalizer
++
++/** A person name split for matching. All parts are folded with [[Text.fold]].
++  *
++  * @param family
++  *   family-name tokens ("dos", "santos"); hyphenated families give several tokens
++  * @param givenNames
++  *   given-name tokens, initials included ("zhi", "wei"; or "s", "n" for "S. N.")
++  * @param dblpSuffix
++  *   the dblp four-digit disambiguation suffix ("0001"), kept as a feature. It is stripped from
++  *   `family` and `givenNames`, so "Wei Wang 0001" and "Wei Wang" have equal family and given.
++  */
++final case class ParsedName(
++    family: Vector[String],
++    givenNames: Vector[String],
++    dblpSuffix: Option[String]
++) {
++  def isEmpty: Boolean = family.isEmpty && givenNames.isEmpty
++
++  /** Family tokens concatenated: "van der berg" and "vanderberg" give the same key. */
++  def familyKey: String = family.mkString
++
++  /** Given tokens concatenated: "zhi wei" and "zhiwei" give the same key. */
++  def givenKey: String = givenNames.mkString
++
++  /** One initial per given token. */
++  def initials: Vector[String] = givenNames.map(Text.firstCodePoint)
++
++  def firstInitial: Option[String] = initials.headOption
++
++  /** Canonical form without the suffix: "family, given" or just "family". */
++  def canonical: String =
++    if (givenNames.isEmpty) family.mkString(" ")
++    else family.mkString(" ") + ", " + givenNames.mkString(" ")
++
++  /** Canonical form with the suffix kept, so two different "0001"/"0002" persons stay apart. */
++  def canonicalWithSuffix: String = canonical + dblpSuffix.map(" " + _).getOrElse("")
++
++  /** The pair (familyKey, firstInitial or "_"), the researcher block key core. */
++  def familyInitialKey: String = familyKey + "|" + firstInitial.getOrElse(Names.NoInitial)
++}
++
++object Names {
++
++  /** Placeholder initial in keys of single-token names. */
++  val NoInitial: String = "_"
++
++  private val DblpSuffix = "(?s)^(.*\\S)\\s+([0-9]{4})$".r
++
++  private val Particles: Set[String] = Set(
++    "van",
++    "von",
++    "der",
++    "den",
++    "de",
++    "del",
++    "della",
++    "di",
++    "da",
++    "dos",
++    "das",
++    "do",
++    "du",
++    "la",
++    "le",
++    "bin",
++    "ibn",
++    "al",
++    "el",
++    "ter",
++    "ten",
++    "het",
++    "op",
++    "zu",
++    "zur"
++  )
++
++  private val Generational: Set[String] = Set("jr", "sr", "ii", "iii", "iv")
++
++  private def dropGenerational(tokens: Vector[String], minRemaining: Int): Vector[String] =
++    if (tokens.size > minRemaining && Generational.contains(tokens.last)) tokens.init else tokens
++
++  /** Parses a raw name.
++    *
++    *   - A trailing four-digit token is the dblp suffix when `detectDblpSuffix` is true and a
++    *     letter remains. Pass false for sources that are not dblp.
++    *   - A comma means "Family, Given". Otherwise the order is "Given Family": the family is the
++    *     last whitespace-separated chunk plus directly preceding particles (van, von, de, dos, ...)
++    *     that start with a lower-case letter in the raw text ("Hoang Van Nam" keeps "Van" as a
++    *     given name). At least one chunk always stays a given name.
++    *   - Hyphens and dots separate tokens inside a chunk ("Zhi-Wei", "S.N."), but a hyphenated
++    *     chunk stays one family unit, so "Garcia-Lopez, Ana" and "Ana Garcia-Lopez" agree.
++    *   - Trailing generational tokens (Jr, Sr, II, III, IV) are dropped.
++    *   - A single token is a family name with no given name.
++    *   - Known limit: "Wang Z." (family first, no comma) is read as "Given Family".
++    */
++  def parse(raw: String, detectDblpSuffix: Boolean = true): ParsedName = {
++    val nfkc = Normalizer.normalize(raw, Normalizer.Form.NFKC).trim
++    val (rest, suffix) =
++      if (detectDblpSuffix) nfkc match {
++        case DblpSuffix(r, s) if r.exists(Character.isLetter(_)) => (r, Some(s))
++        case _                                                   => (nfkc, None)
++      }
++      else (nfkc, None)
++    val comma = rest.indexOf(',')
++    val famRaw = if (comma >= 0) rest.substring(0, comma) else ""
++    val fam0 = Text.words(famRaw)
++    if (comma >= 0 && fam0.nonEmpty) {
++      val gs = dropGenerational(Text.words(rest.substring(comma + 1)), 1)
++      ParsedName(fam0, gs, suffix)
++    } else {
++      val text = if (comma >= 0) rest.substring(comma + 1) else rest
++      givenFamily(text, suffix)
++    }
++  }
++
++  private def givenFamily(text: String, suffix: Option[String]): ParsedName = {
++    val chunks: Vector[(String, Vector[String])] = text
++      .split("\\s+")
++      .iterator
++      .filter(_.nonEmpty)
++      .map(c => (c, Text.words(c)))
++      .filter(_._2.nonEmpty)
++      .toVector
++    val trimmed =
++      if (chunks.size >= 3 && Generational.contains(chunks.last._2.mkString)) chunks.init
++      else chunks
++    if (trimmed.isEmpty) ParsedName(Vector.empty, Vector.empty, suffix)
++    else if (trimmed.size == 1) ParsedName(trimmed.head._2, Vector.empty, suffix)
++    else {
++      var start = trimmed.size - 1
++      while (start - 1 >= 1 && isParticle(trimmed(start - 1))) start -= 1
++      val family = trimmed.drop(start).flatMap(_._2)
++      val gs = trimmed.take(start).flatMap(_._2)
++      ParsedName(family, gs, suffix)
++    }
++  }
++
++  private def isParticle(chunk: (String, Vector[String])): Boolean = {
++    val (rawChunk, ws) = chunk
++    ws.size == 1 && Particles.contains(ws.head) && Character.isLowerCase(rawChunk.codePointAt(0))
++  }
++}
+diff --git a/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Similarity.scala b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Similarity.scala
+new file mode 100644
+index 0000000..48ae622
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Similarity.scala
+@@ -0,0 +1,90 @@
++package org.scholarchain.entityresolution.keys
++
++/** Pure string and set similarity measures. Every measure is symmetric by construction. Results are
++  * finite and in [0, 1].
++  */
++object Similarity {
++
++  private def cps(s: String): Array[Int] = s.codePoints().toArray
++
++  private def jaro(a: Array[Int], b: Array[Int]): Double =
++    if (a.isEmpty && b.isEmpty) 1.0
++    else if (a.isEmpty || b.isEmpty) 0.0
++    else {
++      val window = math.max(0, math.max(a.length, b.length) / 2 - 1)
++      val aMatched = new Array[Boolean](a.length)
++      val bMatched = new Array[Boolean](b.length)
++      var matches = 0
++      var i = 0
++      while (i < a.length) {
++        val lo = math.max(0, i - window)
++        val hi = math.min(b.length - 1, i + window)
++        var j = lo
++        var found = false
++        while (!found && j <= hi) {
++          if (!bMatched(j) && a(i) == b(j)) {
++            aMatched(i) = true
++            bMatched(j) = true
++            matches += 1
++            found = true
++          }
++          j += 1
++        }
++        i += 1
++      }
++      if (matches == 0) 0.0
++      else {
++        var transpositions = 0
++        var k = 0
++        var j = 0
++        while (k < a.length) {
++          if (aMatched(k)) {
++            while (!bMatched(j)) j += 1
++            if (a(k) != b(j)) transpositions += 1
++            j += 1
++          }
++          k += 1
++        }
++        val m = matches.toDouble
++        (m / a.length + m / b.length + (m - transpositions / 2.0) / m) / 3.0
++      }
++    }
++
++  /** Jaro-Winkler similarity over code points (prefix scale 0.1, prefix length at most 4, boost
++    * only above 0.7). The arguments are put in `compareTo` order first, so the greedy matching
++    * cannot make `f(a, b)` differ from `f(b, a)`.
++    */
++  def jaroWinkler(x: String, y: String): Double = {
++    val (s, t) = if (x.compareTo(y) <= 0) (x, y) else (y, x)
++    val a = cps(s)
++    val b = cps(t)
++    val j = jaro(a, b)
++    if (j <= 0.7) j
++    else {
++      var p = 0
++      while (p < 4 && p < a.length && p < b.length && a(p) == b(p)) p += 1
++      j + p * 0.1 * (1.0 - j)
++    }
++  }
++
++  /** Character trigram set of the string padded with two leading and one trailing space. */
++  def trigrams(s: String): Set[String] =
++    if (s.isEmpty) Set.empty
++    else {
++      val p = cps("  " + s + " ")
++      (0 to p.length - 3).map(i => new String(p, i, 3)).toSet
++    }
++
++  /** Dice coefficient of two sets; None when either is empty. */
++  def dice[A](a: Set[A], b: Set[A]): Option[Double] =
++    if (a.isEmpty || b.isEmpty) None
++    else Some(2.0 * a.intersect(b).size / (a.size + b.size))
++
++  /** Jaccard index of two sets; None when either is empty. */
++  def jaccard[A](a: Set[A], b: Set[A]): Option[Double] =
++    if (a.isEmpty || b.isEmpty) None
++    else {
++      val inter = a.intersect(b).size
++      Some(inter.toDouble / (a.size + b.size - inter))
++    }
++}
+diff --git a/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Text.scala b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Text.scala
+new file mode 100644
+index 0000000..0e0cad8
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Text.scala
+@@ -0,0 +1,177 @@
++package org.scholarchain.entityresolution.keys
++
++import java.text.Normalizer
++import java.util.Locale
++
++/** Pure text normalization (normalization policy `n1`). Deterministic, locale-independent, no I/O.
++  *
++  * Folding policy ([[fold]]), applied in this order:
++  *   1. NFKC (compatibility composition: fullwidth forms, ligatures, non-breaking spaces).
++  *   2. Lower-casing with `Locale.ROOT`.
++  *   3. NFD, then removal of combining marks that follow a Latin, Greek or Cyrillic base letter.
++  *      Marks on other scripts (Devanagari vowel signs, Thai, ...) are kept, because they carry
++  *      meaning there. Format characters (zero-width joiners, soft hyphen) are always removed.
++  *   4. Fixed letter folds that NFD does not decompose: ss for sharp s, ae, oe, o with stroke, d
++  *      with stroke, eth, l with stroke, dotless i, thorn, and final sigma to sigma.
++  *   5. NFC.
++  *
++  * Not folded, by decision: cross-script confusables (Cyrillic "a" stays different from Latin "a"),
++  * because folding them would merge distinct strings; and German umlaut transliteration ("Mueller"
++  * stays different from "Muller"). Both are visible to Phase 5 as lower similarity, not hidden.
++  */
++object Text {
++
++  /** Version of the normalization policy. A change here changes keys and features. */
++  val NormalizationVersion: String = "n1"
++
++  private val MarkupTag = "</?[A-Za-z][^<>]*>".r
++  private val EntityRef = "&(#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos);".r
++
++  private val Special: Map[Int, String] = Map(
++    0x00df -> "ss", // sharp s
++    0x00e6 -> "ae", // ae ligature
++    0x0153 -> "oe", // oe ligature
++    0x00f8 -> "o", // o with stroke
++    0x0111 -> "d", // d with stroke
++    0x00f0 -> "d", // eth
++    0x0142 -> "l", // l with stroke
++    0x0131 -> "i", // dotless i
++    0x00fe -> "th", // thorn
++    0x03c2 -> "σ" // final sigma to sigma
++  )
++
++  private def isCombiningMark(cp: Int): Boolean = {
++    val t = Character.getType(cp)
++    t == Character.NON_SPACING_MARK.toInt || t == Character.ENCLOSING_MARK.toInt ||
++    t == Character.COMBINING_SPACING_MARK.toInt
++  }
++
++  private def isFormat(cp: Int): Boolean = Character.getType(cp) == Character.FORMAT.toInt
++
++  private def foldsMarks(base: Int): Boolean = {
++    val s = Character.UnicodeScript.of(base)
++    s == Character.UnicodeScript.LATIN || s == Character.UnicodeScript.GREEK ||
++    s == Character.UnicodeScript.CYRILLIC
++  }
++
++  /** See the object documentation. Whitespace and punctuation are left as they are. */
++  def fold(s: String): String = {
++    val lower = Normalizer.normalize(s, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
++    val nfd = Normalizer.normalize(lower, Normalizer.Form.NFD)
++    val sb = new java.lang.StringBuilder(nfd.length)
++    var lastBase = -1
++    var i = 0
++    while (i < nfd.length) {
++      val cp = nfd.codePointAt(i)
++      i += Character.charCount(cp)
++      if (isFormat(cp)) ()
++      else if (isCombiningMark(cp)) {
++        if (!(lastBase >= 0 && foldsMarks(lastBase))) sb.appendCodePoint(cp)
++      } else {
++        lastBase = cp
++        Special.get(cp) match {
++          case Some(r) => sb.append(r)
++          case None    => sb.appendCodePoint(cp)
++        }
++      }
++    }
++    Normalizer.normalize(sb.toString, Normalizer.Form.NFC)
++  }
++
++  private def isApostrophe(cp: Int): Boolean =
++    cp == '\''.toInt || cp == 0x2019 || cp == 0x2018 || cp == 0x02bc
++
++  private def isWordChar(cp: Int): Boolean =
++    Character.isLetterOrDigit(cp) || isCombiningMark(cp)
++
++  /** Folds, drops apostrophes (O'Brien becomes obrien), turns every other non-letter, non-digit
++    * character (spaces, hyphens, dots, commas, brackets) into a separator, and splits.
++    */
++  def words(s: String): Vector[String] = {
++    val f = fold(s)
++    val sb = new java.lang.StringBuilder(f.length)
++    var i = 0
++    while (i < f.length) {
++      val cp = f.codePointAt(i)
++      i += Character.charCount(cp)
++      if (isApostrophe(cp)) ()
++      else if (isWordChar(cp)) sb.appendCodePoint(cp)
++      else sb.append(' ')
++    }
++    sb.toString.split(" ").iterator.filter(_.nonEmpty).toVector
++  }
++
++  /** `words` joined by one space: folded, punctuation-free, whitespace-collapsed. */
++  def normalizeLabel(s: String): String = words(s).mkString(" ")
++
++  /** Removes inline markup tags (`<i>`, `<sub>`, `<sup>`, `<tt>`, ...) without adding a space, so
++    * `H<sub>2</sub>O` becomes `H2O`, then decodes one level of the five XML entities and numeric
++    * character references that a parser may have left (`&amp;`). The input is untrusted text and is
++    * never interpreted.
++    */
++  def stripMarkup(s: String): String = {
++    val noTags = MarkupTag.replaceAllIn(s, "")
++    EntityRef.replaceAllIn(
++      noTags,
++      m => {
++        val body = m.group(1)
++        val decoded: String = body match {
++          case "amp"  => "&"
++          case "lt"   => "<"
++          case "gt"   => ">"
++          case "quot" => "\""
++          case "apos" => "'"
++          case num    =>
++            val cp =
++              if (num.charAt(1) == 'x' || num.charAt(1) == 'X')
++                Integer.parseInt(num.substring(2), 16)
++              else Integer.parseInt(num.substring(1))
++            if (Character.isValidCodePoint(cp) && cp != 0 && !Character.isSurrogate(cp.toChar))
++              new String(Character.toChars(cp))
++            else ""
++        }
++        scala.util.matching.Regex.quoteReplacement(decoded)
++      }
++    )
++  }
++
++  /** Title normalization: markup stripped, then `normalizeLabel`. */
++  def normalizeTitle(s: String): String = normalizeLabel(stripMarkup(s))
++
++  /** All title tokens, in order. */
++  def titleTokens(s: String): Vector[String] = words(stripMarkup(s))
++
++  private val TitleStopwords: Set[String] = Set(
++    "a",
++    "an",
++    "and",
++    "as",
++    "at",
++    "by",
++    "for",
++    "from",
++    "in",
++    "into",
++    "of",
++    "on",
++    "or",
++    "the",
++    "to",
++    "with"
++  )
++
++  /** Title tokens without the fixed stopword list. If that leaves nothing, all tokens. */
++  def significantTitleTokens(s: String): Vector[String] = {
++    val all = titleTokens(s)
++    val sig = all.filterNot(TitleStopwords.contains)
++    if (sig.nonEmpty) sig else all
++  }
++
++  /** First code point of a token, as a string; "" for an empty token. */
++  def firstCodePoint(token: String): String =
++    if (token.isEmpty) "" else new String(Character.toChars(token.codePointAt(0)))
++
++  /** Truncates to at most `n` code points, never splitting a surrogate pair. */
++  def clip(s: String, n: Int): String =
++    if (s.codePointCount(0, s.length) <= n) s else s.substring(0, s.offsetByCodePoints(0, n))
++}
+diff --git a/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/BlockingKeysSpec.scala b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/BlockingKeysSpec.scala
+new file mode 100644
+index 0000000..6bf861a
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/BlockingKeysSpec.scala
+@@ -0,0 +1,263 @@
++package org.scholarchain.entityresolution.keys
++
++import org.scholarchain.entityresolution.keys.KeyResult.{Keys, Missing}
++
++class BlockingKeysSpec extends munit.FunSuite {
++
++  private val R = BlockingKeys.ResearcherV1
++  private val W = BlockingKeys.WorkV1
++
++  private def rin(
++      name: String,
++      year: Option[Int] = None,
++      venue: Option[String] = None,
++      co: List[String] = Nil,
++      aff: Option[String] = None
++  ): ResearcherKeyInput = ResearcherKeyInput(name, year, venue, co, aff)
++
++  private def keys(r: KeyResult): List[String] = r match {
++    case Keys(ks)   => ks
++    case Missing(m) => fail("unexpected missing key: " + m)
++  }
++
++  test("researcher level 0: stable format with version prefix") {
++    assertEquals(keys(R.keysAt(0, rin("Wei Wang"))), List("rk1|0|wang|w"))
++    assertEquals(BlockingKeys.KeyVersion, "k1")
++  }
++
++  test("researcher level 0 is equal across name order, suffix, case and Unicode form") {
++    val expected = keys(R.keysAt(0, rin("Wei Wang")))
++    for (n <- List("Wang, Wei", "Wei Wang 0001", "WEI WANG", "wei  wang", "W. Wang", "Wang, W."))
++      assertEquals(keys(R.keysAt(0, rin(n))), expected, n)
++    assertEquals(
++      keys(R.keysAt(0, rin("Marc Boullé"))),
++      keys(R.keysAt(0, rin("Marc Boullé")))
++    )
++    assertEquals(
++      keys(R.keysAt(0, rin("ＷＥＩ Wang"))),
++      expected
++    )
++  }
++
++  test("single-token names get a defined key with a placeholder initial") {
++    assertEquals(keys(R.keysAt(0, rin("Plato"))), List("rk1|0|plato|_"))
++  }
++
++  test("empty or whitespace-only names are Missing at every level, never an empty key") {
++    for (n <- List("", "   ", "\t\n", ", ", "0001 ")) {
++      for (l <- 0 until R.levelCount)
++        n match {
++          case "0001 " => () // a bare number is a token
++          case _       =>
++            assertEquals(
++              R.keysAt(l, rin(n, Some(2020), Some("VLDB"), List("A B"), Some("MIT"))),
++              Missing(MissingReason.EmptyName),
++              n + " level " + l
++            )
++        }
++    }
++  }
++
++  test("finer levels report why they are missing") {
++    val base = rin("Wei Wang")
++    assertEquals(R.keysAt(1, base), Missing(MissingReason.NoYear))
++    assertEquals(R.keysAt(2, base.copy(year = Some(2020))), Missing(MissingReason.NoVenue))
++    assertEquals(R.keysAt(2, base.copy(venue = Some("VLDB"))), Missing(MissingReason.NoYear))
++    assertEquals(R.keysAt(3, base), Missing(MissingReason.NoCoauthors))
++    assertEquals(
++      R.keysAt(3, base.copy(coauthors = List("Wei Wang", "  "))),
++      Missing(MissingReason.NoCoauthors)
++    )
++    assertEquals(R.keysAt(4, base), Missing(MissingReason.NoAffiliation))
++    assertEquals(
++      R.keysAt(4, base.copy(affiliation = Some("The University of"))),
++      Missing(MissingReason.NoAffiliation)
++    )
++    assertEquals(R.keysAt(9, base), Missing(MissingReason.NoSuchLevel))
++  }
++
++  test("year buckets overlap: years at most 2 apart share a key, distant years do not") {
++    def ys(y: Int) = keys(R.keysAt(1, rin("Wei Wang", Some(y)))).toSet
++    assert(ys(2018).intersect(ys(2020)).nonEmpty)
++    assert(ys(2017).intersect(ys(2019)).nonEmpty)
++    assert(ys(2010).intersect(ys(2020)).isEmpty)
++    assert(ys(2020).forall(_.startsWith("rk1|1|wang|w|")))
++  }
++
++  test("venue, coauthor and affiliation levels") {
++    val in = rin(
++      "Wei Wang 0001",
++      Some(2020),
++      Some("Proc. VLDB Endowment"),
++      List("Jiawei Han", "Wei Wang", "Philip S. Yu", "Han, Jiawei"),
++      Some("University of California, Berkeley")
++    )
++    assertEquals(
++      keys(R.keysAt(2, in)).map(_.split("\\|").last).distinct,
++      List("proc-vldb-endowment")
++    )
++    // self ("wang:w") is excluded; duplicates collapse; sorted
++    assertEquals(
++      keys(R.keysAt(3, in)),
++      List("rk1|3|wang|w|han:j", "rk1|3|wang|w|yu:p")
++    )
++    assertEquals(keys(R.keysAt(4, in)), List("rk1|4|wang|w|berkeley"))
++  }
++
++  test("coauthor fan-out is capped by the parameter, smallest keys first") {
++    val scheme = BlockingKeys.researcherScheme(KeyParams.V1.copy(maxCoauthorKeys = 3))
++    val co = (1 to 20)
++      .map(i => "Given" + ('a' + i).toChar.toString * 3 + " Person" + ('z' - i).toChar)
++      .toList
++    val ks = keys(scheme.keysAt(3, rin("Wei Wang", co = co)))
++    assertEquals(ks.size, 3)
++    assertEquals(ks, ks.sorted)
++  }
++
++  test("a common name: the fallback levels split a block that level 0 cannot") {
++    val venues = Vector("VLDB", "SIGMOD", "ICDE", "KDD", "WWW", "CIKM")
++    val mentions = (0 until 300).map { i =>
++      rin(
++        if (i % 3 == 0) "Wei Wang 000" + (i % 7) else if (i % 3 == 1) "Wang, Wei" else "Wei Wang",
++        Some(1995 + (i % 30)),
++        Some(venues(i % venues.size)),
++        List("Ann Smith" + (i % 40), "Bob Jones" + (i % 11)),
++        Some("Univ " + ('a' + (i % 20)).toChar + "lpha Institute")
++      )
++    }
++    def largest(level: Int): Int = {
++      val groups = mentions.flatMap(m => keys(R.keysAt(level, m)).map(_ -> m)).groupBy(_._1)
++      groups.values.map(_.size).max
++    }
++    assertEquals(largest(0), 300)
++    assert(largest(1) < 150, "year level: " + largest(1))
++    assert(largest(2) < largest(1), "venue level: " + largest(2))
++    assert(largest(3) < 300)
++    assert(largest(4) < 300)
++    // refine picks the first applicable finer level
++    val m = mentions.head
++    assertEquals(R.refine(m, 0).map(_._1), Some(1))
++    assertEquals(R.refine(m, 1).map(_._1), Some(2))
++    assertEquals(R.refine(m, 4), None)
++    // a record with only a name has no finer key: it goes to the oversize output
++    assertEquals(R.refine(rin("Wei Wang"), 0), None)
++    // a record without year and venue skips to the coauthor level
++    assertEquals(R.refine(rin("Wei Wang", co = List("A Smith")), 0).map(_._1), Some(3))
++  }
++
++  test("keys are bounded, and contain no separator or empty component") {
++    val long = rin(
++      "A " + "x" * 10000,
++      Some(2020),
++      Some("v" * 10000),
++      List("B " + "y" * 5000),
++      Some("z" * 5000)
++    )
++    for (l <- 0 until R.levelCount) {
++      val ks = keys(R.keysAt(l, long))
++      ks.foreach { k =>
++        assert(k.length < 400, k.length.toString)
++        assert(k.startsWith("rk1|" + l + "|"))
++        assert(!k.contains('\u001F'))
++        assert(k.split("\\|", -1).forall(_.nonEmpty), k)
++      }
++    }
++  }
++
++  test("deterministic: repeated calls give equal results") {
++    val in = rin("Wei Wang", Some(2020), Some("VLDB"), List("A B", "C D"), Some("MIT"))
++    for (l <- 0 until R.levelCount) assertEquals(R.keysAt(l, in), R.keysAt(l, in))
++  }
++
++  test("KeyParams rejects nonsense") {
++    intercept[IllegalArgumentException](KeyParams(1, 8, 4, 48))
++    intercept[IllegalArgumentException](KeyParams(5, 0, 4, 48))
++  }
++
++  // ----- works ---------------------------------------------------------------------------
++
++  private def win(
++      title: String,
++      year: Option[Int] = Some(2009),
++      venue: Option[String] = None,
++      fa: Option[String] = None
++  ) = WorkKeyInput(title, year, venue, fa)
++
++  test("work level 0: title prefix tokens and year") {
++    assertEquals(
++      keys(
++        W.keysAt(
++          0,
++          win("A Bayesian Criterion for Evaluating the Robustness of Classification Rules.")
++        )
++      ),
++      List("wk1|0|bayesian-criterion-evaluating-robustness|2009")
++    )
++    assertEquals(
++      keys(W.keysAt(0, win("Neural Nets", year = None))),
++      List("wk1|0|neural-nets|ny")
++    )
++  }
++
++  test("work keys ignore markup, case, punctuation and Unicode form") {
++    val plain = keys(W.keysAt(0, win("O-Notation")))
++    assertEquals(keys(W.keysAt(0, win("<i>O</i>-Notation."))), plain)
++    assertEquals(keys(W.keysAt(0, win("  o-NOTATION  "))), plain)
++    assertEquals(
++      keys(W.keysAt(3, win("Café society"))),
++      keys(W.keysAt(3, win("Café society")))
++    )
++  }
++
++  test("work fallback levels") {
++    val in = win("Machine Learning at Scale", Some(2020), Some("Proc. VLDB"), Some("Wei Wang 0001"))
++    assertEquals(
++      keys(W.keysAt(1, in)),
++      List("wk1|1|machine-learning-scale|2020|proc-vldb")
++    )
++    assertEquals(keys(W.keysAt(2, in)), List("wk1|2|machine-learning-scale|2020|wang:w"))
++    val l3 = keys(W.keysAt(3, in))
++    assertEquals(l3.size, 1)
++    assert(l3.head.matches("^wk1\\|3\\|[0-9a-f]{16}\\|2020$"), l3.head)
++    assertEquals(W.keysAt(1, win("T")), Missing(MissingReason.NoVenue))
++    assertEquals(W.keysAt(2, win("T")), Missing(MissingReason.NoFirstAuthor))
++  }
++
++  test("empty or markup-only titles are Missing at every work level") {
++    for (t <- List("", "  ", "<i></i>", "...")) for (l <- 0 until W.levelCount)
++      assertEquals(
++        W.keysAt(l, win(t, venue = Some("v"), fa = Some("A B"))),
++        Missing(MissingReason.EmptyTitle)
++      )
++  }
++
++  test("a very long title gives bounded keys, and the full-title level separates long titles") {
++    val a = win("word " * 100000 + "alpha", venue = Some("v"), fa = Some("A B"))
++    val b = win("word " * 100000 + "beta", venue = Some("v"), fa = Some("A B"))
++    for (l <- 0 until W.levelCount) assert(keys(W.keysAt(l, a)).forall(_.length < 400))
++    assertEquals(W.keysAt(0, a), W.keysAt(0, b)) // same prefix
++    assertNotEquals(W.keysAt(3, a), W.keysAt(3, b)) // full title differs
++  }
++
++  test("a block of works sharing a title prefix is split by the next levels") {
++    val ws = (0 until 100).map { i =>
++      win(
++        "Introduction to Graph " + (if (i % 2 == 0) "Theory" else "Mining"),
++        Some(2015),
++        Some("Venue" + (i % 5)),
++        Some("Ann Smith" + (i % 10))
++      )
++    }
++    def largest(level: Int): Int =
++      ws.flatMap(w => keys(W.keysAt(level, w)).map(_ -> w)).groupBy(_._1).values.map(_.size).max
++    // significant tokens: introduction graph theory/mining -> prefix of 4 includes the last word
++    assertEquals(largest(0), 50)
++    assert(largest(1) < 50)
++    assert(largest(2) < 50)
++    assertEquals(W.refine(ws.head, 0).map(_._1), Some(1))
++    assertEquals(
++      W.refine(win("Introduction to Graph Theory", venue = None, fa = None), 0).map(_._1),
++      Some(3)
++    )
++  }
++}
+diff --git a/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/MatchFeaturesSpec.scala b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/MatchFeaturesSpec.scala
+new file mode 100644
+index 0000000..d1200e1
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/MatchFeaturesSpec.scala
+@@ -0,0 +1,274 @@
++package org.scholarchain.entityresolution.keys
++
++class MatchFeaturesSpec extends munit.FunSuite {
++
++  import MatchFeatures.Name
++
++  private def rp(
++      name: String,
++      year: Option[Int] = None,
++      venue: Option[String] = None,
++      co: List[String] = Nil,
++      aff: Option[String] = None,
++      ids: List[String] = Nil
++  ): ResearcherProfile = ResearcherProfile(name, year, venue, co, aff, ids)
++
++  private def wp(
++      title: String,
++      year: Option[Int] = None,
++      venue: Option[String] = None,
++      authors: List[String] = Nil,
++      ids: List[String] = Nil
++  ): WorkProfile = WorkProfile(title, year, venue, authors, ids)
++
++  private val Orcid1 = "orcid:0000-0002-1825-0097"
++
++  private val researchers: List[ResearcherProfile] = List(
++    rp(""),
++    rp("   "),
++    rp("Plato"),
++    rp("Wei Wang"),
++    rp("Wei Wang 0001", Some(2018), Some("VLDB"), List("Jiawei Han", "Philip S. Yu"), Some("MIT")),
++    rp(
++      "Wei Wang 0002",
++      Some(2020),
++      Some("VLDB"),
++      List("Jiawei Han"),
++      Some("Massachusetts Institute of Technology")
++    ),
++    rp("Wang, W.", Some(2001), None, List("Xu Chen"), None, List(Orcid1)),
++    rp(
++      "Wen Wang",
++      Some(2021),
++      Some("KDD"),
++      Nil,
++      Some("Univ Zurich"),
++      List("orcid:0000-0003-4790-136X")
++    ),
++    rp("Zhi-Wei Wang", None, None, Nil, None, List("https://orcid.org/0000-0002-1825-0097")),
++    rp("Zhiwei Wang"),
++    rp("Marc Boullé", Some(2009), None, Nil, None, List("dblp:homepages/b/MarcBoulle")),
++    rp("Marc Boullé", Some(2010), None, Nil, None, List("dblp:homepages/b/MarcBoulle2")),
++    rp(
++      "Mueller, Hans",
++      Some(2000),
++      Some("ICDE"),
++      List("A B", "Wei Wang"),
++      Some("ETH"),
++      List("doi:not an id", "bogus")
++    ),
++    rp("王伟", Some(2022)),
++    rp("x " * 5000 + "Long", Some(1990))
++  )
++
++  private val works: List[WorkProfile] = List(
++    wp(""),
++    wp(
++      "<i>O</i>-Notation.",
++      Some(2009),
++      Some("Proc. VLDB"),
++      List("Burt Kaliski"),
++      List("doi:10.1000/ABC")
++    ),
++    wp(
++      "O-notation",
++      Some(2010),
++      Some("proc vldb"),
++      List("Kaliski, Burt"),
++      List("https://doi.org/10.1000/abc")
++    ),
++    wp("Machine Mentality?", Some(2005), None, List("Istvan S. N. Berkeley", "Claiborne Rice")),
++    wp("Machine mentality", None, Some("Minds"), List("Claiborne Rice"), List("doi:10.1000/other")),
++    wp("word " * 100000, Some(2020)),
++    wp("word " * 100000 + "x", Some(2021), None, List("A B"), List("dblp:conf/x/Y20")),
++    wp("Café", Some(1999)),
++    wp("Café", Some(1999), None, Nil, List("dblp:conf/x/Z20"))
++  )
++
++  test("every researcher feature is symmetric, finite, versioned and documented") {
++    for (a <- researchers; b <- researchers) {
++      val ab = MatchFeatures.researcherFeatures(a, b)
++      val ba = MatchFeatures.researcherFeatures(b, a)
++      assertEquals(ab, ba, a.name.take(20) + " / " + b.name.take(20))
++      ab.foreach { case (k, v) =>
++        assert(k.startsWith("f1."), k)
++        assert(!v.isNaN && !v.isInfinity && v >= 0.0, k + "=" + v)
++        assert(MatchFeatures.ResearcherFeatureNames.contains(k), k)
++      }
++    }
++  }
++
++  test("every work feature is symmetric, finite, versioned and documented") {
++    for (a <- works; b <- works) {
++      val ab = MatchFeatures.workFeatures(a, b)
++      val ba = MatchFeatures.workFeatures(b, a)
++      assertEquals(ab, ba)
++      ab.foreach { case (k, v) =>
++        assert(k.startsWith("f1."), k)
++        assert(!v.isNaN && !v.isInfinity && v >= 0.0, k + "=" + v)
++        assert(MatchFeatures.WorkFeatureNames.contains(k), k)
++      }
++    }
++  }
++
++  test("similarity measures are symmetric on awkward strings") {
++    val ss = List("", "a", "ab", "abab", "baba", "martha", "marhta", "dixon", "dicksonx", "王伟")
++    for (a <- ss; b <- ss) assertEquals(Similarity.jaroWinkler(a, b), Similarity.jaroWinkler(b, a))
++    assertEqualsDouble(Similarity.jaroWinkler("martha", "marhta"), 0.9611, 0.001)
++    assertEqualsDouble(Similarity.jaroWinkler("dixon", "dicksonx"), 0.8133, 0.001)
++    assertEquals(Similarity.jaroWinkler("same", "same"), 1.0)
++    assertEquals(Similarity.jaroWinkler("abc", "xyz"), 0.0)
++  }
++
++  test("dblp suffix: two different persons must not look identical") {
++    val f = MatchFeatures.researcherFeatures(rp("Wei Wang 0001"), rp("Wei Wang 0002"))
++    assertEquals(f(Name.NameExact), 1.0)
++    assertEquals(f(Name.DblpSuffixConflict), 1.0)
++    assertEquals(f(Name.DblpSuffixEqual), 0.0)
++    val same = MatchFeatures.researcherFeatures(rp("Wei Wang 0001"), rp("Wang, Wei 0001"))
++    assertEquals(same(Name.DblpSuffixEqual), 1.0)
++    assertEquals(same(Name.DblpSuffixConflict), 0.0)
++    val one = MatchFeatures.researcherFeatures(rp("Wei Wang"), rp("Wei Wang 0001"))
++    assertEquals(one(Name.DblpSuffixOneSided), 1.0)
++    assertEquals(one(Name.DblpSuffixConflict), 0.0)
++  }
++
++  test("name order, case and Unicode form give identical name features") {
++    val f = MatchFeatures.researcherFeatures(rp("Marc Boullé"), rp("BOULLE, marc"))
++    assertEquals(f(Name.NameExact), 1.0)
++    assertEquals(f(Name.NameFamilyJw), 1.0)
++    assertEquals(f(Name.NameTrigramDice), 1.0)
++    val g = MatchFeatures.researcherFeatures(rp("Marc Boullé"), rp("Marc Boullé"))
++    assertEquals(g(Name.NameExact), 1.0)
++  }
++
++  test("initial compatibility and full given-name conflict") {
++    val a = MatchFeatures.researcherFeatures(rp("W. Wang"), rp("Wei Wang"))
++    assertEquals(a(Name.GivenInitialMatch), 1.0)
++    assertEquals(a(Name.GivenInitialsCompatible), 1.0)
++    assertEquals(a(Name.GivenFullConflict), 0.0)
++    assertEquals(a(Name.NameExact), 0.0)
++    val b = MatchFeatures.researcherFeatures(rp("Wei Wang"), rp("Wen Wang"))
++    assertEquals(b(Name.GivenFullConflict), 1.0)
++    assertEquals(b(Name.GivenInitialMatch), 1.0)
++    val c = MatchFeatures.researcherFeatures(rp("Zhi-Wei Wang"), rp("Z. Wang"))
++    assertEquals(c(Name.GivenInitialsCompatible), 1.0)
++    val d = MatchFeatures.researcherFeatures(rp("Zhi-Wei Wang"), rp("Z. Q. Wang"))
++    assertEquals(d(Name.GivenInitialsCompatible), 0.0)
++    val e = MatchFeatures.researcherFeatures(rp("Li Wang"), rp("Wei Wang"))
++    assertEquals(e(Name.GivenInitialMatch), 0.0)
++  }
++
++  test("single-token and empty names: given features are absent, never zero") {
++    val f = MatchFeatures.researcherFeatures(rp("Plato"), rp("Wei Wang"))
++    assertEquals(f(Name.NameSingleToken), 1.0)
++    assert(!f.contains(Name.NameGivenJw))
++    assert(!f.contains(Name.GivenInitialMatch))
++    val e = MatchFeatures.researcherFeatures(rp(""), rp("   "))
++    assert(!e.contains(Name.NameFamilyExact))
++    assert(!e.contains(Name.NameTrigramDice))
++    assertEquals(e(Name.IdAnyConflict), 0.0)
++  }
++
++  test("year, venue, coauthor and affiliation features; absent when unknown") {
++    val a = rp(
++      "Wei Wang",
++      Some(2018),
++      Some("Proc. VLDB"),
++      List("Jiawei Han", "Philip S. Yu", "Wei Wang"),
++      Some("MIT")
++    )
++    val b = rp("Wei Wang", Some(2021), Some("proc vldb"), List("Han, Jiawei", "X Y"), Some("mit"))
++    val f = MatchFeatures.researcherFeatures(a, b)
++    assertEquals(f(Name.YearDistance), 3.0)
++    assertEquals(f(Name.VenueEqual), 1.0)
++    assertEquals(f(Name.CoauthorOverlapCount), 1.0)
++    assertEqualsDouble(f(Name.CoauthorJaccard), 1.0 / 3.0, 1e-12) // self name excluded
++    assertEquals(f(Name.AffiliationEqual), 1.0)
++    assertEquals(f(Name.AffiliationTokenJaccard), 1.0)
++    val g = MatchFeatures.researcherFeatures(rp("Wei Wang"), b)
++    assert(!g.contains(Name.YearDistance))
++    assert(!g.contains(Name.VenueEqual))
++    assert(!g.contains(Name.CoauthorJaccard))
++    assert(!g.contains(Name.AffiliationEqual))
++  }
++
++  test("exact IDs: agreement, conflict, URL forms, malformed IDs are dropped") {
++    val agree = MatchFeatures.researcherFeatures(
++      rp("A B", ids = List(Orcid1)),
++      rp("C D", ids = List("https://orcid.org/0000-0002-1825-0097"))
++    )
++    assertEquals(agree(Name.idAgree("orcid")), 1.0)
++    assertEquals(agree(Name.idConflict("orcid")), 0.0)
++    assertEquals(agree(Name.IdAnyAgree), 1.0)
++    val conflict = MatchFeatures.researcherFeatures(
++      rp("A B", ids = List(Orcid1)),
++      rp("A B", ids = List("orcid:0000-0003-4790-136X"))
++    )
++    assertEquals(conflict(Name.idConflict("orcid")), 1.0)
++    assertEquals(conflict(Name.idAgree("orcid")), 0.0)
++    assertEquals(conflict(Name.IdAnyConflict), 1.0)
++    val bad = MatchFeatures.researcherFeatures(
++      rp("A B", ids = List("orcid:0000-0002-1825-0098", "junk", "doi:")),
++      rp("A B", ids = List(Orcid1))
++    )
++    assertEquals(bad(Name.IdAnyConflict), 0.0) // invalid check digit is not an ID
++    val one = MatchFeatures.researcherFeatures(rp("A B", ids = List(Orcid1)), rp("A B"))
++    assertEquals(one(Name.IdAnyConflict), 0.0)
++    assertEquals(one(Name.IdAnyAgree), 0.0)
++  }
++
++  test("ExactIds reuses core normalization") {
++    assertEquals(ExactIds.canonical("https://doi.org/10.1000/ABC"), Some("doi:10.1000/abc"))
++    assertEquals(ExactIds.canonical("DOI:10.1000/ABC"), Some("doi:10.1000/abc"))
++    assertEquals(ExactIds.canonical("openalex:https://openalex.org/W123"), Some("openalex:W123"))
++    assertEquals(ExactIds.canonical("https://openalex.org/A55"), Some("openalex:A55"))
++    assertEquals(ExactIds.canonical("orcid:0000-0003-4790-136x"), Some("orcid:0000-0003-4790-136X"))
++    assertEquals(ExactIds.canonical("orcid:nope"), None)
++    assertEquals(ExactIds.canonical("doi:%zz"), None)
++    assertEquals(ExactIds.canonical("https://doi.org/10.1000/%zz"), None)
++    assertEquals(ExactIds.canonical(""), None)
++    assertEquals(ExactIds.canonical("mailto:x"), None)
++  }
++
++  test("work features: markup, near-duplicate titles, ids, authors") {
++    val a = works(1)
++    val b = works(2)
++    val f = MatchFeatures.workFeatures(a, b)
++    assertEquals(f(Name.TitleExact), 1.0)
++    assertEquals(f(Name.TitleTokenJaccard), 1.0)
++    assertEquals(f(Name.TitleLengthRatio), 1.0)
++    assertEquals(f(Name.YearDistance), 1.0)
++    assertEquals(f(Name.VenueEqual), 1.0)
++    assertEquals(f(Name.FirstAuthorKeyEqual), 1.0)
++    assertEquals(f(Name.AuthorCountEqual), 1.0)
++    assertEquals(f(Name.idAgree("doi")), 1.0)
++    val g = MatchFeatures.workFeatures(works(3), works(4))
++    assertEquals(g(Name.TitleExact), 1.0) // punctuation and case are normalized away
++    assertEqualsDouble(g(Name.AuthorKeyJaccard), 0.5, 1e-12)
++    assertEquals(g(Name.idConflict("doi")), 0.0)
++    assert(!g.contains(Name.YearDistance))
++    val h = MatchFeatures.workFeatures(works(4), works(1))
++    assertEquals(h(Name.TitleExact), 0.0)
++    assert(h(Name.TitleTokenJaccard) < 0.5)
++    val dc = MatchFeatures.workFeatures(
++      wp("A", ids = List("doi:10.1000/a")),
++      wp("A", ids = List("doi:10.1000/b"))
++    )
++    assertEquals(dc(Name.idConflict("doi")), 1.0)
++  }
++
++  test("very long titles stay finite and fast") {
++    val f = MatchFeatures.workFeatures(works(5), works(6))
++    assert(f(Name.TitleTokenJaccard) > 0.0)
++    assert(f(Name.TitleLengthRatio) <= 1.0)
++  }
++
++  test("feature names are unique, sorted and start with the version") {
++    for (l <- List(MatchFeatures.ResearcherFeatureNames, MatchFeatures.WorkFeatureNames)) {
++      assertEquals(l, l.sorted)
++      assertEquals(l.distinct, l)
++      assert(l.forall(_.startsWith(MatchFeatures.FeatureVersion + ".")))
++    }
++  }
++}
+diff --git a/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/NamesSpec.scala b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/NamesSpec.scala
+new file mode 100644
+index 0000000..6da8e2b
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/NamesSpec.scala
+@@ -0,0 +1,84 @@
++package org.scholarchain.entityresolution.keys
++
++class NamesSpec extends munit.FunSuite {
++
++  test("dblp suffix is detected, stripped for matching and kept as a feature") {
++    val p = Names.parse("Wei Wang 0001")
++    assertEquals(p.family, Vector("wang"))
++    assertEquals(p.givenNames, Vector("wei"))
++    assertEquals(p.dblpSuffix, Some("0001"))
++    assertEquals(p.canonical, "wang, wei")
++    assertEquals(p.canonicalWithSuffix, "wang, wei 0001")
++    assertNotEquals(p.canonicalWithSuffix, Names.parse("Wei Wang 0002").canonicalWithSuffix)
++  }
++
++  test("a name without suffix, and with suffix detection off") {
++    assertEquals(Names.parse("Wei Wang").dblpSuffix, None)
++    assertEquals(Names.parse("Wei Wang 0001", detectDblpSuffix = false).family, Vector("0001"))
++    assertEquals(Names.parse("Plato 0001").family, Vector("plato"))
++    assertEquals(Names.parse("2020").dblpSuffix, None)
++  }
++
++  test("Family, Given and Given Family give the same parse") {
++    assertEquals(Names.parse("Wang, Wei"), Names.parse("Wei Wang"))
++    assertEquals(Names.parse("Wang, Zhi-Wei"), Names.parse("Zhi-Wei Wang"))
++    assertEquals(Names.parse("Garcia-Lopez, Ana"), Names.parse("Ana Garcia-Lopez"))
++    assertEquals(Names.parse("Wang, Wei 0001"), Names.parse("Wei Wang 0001"))
++  }
++
++  test("hyphen variants share a given key") {
++    assertEquals(Names.parse("Zhi-Wei Wang").givenKey, Names.parse("Zhiwei Wang").givenKey)
++    assertEquals(Names.parse("Zhi-Wei Wang").initials, Vector("z", "w"))
++    assertEquals(Names.parse("Zhiwei Wang").initials, Vector("z"))
++  }
++
++  test("particles join the family only when lower-case in the source") {
++    assertEquals(Names.parse("Marc van der Berg").family, Vector("van", "der", "berg"))
++    assertEquals(Names.parse("Berg, Marc van der").family, Vector("berg"))
++    assertEquals(Names.parse("Fernando Fernandes dos Santos").family, Vector("dos", "santos"))
++    assertEquals(Names.parse("Hoang Van Nam").family, Vector("nam"))
++    assertEquals(Names.parse("Hoang Van Nam").givenNames, Vector("hoang", "van"))
++    // at least one chunk always stays a given name
++    assertEquals(Names.parse("van der Berg").family, Vector("der", "berg"))
++    assertEquals(Names.parse("van der Berg").givenNames, Vector("van"))
++  }
++
++  test("initials with dots") {
++    val p = Names.parse("Istvan S. N. Berkeley")
++    assertEquals(p.family, Vector("berkeley"))
++    assertEquals(p.givenNames, Vector("istvan", "s", "n"))
++    assertEquals(Names.parse("S.N. Berkeley").givenNames, Vector("s", "n"))
++  }
++
++  test("single-token names have a family and no given name") {
++    val p = Names.parse("Plato")
++    assertEquals(p.family, Vector("plato"))
++    assertEquals(p.givenNames, Vector.empty[String])
++    assertEquals(p.familyInitialKey, "plato|_")
++    assertEquals(Names.parse("王伟").familyKey, "王伟")
++  }
++
++  test("empty and whitespace-only names are empty") {
++    assert(Names.parse("").isEmpty)
++    assert(Names.parse("   \t ").isEmpty)
++    assert(Names.parse(", ").isEmpty)
++    assert(Names.parse("0001").family.nonEmpty) // a bare number is a token, not a suffix
++  }
++
++  test("generational suffixes are dropped") {
++    assertEquals(Names.parse("John Smith Jr.").family, Vector("smith"))
++    assertEquals(Names.parse("Smith, John Jr.").givenNames, Vector("john"))
++  }
++
++  test("decomposed and precomposed names parse equally; diacritics fold") {
++    assertEquals(Names.parse("Marc Boullé"), Names.parse("Marc Boullé"))
++    assertEquals(Names.parse("Marc Boullé").family, Vector("boulle"))
++    assertEquals(Names.parse("Müller, Hans"), Names.parse("Müller, Hans"))
++  }
++
++  test("very long names parse") {
++    val p = Names.parse("A " * 20000 + "Smith")
++    assertEquals(p.family, Vector("smith"))
++    assertEquals(p.givenNames.size, 20000)
++  }
++}
+diff --git a/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/TextSpec.scala b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/TextSpec.scala
+new file mode 100644
+index 0000000..0585779
+--- /dev/null
++++ b/modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/TextSpec.scala
+@@ -0,0 +1,85 @@
++package org.scholarchain.entityresolution.keys
++
++class TextSpec extends munit.FunSuite {
++
++  test("decomposed and precomposed input fold to the same string") {
++    assertEquals(Text.fold("Müller"), Text.fold("Müller"))
++    assertEquals(Text.fold("Müller"), "muller")
++    assertEquals(Text.fold("Marc Boullé"), Text.fold("Marc Boullé"))
++  }
++
++  test("compatibility forms: fullwidth, ligature, non-breaking space") {
++    assertEquals(Text.fold("ＷＥＩ"), "wei")
++    assertEquals(Text.fold("oﬃce"), "office")
++    assertEquals(Text.words("Wei Wang"), Vector("wei", "wang"))
++  }
++
++  test("fixed letter folds and final sigma") {
++    assertEquals(Text.fold("Straße"), "strasse")
++    assertEquals(Text.fold("Ørsted"), "orsted")
++    assertEquals(Text.fold("Łukasz"), "lukasz")
++    assertEquals(Text.fold("İstanbul"), "istanbul")
++    assertEquals(Text.fold("ΟΔΥΣΣΕΥΣ"), Text.fold("οδυσσευσ"))
++  }
++
++  test("cross-script confusables are not folded (policy)") {
++    assertNotEquals(Text.fold("аdam"), Text.fold("adam")) // Cyrillic a
++  }
++
++  test("marks on non-Latin scripts are kept; format characters are removed") {
++    assertEquals(Text.fold("कि").length, 2)
++    assertEquals(Text.fold("wa​ng"), "wang")
++  }
++
++  test("words: apostrophes join, other punctuation separates") {
++    assertEquals(Text.words("O'Brien-Smith, J."), Vector("obrien", "smith", "j"))
++    assertEquals(Text.words("O’Brien"), Vector("obrien"))
++  }
++
++  test("empty and whitespace-only input") {
++    assertEquals(Text.words(""), Vector.empty[String])
++    assertEquals(Text.words(" \t\n  "), Vector.empty[String])
++    assertEquals(Text.normalizeTitle("   "), "")
++    assertEquals(Text.fold(""), "")
++  }
++
++  test("markup stripping: tags, sub and sup, entities decoded once") {
++    assertEquals(Text.stripMarkup("<i>O</i>-Notation."), "O-Notation.")
++    assertEquals(Text.stripMarkup("H<sub>2</sub>O and x<sup>2</sup>"), "H2O and x2")
++    assertEquals(Text.stripMarkup("a &amp;lt; b"), "a &lt; b")
++    assertEquals(Text.stripMarkup("&#x41;&#66;&quot;"), "AB\"")
++    assertEquals(Text.stripMarkup("bad &#0; &#1114112; ref"), "bad   ref")
++    assertEquals(Text.stripMarkup("1 < 2 and 3 > 2"), "1 < 2 and 3 > 2")
++  }
++
++  test("a title with markup normalizes like the plain title") {
++    assertEquals(
++      Text.normalizeTitle("<i>O</i>-Notation."),
++      Text.normalizeTitle("O-notation")
++    )
++    assertEquals(Text.normalizeTitle("Codes for &quot;Spacetime&quot;."), "codes for spacetime")
++  }
++
++  test("significant tokens drop stopwords, but never return nothing for a non-empty title") {
++    assertEquals(
++      Text.significantTitleTokens("The Theory of the Firm"),
++      Vector("theory", "firm")
++    )
++    assertEquals(Text.significantTitleTokens("To Be Or Not"), Vector("be", "not"))
++    assertEquals(Text.significantTitleTokens("Of The"), Vector("of", "the"))
++  }
++
++  test("very long titles are handled and clip never splits a surrogate pair") {
++    val long = ("alpha " * 50000).trim
++    assertEquals(Text.titleTokens(long).size, 50000)
++    val emoji = "😀" * 10
++    assertEquals(Text.clip(emoji, 3), "😀" * 3)
++    assertEquals(Text.clip("abc", 10), "abc")
++  }
++
++  test("normalization is idempotent") {
++    val s = "  Müller’s <i>Big</i> Idea  "
++    val once = Text.normalizeTitle(s)
++    assertEquals(Text.normalizeTitle(once), once)
++  }
++}

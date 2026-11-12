@@ -1,0 +1,15 @@
+Wave D part 2.2 (P4-15), run from /home/majorandres/scholarchain:
+
+sha256sum datasets/raw/dblp/2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2
+  -> 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128 (matches; see tier-sha256.txt)
+
+bash modules/hadoop/scripts/run-tier-chain.sh T1 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee /home/majorandres/scholarchain/datasets/raw/dblp/2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2 > modules/hadoop/target/repair-01-runs/log-tier-small.txt 2>&1
+
+The script (default caps from core: team 50, block 1000; --reducers 2; label dblp.xml.2026-11-01) runs, one sbt command each:
+  hadoop/Test/runMain org.scholarchain.hadoop.DblpExtractJob ... --input <tier> --input-snapshots dblp.xml.2026-11-01   (J01)
+  ExactIdentifierIndexJob (J03), ExactIdentifierJoinJob (J04), PublicationTeamJob (J07), CoauthorPairExpansionJob (J08),
+  BlockingKeyJob (J05, --j04-output), CandidateJoinJob (J06), GraphCandidateExportJob (J09, no --j02)
+
+J09 was stopped by hand (kill of the forked JVM, exit code 143) at 17:14:50 UTC, 61 minutes after the start at 16:13:49 UTC,
+after it had run for 26 minutes (P4-15: stop at 60 minutes and report).
+Output: modules/hadoop/target/tier-chain/run-T1/

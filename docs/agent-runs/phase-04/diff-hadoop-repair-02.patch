@@ -1,0 +1,1840 @@
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/README.md b/modules/hadoop/README.md
+index 58758af..8ed90b3 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/README.md
++++ b/modules/hadoop/README.md
+@@ -13,7 +13,8 @@ that tests use with the LocalJobRunner. J05 is a chain of rounds, each a MapRedu
+ 
+ ```text
+ DBLP XML (.xml, .xml.bz2, .xml.gz) --J01--> works, author-mentions, researchers, venues, institutions,
+-                                            affiliation-links, work-links, source-record-details
++                                            affiliation-links, work-links, source-record-details,
++                                            non-person-homepages
+ OpenAlex / Crossref / ORCID JSONL  --J02--> works, author-mentions, researchers, venues, institutions,
+                                             topics, work-topic-links, affiliation-links,
+                                             source-record-details
+@@ -49,8 +50,13 @@ group's directory in this order: (1) a group whose kept members clash goes to `e
+ is over the cap, and then its `truncated` flag is true and `memberCount` is the full count; (2) otherwise a
+ group over the cap goes to `exact-truncated/`; (3) otherwise `exact-matches/`. So `exact-truncated/` holds only
+ over-cap groups with no clash among the kept members, and only `exact-matches/` is must-link. A detected
+-conflict is stronger evidence than "incomplete", so Phase 5 reads it as a conflict. J05 never collapses a
+-member of a conflict or truncated group.
++conflict is stronger evidence than "incomplete", so Phase 5 reads it as a conflict.
++
++**The never-dropped rule (P4-2, P4-22).** J05 never collapses a member of a conflict group or of a truncated
++group. That means every member: the members that the group record lists (`exact-conflicts/`,
++`exact-truncated/`) and the members that J04 evicted to `oversize-groups/`. It holds also when the member is in
++a complete group (`exact-matches/`) as well: the other group does not make the member droppable. J05 reads
++all four directories below the J04 root for this.
+ 
+ A group over the cap is never in `exact-matches/`, whatever its listed members look like. J09 exports the
+ three group directories as three datasets (`exact-identifier-groups`, `exact-identifier-conflicts`,
+@@ -70,12 +76,12 @@ compression, partitioning and output paths come out the same.
+ | Partitioner | `NaturalKeyPartitioner` in every job: FNV-1a (stable across JVMs) of the key text before the first U+0000, modulo the number of reducers. |
+ | Reducers | `scholarchain.hadoop.numReducers` (default 2, env `SCHOLARCHAIN_HADOOP_NUM_REDUCERS`). |
+ | Configuration keys | All from core's `hadoop` section (`scholarchain-defaults.conf`, overridden by the environment variable in the table; `--max-team-size`, `--max-block-size`, `--reducers` override the first three for one run). They are never constants in this module, and a Hadoop `-D <job key>=<value>` on the command line beats the configured value (P4-10). See "Configuration keys" below. |
+-| Snapshot labels | Every record's `provenance.snapshot` is the manifest label of its input, verbatim (decision P4-3). J01 takes one label for each input, J02 one for each source. A run with a missing label is refused, and the run's snapshot is never used in its place. See "Snapshot labels" below. |
++| Snapshot labels | Every record's `provenance.snapshot` is the manifest label of its input, verbatim (decision P4-3). J01 takes one label for each input (with more than one input, one label or `--snapshot-dblp` is refused, P4-23), J02 one for each source. A run with a missing label is refused, and the run's snapshot is never used in its place. See "Snapshot labels" below. |
+ | Generic options | Every `main` runs through `ToolRunner`: `-D name=value` (for example `-D mapreduce.job.counters.max=200`), `-conf`, `-fs`, `-files` go before the job's own `--name value` options. |
+ | Provenance | Every record carries `Provenance(sourceDataset, snapshot, sourceRecordId, runId, policyVersion, schemaVersion)`. Policy versions: `hadoop-j01-dblp-extract-v1`, `hadoop-j02-source-normalize-v1`, `hadoop-j03-exact-identifier-index-v1`, `hadoop-j04-exact-identifier-join-v1`, `hadoop-j05-blocking-key-v1`, `hadoop-j06-candidate-join-v1`, `hadoop-j07-publication-team-v1`, `hadoop-j08-coauthor-pair-expansion-v1`, `hadoop-j09-graph-candidate-export-v1`. |
+ | Rejects | `rejects/<reason>/` below the job output, a `RejectRecord` (schemaVersion 1) per rejected record: job, reason, source dataset, snapshot, source record ID, detail, a clipped excerpt, run ID, policy version. Counter `REJECTED_RECORDS` and one `REJECT_<REASON>` counter per reason. Nothing is dropped silently. |
+ | No shared state | Tasks read an immutable copy of the parameters from the Hadoop `Configuration`. Per-task fields (a parser, a sink, a local maximum) are never shared. Cross-task sums are counters. A maximum (largest team, group, block) is not a counter: each task that tracks one writes a row to `_task-stats/` (next section), and the driver folds the rows after the job (P4-11). |
+-| `_task-stats/` | A per-task statistics output. For the job output `<dir>/run=<r>/` the rows are `<dir>/_task-stats/run=<r>/<m or r>-<task index>.json` (a J05 round `<dir>/round=NN/` has `<dir>/_task-stats/round=NN/`). A row is `{schemaVersion, job, runId, kind, task, maxima}`. After the job the driver reads the rows of that job and run, takes the largest value of each name, adds it to `JobResult.counters` under its plain name (`LARGEST_TEAM_SIZE`, `LARGEST_PAIR_EXPANSION`, `LARGEST_GROUP_SIZE`, `LARGEST_BLOCK_BEFORE_REKEY`, `LARGEST_BLOCK_AFTER_REKEY`, `LARGEST_OVERSIZE_BLOCK`), prints it as `max NAME = value`, and writes `job-summary.json` (maxima and all counters) next to the rows. The rows are a sibling of the output directory because their number follows the number of tasks, which is a property of the cluster, not of the data; the output directory itself stays equal for equal input. The number of Hadoop counters no longer depends on the number of tasks, so `mapreduce.job.counters.max` is not a limit of the job. A task retry overwrites its own row. |
++| `_task-stats/` | A per-task statistics output. For the job output `<dir>/run=<r>/` the rows are `<dir>/_task-stats/run=<r>/<m or r>-<task index>.json` (a J05 round `<dir>/round=NN/` has `<dir>/_task-stats/round=NN/`). A row is `{schemaVersion, job, runId, kind, task, maxima, histograms}`. **Before a job starts, the driver deletes that output's own `_task-stats/<run=...|round=NN>/` directory (P4-26 8a)**, so a rerun of the same output, for example after only `run=<r>/` was deleted and the earlier run had more reducers, never folds the stale rows (such as `r-000004.json`) into its maxima; only the rows of the current run are read. After the job the driver reads the rows of that job and run, takes the largest value of each name, adds it to `JobResult.counters` under its plain name (`LARGEST_TEAM_SIZE`, `LARGEST_PAIR_EXPANSION`, `LARGEST_GROUP_SIZE`, `LARGEST_BLOCK_BEFORE_REKEY`, `LARGEST_BLOCK_AFTER_REKEY`, `LARGEST_OVERSIZE_BLOCK`), prints it as `max NAME = value`, sums each histogram over the rows (bucket by bucket), prints it, and writes `job-summary.json` (`maxima`, all `counters`, and `histograms`) next to the rows. A histogram (P4-28) has at most 26 buckets: the bucket of a size is the smallest power of two that is at least the size (`1`, `2`, `4`, ..., `16777216`), and every size above 2^24 is `gt_16777216`; buckets are listed in increasing order. J05 records two (see J05). The rows are a sibling of the output directory because their number follows the number of tasks, which is a property of the cluster, not of the data; the output directory itself stays equal for equal input. The number of Hadoop counters no longer depends on the number of tasks, so `mapreduce.job.counters.max` is not a limit of the job. A task retry overwrites its own row. |
+ | Determinism | Equal input gives equal records. Sorting happens in the shuffle and in explicit tie-breaks (latest `mdate`, then a content hash that does not contain the run ID; smallest members by byte order). Tests compare the sorted records of two runs with different run IDs, ignoring the run ID. |
+ | Identifier normalization | DOI and ORCID are normalized only by core (`StableIds`). Names, blocking keys and match features come only from `entityResolutionKeys`. |
+ | Privacy | Abstracts and raw affiliation strings are never read into an output. Core's `SourceRecordDetails` validator rejects field names that contain `abstract` or `raw_affiliation`. An affiliation is an `Institution` and an `AffiliationLink`. |
+@@ -95,7 +101,7 @@ earlier job, given as a path on the command line.
+ | Item | Contract |
+ |---|---|
+ | Purpose | DBLP XML to normalized DBLP records |
+-| Command line | `--input a,b` and `--input-snapshots la,lb`: **one snapshot label for each input** (or one label for all of them), verbatim from the manifest (see "Snapshot labels"). Without labels the run is refused (exit code 2) before any job starts. Also `--dtd`, `--record-types`. A record, its mention IDs and its rejects carry the label of the input that its split belongs to; a duplicate or conflict reject carries the label of the kept version. |
++| Command line | `--input a,b` and `--input-snapshots la,lb`: **one snapshot label for each input**, verbatim from the manifest (see "Snapshot labels"). With one input, `--snapshot-dblp L` may stand for `--input-snapshots L`. **With two or more inputs every input needs its own label (P4-23): one label, `--snapshot-dblp`, or no label is refused**, because one label on two datasets is a wrong provenance. A refused run exits with code 2 before any job starts. Also `--dtd`, `--record-types`. A record, its mention IDs and its rejects carry the label of the input that its split belongs to; a duplicate or conflict reject carries the label of the kept version. |
+ | Input format | `DblpXmlInputFormat` (custom). `.xml`, `.xml.bz2` (splittable by bzip2 block), `.xml.gz` (one split). ISO-8859-1 decoding (`scholarchain.dblp.input.charset`). Records longer than `hadoop.dblpMaxRecordBytes` (default 16 MiB) are not buffered. |
+ | Input key / value | `LongWritable` byte offset of the record's start tag; `Text` the record's XML, from `<` of the start tag to `>` of the end tag. A mark (NUL-prefixed) in front of the text means an oversize record, an unterminated record, or a notice about an unterminated comment or declaration. |
+ | Record boundaries | Found by tag, never by line (`</incollection><incollection ...>` on one line). A split owns the records whose start tag lies in it and reads a record to its end tag across the boundary. All ten DTD types: article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www, person, data. |
+@@ -104,15 +110,16 @@ earlier job, given as a path on the command line.
+ | Mapper output | key `W\|dblp\|<record key>` (record), `V\|<venue ID>`, `I\|<institution ID>` or `T\|<topic ID>` (shared entities); value `ExtractBundle` JSON (`work`, `mentions`, `researcher`, `venue`, `institutions`, `topics`, typed links, `details`, a version string `mdate\|contentHash`) |
+ | Combiner | none (values are single bundles per key; nothing to combine) |
+ | Partitioner | `NaturalKeyPartitioner` on the whole key |
+-| Reducer input / output | all bundles of one key. Keeps the version with the latest `mdate` (tie: larger content hash, which does not contain the run ID). Writes `works/`, `author-mentions/`, `researchers/`, `venues/`, `institutions/`, `affiliation-links/`, `work-links/`, `source-record-details/`. Identical copies go to `rejects/duplicate_record/`; differing copies go to `rejects/conflicting_record/`, whose excerpt is the losing version's own content (its work or researcher JSON with the run ID replaced by `<run>`, clipped to 400 characters), while the detail names the kept version (P4-13, item 9). An entity is written once, with the smallest source record ID as its provenance. |
+-| Core records | `WorkRecord` (`dblp:<key>`, DOI as external ID), `AuthorMention` (author order = position, `orcid:<id>` from the author `orcid` attribute, name as printed with its dblp suffix), `CanonicalResearcher` for `www` and `person` (H10: `dblp:homepages/...`, name variants, ORCID from the `orcid.org` url), `Venue`, `Institution` and `AffiliationLink` (researcher to institution) from `<note type="affiliation">`, `WorkLink` (`ee`, `url`, `crossref`), `SourceRecordDetails` |
+-| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS` (distinct source records), `REJECTED_RECORDS`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`, `MISSING_KEY`, `SCHEMA_FAILURES`, `OVERSIZE_RECORD_BYTES_REJECTED`, `UNTERMINATED_MARKUP`, `INVALID_IDENTIFIERS`, `INVALID_YEARS` (year problems only), `EMPTY_AUTHOR_ELEMENTS`, `EDITOR_ELEMENTS_NOT_EMITTED`, `WORKS_EMITTED`, `MENTIONS_EMITTED`, `RESEARCHERS_EMITTED`, `VENUES_EMITTED`, `INSTITUTIONS_EMITTED`, `AFFILIATION_LINKS_EMITTED`, `WORK_LINKS_EMITTED`, `DETAILS_EMITTED` |
++| Reducer input / output | all bundles of one key. Keeps the version with the latest `mdate` (tie: larger content hash, which does not contain the run ID). Writes `works/`, `author-mentions/`, `researchers/`, `venues/`, `institutions/`, `affiliation-links/`, `work-links/`, `source-record-details/`, `non-person-homepages/`. Identical copies go to `rejects/duplicate_record/`; differing copies go to `rejects/conflicting_record/`, whose excerpt is the losing version's own content (its work or researcher JSON with the run ID replaced by `<run>`, clipped to 400 characters), while the detail names the kept version (P4-13, item 9). An entity is written once, with the smallest source record ID as its provenance. |
++| Core records | `WorkRecord` (`dblp:<key>`, DOI as external ID), `AuthorMention` (author order = position, `orcid:<id>` from the author `orcid` attribute, name as printed with its dblp suffix), `CanonicalResearcher` for a `www` or `person` record **without a `publtype`** (H10: `dblp:homepages/...`, name variants, ORCID from the `orcid.org` url), `Venue`, `Institution` and `AffiliationLink` (researcher to institution) from `<note type="affiliation">`, `WorkLink` (`ee`, `url`, `crossref`), `SourceRecordDetails` |
++| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS` (distinct source records), `REJECTED_RECORDS`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`, `MISSING_KEY`, `SCHEMA_FAILURES`, `OVERSIZE_RECORD_BYTES_REJECTED`, `UNTERMINATED_MARKUP`, `INVALID_IDENTIFIERS`, `INVALID_YEARS` (year problems only), `EMPTY_AUTHOR_ELEMENTS`, `EDITOR_ELEMENTS_NOT_EMITTED`, `WORKS_EMITTED`, `MENTIONS_EMITTED`, `RESEARCHERS_EMITTED`, `VENUES_EMITTED`, `INSTITUTIONS_EMITTED`, `AFFILIATION_LINKS_EMITTED`, `WORK_LINKS_EMITTED`, `DETAILS_EMITTED`, `NON_PERSON_HOMEPAGES` and one counter per `publtype`: `NON_PERSON_HOMEPAGES_DISAMBIGUATION`, `NON_PERSON_HOMEPAGES_GROUP`, `NON_PERSON_HOMEPAGES_NOSHOW`, and `NON_PERSON_HOMEPAGES_OTHER` for any other value (bounded, so the number of counters does not depend on the data; the record keeps its own `publtype`) |
++| Non-person homepages (P4-24) | A `www`/`person` record with any non-blank `publtype` (`disambiguation`, `group`, `noshow`, ...) is not a person. It makes **no** `CanonicalResearcher`, no `Institution`, no `AffiliationLink`, so it reaches no J03 index entry, no J04 group and no J05 blocking input (J03 reads `researchers/`; J09 exports `researchers/`). Its `SourceRecordDetails` (which carries `publtype`) is written to `source-record-details/` as for every record and, in addition, to the versioned output **`non-person-homepages/`**, counted by `NON_PERSON_HOMEPAGES` and the per-`publtype` counter. The record is not a reject. J09 does not export `non-person-homepages/` (nor `source-record-details/`); Phase 5 reads it from the J01 output, for example for the disambiguation names as known-ambiguous strings. Tier-small has 11,353 `disambiguation` pages among its 126,711 homepages (P4-24). A homepage without a `publtype` stays a researcher, whatever its key prefix. |
+ | Reject conditions | `malformed_xml` (broken markup, undeclared entity), `unterminated_record`, `unterminated_markup`, `oversize_record`, `unsupported_record_type` (not in `scholarchain.dblp.recordTypes`), `missing_key`, `invalid_key`, `missing_title`, `missing_name` (person without a name), `schema_failure` (a core validator failed), `invalid_identifier` (bad ORCID or DOI: the value is left out, the record is kept), `invalid_value` (year not a number, empty author), `duplicate_record`, `conflicting_record` |
+ | Expected reducers | `numReducers` (2 by default) |
+ | Prefixes | in: `<raw prefix>/dblp/...` (tier files `dblp-<tier>.xml.bz2`); out: `<hadoop prefix>/j01-dblp-extract/` |
+ | Compression | input as given (bz2/gz/none); map output `DefaultCodec`; output gzip |
+ | Idempotency | The path holds the snapshot and run ID; a rerun with the same run ID needs a fresh output (Hadoop refuses an existing path); the same input gives the same logical records |
+-| Test fixture | `datasets/samples/dblp/dblp_real_sample.xml` (23 real records), `dblp_synthetic_sample.xml` (11 records, all of which parse), `src/test/resources/dblp/fixture_teams.xml`, `src/test/resources/dblp/fixture_undeclared_entity.xml` (a labelled test fixture, not a sample: one record with an entity that the DTD does not declare), generated documents with CDATA, comments and DOCTYPE in `DblpMarkupSpec` and `DblpDefectJobSpec` |
++| Test fixture | `datasets/samples/dblp/dblp_real_sample.xml` (25 real records: 21 publications, 2 person homepages, and since P4-24 one `disambiguation` and one `group` homepage), tested by `DblpExtractJobSpec` ("P4-24"), `dblp_synthetic_sample.xml` (11 records, all of which parse), `src/test/resources/dblp/fixture_teams.xml`, `src/test/resources/dblp/fixture_undeclared_entity.xml` (a labelled test fixture, not a sample: one record with an entity that the DTD does not declare), generated documents with CDATA, comments and DOCTYPE in `DblpMarkupSpec` and `DblpDefectJobSpec` |
+ 
+ ### J02 SourceNormalizeJob (`org.scholarchain.hadoop.SourceNormalizeJob`)
+ 
+@@ -178,22 +185,23 @@ writes `<base>/j05-blocking-key/snapshot=<s>/run=<r>/round=NN/`.
+ | Purpose | records that J04 did not match exactly to bounded candidate blocks (researcher/mention blocking and work blocking) |
+ | Input format | round 0: `TextInputFormat` over J07's `mention-blocking-inputs/` (`MentionBlockMapper`) and `work-blocking-inputs/` (`WorkBlockMapper`); later rounds: `TextInputFormat` over the previous round's `pending/` (`PendingBlockMapper`) |
+ | Input key / value | `LongWritable` offset; `Text` one `MentionBlockingInput` or `WorkBlockingInput` (J07), or one `BlockEntry` |
+-| Inputs on the command line | `--mention-inputs`, `--work-inputs` (J07 output directories), `--venues` (J01/J02 `venues/`), and **`--j04-output <J04 output root>`** (P4-2). J05 reads `exact-matches/`, `exact-conflicts/` and `exact-truncated/` below the root itself; the caller passes nothing else, so a conflict group cannot be forgotten. |
++| Inputs on the command line | `--mention-inputs`, `--work-inputs` (J07 output directories), `--venues` (J01/J02 `venues/`), and **`--j04-output <J04 output root>`** (P4-2). J05 reads `exact-matches/`, `exact-conflicts/`, `exact-truncated/` and `oversize-groups/` below the root itself (P4-22); the caller passes nothing else, so a conflict group cannot be forgotten. A root that has none of these directories collapses nothing. |
+ | Side tables | The mappers join the venue names (`scholarchain.j05.venues`, venue ID to name). The reducers read J04's groups (`scholarchain.j05.exactRoots`): for each mention and work, the complete groups that hold it, and the set of members of conflict and truncated groups. Mappers no longer exclude anything: every mention and work emits its own keys, so a member of an exact group meets other records under its own name variant. A table above `hadoop.maxSideTableEntries` (default 5,000,000) fails the task. |
+-| Exact-group collapse (P4-2) | The members of a block arrive in ID order. A member is dropped from the block only when it is in a complete group (`exact-matches/`), every complete group that holds it already has a blocked member in this block (the first, which is the smallest, was blocked), and it is in no conflict or truncated group. Drops are counted as `EXACT_GROUP_MEMBERS_COLLAPSED` and do not count toward `maxBlockSize`; the exact match already links them. A member of a conflict or truncated group is never dropped. The groups seen in one block are bounded by `maxSideTableEntries`; beyond it a group is not tracked (`EXACT_COLLAPSE_UNTRACKED_GROUPS`) and its later members are blocked. A group whose members have different name variants collapses only where they share a block. |
++| Exact-group collapse (P4-2, P4-21, P4-22) | The members of a block arrive in ID order. A member is *collapsed* when it is in a complete group (`exact-matches/`), every complete group that holds it already has a blocked member in this block (the first, which is the smallest, was blocked), and it is in no conflict group and no truncated group (listed or evicted to `oversize-groups/`). A collapsed member does not count toward `maxBlockSize`; the exact match already links it. **A collapse is final only in a block that ends within the cap (P4-21).** Mechanism: the reducer keeps the collapsed members in the same bounded buffer as the blocked ones, each marked as collapsed. The buffer holds at most `maxBlockSize` blocked and at most `maxBlockSize` collapsed members (at most 2 x `maxBlockSize` + 2 entries are buffered, whatever the size of the block). If the block ends with both counts within the cap, the collapsed members are dropped and counted. If either count passes the cap, the block *spills*: a collapse buffer that overflows is a spill like an oversize block (`OVERSIZE_BLOCKS`). On a spill the collapse is void: every member, the collapsed ones and every member that arrives afterwards, is re-keyed to the next finer level (or listed in `oversize-blocks/` at the last level, so an oversize block names every member, collapsed or not), and at the finer level the collapse is applied again from the start, with that block's own members. So a member that was only a collapse candidate in a block that spilled meets the other records of its finer block (the reviewer's example: with cap 2, m1 (group G), x, y, m2 (G), u with u and m2 sharing a year: the pair (u, m2) forms at the year level). `EXACT_GROUP_MEMBERS_COLLAPSED` counts only final drops, never a member that a spill re-keyed. The groups seen in one block are bounded by `maxSideTableEntries`; beyond it a group is not tracked (`EXACT_COLLAPSE_UNTRACKED_GROUPS`) and its later members are blocked. A group whose members have different name variants collapses only where they share a block. |
+ | Mapper output | key `<blocking key>\u0000<entity ID>` (the key of `BlockingKeys.ResearcherV1` or `WorkV1` at the member's level; one key per member, or several at the year, venue and coauthor levels); value `BlockEntry` JSON `{kind, level, member}`. A member with no key at level 0 is rejected as `missing_blocking_key` (`MISSING_KEY`). |
+ | Combiner | none |
+ | Partitioner | `NaturalKeyPartitioner` on the blocking key (the part before U+0000) |
+-| Sort and grouping | secondary sort: `BlockGroupingComparator` groups by the blocking key; the sort is the byte order of the whole key, so the members of a group arrive in ID order and copies of one member are adjacent |
+-| Reducer input / output | all members of one blocking key. One member: `SINGLETON_BLOCKS`. 2 to `maxBlockSize` members: one `BlockRecord` in `blocks/` (members in ID order). More than `maxBlockSize` members (`OVERSIZE_BLOCKS`): the group is never held, only `maxBlockSize` + 1 members are buffered; every member is re-keyed with `BlockingScheme.refine` to the next finer level that gives it a key (`pending/`, `REKEYED_MEMBERS`) or, with no finer key or at the last level, written to `oversize-blocks/` (`OVERSIZE_MEMBERS`, reason `no_finer_key` or `last_level_oversize`). Each oversize group has a record in `oversize-block-summaries/`. The driver starts the next round while members were re-keyed, at most one round per key level (5 for researchers, 4 for works). |
++| Sort and grouping | secondary sort: `NaturalKeyGroupingComparator` groups by the blocking key; the sort is the byte order of the whole key, so the members of a group arrive in ID order and copies of one member are adjacent |
++| Reducer input / output | all members of one blocking key. One member: `SINGLETON_BLOCKS`. 2 to `maxBlockSize` members: one `BlockRecord` in `blocks/` (members in ID order). More than `maxBlockSize` members that are not collapsed, or more than `maxBlockSize` collapsed ones (`OVERSIZE_BLOCKS`): the group is never held, only a bounded buffer is kept (see the collapse row); every member, collapsed ones included, is re-keyed with `BlockingScheme.refine` to the next finer level that gives it a key (`pending/`, `REKEYED_MEMBERS`) or, with no finer key or at the last level, written to `oversize-blocks/` (`OVERSIZE_MEMBERS`, reason `no_finer_key` or `last_level_oversize`). Each oversize group has a record in `oversize-block-summaries/`, whose `blockSize` is the number of distinct members that arrived, collapsed ones included. The driver starts the next round while members were re-keyed, at most one round per key level (5 for researchers, 4 for works). |
+ | Output records | `BlockRecord`, `OversizeBlockMember`, `OversizeBlockSummary`, and the `BlockEntry` lines of `pending/` (Hadoop-local, schemaVersion 1, with provenance; a `BlockEntry` carries `schemaVersion` and the provenance of the J07 record it came from, with the J05 run ID and policy version, P4-13 item 11) |
+-| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `BLOCK_KEYS_EMITTED`, `BLOCKS_EMITTED`, `BLOCK_MEMBERS_EMITTED`, `SINGLETON_BLOCKS`, `DUPLICATE_MEMBERS`, `EXACT_GROUP_MEMBERS_COLLAPSED`, `EXACT_COLLAPSE_UNTRACKED_GROUPS`, `OVERSIZE_BLOCKS`, `REKEYED_BLOCKS`, `REKEYED_MEMBERS`, `OVERSIZE_MEMBERS`, `OVERSIZE_FINAL_BLOCKS`, `MISSING_KEY`, `MISSING_VENUE_NAME`, `SCHEMA_FAILURES`; the counter `EXACT_MATCHED_EXCLUDED` of the first version is gone. Maxima from `_task-stats/`: `LARGEST_GROUP_SIZE` (any round), `LARGEST_BLOCK_BEFORE_REKEY` (level 0), `LARGEST_BLOCK_AFTER_REKEY` (largest emitted block), `LARGEST_OVERSIZE_BLOCK`. `BlockingResult.counters` adds the rounds (maxima: the largest). |
++| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `BLOCK_KEYS_EMITTED`, `BLOCKS_EMITTED`, `BLOCK_MEMBERS_EMITTED`, `SINGLETON_BLOCKS`, `DUPLICATE_MEMBERS`, `EXACT_GROUP_MEMBERS_COLLAPSED`, `EXACT_COLLAPSE_UNTRACKED_GROUPS`, `OVERSIZE_BLOCKS`, `REKEYED_BLOCKS`, `REKEYED_MEMBERS`, `OVERSIZE_MEMBERS`, `OVERSIZE_FINAL_BLOCKS`, `MISSING_KEY`, `MISSING_VENUE_NAME`, `SCHEMA_FAILURES`; the counter `EXACT_MATCHED_EXCLUDED` of the first version is gone. `EXACT_GROUP_MEMBERS_COLLAPSED` counts only final drops (a block that ended within the cap). Maxima from `_task-stats/`: `LARGEST_GROUP_SIZE` (any round; for a spilled block all arrived members, else the blocked members), `LARGEST_BLOCK_BEFORE_REKEY` (level 0), `LARGEST_BLOCK_AFTER_REKEY` (largest emitted block), `LARGEST_OVERSIZE_BLOCK`. `BlockingResult.counters` adds the rounds (maxima: the largest). |
++| Block-size histograms (P4-28) | Two histograms in each round's `_task-stats/round=NN/job-summary.json` under `histograms` (and printed by the driver, and in `JobResult.histograms`; `BlockingResult.histograms` sums the rounds): `blockSizeArrived` (for each blocking key, the number of distinct members that reached it, collapsed ones included) and `blockSizeBlocked` (the members the block holds after the final collapse; for a spilled block the same as arrived). Buckets are powers of two, `1` to `16777216`, and `gt_16777216`, in increasing order, summed over the reducers. Each blocking key counts once, so in each round the bucket counts add up to `SINGLETON_BLOCKS` + `BLOCKS_EMITTED` + the records of `oversize-block-summaries/`. Phase 5 uses them with the candidate count to choose `maxBlockSize` (P4-28). |
+ | Reject conditions | `missing_blocking_key`, `schema_failure` |
+ | Expected reducers | `numReducers` per round |
+ | Prefixes | in: `<hadoop prefix>/j07-publication-team/`, `j01-dblp-extract/` and `j02-source-normalize/` (venues), `j04-exact-identifier-join/` (the root); out: `.../j05-blocking-key/round=NN/` |
+ | Compression | map output `DefaultCodec`, output gzip |
+ | Idempotency | run ID in the path; the output does not depend on the reducer count or the arrival order (a test compares two run IDs and two reducer counts) |
+-| Test fixture | `BlockingSpec`: 24 "Wei Wang" papers (one block of 24, `maxBlockSize` 5, split by the year level), 7 works titled "Editorial" (still oversize after the last level), 7 mentions of one author with no finer key, one author with no key; `ExactCollapseSpec`: J04's real output into J05, with a complete group whose members share a key (collapsed), the same group with one member under another name variant (blocked), the review-finding-2 conflict example, truncated groups, and the block cap; `BlockSideTablesSpec`: the group table; `ExportSpec`: the samples with J04's root |
++| Test fixture | `BlockingSpec`: 24 "Wei Wang" papers (one block of 24, `maxBlockSize` 5, split by the year level), 7 works titled "Editorial" (still oversize after the last level), 7 mentions of one author with no finer key, one author with no key; `ExactCollapseSpec`: J04's real output into J05, with a complete group whose members share a key (collapsed), the same group with one member under another name variant (blocked), the review-finding-2 conflict example, truncated groups, and the block cap; `CollapseSpillSpec`: the P4-21 cap-2 example (m1, x, y, m2, u), a collapse buffer that overflows and the last-level listing, the P4-22 member that is in a complete and a truncated group (listed e1, evicted e3), the block-size histograms, and the stale `_task-stats/` rows; `BlockSideTablesSpec`: the group table; `ExportSpec`: the samples with J04's root |
+ 
+ ### J06 CandidateJoinJob (`org.scholarchain.hadoop.CandidateJoinJob`)
+ 
+@@ -277,14 +285,29 @@ writes `<base>/j05-blocking-key/snapshot=<s>/run=<r>/round=NN/`.
+ bash modules/hadoop/scripts/run-local-chain.sh LABEL RUNHEX64 [MAXTEAM [MAXBLOCK [REDUCERS]]]
+ ```
+ 
+-`modules/hadoop/scripts/run-local-chain.sh` is the only documented way to run J01 to J09 locally. It runs
+-the nine jobs one after the other on the repository samples, passes the manifest snapshot labels and J04's
+-output root to J05, and writes below `modules/hadoop/target/local-chain/run-LABEL/`. `RUNHEX64` is 64 hex
+-digits (the run ID is `sc-run:v1:RUNHEX64`); the same input with another `RUNHEX64` must give a logically
+-equal result (`RunCompare`). Put Hadoop generic options in the environment variable
++`modules/hadoop/scripts/run-local-chain.sh` is the driver for the whole chain J01 to J09 on the repository
++samples. It runs the nine jobs one after the other, passes the manifest snapshot labels (one per J01 input)
++and J04's output root to J05, and writes below `modules/hadoop/target/local-chain/run-LABEL/`. `RUNHEX64` is
++64 hex digits (the run ID is `sc-run:v1:RUNHEX64`); the same input with another `RUNHEX64` must give a
++logically equal result (`RunCompare`). Put Hadoop generic options in the environment variable
+ `HADOOP_GENERIC_OPTS`, for example `HADOOP_GENERIC_OPTS="-D mapreduce.job.counters.max=200"`. The script
+ submits nothing to AWS and uses no network.
+ 
++### Locally (the DBLP-only tier chain)
++
++```text
++bash modules/hadoop/scripts/run-tier-chain.sh LABEL RUNHEX64 TIERFILE [MAXTEAM [MAXBLOCK [REDUCERS]]]
++```
++
++`modules/hadoop/scripts/run-tier-chain.sh` is the second driver (P4-26 item 6, amending P4-12): the DBLP-only
++chain for a tier file (`datasets/raw/dblp/2026-11-01/subsets/tier-*/dblp-tier-*.xml.bz2`), for real-scale
++smoke runs. It runs J01, J03, J04, J07, J08, J05, J06 and J09 (no J02) as one `sbt` command per job, prints
++the wall seconds of each job, and writes below `modules/hadoop/target/tier-chain/run-LABEL/`. Like the local
++chain it passes the manifest label of its input (`dblp.xml.2026-11-01`, the dump and the tiers cut from it) and
++J04's output root to J05 (`--j04-output`), and uses `REDUCERS` (default 2). `SnapshotLabelsSpec` checks the
++labels on the command lines of both drivers against the manifest, and that both pass `--j04-output`.
++It submits nothing to AWS and uses no network.
++
+ ### Locally (one job)
+ 
+ Hadoop is a `Provided` dependency, so it is not on the runtime classpath of `hadoop/runMain`, which fails
+@@ -303,7 +326,7 @@ example). The output lists every counter, then `max NAME = value` for the job ma
+ Options of every job: `--snapshot` (the run's snapshot: it names the output directory and is the
+ provenance snapshot of the records that J03 to J09 derive), `--run-id`, `--output-base`, and
+ `--max-team-size`, `--max-block-size`, `--reducers`, which override the configuration for a bounded local
+-run. Each job's own options are in its `main`: J01 `--input`, `--input-snapshots`, `--dtd`,
++run. Each job's own options are in its `main`: J01 `--input`, `--input-snapshots` (one label per input), `--dtd`,
+ `--record-types`; J02 `--openalex`, `--crossref`, `--orcid` and `--snapshot-openalex`,
+ `--snapshot-crossref`, `--snapshot-orcid`; J03 `--works`, `--mentions`, `--researchers`; J04 `--index`;
+ J05 `--mention-inputs`, `--work-inputs`, `--venues`, `--j04-output` (J04's output root); J06
+@@ -334,6 +357,11 @@ the value, and a job's `-D <job key>=<value>` overrides both for one run. The jo
+ | `hadoop.maxSideTableEntries` | 5000000 | `SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES` | `scholarchain.j05.maxSideTableEntries` | J05 tables |
+ | `hadoop.skipSameWorkPairs` | true | `SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS` | `scholarchain.j06.skipSameWorkPairs` | J06 |
+ 
++`hadoop.dblpLookBehindBytes` must be greater than `hadoop.dblpMaxMarkupBytes` (core's `ConfigLoader.validate`
++rule, P4-26 8b; the default look-behind 262144 is 4 times the default markup limit). `HadoopSettings.fromEnv`
++reads only the `hadoop` section, so it applies the same `hadoop` rules with the same messages instead of
++calling `validate`, which needs the storage, LLM and embedding keys too; `UnitSpec` tests the rule on both.
++
+ The blocking-key parameters (`KeyParams.V1`) are part of the versioned key definition `k1` of
+ `entityResolutionKeys`; changing them means a new key version, like the normalization versions (P4-10).
+ 
+@@ -341,7 +369,10 @@ The blocking-key parameters (`KeyParams.V1`) are part of the versioned key defin
+ 
+ Every record carries the manifest label of its input in `provenance.snapshot`, verbatim from
+ `datasets/dataset-manifest.yaml`. A test (`SnapshotLabelsSpec`) reads the manifest as text and checks that
+-every label used here and in `run-local-chain.sh` appears in it.
++every label used here appears in it, and that the labels on the **command lines** of `run-local-chain.sh` and
++`run-tier-chain.sh` (the `--input-snapshots` and `--snapshot-<source>` values, and the run's snapshot; not the
++comment header) are exactly the expected ones and have the shape of a manifest label. The test fails when one
++of them is changed, for example to `openalex.sample.2026-11-11`.
+ 
+ | Input | Label |
+ |---|---|
+@@ -352,7 +383,8 @@ every label used here and in `run-local-chain.sh` appears in it.
+ | Crossref sample | `crossref-api.2026-11-11` |
+ | ORCID sample | `orcid-public-api-v3.0.2026-11-11` |
+ 
+-J01 takes one label for each `--input` (`--input-snapshots`), J02 one for each source
++J01 takes one label for each `--input` (`--input-snapshots`); with more than one input, every input needs its
++own label, and one label or `--snapshot-dblp` is refused (P4-23). J02 takes one for each source
+ (`--snapshot-openalex`, `--snapshot-crossref`, `--snapshot-orcid`). A run with a missing label is refused;
+ the run's `--snapshot` is never used in its place. The run's snapshot only names the output directories
+ and stamps the records that J03 to J09 derive; the local chain uses `dblp.xml.2026-11-01` for it.
+@@ -379,9 +411,15 @@ present, that the bytes are equal (P4-14). The earlier copy lacked the trailing
+ - J05 loads the venue names (mappers) and J04's groups (reducers) into memory. Each table has a cap
+   (`hadoop.maxSideTableEntries`) and the task fails above it. Above that scale the join needs a
+   reduce-side step. The collapse of exact-group members works inside one block: members of a group that
+-  share no block key are all blocked (the volume saving applies only where they share a key).
+-- A truncated or conflict group never collapses: its members all reach blocking, and they are unresolved
+-  for Phase 5, which uses only `exact-matches/` as must-link evidence.
++  share no block key are all blocked (the volume saving applies only where they share a key). A collapse
++  is void in a block that spills (P4-21): its members are re-keyed with the rest, so the saving applies
++  only to blocks that end within the cap.
++- A truncated or conflict group never collapses (P4-22): the members it lists and the members J04 evicted
++  to `oversize-groups/` all reach blocking, also when they are in a complete group as well. They are
++  unresolved for Phase 5, which uses only `exact-matches/` as must-link evidence.
++- J01 writes the `SourceRecordDetails` of every record without validating them with core's validator, so a
++  record with a blank `rel:*` field is kept in `source-record-details/` as it is. J09 does not export
++  `source-record-details/` or `non-person-homepages/`.
+ - J06 computes the features of all pairs of a block in the mapper. The cost is bounded by
+   `maxBlockSize`^2 / 2 pairs per block. Pairs that occur under several keys are computed once per key.
+ - A block that is still oversize at the last level, and a member with no finer key, are written to
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+index f05a373..1777efb 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+@@ -10,6 +10,7 @@ import org.scholarchain.core.{
+   ByteOrder,
+   EntityKind,
+   ExactIdentifierGroup,
++  OversizeGroupMember,
+   Provenance,
+   SchemaVersions,
+   SourceType,
+@@ -30,9 +31,9 @@ object BlockingKeysConf {
+   /** J01 and J02 `venues/` directories: venue ID to venue name. */
+   val Venues: String = "scholarchain.j05.venues"
+ 
+-  /** J04 output roots (P4-2). A block reducer reads `exact-matches/`, `exact-conflicts/` and
+-    * `exact-truncated/` below each root, and blocks only the first member of each complete group
+-    * that it sees in a block.
++  /** J04 output roots (P4-2). A block reducer reads `exact-matches/`, `exact-conflicts/`,
++    * `exact-truncated/` and `oversize-groups/` below each root, and blocks only the first member of
++    * each complete group that it sees in a block.
+     */
+   val ExactRoots: String = "scholarchain.j05.exactRoots"
+ 
+@@ -108,14 +109,16 @@ object BlockSideTables {
+   }
+ }
+ 
+-/** What a J05 reducer knows about J04's groups (P4-2), read from `exact-matches/`,
+-  * `exact-conflicts/` and `exact-truncated/` below each J04 output root. Only mentions and works
+-  * are kept, because only they are blocked.
++/** What a J05 reducer knows about J04's groups (P4-2, P4-22), read from `exact-matches/`,
++  * `exact-conflicts/`, `exact-truncated/` and `oversize-groups/` below each J04 output root. Only
++  * mentions and works are kept, because only they are blocked.
+   *
+   *   - `groupsOf`: for a member of a complete group (a group in `exact-matches/`), the IDs of the
+   *     complete groups that hold it. A group ID has no meaning outside this table.
+-  *   - `neverDropped`: the members of a conflict group or of a truncated group. Such a member is
+-  *     never collapsed: its group is evidence of a clash or is incomplete.
++  *   - `neverDropped`: every member of a conflict group or of a truncated group, the members that
++  *     the group record lists and the members that J04 evicted to `oversize-groups/`. Such a member
++  *     is never collapsed, even when it is also in a complete group: its other group is evidence of
++  *     a clash or is incomplete.
+   *
+   * The tables are read-only after `setup`. A table above `maxSideTableEntries` fails the task.
+   */
+@@ -156,6 +159,14 @@ object ExactGroupTable {
+             BlockSideTables.guard(conf, never.size, "the conflict and truncated member table")
+           }
+         }
++        // P4-22: the members that a truncated or conflict group does not list (they were evicted
++        // at J04's cap) are members of that group too, and are never dropped either
++        SideInputs.foreachLine(conf, List(base + "/oversize-groups")) { line =>
++          val m = upickle.default.read[OversizeGroupMember](line)
++          if (m.entityKind == EntityKind.MentionEntity || m.entityKind == EntityKind.WorkEntity)
++            never += m.entityId
++          BlockSideTables.guard(conf, never.size, "the conflict and truncated member table")
++        }
+       }
+       new ExactGroupTable(groupsOf.toMap, never.toSet)
+     }
+@@ -351,14 +362,29 @@ class PendingBlockMapper extends BlockMapperBase {
+   * DUPLICATE_MEMBERS, in a small group and in an oversize group alike. A member that was re-keyed
+   * from several oversize groups leaves one copy in each of them.
+   *
+-  * Exact groups (P4-2). Members arrive in ID order, so in a block the first member of a complete
+-  * exact group (J04 `exact-matches/`) that the reducer sees is the smallest one. It is blocked. A
+-  * later member is dropped only when every complete group that holds it already has a blocked
+-  * member in this block (EXACT_GROUP_MEMBERS_COLLAPSED); the exact match already links them. A
+-  * member that is in a conflict group or in a truncated group is never dropped. A dropped member is
+-  * not counted toward `maxBlockSize`. The set of groups seen in one block is bounded by
+-  * `maxSideTableEntries`; beyond it a group is not tracked (EXACT_COLLAPSE_UNTRACKED_GROUPS) and
+-  * its later members are blocked.
++  * Exact groups (P4-2, P4-21, P4-22). Members arrive in ID order, so in a block the first member of
++  * a complete exact group (J04 `exact-matches/`) that the reducer sees is the smallest one. It is
++  * blocked. A later member is collapsed when every complete group that holds it already has a
++  * blocked member in this block; the exact match already links them. A member that is in a conflict
++  * group or in a truncated group (listed, or evicted to `oversize-groups/`) is never collapsed. A
++  * collapsed member is not counted toward `maxBlockSize`.
++  *
++  * A collapse is final only in a block that ends within the cap (P4-21). The reducer keeps the
++  * collapsed members in the same buffer as the blocked ones, marked as collapsed. If the block ends
++  * within the cap they are dropped and counted (EXACT_GROUP_MEMBERS_COLLAPSED counts only these
++  * final drops). If the block spills, the collapse is void: every member, collapsed or not, and
++  * every member after the spill, is re-keyed with the next finer level (or listed in
++  * `oversize-blocks/` at the last level), and at the finer level the collapse is applied again from
++  * the start, with that block's own members. The buffer holds at most `maxBlockSize` blocked
++  * members and at most `maxBlockSize` collapsed ones; a collapse buffer that overflows is a spill
++  * (OVERSIZE_BLOCKS). The set of groups seen in one block is bounded by `maxSideTableEntries`;
++  * beyond it a group is not tracked (EXACT_COLLAPSE_UNTRACKED_GROUPS) and its later members are
++  * blocked.
++  *
++  * The reducer records two size histograms in `_task-stats/` (P4-28, see [[SizeHistogram]]):
++  * `blockSizeArrived` (distinct members that reached the key, collapsed ones included) and
++  * `blockSizeBlocked` (members the block holds after the final collapse; for a spilled block, all
++  * arrived members).
+   */
+ class BlockReducer extends BaseReducer {
+   override protected def jobName: String = JobNames.J05
+@@ -372,12 +398,20 @@ class BlockReducer extends BaseReducer {
+   private var exact: ExactGroupTable = ExactGroupTable.Empty
+   private var trackLimit = 0
+ 
++  private val arrivedHistogram = new SizeHistogram.Builder
++  private val blockedHistogram = new SizeHistogram.Builder
++
+   override def setup(context: RCtx): Unit = {
+     super.setup(context)
+     exact = ExactGroupTable.load(context.getConfiguration)
+     trackLimit = BlockSideTables.limit(context.getConfiguration)
+   }
+ 
++  override protected def taskHistograms: Map[String, Map[String, Long]] = Map(
++    "blockSizeArrived" -> arrivedHistogram.result,
++    "blockSizeBlocked" -> blockedHistogram.result
++  )
++
+   override protected def taskMaxima: Map[String, Long] = Map(
+     C.LargestBlock -> largestGroup,
+     C.LargestBlockBeforeRekey -> largestBeforeRekey,
+@@ -399,11 +433,14 @@ class BlockReducer extends BaseReducer {
+     val composite = key.toString
+     val blockingKey = composite.substring(0, composite.indexOf('\u0000'))
+     val cap = params.maxBlockSize
+-    val buffer = mutable.ArrayBuffer.empty[BlockEntry]
++    // (entry, collapsed): the collapse is void if the block spills (P4-21)
++    val buffer = mutable.ArrayBuffer.empty[(BlockEntry, Boolean)]
+     var previousId: String = null
+     var kind = ""
+     var level = 0
+-    var total = 0L
++    var arrived = 0L // distinct members that reached the key
++    var blocked = 0L // members that are not collapsed
++    var collapsed = 0L // buffered members that are collapsed
+     var rekeyed = 0L
+     var oversized = 0L
+     var spilling = false
+@@ -458,34 +495,42 @@ class BlockReducer extends BaseReducer {
+       if (id == previousId) count(context, C.DuplicateMembers)
+       else {
+         previousId = id
+-        val groups = exact.groups(id)
+-        if (groups.nonEmpty && !exact.neverDropped.contains(id) && groups.forall(seen.contains))
+-          count(context, C.ExactGroupMembersCollapsed)
++        arrived += 1
++        if (spilling) spill(e) // after a spill every member is re-keyed, collapsed or not
+         else {
+-          groups.foreach { g =>
+-            if (seen.size < trackLimit) seen += g
+-            else if (!untracked) {
+-              untracked = true
+-              count(context, C.ExactCollapseUntracked)
+-            }
+-          }
+-          total += 1
+-          if (spilling) spill(e)
++          val groups = exact.groups(id)
++          val drop =
++            groups.nonEmpty && !exact.neverDropped.contains(id) && groups.forall(seen.contains)
++          if (drop) collapsed += 1
+           else {
+-            buffer += e
+-            if (total > cap) {
+-              spilling = true
+-              count(context, C.OversizeBlocks)
+-              buffer.foreach(spill)
+-              buffer.clear()
++            groups.foreach { g =>
++              if (seen.size < trackLimit) seen += g
++              else if (!untracked) {
++                untracked = true
++                count(context, C.ExactCollapseUntracked)
++              }
+             }
++            blocked += 1
++          }
++          buffer += ((e, drop))
++          if (blocked > cap || collapsed > cap) {
++            spilling = true
++            count(context, C.OversizeBlocks)
++            buffer.foreach(x => spill(x._1)) // the collapsed members too (P4-21)
++            buffer.clear()
+           }
+         }
+       }
+     }
+ 
++    // the size of the block: all arrived members if it spilled, else the members left after the
++    // final collapse
++    val total = if (spilling) arrived else blocked
++    arrivedHistogram.add(arrived)
++    blockedHistogram.add(total)
+     if (total > largestGroup) largestGroup = total
+     if (level == 0 && total > largestBeforeRekey) largestBeforeRekey = total
++    if (!spilling && collapsed > 0) count(context, C.ExactGroupMembersCollapsed, collapsed)
+     if (spilling) {
+       if (rekeyed > 0) count(context, C.RekeyedBlocks)
+       if (oversized > 0) {
+@@ -508,7 +553,7 @@ class BlockReducer extends BaseReducer {
+     } else if (total == 1) count(context, C.SingletonBlocks)
+     else if (total >= 2) {
+       val members =
+-        buffer.toList.map(_.member).sortBy(_.entityId)(ByteOrder.ordering)
++        buffer.toList.filterNot(_._2).map(_._1.member).sortBy(_.entityId)(ByteOrder.ordering)
+       sink.writeJson(
+         "blocks",
+         BlockRecord(
+@@ -553,6 +598,15 @@ final case class BlockingResult(rounds: List[JobResult], outputPath: String) {
+ 
+   def counter(name: String): Long = counters.getOrElse(name, 0L)
+ 
++  /** The size histograms of all rounds, summed bucket by bucket (P4-28). */
++  def histograms: Map[String, Map[String, Long]] =
++    rounds
++      .flatMap(_.histograms.toList)
++      .groupBy(_._1)
++      .map { case (name, hs) =>
++        name -> hs.flatMap(_._2.toList).groupBy(_._1).map { case (b, xs) => b -> xs.map(_._2).sum }
++      }
++
+   def asJobResult: JobResult =
+     JobResult(
+       JobNames.J05,
+@@ -561,7 +615,8 @@ final case class BlockingResult(rounds: List[JobResult], outputPath: String) {
+       counters,
+       rounds.map(_.diagnostics).filter(_.nonEmpty).mkString("; "),
+       taskMaxima,
+-      rounds.map(_.taskStatsTasks).sum
++      rounds.map(_.taskStatsTasks).sum,
++      histograms
+     )
+ 
+   /** The `blocks/` directories of every round. */
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Bundles.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Bundles.scala
+index c07487e..7437fe2 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Bundles.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Bundles.scala
+@@ -63,6 +63,13 @@ object BundleKeys {
+     b.copy(venue = None, institutions = Nil, topics = Nil)
+ }
+ 
++/** The `kind` values of an [[ExtractBundle]] that the reducer treats specially. */
++object BundleKinds {
++
++  /** A homepage with a `publtype` (P4-24): details only, no researcher. */
++  val NonPersonHomepage = "non-person-homepage"
++}
++
+ object BundleSupport {
+ 
+   /** The dataset a bundle came from. */
+@@ -201,6 +208,11 @@ abstract class BundleReducer extends BaseReducer {
+       winner.details.foreach { d =>
+         sink.writeJson("source-record-details", d)
+         count(context, C.DetailsEmitted)
++        if (winner.kind == BundleKinds.NonPersonHomepage) {
++          sink.writeJson("non-person-homepages", d)
++          count(context, C.NonPersonHomepages)
++          count(context, C.nonPersonHomepageCounter(d.publtype))
++        }
+       }
+       winner.workTopicLinks.foreach { l =>
+         sink.writeJson("work-topic-links", l)
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Cli.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Cli.scala
+index 6e0f31a..c0fc974 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Cli.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Cli.scala
+@@ -115,6 +115,12 @@ object Cli {
+             println("  max " + k + " = " + v)
+           }
+         }
++        r.histograms.toList.sortBy(_._1).foreach { case (name, h) =>
++          println("  histogram " + name + " (bucket upper bound = count)")
++          h.toList.sortBy(_._1)(SizeHistogram.bucketOrder).foreach { case (b, n) =>
++            println("    " + (if (b == SizeHistogram.Overflow) b else "<= " + b) + " = " + n)
++          }
++        }
+         if (!r.success) {
+           System.err.println("failure: " + r.diagnostics)
+           1
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
+index 78a9597..b80954b 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
+@@ -19,6 +19,7 @@ import org.scholarchain.core.{
+   WorkRecord
+ }
+ import org.scholarchain.hadoop.{
++  BundleKinds,
+   C,
+   ContentVersion,
+   ExtractBundle,
+@@ -96,9 +97,48 @@ object DblpMapping {
+       policy: String
+   ): Either[MappingFailure, MappedRecord] =
+     if (DblpRecordTypes.PersonTypes.contains(rec.recordType))
+-      mapPerson(rec, snapshot, runId, policy)
++      if (isNonPerson(rec)) mapNonPerson(rec, snapshot, runId, policy)
++      else mapPerson(rec, snapshot, runId, policy)
+     else mapPublication(rec, snapshot, runId, policy)
+ 
++  /** A homepage record with any `publtype` is not a person (P4-24): `disambiguation` pages list
++    * people who share a name, `group` pages describe a group, `noshow` pages are hidden. Only a
++    * homepage without a `publtype` is a person.
++    */
++  def isNonPerson(rec: DblpRecord): Boolean = rec.publtype.exists(_.trim.nonEmpty)
++
++  /** The record of a non-person homepage: its [[SourceRecordDetails]] (which carries the
++    * `publtype`) and nothing else. No researcher, no affiliation link and no institution is made,
++    * so the record reaches no identifier index, no exact group and no blocking input (P4-24).
++    */
++  private def mapNonPerson(
++      rec: DblpRecord,
++      snapshot: String,
++      runId: String,
++      policy: String
++  ): Either[MappingFailure, MappedRecord] = {
++    // the details are built as for every other record (they are not validated: a blank value of a
++    // `rel` field in a source record would otherwise reject the whole record)
++    val d = details(rec, prov(rec.key, snapshot, runId, policy))
++    Right(
++      MappedRecord(
++        ExtractBundle(
++          SchemaVersions.Records,
++          BundleKinds.NonPersonHomepage,
++          rec.key,
++          contentVersion(rec, runId, List(Json.write(d))),
++          None,
++          Nil,
++          None,
++          None,
++          Some(d)
++        ),
++        Nil,
++        0
++      )
++    )
++  }
++
+   /** `mdate|hash`. The hash is of the records without the run ID, so the same input gives the same
+     * version in every run, and a tie between two copies with one mdate is decided the same way.
+     */
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
+index 0c2d017..7b939fc 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
+@@ -189,9 +189,10 @@ object DblpExtractJob {
+     (if (matched.isEmpty) List(p) else matched).map(m => fs.makeQualified(m).toString)
+   }
+ 
+-  /** `inputLabels`: one snapshot label for each input, or one label for all of them (P4-3). With
+-    * none, the `dblp` label in `params.sourceSnapshots` applies to all. A run that finds no label
+-    * is refused with an IllegalArgumentException; the run's snapshot is never used in its place.
++  /** `inputLabels`: one snapshot label for each input (P4-3, P4-23). With a single input and none,
++    * the `dblp` label in `params.sourceSnapshots` applies. With more than one input, one label for
++    * all of them, or none, is refused. A run that finds no label is refused with an
++    * IllegalArgumentException; the run's snapshot is never used in its place.
+     */
+   def configure(
+       base: Configuration,
+@@ -237,7 +238,9 @@ object DblpExtractJob {
+     Jobs.run(job, JobNames.J01, out)
+   }
+ 
+-  /** `--input a,b` with `--input-snapshots la,lb` (one label for each input, or one for all). */
++  /** `--input a,b` with `--input-snapshots la,lb` (one label for each input; one input may use
++    * `--snapshot-dblp` instead).
++    */
+   def drive(conf: Configuration, cli: Cli): Either[String, JobResult] =
+     for {
+       params <- cli.jobParams(sys.env)
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
+index 5854907..92cb0f0 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
+@@ -14,9 +14,7 @@ import org.scholarchain.core.{ConfigLoader, HadoopConfig, Ids, SourceType}
+   * (for example by `-D name=value`) is never replaced.
+   *
+   * J01 and J02 refuse to run unless every input has its own snapshot label (P4-3); there is no
+-  * switch and no fallback. `requireLabels` is a deprecated no-op that only keeps the integration
+-  * tests under the tests directory (which still pass it) compiling; remove it when test-engineer
+-  * drops that argument.
++  * switch and no fallback.
+   */
+ final case class JobParams(
+     snapshot: String,
+@@ -30,9 +28,7 @@ final case class JobParams(
+     dblpMaxMarkupBytes: Option[Int] = None,
+     dblpLookBehindBytes: Option[Long] = None,
+     maxSideTableEntries: Option[Int] = None,
+-    skipSameWorkPairs: Option[Boolean] = None,
+-    @deprecated("no effect: J01 and J02 always require labels (P4-3)", "phase-04 repair-01")
+-    requireLabels: Boolean = false
++    skipSameWorkPairs: Option[Boolean] = None
+ ) {
+ 
+   /** Snapshot label of one source dataset; falls back to the run's snapshot. J01 and J02 never use
+@@ -158,6 +154,11 @@ object JobParams {
+ /** Reads the `hadoop` section of core's layered configuration without needing the storage, LLM or
+   * embedding keys. Defaults come from core's `scholarchain-defaults.conf`; environment variables
+   * (SCHOLARCHAIN_HADOOP_*) override them. Every field of core's `HadoopConfig` is read (P4-10).
++  *
++  * `ConfigLoader.validate` takes the whole `ScholarChainConfig`, which needs the storage, LLM and
++  * embedding keys that a Hadoop driver does not have, so the `hadoop` rules are checked here with
++  * the same messages. When core adds a `hadoop` rule, it must be added here too (UnitSpec tests
++  * each rule, including look-behind greater than the markup limit).
+   */
+ object HadoopSettings {
+ 
+@@ -184,6 +185,14 @@ object HadoopSettings {
+         if (maxRecord > 0) Nil else List("hadoop.dblpMaxRecordBytes must be > 0"),
+         if (maxMarkup > 0) Nil else List("hadoop.dblpMaxMarkupBytes must be > 0"),
+         if (lookBehind >= 0L) Nil else List("hadoop.dblpLookBehindBytes must be >= 0"),
++        // core's rule (ConfigLoader.validate): a split start is exact only when the look-behind
++        // reaches back further than the longest markup the scanner reads
++        if (lookBehind > maxMarkup.toLong) Nil
++        else
++          List(
++            "hadoop.dblpLookBehindBytes must be greater than hadoop.dblpMaxMarkupBytes, got " +
++              lookBehind + " and " + maxMarkup
++          ),
+         if (sideTable > 0) Nil else List("hadoop.maxSideTableEntries must be > 0")
+       ).flatten
+       if (problems.isEmpty)
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
+index f1f5e6d..302280c 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
+@@ -38,6 +38,19 @@ object C {
+   val ResearchersEmitted = "RESEARCHERS_EMITTED"
+   val VenuesEmitted = "VENUES_EMITTED"
+   val DetailsEmitted = "DETAILS_EMITTED"
++
++  /** Homepage records with a `publtype` (J01, P4-24), and one counter per known `publtype`. A
++    * `publtype` outside the known list is counted in `NON_PERSON_HOMEPAGES_OTHER`, so the number of
++    * counters stays bounded whatever the data; the record keeps its own `publtype` value.
++    */
++  val NonPersonHomepages = "NON_PERSON_HOMEPAGES"
++  val KnownHomepageTypes: List[String] = List("disambiguation", "group", "noshow")
++
++  def nonPersonHomepageCounter(publtype: Option[String]): String =
++    publtype.map(_.trim.toLowerCase) match {
++      case Some(t) if KnownHomepageTypes.contains(t) => NonPersonHomepages + "_" + t.toUpperCase
++      case _                                         => NonPersonHomepages + "_OTHER"
++    }
+   val EditorsNotEmitted = "EDITOR_ELEMENTS_NOT_EMITTED"
+   val InvalidIdentifiers = "INVALID_IDENTIFIERS"
+   val InvalidYears = "INVALID_YEARS"
+@@ -82,8 +95,10 @@ object C {
+   val OversizeMembers = "OVERSIZE_MEMBERS"
+   val OversizeFinalBlocks = "OVERSIZE_FINAL_BLOCKS"
+ 
+-  /** Members of a complete exact group that a block reducer did not block, because a smaller member
+-    * of the same group is in that block (P4-2). They do not count toward the block cap.
++  /** Members of a complete exact group that a block reducer dropped for good, because a smaller
++    * member of the same group is in that block and the block ended within the cap (P4-2, P4-21). A
++    * member that was collapsed in a block that then spilled is re-keyed, not dropped, and is not
++    * counted here. They do not count toward the block cap.
+     */
+   val ExactGroupMembersCollapsed = "EXACT_GROUP_MEMBERS_COLLAPSED"
+ 
+@@ -325,6 +340,11 @@ abstract class BaseReducer extends Reducer[Text, Text, Text, Text] {
+   /** The maxima of this task, written to `_task-stats/` at the end. */
+   protected def taskMaxima: Map[String, Long] = Map.empty
+ 
++  /** The size histograms of this task (name to bucket to count), written to `_task-stats/` with the
++    * maxima and summed over the tasks by the driver (P4-28).
++    */
++  protected def taskHistograms: Map[String, Map[String, Long]] = Map.empty
++
+   override def setup(context: RCtx): Unit = {
+     params = JobParams.fromConf(context.getConfiguration)
+     sink = new JsonSink(context)
+@@ -337,7 +357,7 @@ abstract class BaseReducer extends Reducer[Text, Text, Text, Text] {
+ 
+   override def cleanup(context: RCtx): Unit = {
+     sink.close()
+-    TaskStats.write(context, jobName, params.runId, taskMaxima)
++    TaskStats.write(context, jobName, params.runId, taskMaxima, taskHistograms)
+   }
+ }
+ 
+@@ -353,7 +373,8 @@ final case class JobResult(
+     counters: Map[String, Long],
+     diagnostics: String = "",
+     taskMaxima: Map[String, Long] = Map.empty,
+-    taskStatsTasks: Int = 0
++    taskStatsTasks: Int = 0,
++    histograms: Map[String, Map[String, Long]] = Map.empty
+ ) {
+   def counter(name: String): Long = counters.getOrElse(name, 0L)
+ }
+@@ -407,6 +428,8 @@ object Jobs {
+     * maximums and every counter is written next to the rows.
+     */
+   def run(job: Job, jobName: String, outputPath: String): JobResult = {
++    // rows of an earlier run of this output are never folded into this run's maxima (P4-26 8a)
++    TaskStats.clear(job.getConfiguration, new Path(outputPath))
+     val ok = job.waitForCompletion(true)
+     val counters = scala.collection.mutable.TreeMap.empty[String, Long]
+     val it = job.getCounters.getGroup(C.Group).iterator()
+@@ -421,7 +444,16 @@ object Jobs {
+     val stats = TaskStats.read(conf, out, jobName, runId)
+     val all = counters.toMap ++ stats.maxima
+     TaskStats.writeSummary(conf, out, jobName, runId, ok, stats, all)
+-    JobResult(jobName, ok, outputPath, all, diagnostics, stats.maxima, stats.tasks)
++    JobResult(
++      jobName,
++      ok,
++      outputPath,
++      all,
++      diagnostics,
++      stats.maxima,
++      stats.tasks,
++      stats.histograms
++    )
+   }
+ 
+   def provenance(
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SnapshotLabels.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SnapshotLabels.scala
+index fbc4676..5939082 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SnapshotLabels.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SnapshotLabels.scala
+@@ -26,10 +26,12 @@ object SnapshotLabels {
+     if (missing.nonEmpty) throw new IllegalArgumentException(missing.mkString("; "))
+   }
+ 
+-  /** J01: one label per input, in input order. `labels` is empty, one value for all inputs, or one
+-    * value for each input. With no label given, the label of the `dblp` source in the parameters
+-    * applies to every input; with none of those, the run is refused. There is no fallback to the
+-    * run's snapshot, for a command-line run or a programmatic one (P4-3).
++  /** J01: one label per input, in input order (P4-23). With one input, `labels` is that input's
++    * label; with none, the label of the `dblp` source in the parameters (`--snapshot-dblp`)
++    * applies, and with none of those the run is refused. With more than one input, every input
++    * needs its own label: one label for several inputs, `--snapshot-dblp` for several inputs, or
++    * any other count is refused, because one label on two datasets is a wrong provenance. There is
++    * no fallback to the run's snapshot, for a command-line run or a programmatic one (P4-3).
+     */
+   def forDblpInputs(
+       params: JobParams,
+@@ -38,10 +40,18 @@ object SnapshotLabels {
+   ): Either[String, List[String]] = {
+     val perInput: Either[String, List[String]] =
+       if (labels.size == inputs.size) Right(labels.toList)
+-      else if (labels.size == 1) Right(List.fill(inputs.size)(labels.head))
++      else if (inputs.size > 1 && labels.isEmpty)
++        Left(
++          s"no snapshot label for the ${inputs.size} DBLP inputs: give --input-snapshots with one " +
++            "label per --input; --snapshot-dblp is one label and is refused with more than one input"
++        )
++      else if (inputs.size > 1)
++        Left(
++          s"${inputs.size} inputs but ${labels.size} snapshot labels: every input needs its own label"
++        )
+       else if (labels.isEmpty)
+         params.sourceSnapshots.get(SourceType.Dblp.wire) match {
+-          case Some(l) => Right(List.fill(inputs.size)(l))
++          case Some(l) => Right(List(l))
+           case None    =>
+             Left(
+               "no snapshot label for the DBLP input (give --input-snapshots, one label per --input)"
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/TaskStats.scala b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/TaskStats.scala
+index b826eb1..f65c207 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/TaskStats.scala
++++ b/modules/hadoop/src/main/scala/org/scholarchain/hadoop/TaskStats.scala
+@@ -22,15 +22,52 @@ final case class TaskStatsRow(
+     runId: String,
+     kind: String,
+     task: Int,
+-    maxima: Map[String, Long]
++    maxima: Map[String, Long],
++    histograms: Map[String, Map[String, Long]] = Map.empty
+ )
+ 
+ object TaskStatsRow {
+   implicit val rw: ReadWriter[TaskStatsRow] = macroRW
+ }
+ 
+-/** The job maximums, folded from the rows of every task. */
+-final case class TaskStatsSummary(tasks: Int, maxima: Map[String, Long])
++/** The job maximums and size histograms, folded from the rows of every task. A histogram is summed
++  * over the tasks, bucket by bucket.
++  */
++final case class TaskStatsSummary(
++    tasks: Int,
++    maxima: Map[String, Long],
++    histograms: Map[String, Map[String, Long]] = Map.empty
++)
++
++/** A histogram of sizes with bounded, deterministic buckets (P4-28): the bucket of a size is the
++  * smallest power of two that is at least the size (1, 2, 4, 8, ...), and every size above
++  * 2^[[MaxExponent]] falls in the bucket [[Overflow]]. There are at most `MaxExponent + 2` buckets,
++  * whatever the data and the cap. The bucket counts add up across tasks.
++  */
++object SizeHistogram {
++  val MaxExponent = 24
++  val Overflow = "gt_" + (1L << MaxExponent)
++
++  def bucket(size: Long): String =
++    if (size <= 1L) "1"
++    else if (size > (1L << MaxExponent)) Overflow
++    else (1L << (64 - java.lang.Long.numberOfLeadingZeros(size - 1L))).toString
++
++  /** Buckets in increasing order of their upper bound, the overflow bucket last. */
++  val bucketOrder: Ordering[String] = Ordering.by[String, (Int, Long)] { b =>
++    if (b == Overflow) (1, 0L) else (0, b.toLong)
++  }
++
++  /** A task-local histogram. */
++  final class Builder {
++    private val counts = scala.collection.mutable.HashMap.empty[String, Long]
++    def add(size: Long): Unit = {
++      val b = bucket(size)
++      counts(b) = counts.getOrElse(b, 0L) + 1L
++    }
++    def result: Map[String, Long] = counts.toMap
++  }
++}
+ 
+ /** The per-task statistics output `_task-stats/`.
+   *
+@@ -51,18 +88,31 @@ object TaskStats {
+ 
+   private def kindOf(t: TaskType): String = if (t == TaskType.MAP) "m" else "r"
+ 
+-  /** Writes this task's row. Nothing is written when the task tracks no maximum. */
++  /** Removes the statistics rows of an output directory. The driver calls it before a job starts,
++    * so a rerun of the same output (for example after the output directory was deleted, with more
++    * reducers in the earlier run) never folds the rows of the earlier run into its maxima (P4-26
++    * 8a). Only this output's own `_task-stats/<output name>/` is removed.
++    */
++  def clear(conf: Configuration, output: Path): Unit = {
++    val dir = dirFor(output)
++    val fs = dir.getFileSystem(conf)
++    if (fs.exists(dir)) fs.delete(dir, true)
++  }
++
++  /** Writes this task's row. Nothing is written when the task tracks no maximum or histogram. */
+   def write(
+       ctx: TaskInputOutputContext[?, ?, ?, ?],
+       job: String,
+       runId: String,
+-      maxima: Map[String, Long]
++      maxima: Map[String, Long],
++      histograms: Map[String, Map[String, Long]] = Map.empty
+   ): Unit =
+-    if (maxima.nonEmpty) {
++    if (maxima.nonEmpty || histograms.nonEmpty) {
+       val conf = ctx.getConfiguration
+       val out = FileOutputFormat.getOutputPath(ctx)
+       val id = ctx.getTaskAttemptID.getTaskID
+-      val row = TaskStatsRow(1, job, runId, kindOf(id.getTaskType), id.getId, maxima)
++      val row =
++        TaskStatsRow(1, job, runId, kindOf(id.getTaskType), id.getId, maxima, histograms)
+       val file = new Path(dirFor(out), "%s-%06d.json".format(kindOf(id.getTaskType), id.getId))
+       val fs: FileSystem = file.getFileSystem(conf)
+       val os = fs.create(file, true)
+@@ -95,7 +145,15 @@ object TaskStats {
+         .flatMap(_.maxima.toList)
+         .groupBy(_._1)
+         .map { case (name, xs) => name -> xs.map(_._2).max }
+-      TaskStatsSummary(rows.size, maxima)
++      val histograms = rows
++        .flatMap(_.histograms.toList)
++        .groupBy(_._1)
++        .map { case (name, hs) =>
++          name -> hs.flatMap(_._2.toList).groupBy(_._1).map { case (b, xs) =>
++            b -> xs.map(_._2).sum
++          }
++        }
++      TaskStatsSummary(rows.size, maxima, histograms)
+     }
+   }
+ 
+@@ -123,6 +181,11 @@ object TaskStats {
+         }),
+         "counters" -> ujson.Obj.from(counters.toList.sortBy(_._1).map { case (k, v) =>
+           k -> ujson.Num(v.toDouble)
++        }),
++        "histograms" -> ujson.Obj.from(stats.histograms.toList.sortBy(_._1).map { case (n, h) =>
++          n -> ujson.Obj.from(h.toList.sortBy(_._1)(SizeHistogram.bucketOrder).map { case (b, v) =>
++            b -> ujson.Num(v.toDouble)
++          })
+         })
+       )
+       val os = fs.create(file, true)
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala
+index 02ec7f9..53ba632 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockSideTablesSpec.scala
+@@ -1,10 +1,17 @@
+ package org.scholarchain.hadoop
+ 
+ import java.nio.file.{Files, Path}
+-import org.scholarchain.core.{EntityKind, ExactIdentifierGroup, GroupMember, SourceType, Wire}
++import org.scholarchain.core.{
++  EntityKind,
++  ExactIdentifierGroup,
++  GroupMember,
++  OversizeGroupMember,
++  SourceType,
++  Wire
++}
+ 
+-/** J05's table of J04's groups (P4-2): read from the `exact-matches/`, `exact-conflicts/` and
+-  * `exact-truncated/` directories of a J04 output root.
++/** J05's table of J04's groups (P4-2, P4-22): read from the `exact-matches/`, `exact-conflicts/`,
++  * `exact-truncated/` and `oversize-groups/` directories of a J04 output root.
+   *
+   * Rule: a member of a complete group has the IDs of its complete groups; a member of a conflict or
+   * truncated group is never dropped; nothing depends on the order the directories are read in.
+@@ -32,10 +39,14 @@ class BlockSideTablesSpec extends munit.FunSuite {
+       prov
+     )
+ 
++  private def evictedLine(kind: EntityKind, id: String): String =
++    upickle.default.write(OversizeGroupMember(1, "doi:10.1/z", kind, id, prov))
++
+   private def root(
+       matches: List[ExactIdentifierGroup],
+       conflicts: List[ExactIdentifierGroup],
+-      truncated: List[ExactIdentifierGroup]
++      truncated: List[ExactIdentifierGroup],
++      evicted: List[(EntityKind, String)] = Nil
+   ): Path = {
+     val dir: Path = TestSupport.tempDir("sidetables")
+     def put(d: String, gs: List[ExactIdentifierGroup]): Unit =
+@@ -49,9 +60,17 @@ class BlockSideTablesSpec extends munit.FunSuite {
+     put("exact-matches", matches)
+     put("exact-conflicts", conflicts)
+     put("exact-truncated", truncated)
++    // the members that J04 evicted from a truncated group (P4-22)
++    if (evicted.nonEmpty) {
++      Files.createDirectories(dir.resolve("oversize-groups"))
++      Files.writeString(
++        dir.resolve("oversize-groups").resolve("part-r-00000"),
++        evicted.map { case (k, i) => evictedLine(k, i) }.mkString("", "\n", "\n")
++      )
++    }
+     // other J04 outputs below the root are not read
+-    Files.createDirectories(dir.resolve("oversize-groups"))
+-    Files.writeString(dir.resolve("oversize-groups").resolve("part-r-00000"), "{not a group}\n")
++    Files.createDirectories(dir.resolve("rejects"))
++    Files.writeString(dir.resolve("rejects").resolve("part-r-00000"), "{not a group}\n")
+     dir
+   }
+ 
+@@ -66,14 +85,23 @@ class BlockSideTablesSpec extends munit.FunSuite {
+       matches =
+         List(group("doi:10.1/x", List("m1", "m2", "m3")), group("doi:10.1/y", List("m2", "m4"))),
+       conflicts = List(group("orcid:0000-0002-1825-0097", List("m2", "m9"), conflict = true)),
+-      truncated = List(group("doi:10.1/z", List("t1", "t2"), truncated = true))
++      truncated = List(group("doi:10.1/z", List("t1", "t2"), truncated = true)),
++      // t3 was evicted from the truncated group, and m4 is evicted from one while it is in a
++      // complete group too (P4-22); a researcher is not blocked, so it is not kept
++      evicted = List(
++        (EntityKind.MentionEntity, "t3"),
++        (EntityKind.MentionEntity, "m4"),
++        (EntityKind.ResearcherEntity, "r1")
++      )
+     )
+     val t = load(r)
++    assertEquals(t.groups("m4").size, 1) // m4 is also in a complete group
++    assertEquals(t.groups("t3"), Nil)
+     assertEquals(t.groups("m1").size, 1)
+     assertEquals(t.groups("m2").size, 2) // m2 is in two complete groups
+     assertEquals(t.groups("m3"), t.groups("m1")) // same group ID
+     assertEquals(t.groups("m9"), Nil) // a conflict member is in no complete group
+-    assertEquals(t.neverDropped, Set("m2", "m9", "t1", "t2"))
++    assertEquals(t.neverDropped, Set("m2", "m9", "t1", "t2", "t3", "m4"))
+     assertEquals(t.groups("t1"), Nil)
+     assertEquals(t.groups("unknown"), Nil)
+   }
+diff --git a/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala
+new file mode 100644
+index 0000000..8ce9d49
+--- /dev/null
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala
+@@ -0,0 +1,364 @@
++package org.scholarchain.hadoop
++
++import org.apache.hadoop.fs.Path
++import org.scholarchain.core.{
++  EntityKind,
++  ExactIdentifierGroup,
++  IdentifierIndexEntry,
++  Provenance,
++  SourceType
++}
++
++/** P4-21, P4-22 and P4-28 at module level. Every case runs J04's real output into J05.
++  *
++  *   - P4-21 (review-report-2 finding 1): a collapse is final only in a block that ends within the
++  *     cap. If the block spills, every member is re-keyed with it, collapsed ones included.
++  *   - P4-22 (finding 2): J05 reads J04's `oversize-groups/` as well as `exact-truncated/`. A
++  *     member of a truncated group is never dropped, also when it is in a complete group.
++  *   - P4-28: J05 records two block-size histograms in `_task-stats/` and the job summary.
++  *
++  * IDs are `sc-mention:v1:<64 x char>`.
++  */
++class CollapseSpillSpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(600, "s")
++
++  private val Orc1 = "orcid:0000-0002-1825-0097"
++
++  private def id(c: Char): String = "sc-mention:v1:" + c.toString * 64
++
++  private def prov(i: String, run: String): Provenance =
++    Provenance(SourceType.Dblp, "snap", i, run, "p", 1)
++
++  private def entry(run: String, identifier: String, c: Char, all: List[String]): String =
++    upickle.default.write(
++      IdentifierIndexEntry(
++        1,
++        identifier,
++        identifier.takeWhile(_ != ':'),
++        EntityKind.MentionEntity,
++        id(c),
++        all,
++        prov(id(c), run)
++      )
++    )
++
++  private def input(run: String, c: Char, name: String, year: Int, all: List[String]): String =
++    upickle.default.write(
++      MentionBlockingInput(
++        1,
++        id(c),
++        "dblp:conf/x/W" + c,
++        name,
++        Some(year),
++        None,
++        Nil,
++        None,
++        all,
++        prov(id(c), run)
++      )
++    )
++
++  final case class Chained(j04: JobResult, j05: BlockingResult)
++
++  /** `j04Cap` is J04's group cap, `cap` the J05 block cap. */
++  private def chained(
++      label: String,
++      index: List[(String, Char, List[String])],
++      mentions: List[(Char, String, Int, List[String])],
++      j04Cap: Int,
++      cap: Int
++  ): Chained = {
++    val dir = TestSupport.tempDir(label)
++    val run = TestSupport.runId(label, 1)
++    val idx = TestSupport.write(
++      dir.resolve("index/part-0.jsonl"),
++      index.map { case (i, c, all) => entry(run, i, c, all) }.mkString("\n") + "\n"
++    )
++    val men = TestSupport.write(
++      dir.resolve("men/part-0.jsonl"),
++      mentions.map { case (c, n, y, all) => input(run, c, n, y, all) }.mkString("\n") + "\n"
++    )
++    val p4 = TestSupport.params(dir.resolve("out"), label, 1, maxBlock = j04Cap)
++    val p5 = TestSupport.params(dir.resolve("out"), label, 2, maxBlock = cap)
++    val conf = TestSupport.localConf(dir)
++    val j04 = ExactIdentifierJoinJob.run(conf, p4, List(idx.toString))
++    assert(j04.success, j04.diagnostics)
++    val j05 = BlockingKeyJob.run(
++      conf,
++      p5,
++      List(dir.resolve("men").toString),
++      Nil,
++      Nil,
++      List(j04.outputPath)
++    )
++    assert(j05.success, j05.rounds.map(_.diagnostics).mkString("; "))
++    Chained(j04, j05)
++  }
++
++  private def blockRecords(x: Chained): List[BlockRecord] =
++    x.j05.rounds
++      .flatMap(r => TestSupport.lines(r.outputPath, "blocks"))
++      .map(upickle.default.read[BlockRecord](_))
++
++  private def members(b: BlockRecord): Set[String] = b.members.map(_.entityId).toSet
++
++  // ----- P4-21 -----------------------------------------------------------------------------
++
++  // The reviewer's example, cap 2. Level 0 block `wang|y` holds m1, x, y, m2, u in ID order.
++  // m1 (1960) and m2 (2020) are in exact group G (ORCID 1). u ("Y. Wang", 2020) has no ID. At the
++  // level-0 block, m1 is blocked, x and y make 3 > 2, so the block spills. m2 came after m1 in G,
++  // so it was a collapse candidate. Before the fix m2 was dropped for good, and u met nobody in 2020.
++  private val reviewIndex =
++    List((Orc1, '1', List(Orc1)), (Orc1, '4', List(Orc1)))
++  private val reviewMentions = List(
++    ('1', "Yan Wang", 1960, List(Orc1)), // m1
++    ('2', "Yu Wang", 1980, Nil), // x
++    ('3', "Yi Wang", 2000, Nil), // y
++    ('4', "Yan Wang", 2020, List(Orc1)), // m2
++    ('5', "Y. Wang", 2020, Nil) // u
++  )
++
++  private lazy val review = chained("spill-review", reviewIndex, reviewMentions, 1000, 2)
++
++  test(
++    "P4-21: a member collapsed before a spill is re-keyed, so (u, m2) forms at the finer level"
++  ) {
++    val pair = blockRecords(review).filter(b => members(b).contains(id('4')))
++    assert(
++      pair.exists(b => members(b) == Set(id('4'), id('5')) && b.level >= 1),
++      "no finer block holds m2 and u: " + blockRecords(review).map(b => b.blockingKey -> members(b))
++    )
++  }
++
++  test("P4-21: the block spilled, and nothing was dropped for good") {
++    val r0 = review.j05.rounds.head
++    assertEquals(r0.counter(C.OversizeBlocks), 1L)
++    assertEquals(r0.counter(C.RekeyedMembers), 5L) // all five, collapsed candidate m2 included
++    // EXACT_GROUP_MEMBERS_COLLAPSED counts only final drops: none here, in any round
++    assertEquals(review.j05.counter(C.ExactGroupMembersCollapsed), 0L)
++    // the summary of the spilled block counts all five arrived members
++    val s = TestSupport
++      .lines(r0.outputPath, "oversize-block-summaries")
++      .map(upickle.default.read[OversizeBlockSummary](_))
++    assertEquals(
++      s.map(x => (x.blockingKey, x.blockSize, x.rekeyedMembers)),
++      List(("rk1|0|wang|y", 5L, 5L))
++    )
++  }
++
++  test("P4-21: at the finer level the collapse is applied again from the start") {
++    // m1 and m2 are in G but in different year blocks (1960, 2020), so neither collapses; and a
++    // block that holds both ends within the cap and drops the later one, counted once
++    val chain = chained(
++      "spill-again",
++      reviewIndex,
++      List(
++        ('1', "Yan Wang", 2020, List(Orc1)), // m1
++        ('2', "Yu Wang", 1980, Nil),
++        ('3', "Yi Wang", 2000, Nil),
++        ('4', "Yan Wang", 2020, List(Orc1)), // m2: same year as m1
++        ('5', "Y. Wang", 2020, Nil)
++      ),
++      1000,
++      2
++    )
++    val r0 = chain.j05.rounds.head
++    assertEquals(r0.counter(C.OversizeBlocks), 1L)
++    // round 1: the 2020 blocks hold m1, m2 and u. m1 is blocked, m2 is collapsed, u is blocked:
++    // two members, within the cap, so the collapse is final there (two keys per mention: 2020 and
++    // 2020h, so the drop happens in two blocks)
++    val finer = blockRecords(chain).filter(_.level == 1)
++    assert(finer.exists(b => members(b) == Set(id('1'), id('5'))), finer.toString)
++    assert(!finer.exists(b => members(b).contains(id('4'))), finer.toString)
++    assertEquals(chain.j05.rounds(1).counter(C.ExactGroupMembersCollapsed), 2L)
++  }
++
++  test(
++    "P4-21: a collapse buffer that overflows is a spill; at the last level every member is listed"
++  ) {
++    // one complete group of four mentions with one name and one year. Cap 2: g1 is blocked, g2 to
++    // g4 collapse, 3 > 2 collapsed members is a spill. The next level gives the same block, which
++    // spills again; no finer key exists, so all four members, collapsed ones included, are listed in
++    // oversize-blocks/. Nothing is dropped.
++    val chain = chained(
++      "spill-buffer",
++      List('1', '2', '3', '4').map(c => (Orc1, c, List(Orc1))),
++      List('1', '2', '3', '4').map(c => (c, "Dee Kay", 2020, List(Orc1))),
++      1000,
++      2
++    )
++    val listed = chain.j05.rounds
++      .flatMap(r => TestSupport.lines(r.outputPath, "oversize-blocks"))
++      .map(upickle.default.read[OversizeBlockMember](_))
++    // a mention has two year keys (2020 and 2020h); each block lists all four members
++    val byBlock =
++      listed.groupBy(_.blockingKey).map { case (k, ms) => k -> ms.map(_.entityId).sorted }
++    assertEquals(byBlock.keySet.size, 2)
++    byBlock.values.foreach(ms => assertEquals(ms, List('1', '2', '3', '4').map(id).sorted))
++    assertEquals(blockRecords(chain), Nil)
++    assertEquals(chain.j05.counter(C.ExactGroupMembersCollapsed), 0L)
++    assertEquals(chain.j05.rounds.head.counter(C.OversizeBlocks), 1L)
++    assert(chain.j05.counter(C.OversizeFinalBlocks) >= 1L)
++  }
++
++  // ----- P4-22 -----------------------------------------------------------------------------
++
++  // Reviewer's example. ORCID X is held by e1 < e2 < e3: with J04 cap 2 the group is truncated,
++  // e3 is evicted to oversize-groups/. e1 is also in complete group B with g < e1, and e3 is in
++  // complete group A with h < e3. All five share one key. e1 is listed in exact-truncated/ and e3 is
++  // only in oversize-groups/. Neither may be collapsed.
++  private val GroupB = "openalex:A2" // g, e1
++  private val GroupA = "openalex:A1" // h, e3
++  private val truncIndex = List(
++    (Orc1, '2', List(Orc1, GroupB)), // e1
++    (Orc1, '3', List(Orc1)), // e2
++    (Orc1, '5', List(Orc1, GroupA)), // e3
++    (GroupB, '1', List(GroupB)), // g
++    (GroupB, '2', List(Orc1, GroupB)), // e1
++    (GroupA, '4', List(GroupA)), // h
++    (GroupA, '5', List(Orc1, GroupA)) // e3
++  )
++  private val truncMentions = List(
++    ('1', "Dee Kay", 2020, List(GroupB)),
++    ('2', "Dee Kay", 2020, List(Orc1, GroupB)),
++    ('3', "Dee Kay", 2020, List(Orc1)),
++    ('4', "Dee Kay", 2020, List(GroupA)),
++    ('5', "Dee Kay", 2020, List(Orc1, GroupA))
++  )
++
++  private lazy val trunc = chained("trunc-both", truncIndex, truncMentions, 2, 1000)
++
++  test("P4-22: J04 puts e1 and e2 in exact-truncated/ and e3 in oversize-groups/") {
++    val t = TestSupport
++      .lines(trunc.j04.outputPath, "exact-truncated")
++      .map(upickle.default.read[ExactIdentifierGroup](_))
++    assertEquals(t.map(_.identifierKey), List(Orc1))
++    assertEquals(t.head.members.map(_.entityId), List(id('2'), id('3')))
++    assertEquals(
++      TestSupport.lines(trunc.j04.outputPath, "oversize-groups").map(ujson.read(_)("entityId").str),
++      List(id('5'))
++    )
++    val complete = TestSupport
++      .lines(trunc.j04.outputPath, "exact-matches")
++      .map(upickle.default.read[ExactIdentifierGroup](_))
++    assertEquals(complete.map(_.identifierKey).sorted, List(GroupA, GroupB))
++  }
++
++  test("P4-22: a member of a truncated group is never collapsed, listed or evicted") {
++    // e1 (listed in exact-truncated/) is in complete group B behind g; e3 (evicted, in
++    // oversize-groups/) is in complete group A behind h. Both are blocked.
++    val b = blockRecords(trunc)
++    assertEquals(
++      b.map(x => (x.blockingKey, members(x))),
++      List(("rk1|0|kay|d", (1 to 5).map(i => id(('0' + i).toChar)).toSet))
++    )
++    assertEquals(trunc.j05.counter(C.ExactGroupMembersCollapsed), 0L)
++  }
++
++  // ----- P4-28 -----------------------------------------------------------------------------
++
++  private def summary(r: JobResult): ujson.Value = {
++    val file = new java.io.File(
++      new java.io.File(TaskStats.dirFor(new Path(r.outputPath)).toUri.getPath),
++      TaskStats.SummaryFile
++    )
++    ujson.read(new String(java.nio.file.Files.readAllBytes(file.toPath), "UTF-8"))
++  }
++
++  private def hist(r: JobResult, name: String): Map[String, Long] =
++    summary(r)("histograms")(name).obj.map { case (k, v) => k -> v.num.toLong }.toMap
++
++  test("P4-28: the job summary of every J05 round has the block-size histograms") {
++    val r0 = review.j05.rounds.head
++    // round 0: one key with five arrived members (bucket 8); the spilled block keeps all five
++    assertEquals(hist(r0, "blockSizeArrived"), Map("8" -> 1L))
++    assertEquals(hist(r0, "blockSizeBlocked"), Map("8" -> 1L))
++    // in every round the histogram counts each reduce group once: singleton, block or spilled
++    review.j05.rounds.foreach { r =>
++      val summaries = TestSupport.lines(r.outputPath, "oversize-block-summaries").size.toLong
++      val groups = r.counter(C.SingletonBlocks) + r.counter(C.BlocksEmitted) + summaries
++      assertEquals(hist(r, "blockSizeArrived").values.sum, groups, r.outputPath)
++      assertEquals(hist(r, "blockSizeBlocked").values.sum, groups, r.outputPath)
++    }
++    // buckets are written in increasing order, as strings of the upper bound
++    val keys = summary(review.j05.rounds(1))("histograms")("blockSizeArrived").obj.keys.toList
++    assertEquals(keys, keys.sorted(SizeHistogram.bucketOrder))
++    // the summary is part of the run result as well
++    assertEquals(review.j05.histograms("blockSizeArrived").values.sum >= 2L, true)
++  }
++
++  test("P4-28: the histogram sees collapsed members: arrived and blocked sizes differ") {
++    // lee block of ExactCollapseSpec's shape: four mentions in one block, three of them in one
++    // group; cap 1000. 4 arrived, 2 blocked (bucket 4 and bucket 2)
++    val chain = chained(
++      "hist-collapse",
++      List('1', '2', '3').map(c => (Orc1, c, List(Orc1))),
++      List(
++        ('1', "Ann Lee", 2020, List(Orc1)),
++        ('2', "Ann Lee", 2020, List(Orc1)),
++        ('3', "Ann Lee", 2020, List(Orc1)),
++        ('4', "Ann Lee", 2020, Nil)
++      ),
++      1000,
++      1000
++    )
++    val r0 = chain.j05.rounds.head
++    assertEquals(hist(r0, "blockSizeArrived"), Map("4" -> 1L))
++    assertEquals(hist(r0, "blockSizeBlocked"), Map("2" -> 1L))
++    assertEquals(r0.counter(C.ExactGroupMembersCollapsed), 2L)
++  }
++
++  // ----- P4-26 8a --------------------------------------------------------------------------
++
++  test("P4-26 8a: a rerun clears its own _task-stats/ rows; stale rows are not folded") {
++    val dir = TestSupport.tempDir("stale-stats")
++    val run = TestSupport.runId("stale-stats", 1)
++    val idx = TestSupport.write(
++      dir.resolve("index/part-0.jsonl"),
++      List('1', '2').map(c => entry(run, Orc1, c, List(Orc1))).mkString("\n") + "\n"
++    )
++    val p4 = TestSupport.params(dir.resolve("out"), "stale-stats", 1)
++    val conf = TestSupport.localConf(dir)
++    val out = new Path(p4.outputPath(JobNames.J04))
++    // an earlier run of this output with more reducers left a row r-000004 with a huge maximum
++    val stats = TaskStats.dirFor(out)
++    val fs = stats.getFileSystem(conf)
++    val stale = new Path(stats, "r-000004.json")
++    val os = fs.create(stale, true)
++    os.write(
++      upickle.default
++        .write(TaskStatsRow(1, JobNames.J04, p4.runId, "r", 4, Map(C.LargestBlock -> 999999L)))
++        .getBytes("UTF-8")
++    )
++    os.close()
++    assert(fs.exists(stale))
++    val j04 = ExactIdentifierJoinJob.run(conf, p4, List(idx.toString))
++    assert(j04.success, j04.diagnostics)
++    assert(!fs.exists(stale), "the stale row of the earlier run is still there")
++    assertEquals(j04.taskMaxima(C.LargestBlock), 2L) // not 999999
++    assertEquals(j04.taskStatsTasks, 2) // only this run's two reducers
++  }
++
++  test("SizeHistogram buckets: powers of two, bounded, with one overflow bucket") {
++    import SizeHistogram.bucket
++    assertEquals(
++      List(0L, 1L, 2L, 3L, 4L, 5L, 8L, 9L).map(bucket),
++      List("1", "1", "2", "4", "4", "8", "8", "16")
++    )
++    assertEquals(bucket(1000), "1024")
++    assertEquals(bucket(1024), "1024")
++    assertEquals(bucket(1025), "2048")
++    assertEquals(bucket(1L << 24), "16777216")
++    assertEquals(bucket((1L << 24) + 1), SizeHistogram.Overflow)
++    assertEquals(bucket(Long.MaxValue), SizeHistogram.Overflow)
++    val sorted =
++      List(SizeHistogram.Overflow, "1024", "2", "16777216", "1").sorted(SizeHistogram.bucketOrder)
++    assertEquals(sorted, List("1", "2", "1024", "16777216", SizeHistogram.Overflow))
++    // at most MaxExponent + 2 distinct buckets for any input
++    val all =
++      (0L to 40L).map(1L << _).flatMap(v => List(v - 1, v, v + 1)).filter(_ >= 0).map(bucket).toSet
++    assertEquals(all.size <= SizeHistogram.MaxExponent + 2, true)
++  }
++}
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpInputFormatSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpInputFormatSpec.scala
+index db1e0e8..9002865 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpInputFormatSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpInputFormatSpec.scala
+@@ -187,7 +187,7 @@ class DblpInputFormatSpec extends munit.FunSuite {
+ 
+   test("every split offset of the real DBLP sample reads each record exactly once") {
+     val f = TestSupport.sample(TestSupport.DblpRealSample)
+-    assertEquals(whole(f).size, 23)
++    assertEquals(whole(f).size, 25)
+     everyOffset(f, "real sample")
+   }
+ 
+@@ -236,7 +236,7 @@ class DblpInputFormatSpec extends munit.FunSuite {
+     val ctx = org.apache.hadoop.mapreduce.Job.getInstance(conf())
+     assert(!format.isSplitable(ctx, new HPath(gz.toUri)))
+     val recs = readSplit(gz, 0, Files.size(gz), conf())
+-    assertEquals(recs.size, 23)
++    assertEquals(recs.size, 25)
+   }
+ 
+   test("bzip2 input is splittable and every split offset reads each record exactly once") {
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpMappingSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpMappingSpec.scala
+index 62e9313..98f71b2 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpMappingSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpMappingSpec.scala
+@@ -32,7 +32,7 @@ class DblpMappingSpec extends munit.FunSuite {
+                 Right(rec.key)
+             }
+         }
+-    assertEquals(outcomes.size, 34)
++    assertEquals(outcomes.size, 36) // real sample 25 (P4-24 added 2 homepages) + synthetic 11
+     assertEquals(outcomes.collect { case Left(e) => e }, Nil)
+     assert(outcomes.collect { case Right(k) => k }.contains("journals/synthetic/GarciaB20"))
+   }
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpParserSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpParserSpec.scala
+index ee6f4d2..dea013b 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpParserSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/dblp/DblpParserSpec.scala
+@@ -163,10 +163,10 @@ class DblpParserSpec extends munit.FunSuite {
+     assertEquals(parser.parse("not xml at all").left.map(_.reason), Left("malformed_xml"))
+   }
+ 
+-  test("every record of the real (23) and the synthetic (11) sample parses (P4-14)") {
++  test("every record of the real (25) and the synthetic (11) sample parses (P4-14, P4-24)") {
+     // The synthetic sample's GarciaB20 uses &times;, which the pinned DTD declares (P4-14 replaced
+     // the undeclared &mdash;), so no record of either sample fails.
+-    List(TestSupport.DblpRealSample -> 23, TestSupport.DblpSyntheticSample -> 11).foreach {
++    List(TestSupport.DblpRealSample -> 25, TestSupport.DblpSyntheticSample -> 11).foreach {
+       case (name, expected) =>
+         val text = TestSupport.read(TestSupport.sample(name))
+         val records =
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpExtractJobSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpExtractJobSpec.scala
+index d3ed75e..68b8bf9 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpExtractJobSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpExtractJobSpec.scala
+@@ -1,6 +1,13 @@
+ package org.scholarchain.hadoop
+ 
+-import org.scholarchain.core.{AuthorMention, CanonicalResearcher, Venue, Wire, WorkRecord}
++import org.scholarchain.core.{
++  AuthorMention,
++  CanonicalResearcher,
++  SourceRecordDetails,
++  Venue,
++  Wire,
++  WorkRecord
++}
+ 
+ /** J01 on the repository samples with the LocalJobRunner (real MapReduce, no collections). */
+ class DblpExtractJobSpec extends munit.FunSuite {
+@@ -37,12 +44,14 @@ class DblpExtractJobSpec extends munit.FunSuite {
+       params.outputBase + "/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=" +
+         params.runId.replace(':', '-') + "/"
+     )
+-    assertEquals(r.counter(C.InputRecords), 23L)
+-    // 23 records: 3 www/person-like? the sample has 2 www and 21 publications
++    assertEquals(r.counter(C.InputRecords), 25L)
++    // 25 records: 21 publications, 2 person homepages, and (P4-24) 2 homepages with a publtype
++    // that are not people: they make no researcher
+     val ws = works(r.outputPath)
+     val rs = researchers(r.outputPath)
+-    assertEquals(ws.size + rs.size, 23)
+-    assertEquals(r.counter(C.AcceptedRecords), 23L)
++    assertEquals(ws.size, 21)
++    assertEquals(rs.size, 2)
++    assertEquals(r.counter(C.AcceptedRecords), 25L)
+     assertEquals(
+       r.counter(C.RejectedRecords),
+       r.counter("REJECT_INVALID_VALUE") + r.counter("REJECT_INVALID_IDENTIFIER")
+@@ -65,6 +74,94 @@ class DblpExtractJobSpec extends munit.FunSuite {
+     assert(rs.forall(r => r.externalIds.contains(r.researcherId)))
+   }
+ 
++  test("P4-24: a homepage with a publtype is not a person; it goes to non-person-homepages/") {
++    val (r, _) = run(List(TestSupport.DblpRealSample))
++    assert(r.success, r.toString)
++    val disambiguation = "homepages/27/0"
++    val group = "homepages/439/8834"
++    val rs = researchers(r.outputPath)
++    // no researcher for either; the two homepages without a publtype are researchers
++    assertEquals(rs.size, 2)
++    assert(!rs.exists(x => List(disambiguation, group).exists(k => x.researcherId.endsWith(k))))
++    assertEquals(r.counter(C.ResearchersEmitted), 2L)
++    // no identity link: no affiliation link or institution of the two, and no work link
++    val ids = List(disambiguation, group).map("dblp:" + _)
++    assert(
++      !TestSupport
++        .lines(r.outputPath, "affiliation-links")
++        .exists(l => ids.exists(i => l.contains(i)))
++    )
++    // the details of both are in the versioned output, with their publtype
++    val np = TestSupport
++      .lines(r.outputPath, "non-person-homepages")
++      .map(upickle.default.read[SourceRecordDetails](_))
++    assertEquals(
++      np.map(d => (d.recordKey, d.publtype)).sortBy(_._1),
++      List((disambiguation, Some("disambiguation")), (group, Some("group")))
++    )
++    assert(np.forall(_.provenance.runId.nonEmpty))
++    assert(np.forall(_.provenance.snapshot == "dblp.xml.2026-11-01"))
++    // the details also stay in source-record-details/ (they carry the publtype there too)
++    val details = TestSupport
++      .lines(r.outputPath, "source-record-details")
++      .map(upickle.default.read[SourceRecordDetails](_))
++    assertEquals(details.size, 25)
++    // (publications may carry a publtype too, such as `informal`; they stay works)
++    assertEquals(
++      details
++        .filter(d => d.publtype.isDefined && d.recordKey.startsWith("homepages/"))
++        .map(_.recordKey)
++        .sorted,
++      List(disambiguation, group)
++    )
++    // one counter per publtype, and the total; no other publtype
++    assertEquals(r.counter(C.NonPersonHomepages), 2L)
++    assertEquals(r.counter("NON_PERSON_HOMEPAGES_DISAMBIGUATION"), 1L)
++    assertEquals(r.counter("NON_PERSON_HOMEPAGES_GROUP"), 1L)
++    assertEquals(r.counter("NON_PERSON_HOMEPAGES_NOSHOW"), 0L)
++    assertEquals(r.counter("NON_PERSON_HOMEPAGES_OTHER"), 0L)
++    // nothing was rejected for them
++    assertEquals(TestSupport.rejectReasons(r.outputPath).filter(_.contains("homepage")), Nil)
++  }
++
++  test("P4-24: no non-person homepage reaches J03's index, J04's groups or J09's export") {
++    val dir = TestSupport.tempDir("j01-nonperson-chain")
++    val base = TestSupport.params(dir.resolve("out"), "np-chain")
++    val conf = TestSupport.localConf(dir)
++    val j01 =
++      DblpExtractJob.run(conf, base, List(TestSupport.sample(TestSupport.DblpRealSample).toString))
++    assert(j01.success, j01.diagnostics)
++    val p3 = TestSupport.params(dir.resolve("out"), "np-chain", 3)
++    val j03 = ExactIdentifierIndexJob.run(
++      conf,
++      p3,
++      List(j01.outputPath + "works"),
++      List(j01.outputPath + "author-mentions"),
++      List(j01.outputPath + "researchers")
++    )
++    assert(j03.success, j03.diagnostics)
++    val index = TestSupport.lines(j03.outputPath, "identifier-index")
++    assert(index.nonEmpty)
++    assert(
++      !index.exists(l => l.contains("homepages/27/0") || l.contains("homepages/439/8834")),
++      "J03 indexed a non-person"
++    )
++    val p4 = TestSupport.params(dir.resolve("out"), "np-chain", 4)
++    val j04 = ExactIdentifierJoinJob.run(conf, p4, List(j03.outputPath + "identifier-index"))
++    assert(j04.success, j04.diagnostics)
++    val groups = ExactIdentifierJoinJob.GroupDirs.flatMap(d => TestSupport.lines(j04.outputPath, d))
++    assert(
++      !groups.exists(l => l.contains("homepages/27/0") || l.contains("homepages/439/8834")),
++      "J04 grouped a non-person"
++    )
++    // J09 exports the researchers directory and no other source of person records
++    val researcherLines = TestSupport.lines(j01.outputPath, "researchers")
++    assertEquals(researcherLines.size, 2)
++    assert(
++      !researcherLines.exists(l => l.contains("homepages/27/0") || l.contains("homepages/439/8834"))
++    )
++  }
++
+   test(
+     "J01 on the synthetic sample: multiline title, repeated author, www, a declared entity (P4-14)"
+   ) {
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpInputJobSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpInputJobSpec.scala
+index 6fbe55a..8fbe536 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpInputJobSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpInputJobSpec.scala
+@@ -59,7 +59,7 @@ class DblpInputJobSpec extends munit.FunSuite {
+     val (split, pp) =
+       run(f, "real-split", _.setLong("mapreduce.input.fileinputformat.split.maxsize", 700))
+     assert(single.success && split.success, split.diagnostics)
+-    assertEquals(split.counter(C.InputRecords), 23L)
++    assertEquals(split.counter(C.InputRecords), 25L)
+     for (dir <- List("works", "author-mentions", "researchers"))
+       assertEquals(
+         TestSupport.lines(split.outputPath, dir).map(_.replace(pp.runId, "RUN")).sorted,
+@@ -93,8 +93,8 @@ class DblpInputJobSpec extends munit.FunSuite {
+     out.close()
+     val (r, _) = run(gz, "gz", _.setLong("mapreduce.input.fileinputformat.split.maxsize", 100))
+     assert(r.success, r.diagnostics)
+-    assertEquals(r.counter(C.InputRecords), 23L)
+-    assertEquals(r.counter(C.AcceptedRecords), 23L)
++    assertEquals(r.counter(C.InputRecords), 25L)
++    assertEquals(r.counter(C.AcceptedRecords), 25L)
+   }
+ 
+   test("a raw ISO-8859-1 byte in the input is decoded as that character") {
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExportSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExportSpec.scala
+index 180b9da..5c22d0c 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExportSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExportSpec.scala
+@@ -47,7 +47,9 @@ class ExportSpec extends munit.FunSuite {
+       List(TestSupport.DblpRealSample, TestSupport.DblpSyntheticSample).map(s =>
+         TestSupport.sample(s).toString
+       )
+-    val j01 = DblpExtractJob.run(conf, params, dblp)
++    // two inputs need two labels (P4-23); both are the dump's label here, so IDs are unchanged
++    val j01 =
++      DblpExtractJob.run(conf, params, dblp, inputLabels = dblp.map(_ => "dblp.xml.2026-11-01"))
+     val j02 = SourceNormalizeJob.run(
+       conf,
+       params,
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
+index 8877c50..e5b9b3e 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
+@@ -28,14 +28,100 @@ class SnapshotLabelsSpec extends munit.FunSuite {
+ 
+   private def labelsIn(rel: String): Set[String] = LabelShape.findAllIn(text(rel)).toSet
+ 
+-  test("every label that run-local-chain.sh and the README use appears in the manifest (as text)") {
++  private val LocalChain = "modules/hadoop/scripts/run-local-chain.sh"
++  private val TierChain = "modules/hadoop/scripts/run-tier-chain.sh"
++  private val RunSnapshot = "dblp.xml.2026-11-01"
++
++  /** The command lines of a driver: the quoted `sbt` arguments of `exec sbt` (local chain) and the
++    * `step` lines (tier chain). The comment header and the usage text are not command lines.
++    */
++  private def commandLines(script: String): List[String] =
++    script.linesIterator
++      .map(_.trim)
++      .filter(l => l.startsWith("\"hadoop/Test/runMain") || l.startsWith("step "))
++      .toList
++
++  private val LabelArg = "--(?:input-snapshots|snapshot-[a-z]+) ([^\\s\"]+)".r
++
++  /** The value of `SNAP=` in the script: the run's snapshot. */
++  private def runSnapshot(script: String): String =
++    "(?m)^SNAP=\"([^\"]+)\"".r.findFirstMatchIn(script).map(_.group(1)).getOrElse("")
++
++  /** The labels that the command lines pass (`--input-snapshots`, `--snapshot-<source>`) and the
++    * run's snapshot (`--snapshot $SNAP`), with `$SNAP` resolved. P4-23: only command lines count,
++    * so a label in a comment header cannot hide a wrong one in a command.
++    */
++  private def commandLineLabels(script: String): Set[String] = {
++    val snap = runSnapshot(script)
++    val lines = commandLines(script)
++    val passed = lines.flatMap(l => LabelArg.findAllMatchIn(l).map(_.group(1)))
++    // `--snapshot $SNAP` is in the COMMON variable, which every command line expands
++    val run =
++      if (script.contains("COMMON=\"--snapshot $SNAP ") && lines.forall(_.contains("$COMMON")))
++        List(snap)
++      else Nil
++    (passed.flatMap(_.replace("$SNAP", snap).split(",").toList) ++ run).toSet
++  }
++
++  private def shaped(label: String): Boolean = LabelShape.pattern.matcher(label).matches()
++
++  private val LocalLabels = Labels // the run snapshot is the sixth label
++
++  test("every label that the README uses and the drivers pass appears in the manifest") {
+     val manifest = text("datasets/dataset-manifest.yaml")
+-    val script = labelsIn("modules/hadoop/scripts/run-local-chain.sh")
+     val readme = labelsIn("modules/hadoop/README.md")
+-    // the script uses all six labels; the README documents all six
+-    assertEquals(script, Labels)
+-    assertEquals(readme, Labels)
+-    (script ++ readme).foreach(l => assert(manifest.contains(l), "label not in the manifest: " + l))
++    assertEquals(readme, Labels) // the README documents all six
++    val local = commandLineLabels(text(LocalChain))
++    val tier = commandLineLabels(text(TierChain))
++    // the local chain passes all six on its command lines; the tier chain only the dump's label
++    assertEquals(local, LocalLabels)
++    assertEquals(tier, Set(RunSnapshot))
++    (local ++ tier ++ readme).foreach { l =>
++      assert(shaped(l), "not a label of the manifest: " + l)
++      assert(manifest.contains(l), "label not in the manifest: " + l)
++    }
++    assertEquals(runSnapshot(text(LocalChain)), RunSnapshot)
++    assertEquals(runSnapshot(text(TierChain)), RunSnapshot)
++  }
++
++  test("P4-23: the label test sees a wrong label on a command line, and not one in a comment") {
++    val local = text(LocalChain)
++    val good = commandLineLabels(local)
++    // a label changed on the command lines only (the comment header keeps the right one)
++    val wrong = local.replace(
++      "--snapshot-openalex openalex-api.2026-11-11",
++      "--snapshot-openalex openalex.sample.2026-11-11"
++    )
++    assert(wrong != local, "the mutation did not change the script")
++    val seen = commandLineLabels(wrong)
++    assertNotEquals(seen, good)
++    assert(seen.contains("openalex.sample.2026-11-11"))
++    assertEquals(seen.filterNot(shaped), Set("openalex.sample.2026-11-11"))
++    // a label changed in the comment header only does not change what the commands pass
++    val comment = local.replace(
++      "#   openalex-api.2026-11-11 ",
++      "#   openalex.sample.2026-11-11 "
++    )
++    assert(comment != local, "the comment mutation did not change the script")
++    assertEquals(commandLineLabels(comment), good)
++    // the same for the tier driver
++    val tier = text(TierChain)
++    val wrongTier =
++      tier.replace("--input-snapshots $SNAP", "--input-snapshots dblp.sample.2026-11-11")
++    assert(wrongTier != tier)
++    assertEquals(commandLineLabels(wrongTier).filterNot(shaped), Set("dblp.sample.2026-11-11"))
++  }
++
++  test("P4-26 item 6: both drivers pass J04's output root to J05, and the README lists both") {
++    List(LocalChain, TierChain).foreach { rel =>
++      val j05 = commandLines(text(rel)).filter(_.contains("BlockingKeyJob"))
++      assertEquals(j05.size, 1, rel)
++      assert(
++        j05.head.contains("--j04-output $(d j04-exact-identifier-join)"),
++        rel + ": " + j05.head
++      )
++      assert(text("modules/hadoop/README.md").contains(rel.split("/").last), rel)
++    }
+   }
+ 
+   test("the label constants of decision P4-3 are in the manifest") {
+@@ -164,11 +250,78 @@ class SnapshotLabelsSpec extends munit.FunSuite {
+       DblpExtractJob.configure(conf, strict, in, None, None, List("a", " "))
+     )
+     assert(blank.getMessage.contains("empty snapshot label"), blank.getMessage)
+-    // the run's snapshot is not a label: the 'dblp' source label is
+-    val ok = DblpExtractJob.configure(conf, strict.copy(sourceSnapshots = Map("dblp" -> "x")), in)
++    // the run's snapshot is not a label: the 'dblp' source label is, for one input
++    val sourceLabel = strict.copy(sourceSnapshots = Map("dblp" -> "x"))
++    val ok = DblpExtractJob.configure(conf, sourceLabel, in.take(1))
+     assert(ok._1 != null)
+   }
+ 
++  test("P4-23: with more than one input every input needs its own label") {
++    val dir = TestSupport.tempDir("labels-j01-many")
++    val params = TestSupport.params(dir.resolve("out"), "labels-j01-many") // has a dblp label
++    val in = List(
++      TestSupport.sample(TestSupport.DblpRealSample).toString,
++      TestSupport.sample(TestSupport.DblpSyntheticSample).toString
++    )
++    val conf = TestSupport.localConf(dir)
++    // one label for two inputs: refused (it was accepted before P4-23)
++    val one = intercept[IllegalArgumentException](
++      DblpExtractJob.configure(conf, params, in, None, None, List("dblp-real-sample.2026-11-11"))
++    )
++    assert(one.getMessage.contains("2 inputs but 1 snapshot labels"), one.getMessage)
++    // the dblp source label (--snapshot-dblp) stands for one label too: refused for two inputs
++    val source = intercept[IllegalArgumentException](DblpExtractJob.configure(conf, params, in))
++    assert(source.getMessage.contains("--snapshot-dblp"), source.getMessage)
++    assert(source.getMessage.contains("2 DBLP inputs"), source.getMessage)
++    // a label per input is accepted, and so is one label for one input
++    assert(
++      DblpExtractJob
++        .configure(
++          conf,
++          params,
++          in,
++          None,
++          None,
++          List("dblp-real-sample.2026-11-11", "dblp-synthetic-sample.2026-11-11")
++        )
++        ._1 != null
++    )
++    assert(DblpExtractJob.configure(conf, params, in.take(1))._1 != null)
++    // the pure rule
++    assertEquals(SnapshotLabels.forDblpInputs(params, in, Nil).isLeft, true)
++    assertEquals(
++      SnapshotLabels.forDblpInputs(params, in.take(1), Nil),
++      Right(List("dblp.xml.2026-11-01"))
++    )
++    assertEquals(SnapshotLabels.forDblpInputs(params, in, List("a", "b")), Right(List("a", "b")))
++  }
++
++  test("P4-23: the J01 command line refuses one label or --snapshot-dblp for two inputs") {
++    val dir = TestSupport.tempDir("labels-cli-many")
++    val common = Array(
++      "--snapshot",
++      "dblp.xml.2026-11-01",
++      "--run-id",
++      TestSupport.runId("labels-cli-many"),
++      "--output-base",
++      dir.resolve("out").toString,
++      "--input",
++      TestSupport.sample(TestSupport.DblpRealSample).toString + "," +
++        TestSupport.sample(TestSupport.DblpSyntheticSample).toString
++    )
++    val oneLabel = Cli.runTool(
++      common ++ Array("--input-snapshots", "dblp-real-sample.2026-11-11"),
++      TestSupport.localConf(dir)
++    )(DblpExtractJob.drive)
++    assertEquals(oneLabel, 2)
++    val sourceLabel = Cli.runTool(
++      common ++ Array("--snapshot-dblp", "dblp-real-sample.2026-11-11"),
++      TestSupport.localConf(dir)
++    )(DblpExtractJob.drive)
++    assertEquals(sourceLabel, 2)
++    assert(!dir.resolve("out").toFile.exists(), "nothing was run")
++  }
++
+   test("P4-3 repair-01: a programmatic J01 run with no label refuses, with no fallback") {
+     val dir = TestSupport.tempDir("labels-j01-nofallback")
+     // parameters with no label for the dblp source, and no switch that asks for labels
+diff --git a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala
+index 0126bae..0bd2e0c 100644
+--- a/tmp/claude-1001/-home-majorandres-scholarchain/03b257b0-19da-404c-be3b-e91e204850fa/scratchpad/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala
++++ b/modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala
+@@ -212,19 +212,53 @@ class UnitSpec extends munit.FunSuite {
+         Map(
+           "SCHOLARCHAIN_HADOOP_DBLP_MAX_RECORD_BYTES" -> "1000",
+           "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES" -> "300",
+-          "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "123",
++          "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "400",
+           "SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES" -> "7",
+           "SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS" -> "false"
+         )
+       )
+       .toOption
+       .get
+-    assertEquals(all(o), (1000, 300, 123L, 7, false))
++    assertEquals(all(o), (1000, 300, 400L, 7, false))
+     assert(
+       HadoopSettings.fromEnv(Map("SCHOLARCHAIN_HADOOP_DBLP_MAX_RECORD_BYTES" -> "0")).isLeft
+     )
+   }
+ 
++  test("P4-26 8b: look-behind must be greater than the markup limit, as in core's validate") {
++    val markup = "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES"
++    val behind = "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES"
++    // the default look-behind (262144) is below a raised markup limit
++    val raised = HadoopSettings.fromEnv(Map(markup -> "300000"))
++    assert(raised.isLeft, raised.toString)
++    assert(
++      raised.left.toOption.get.exists(_.contains("must be greater than hadoop.dblpMaxMarkupBytes")),
++      raised.toString
++    )
++    // equal is rejected too; one more is accepted
++    assert(HadoopSettings.fromEnv(Map(markup -> "100", behind -> "100")).isLeft)
++    assert(HadoopSettings.fromEnv(Map(markup -> "100", behind -> "101")).isRight)
++    // the same values are rejected by core's own validation (obviously fake values for the
++    // storage, LLM and embedding keys that a full configuration needs and a Hadoop driver does not)
++    val fake = Map(
++      "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
++      "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
++      "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
++      "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
++      "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
++      "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
++      "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
++      "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "test-adjudication-model",
++      "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
++      "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
++      "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "8",
++      "SCHOLARCHAIN_VOYAGE_SECRET_ID" -> "test/voyage-secret-id"
++    )
++    assert(org.scholarchain.core.ConfigLoader.load(fake).isRight)
++    val core = org.scholarchain.core.ConfigLoader.load(fake + (markup -> "300000"))
++    assert(core.left.toOption.exists(_.exists(_.contains("dblpLookBehindBytes"))), core.toString)
++  }
++
+   test("the command line builds job parameters and rejects bad values") {
+     val ok = Cli
+       .parse(
+@@ -288,7 +322,7 @@ class UnitSpec extends munit.FunSuite {
+         Map(
+           "SCHOLARCHAIN_HADOOP_DBLP_MAX_RECORD_BYTES" -> "1000",
+           "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES" -> "300",
+-          "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "123",
++          "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "400",
+           "SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES" -> "7",
+           "SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS" -> "false"
+         )
+@@ -300,7 +334,7 @@ class UnitSpec extends munit.FunSuite {
+     p.writeTo(conf)
+     assertEquals(conf.getInt("scholarchain.dblp.input.maxRecordBytes", -1), 1000)
+     assertEquals(conf.getInt("scholarchain.dblp.input.maxMarkupBytes", -1), 300)
+-    assertEquals(conf.getLong("scholarchain.dblp.input.lookBehindBytes", -1L), 123L)
++    assertEquals(conf.getLong("scholarchain.dblp.input.lookBehindBytes", -1L), 400L)
+     assertEquals(conf.getInt("scholarchain.j05.maxSideTableEntries", -1), 7)
+     assertEquals(conf.getBoolean("scholarchain.j06.skipSameWorkPairs", true), false)
+     assertEquals(JobParams.fromConf(conf), p)
