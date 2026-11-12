@@ -1,0 +1,755 @@
+package org.scholarchain.core
+
+import upickle.default.{macroRW, ReadWriter}
+
+/*
+ * Wire contract, schema version 1 (SchemaVersions.Records).
+ *  - JSON object per record, field names are the Scala field names.
+ *  - Option[T] is the bare value for Some and null (or an absent field) for None (uPickle 4.x
+ *    default).
+ *  - Enums are JSON strings (see Enums.scala). Lists are JSON arrays. Maps with String keys are
+ *    JSON objects.
+ *  - Every record has `schemaVersion` and `provenance`.
+ */
+
+/** Closed range of years. Invalid when startYear > endYear. */
+final case class TimeWindow(startYear: Int, endYear: Int)
+
+object TimeWindow {
+  implicit val rw: ReadWriter[TimeWindow] = macroRW
+  implicit val validator: Validator[TimeWindow] = new Validator[TimeWindow] {
+    def validate(w: TimeWindow): List[String] =
+      if (w.startYear <= w.endYear) Nil
+      else List("time window start year " + w.startYear + " is after end year " + w.endYear)
+  }
+}
+
+/** A dataset snapshot used by a run. */
+final case class DatasetSnapshot(source: SourceType, snapshot: String)
+
+object DatasetSnapshot {
+  implicit val rw: ReadWriter[DatasetSnapshot] = macroRW
+  implicit val validator: Validator[DatasetSnapshot] = new Validator[DatasetSnapshot] {
+    def validate(s: DatasetSnapshot): List[String] = Checks.nonEmpty("snapshot", s.snapshot)
+  }
+}
+
+/** Where a run wrote an output. The URI is a configured location, never a literal in code. */
+final case class OutputLocation(name: String, uri: String)
+
+object OutputLocation {
+  implicit val rw: ReadWriter[OutputLocation] = macroRW
+  implicit val validator: Validator[OutputLocation] = new Validator[OutputLocation] {
+    def validate(o: OutputLocation): List[String] =
+      Checks.all(Checks.nonEmpty("name", o.name), Checks.nonEmpty("uri", o.uri))
+  }
+}
+
+/** Provenance: source dataset, snapshot, source record ID, run ID, and the policy or schema version
+  * that produced the record.
+  */
+final case class Provenance(
+    sourceDataset: SourceType,
+    snapshot: String,
+    sourceRecordId: String,
+    runId: String,
+    policyVersion: String,
+    schemaVersion: Int
+)
+
+object Provenance {
+  implicit val rw: ReadWriter[Provenance] = macroRW
+  implicit val validator: Validator[Provenance] = new Validator[Provenance] {
+    def validate(p: Provenance): List[String] = Checks.all(
+      Checks.nonEmpty("provenance.snapshot", p.snapshot),
+      Checks.nonEmpty("provenance.sourceRecordId", p.sourceRecordId),
+      Checks.idCheck("provenance.runId", p.runId, Ids.isRunId),
+      Checks.nonEmpty("provenance.policyVersion", p.policyVersion),
+      Checks.schema(p.schemaVersion)
+    )
+  }
+}
+
+final case class WorkRecord(
+    schemaVersion: Int,
+    workId: String,
+    title: String,
+    year: Option[Int],
+    venueId: Option[String],
+    workType: String,
+    externalIds: List[String],
+    provenance: Provenance
+)
+
+object WorkRecord {
+  implicit val rw: ReadWriter[WorkRecord] = macroRW
+  implicit val validator: Validator[WorkRecord] = new Validator[WorkRecord] {
+    def validate(r: WorkRecord): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("workId", r.workId, Ids.isWorkId),
+      Checks.nonEmpty("title", r.title),
+      r.venueId.toList.flatMap(v => Checks.idCheck("venueId", v, Ids.isVenueId)),
+      Checks.nonEmpty("workType", r.workType),
+      Checks.idsCheck("externalIds", r.externalIds, Ids.isWorkId),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class AuthorMention(
+    schemaVersion: Int,
+    mentionId: String,
+    workId: String,
+    position: Int,
+    rawName: String,
+    normalizedName: String,
+    externalIds: List[String],
+    affiliation: Option[String],
+    provenance: Provenance
+)
+
+object AuthorMention {
+  implicit val rw: ReadWriter[AuthorMention] = macroRW
+  implicit val validator: Validator[AuthorMention] = new Validator[AuthorMention] {
+    def validate(r: AuthorMention): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("mentionId", r.mentionId, Ids.isMentionId),
+      Checks.idCheck("workId", r.workId, Ids.isWorkId),
+      Checks.nonNegative("position", r.position),
+      Checks.nonEmpty("rawName", r.rawName),
+      Checks.nonEmpty("normalizedName", r.normalizedName),
+      Checks.idsCheck("externalIds", r.externalIds, Ids.isResearcherId),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class CanonicalResearcher(
+    schemaVersion: Int,
+    researcherId: String,
+    displayName: String,
+    externalIds: List[String],
+    nameVariants: List[String],
+    provenance: Provenance
+)
+
+object CanonicalResearcher {
+  implicit val rw: ReadWriter[CanonicalResearcher] = macroRW
+  implicit val validator: Validator[CanonicalResearcher] = new Validator[CanonicalResearcher] {
+    def validate(r: CanonicalResearcher): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
+      Checks.nonEmpty("displayName", r.displayName),
+      Checks.idsCheck("externalIds", r.externalIds, Ids.isResearcherId),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class AuthorshipRecord(
+    schemaVersion: Int,
+    workId: String,
+    researcherId: String,
+    mentionId: String,
+    position: Int,
+    matchConfidence: Double,
+    provenance: Provenance
+)
+
+object AuthorshipRecord {
+  implicit val rw: ReadWriter[AuthorshipRecord] = macroRW
+  implicit val validator: Validator[AuthorshipRecord] = new Validator[AuthorshipRecord] {
+    def validate(r: AuthorshipRecord): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("workId", r.workId, Ids.isWorkId),
+      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
+      Checks.idCheck("mentionId", r.mentionId, Ids.isMentionId),
+      Checks.nonNegative("position", r.position),
+      Checks.unit("matchConfidence", r.matchConfidence),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** The authors of one work. researcherIds are byte-order sorted and distinct. */
+final case class PublicationTeam(
+    schemaVersion: Int,
+    workId: String,
+    year: Option[Int],
+    researcherIds: List[String],
+    provenance: Provenance
+)
+
+object PublicationTeam {
+  implicit val rw: ReadWriter[PublicationTeam] = macroRW
+  implicit val validator: Validator[PublicationTeam] = new Validator[PublicationTeam] {
+    def validate(r: PublicationTeam): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("workId", r.workId, Ids.isWorkId),
+      Checks.idsCheck("researcherIds", r.researcherIds, Ids.isResearcherId),
+      if (r.researcherIds == ByteOrder.sortedDistinct(r.researcherIds)) Nil
+      else List("researcherIds must be sorted by byte order and distinct"),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** An undirected coauthor pair from one work. researcherA sorts before researcherB (C4). */
+final case class CoauthorPairCandidate(
+    schemaVersion: Int,
+    researcherA: String,
+    researcherB: String,
+    workId: String,
+    year: Option[Int],
+    provenance: Provenance
+)
+
+object CoauthorPairCandidate {
+  implicit val rw: ReadWriter[CoauthorPairCandidate] = macroRW
+  implicit val validator: Validator[CoauthorPairCandidate] = new Validator[CoauthorPairCandidate] {
+    def validate(r: CoauthorPairCandidate): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("researcherA", r.researcherA, Ids.isResearcherId),
+      Checks.idCheck("researcherB", r.researcherB, Ids.isResearcherId),
+      Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB),
+      Checks.idCheck("workId", r.workId, Ids.isWorkId),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** Hadoop to entity resolution hand-off: a candidate pair from blocking. leftId sorts before
+  * rightId.
+  */
+final case class MatchCandidate(
+    schemaVersion: Int,
+    candidateId: String,
+    leftId: String,
+    rightId: String,
+    blockingKey: String,
+    features: Map[String, Double],
+    provenance: Provenance
+)
+
+object MatchCandidate {
+  implicit val rw: ReadWriter[MatchCandidate] = macroRW
+  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
+  implicit val validator: Validator[MatchCandidate] = new Validator[MatchCandidate] {
+    def validate(r: MatchCandidate): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("candidateId", r.candidateId, Ids.isHashed("sc-candidate", _)),
+      Checks.idCheck("leftId", r.leftId, endpoint),
+      Checks.idCheck("rightId", r.rightId, endpoint),
+      Checks.pair("leftId", r.leftId, "rightId", r.rightId),
+      Checks.nonEmpty("blockingKey", r.blockingKey),
+      r.features.toList.sortBy(_._1).flatMap { case (k, v) =>
+        if (v.isNaN || v.isInfinity) List("feature " + k + " must be finite") else Nil
+      },
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** Entity-resolution decision. chosenId, when present, is the matched identifier and must be one of
+  * leftId or rightId: a decision never creates an identifier outside the candidates.
+  */
+final case class MatchDecision(
+    schemaVersion: Int,
+    decisionId: String,
+    leftId: String,
+    rightId: String,
+    outcome: MatchOutcome,
+    confidence: Double,
+    reasons: List[String],
+    adjudicated: Boolean,
+    chosenId: Option[String],
+    provenance: Provenance
+)
+
+object MatchDecision {
+  implicit val rw: ReadWriter[MatchDecision] = macroRW
+  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
+  implicit val validator: Validator[MatchDecision] = new Validator[MatchDecision] {
+    def validate(r: MatchDecision): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("decisionId", r.decisionId, Ids.isHashed("sc-decision", _)),
+      Checks.idCheck("leftId", r.leftId, endpoint),
+      Checks.idCheck("rightId", r.rightId, endpoint),
+      Checks.pair("leftId", r.leftId, "rightId", r.rightId),
+      Checks.unit("confidence", r.confidence),
+      r.chosenId.toList.flatMap { c =>
+        if (c == r.leftId || c == r.rightId) Nil
+        else List("chosenId " + c + " is not one of the candidates")
+      },
+      if (r.outcome == MatchOutcome.Accepted && r.chosenId.isEmpty)
+        List("an ACCEPTED decision needs a chosenId")
+      else Nil,
+      if (r.outcome != MatchOutcome.Accepted && r.chosenId.isDefined)
+        List("a " + r.outcome.wire + " decision must not have a chosenId")
+      else Nil,
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class CoauthorEdge(
+    schemaVersion: Int,
+    edgeId: String,
+    researcherA: String,
+    researcherB: String,
+    window: TimeWindow,
+    policyVersion: String,
+    weight: Double,
+    workCount: Int,
+    evidenceIds: List[String],
+    provenance: Provenance
+)
+
+object CoauthorEdge {
+  implicit val rw: ReadWriter[CoauthorEdge] = macroRW
+  implicit val validator: Validator[CoauthorEdge] = new Validator[CoauthorEdge] {
+    def validate(r: CoauthorEdge): List[String] = {
+      val pairErrors = Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB)
+      val windowErrors = Checks.nested("window", r.window)
+      val idErrors =
+        if (
+          pairErrors.isEmpty && windowErrors.isEmpty && r.edgeId !=
+            StableIds.coauthorEdgeId(r.researcherA, r.researcherB, r.window, r.policyVersion)
+        )
+          List("edgeId does not match the stable ID formula for its pair, window and policyVersion")
+        else Nil
+      Checks.all(
+        Checks.schema(r.schemaVersion),
+        Checks.idCheck("edgeId", r.edgeId, Ids.isHashed("sc-edge", _)),
+        Checks.idCheck("researcherA", r.researcherA, Ids.isResearcherId),
+        Checks.idCheck("researcherB", r.researcherB, Ids.isResearcherId),
+        pairErrors,
+        windowErrors,
+        idErrors,
+        Checks.nonEmpty("policyVersion", r.policyVersion),
+        Checks.finiteNonNegative("weight", r.weight),
+        Checks.nonNegative("workCount", r.workCount),
+        Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
+        Checks.nested("provenance", r.provenance)
+      )
+    }
+  }
+}
+
+/** The six metrics for one researcher in one window. They are never combined. */
+final case class ResearcherMetrics(
+    schemaVersion: Int,
+    researcherId: String,
+    window: TimeWindow,
+    metricVersion: String,
+    pR: Double,
+    cR: Double,
+    tR: Double,
+    aR: Double,
+    mR: Double,
+    wR: Double,
+    provenance: Provenance
+)
+
+object ResearcherMetrics {
+  implicit val rw: ReadWriter[ResearcherMetrics] = macroRW
+  implicit val validator: Validator[ResearcherMetrics] = new Validator[ResearcherMetrics] {
+    def validate(r: ResearcherMetrics): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
+      Checks.nested("window", r.window),
+      Checks.nonEmpty("metricVersion", r.metricVersion),
+      Checks.finiteNonNegative("pR", r.pR),
+      Checks.finiteNonNegative("cR", r.cR),
+      Checks.finiteNonNegative("tR", r.tR),
+      Checks.finiteNonNegative("aR", r.aR),
+      Checks.finiteNonNegative("mR", r.mR),
+      Checks.finiteNonNegative("wR", r.wR),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class Venue(
+    schemaVersion: Int,
+    venueId: String,
+    name: String,
+    venueType: String,
+    provenance: Provenance
+)
+
+object Venue {
+  implicit val rw: ReadWriter[Venue] = macroRW
+  implicit val validator: Validator[Venue] = new Validator[Venue] {
+    def validate(r: Venue): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("venueId", r.venueId, Ids.isVenueId),
+      Checks.nonEmpty("name", r.name),
+      Checks.nonEmpty("venueType", r.venueType),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class Institution(
+    schemaVersion: Int,
+    institutionId: String,
+    name: String,
+    country: Option[String],
+    provenance: Provenance
+)
+
+object Institution {
+  implicit val rw: ReadWriter[Institution] = macroRW
+  implicit val validator: Validator[Institution] = new Validator[Institution] {
+    def validate(r: Institution): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("institutionId", r.institutionId, Ids.isInstitutionId),
+      Checks.nonEmpty("name", r.name),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class Topic(
+    schemaVersion: Int,
+    topicId: String,
+    label: String,
+    provenance: Provenance
+)
+
+object Topic {
+  implicit val rw: ReadWriter[Topic] = macroRW
+  implicit val validator: Validator[Topic] = new Validator[Topic] {
+    def validate(r: Topic): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("topicId", r.topicId, Ids.isTopicId),
+      Checks.nonEmpty("label", r.label),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+final case class GraphNode(
+    schemaVersion: Int,
+    nodeId: String,
+    nodeType: NodeType,
+    label: String,
+    properties: Map[String, String],
+    provenance: Provenance
+)
+
+object GraphNode {
+  implicit val rw: ReadWriter[GraphNode] = macroRW
+  implicit val validator: Validator[GraphNode] = new Validator[GraphNode] {
+    def validate(r: GraphNode): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("nodeId", r.nodeId, id => Ids.isNodeId(r.nodeType, id)),
+      Checks.nonEmpty("label", r.label),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** A graph edge. An undirected edge has canonically ordered endpoints (C4). */
+final case class GraphEdge(
+    schemaVersion: Int,
+    edgeId: String,
+    edgeType: EdgeType,
+    source: String,
+    target: String,
+    directed: Boolean,
+    window: Option[TimeWindow],
+    policyVersion: String,
+    evidenceIds: List[String],
+    provenance: Provenance
+)
+
+object GraphEdge {
+  implicit val rw: ReadWriter[GraphEdge] = macroRW
+  implicit val validator: Validator[GraphEdge] = new Validator[GraphEdge] {
+    def validate(r: GraphEdge): List[String] = {
+      val pairErrors =
+        if (r.directed) Nil else Checks.pair("source", r.source, "target", r.target)
+      val idErrors =
+        if (
+          pairErrors.isEmpty && r.edgeId != StableIds.graphEdgeId(
+            r.edgeType,
+            r.directed,
+            r.source,
+            r.target,
+            r.policyVersion,
+            r.window,
+            r.evidenceIds
+          )
+        )
+          List(
+            "edgeId does not match the stable ID formula for its type, endpoints, policyVersion, window and evidence"
+          )
+        else Nil
+      Checks.all(
+        Checks.schema(r.schemaVersion),
+        Checks.idCheck("edgeId", r.edgeId, Ids.isHashed("sc-gedge", _)),
+        Checks.idCheck("source", r.source, Ids.isAnyNodeId),
+        Checks.idCheck("target", r.target, Ids.isAnyNodeId),
+        pairErrors,
+        idErrors,
+        r.window.toList.flatMap(w => Checks.nested("window", w)),
+        Checks.nonEmpty("policyVersion", r.policyVersion),
+        Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
+        Checks.nested("provenance", r.provenance)
+      )
+    }
+  }
+}
+
+/** One piece of evidence. contentHash is `sha256:` + hash of `text` (Hashing.contentHash). Long
+  * text lives in S3: s3Pointer then points at it and `text` holds the excerpt that was hashed.
+  */
+final case class EvidenceItem(
+    schemaVersion: Int,
+    evidenceId: String,
+    evidenceType: EvidenceType,
+    subjectIds: List[String],
+    text: String,
+    contentHash: String,
+    s3Pointer: Option[String],
+    window: Option[TimeWindow],
+    metricVersion: Option[String],
+    provenance: Provenance
+)
+
+object EvidenceItem {
+  implicit val rw: ReadWriter[EvidenceItem] = macroRW
+  implicit val validator: Validator[EvidenceItem] = new Validator[EvidenceItem] {
+    def validate(r: EvidenceItem): List[String] = {
+      val hashErrors =
+        if (!Ids.isContentHash(r.contentHash)) List("contentHash must be sha256:<64 hex>")
+        else if (r.contentHash != Hashing.contentHash(r.text))
+          List("contentHash does not match the text")
+        else Nil
+      val idErrors =
+        if (
+          hashErrors.isEmpty && r.evidenceId !=
+            StableIds.evidenceId(
+              r.evidenceType,
+              r.contentHash,
+              r.window,
+              r.metricVersion,
+              r.subjectIds
+            )
+        )
+          List("evidenceId does not match the stable ID formula")
+        else Nil
+      Checks.all(
+        Checks.schema(r.schemaVersion),
+        Checks.idCheck("evidenceId", r.evidenceId, Ids.isEvidenceId),
+        Checks.idsCheck("subjectIds", r.subjectIds, Ids.isAnyNodeId),
+        r.metricVersion.toList.flatMap(m => Checks.nonEmpty("metricVersion", m)),
+        Checks.nonEmpty("text", r.text),
+        hashErrors,
+        idErrors,
+        r.window.toList.flatMap(w => Checks.nested("window", w)),
+        Checks.nested("provenance", r.provenance)
+      )
+    }
+  }
+}
+
+final case class EvidenceBundle(
+    schemaVersion: Int,
+    bundleId: String,
+    planId: String,
+    window: TimeWindow,
+    metricVersion: String,
+    runId: String,
+    items: List[EvidenceItem],
+    provenance: Provenance
+)
+
+object EvidenceBundle {
+  implicit val rw: ReadWriter[EvidenceBundle] = macroRW
+  implicit val validator: Validator[EvidenceBundle] = new Validator[EvidenceBundle] {
+    def validate(r: EvidenceBundle): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
+      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
+      Checks.recomputed(
+        "bundleId",
+        r.bundleId,
+        StableIds.bundleId(r.planId, r.items.map(_.evidenceId))
+      ),
+      Checks.nested("window", r.window),
+      Checks.nonEmpty("metricVersion", r.metricVersion),
+      Checks.idCheck("runId", r.runId, Ids.isRunId),
+      if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
+      Checks.unique("items.evidenceId", r.items.map(_.evidenceId)),
+      Checks.each("items", r.items),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** A runtime query plan: an allowlisted operation plus parameters for a fixed template. */
+final case class QueryPlan(
+    schemaVersion: Int,
+    planId: String,
+    operation: QueryOperation,
+    templateId: String,
+    parameters: Map[String, String],
+    window: Option[TimeWindow],
+    provenance: Provenance
+)
+
+object QueryPlan {
+  implicit val rw: ReadWriter[QueryPlan] = macroRW
+  implicit val validator: Validator[QueryPlan] = new Validator[QueryPlan] {
+    def validate(r: QueryPlan): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
+      Checks.recomputed(
+        "planId",
+        r.planId,
+        StableIds.queryPlanId(r.operation, r.templateId, r.window, r.parameters)
+      ),
+      Checks.nonEmpty("templateId", r.templateId),
+      r.window.toList.flatMap(w => Checks.nested("window", w)),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** One claim in an answer. A SUPPORTED or WEAKENED claim cites at least one evidence ID. */
+final case class AnswerClaim(
+    schemaVersion: Int,
+    claimId: String,
+    text: String,
+    evidenceIds: List[String],
+    status: VerificationStatus,
+    provenance: Provenance
+)
+
+object AnswerClaim {
+  implicit val rw: ReadWriter[AnswerClaim] = macroRW
+  implicit val validator: Validator[AnswerClaim] = new Validator[AnswerClaim] {
+    def validate(r: AnswerClaim): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("claimId", r.claimId, Ids.isHashed("sc-claim", _)),
+      Checks.recomputed("claimId", r.claimId, StableIds.claimId(r.text, r.evidenceIds)),
+      Checks.nonEmpty("text", r.text),
+      Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
+      if (
+        (r.status == VerificationStatus.Supported || r.status == VerificationStatus.Weakened) &&
+        r.evidenceIds.isEmpty
+      ) List("a " + r.status.wire + " claim must cite at least one evidence ID")
+      else Nil,
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** The runtime answer. Reports its time window, metric version and run ID. */
+final case class AnswerResponse(
+    schemaVersion: Int,
+    responseId: String,
+    planId: String,
+    bundleId: String,
+    window: TimeWindow,
+    metricVersion: String,
+    runId: String,
+    claims: List[AnswerClaim],
+    provenance: Provenance
+)
+
+object AnswerResponse {
+  implicit val rw: ReadWriter[AnswerResponse] = macroRW
+  implicit val validator: Validator[AnswerResponse] = new Validator[AnswerResponse] {
+    def validate(r: AnswerResponse): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("responseId", r.responseId, Ids.isHashed("sc-response", _)),
+      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
+      Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
+      Checks.recomputed(
+        "responseId",
+        r.responseId,
+        StableIds.responseId(r.planId, r.bundleId, r.claims.map(_.claimId))
+      ),
+      Checks.nested("window", r.window),
+      Checks.nonEmpty("metricVersion", r.metricVersion),
+      Checks.idCheck("runId", r.runId, Ids.isRunId),
+      if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
+      Checks.each("claims", r.claims),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+
+  /** Cross-check: every evidence ID cited by a claim must be in the bundle. Unsupported cites are
+    * violations.
+    */
+  def citationsResolve(response: AnswerResponse, bundle: EvidenceBundle): List[String] = {
+    val known = bundle.items.map(_.evidenceId).toSet
+    if (response.bundleId != bundle.bundleId) List("response.bundleId does not match the bundle")
+    else
+      response.claims.flatMap(c =>
+        c.evidenceIds
+          .filterNot(known.contains)
+          .map(e => "claim " + c.claimId + " cites unknown evidence " + e)
+      )
+  }
+}
+
+/** Immutable run manifest. The run ID hashes commit SHA, configHash, stage, attempt and dataset
+  * snapshots (StableIds.runId), so it is independent of any timestamp. Output locations are
+  * recorded but not hashed.
+  */
+final case class RunManifest(
+    schemaVersion: Int,
+    runId: String,
+    commitSha: String,
+    configHash: String,
+    stage: String,
+    attempt: Int,
+    datasetSnapshots: List[DatasetSnapshot],
+    outputLocations: List[OutputLocation],
+    provenance: Provenance
+)
+
+object RunManifest {
+  implicit val rw: ReadWriter[RunManifest] = macroRW
+  implicit val validator: Validator[RunManifest] = new Validator[RunManifest] {
+    def validate(r: RunManifest): List[String] = {
+      val shaErrors =
+        if (r.commitSha.matches("^[0-9a-f]{40}$")) Nil
+        else List("commitSha must be 40 lowercase hex characters")
+      val cfgErrors =
+        if (Ids.isContentHash(r.configHash)) Nil else List("configHash must be sha256:<64 hex>")
+      val idErrors =
+        if (
+          shaErrors.isEmpty && cfgErrors.isEmpty && r.attempt >= 1 &&
+          r.runId != StableIds.runId(
+            r.commitSha,
+            r.configHash,
+            r.stage,
+            r.attempt,
+            r.datasetSnapshots
+          )
+        )
+          List("runId does not match the stable ID formula")
+        else Nil
+      Checks.all(
+        Checks.schema(r.schemaVersion),
+        Checks.idCheck("runId", r.runId, Ids.isRunId),
+        shaErrors,
+        cfgErrors,
+        Checks.nonEmpty("stage", r.stage),
+        Checks.positive("attempt", r.attempt),
+        if (r.datasetSnapshots.isEmpty) List("datasetSnapshots must not be empty") else Nil,
+        idErrors,
+        Checks.each("datasetSnapshots", r.datasetSnapshots),
+        Checks.each("outputLocations", r.outputLocations),
+        if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
+        Checks.nested("provenance", r.provenance)
+      )
+    }
+  }
+}
