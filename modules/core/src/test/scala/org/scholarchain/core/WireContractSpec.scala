@@ -36,12 +36,41 @@ class WireContractSpec extends munit.FunSuite {
   check("WorkRecordNoOptionals", Samples.workNoOptionals)
   check("AuthorMention", Samples.mention)
   check("CanonicalResearcher", Samples.researcher)
+  check("CanonicalResearcherDblpPerson", Samples.dblpPerson)
   check("AuthorshipRecord", Samples.authorship)
   check("PublicationTeam", Samples.team)
   check("CoauthorPairCandidate", Samples.pair)
   check("MatchCandidate", Samples.candidate)
+  check("MatchCandidateWork", Samples.workCandidate)
+  check("MentionTeam", Samples.mentionTeam)
+  check("AuthorPaperRecord", Samples.authorPaper)
+  check("IdentifierIndexEntry", Samples.indexEntry)
+  check("ExactIdentifierGroup", Samples.exactMatch)
+  check("ExactIdentifierGroupConflict", Samples.exactConflict)
+  check("OversizeGroupMember", Samples.oversizeMember)
+  check("SourceRecordDetails", Samples.details)
+  check("WorkTopicLink", Samples.workTopic)
+  check("AffiliationLink", Samples.affiliation)
+  check("AffiliationLinkResearcher", Samples.researcherAffiliation)
+  check("WorkLink", Samples.workLink)
   check("MatchDecision", Samples.decision)
+  check("MatchDecisionWork", Samples.workDecision)
   check("CoauthorEdge", Samples.edge)
+
+  test("P4-25: WORK-WORK pairs are valid and a mixed-kind pair is still rejected") {
+    assertEquals(
+      Wire.read[MatchCandidate](Wire.write(Samples.workCandidate)),
+      Right(Samples.workCandidate)
+    )
+    assertEquals(
+      Wire.read[MatchDecision](Wire.write(Samples.workDecision)),
+      Right(Samples.workDecision)
+    )
+    val mixedCandidate = Samples.workCandidate.copy(rightId = Samples.ResearcherB)
+    val mixedDecision = Samples.workDecision.copy(rightId = Samples.MentionLow)
+    assert(Wire.read[MatchCandidate](Wire.write(mixedCandidate)).isLeft)
+    assert(Wire.read[MatchDecision](Wire.write(mixedDecision)).isLeft)
+  }
   check("ResearcherMetrics", Samples.metrics)
   check("Venue", Samples.venue)
   check("Institution", Samples.institution)
@@ -99,6 +128,7 @@ class WireContractSpec extends munit.FunSuite {
       NodeType.values.map(_.wire),
       List("RESEARCHER", "WORK", "VENUE", "INSTITUTION", "TOPIC")
     )
+    assertEquals(EntityKind.values.map(_.wire), List("WORK", "MENTION", "RESEARCHER"))
     assertEquals(
       EdgeType.values.map(_.wire),
       List("COAUTHOR", "AUTHORED_BY", "PUBLISHED_IN", "AFFILIATED_WITH", "HAS_TOPIC")
@@ -113,6 +143,31 @@ class WireContractSpec extends munit.FunSuite {
       assertEquals(upickle.default.read[MatchOutcome](upickle.default.write(s)), s)
     )
     assertEquals(upickle.default.write[MatchOutcome](MatchOutcome.Conflict), "\"CONFLICT\"")
+  }
+
+  test("a DBLP person carries the homepage key, the disambiguated names and the ORCID (H10)") {
+    val p = Samples.dblpPerson
+    assertEquals(p.researcherId, "dblp:homepages/165/9102")
+    assert(Ids.isDblpResearcher(p.researcherId))
+    assert(!Ids.isWorkId(p.researcherId))
+    assert(p.nameVariants.contains("Wei Wang 0001"))
+    assertEquals(p.externalIds, ByteOrder.sortedDistinct(p.externalIds))
+    assert(p.externalIds.contains("orcid:0000-0002-1825-0097"))
+    // dblp keys may contain '=' escapes for non-ASCII letters and '-' suffixes
+    List("homepages/g/Gr=uuml=nwald", "homepages/w/WeiWang-0001", "homepages/b/BjornLindqvist")
+      .foreach(k =>
+        assertEquals(
+          StableIds.researcherIdFromExternal("dblp", k),
+          "dblp:" + k
+        )
+      )
+    // without an ORCID
+    assertEquals(
+      Wire
+        .read[CanonicalResearcher](Wire.write(p.copy(externalIds = List(p.researcherId))))
+        .isRight,
+      true
+    )
   }
 
   test("a renamed field is rejected on read") {

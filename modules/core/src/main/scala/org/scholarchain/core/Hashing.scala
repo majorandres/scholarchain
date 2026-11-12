@@ -114,4 +114,17 @@ object UndirectedPair {
     */
   def canonicalOrDrop(a: String, b: String): Option[(String, String)] =
     if (a == b) None else Some(canonical(a, b))
+
+  /** Orders (idA, posA) and (idB, posB) by ID in byte order, keeping each position with its ID.
+    * None for a self-pair (equal IDs). The result is ((firstId, firstPos), (secondId, secondPos)).
+    */
+  def canonicalWithPositions(
+      idA: String,
+      posA: Int,
+      idB: String,
+      posB: Int
+  ): Option[((String, Int), (String, Int))] =
+    if (idA == idB) None
+    else if (ByteOrder.compare(idA, idB) < 0) Some(((idA, posA), (idB, posB)))
+    else Some(((idB, posB), (idA, posA)))
 }

@@ -390,6 +390,21 @@ object Ids {
   def isInstitutionId(id: String): Boolean = openAlex(id, "I") || isHashed("sc-institution", id)
   def isTopicId(id: String): Boolean = openAlex(id, "TC") || isHashed("sc-topic", id)
 
+  /** The entity kind an ID names: work, mention or researcher. None for any other ID. The three ID
+    * spaces are disjoint.
+    */
+  def entityKindOf(id: String): Option[EntityKind] =
+    if (id == null) None
+    else if (isMentionId(id)) Some(EntityKind.MentionEntity)
+    else if (isWorkId(id)) Some(EntityKind.WorkEntity)
+    else if (isResearcherId(id)) Some(EntityKind.ResearcherEntity)
+    else None
+
+  def isEntityId(kind: EntityKind, id: String): Boolean = entityKindOf(id).contains(kind)
+
+  /** Namespaces of exact identifiers (the prefix of `dblp:`, `doi:`, `openalex:`, `orcid:`). */
+  val IdentifierNamespaces: List[String] = List("dblp", "doi", "openalex", "orcid")
+
   def isNodeId(t: NodeType, id: String): Boolean = t match {
     case NodeType.ResearcherNode  => isResearcherId(id)
     case NodeType.WorkNode        => isWorkId(id)

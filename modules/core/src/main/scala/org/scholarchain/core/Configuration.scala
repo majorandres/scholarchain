@@ -89,6 +89,78 @@ final case class DatasetCap(maxRecords: Long, maxBytes: Long)
 /** Caps per source token: dblp, openalex, crossref, orcid. */
 final case class DatasetsConfig(caps: Map[SourceType, DatasetCap])
 
+/** Hadoop stage settings (Phase 4, H5 and H6).
+  *   - maxTeamSize: a paper with more authors still produces its publication team, but its pair
+  *     expansion goes to the versioned oversize output.
+  *   - maxBlockSize: a blocking group above this is re-keyed with the fallback keys, then goes to
+  *     the oversize output.
+  *   - numReducers: reduce tasks (one gzip part file per reducer).
+  *   - outputBase: optional explicit output base (a local directory or a URI). When absent, the
+  *     base is derived from the storage bucket and the hadoop prefix, see [[resolvedOutputBase]].
+  *   - dblpMaxRecordBytes: longest DBLP record kept whole (P4-10).
+  *   - dblpMaxMarkupBytes: longest comment, declaration or CDATA section read as markup.
+  *   - dblpLookBehindBytes: bytes read before a split start to recover the markup state. It must be
+  *     greater than dblpMaxMarkupBytes, so that the longest markup section that can cover a split
+  *     start is seen whole (P4-26 8b).
+  *
+  * There are no default argument values: every value comes from `scholarchain-defaults.conf`, the
+  * versioned file or the environment (P4-26 8b), so no second copy of a default exists in code.
+  *   - maxSideTableEntries: cap on each J05 side table.
+  *   - skipSameWorkPairs: J06 skips pairs of two authors of the same work.
+  */
+final case class HadoopConfig(
+    maxTeamSize: Int,
+    maxBlockSize: Int,
+    numReducers: Int,
+    outputBase: Option[String],
+    dblpMaxRecordBytes: Int,
+    dblpMaxMarkupBytes: Int,
+    dblpLookBehindBytes: Long,
+    maxSideTableEntries: Int,
+    skipSameWorkPairs: Boolean
+)
+
+object HadoopConfig {
+
+  /** Output base without a trailing slash. Job output goes to
+    * `<base>/<job>/snapshot=<snapshot>/run=<runId>/` (H6).
+    */
+  def resolvedOutputBase(h: HadoopConfig, s: StorageConfig): String = {
+    val base = h.outputBase.getOrElse(
+      "s3://" + s.dataBucket + "/" + s.prefixes.hadoop.stripPrefix("/")
+    )
+    base.reverse.dropWhile(_ == '/').reverse
+  }
+
+  private val RunSegmentRe = "^sc-run-v1-[0-9a-f]{64}$"
+
+  /** Hadoop- and S3A-safe path segment of a run ID. A run ID `sc-run:v1:<hex>` contains `:`, which
+    * Hadoop's Path and glob code reads as a URI scheme. The segment is `sc-run-v1-<hex>`: every `:`
+    * becomes `-`. A valid run ID has exactly two `:` and a fixed-width lower-case hex tail, so the
+    * mapping is injective on valid run IDs and the segment never contains `:`. Provenance run IDs
+    * are never changed; only the directory name is. Accepts a valid run ID or a segment that this
+    * function already produced (idempotent), and throws `IllegalArgumentException` for anything
+    * else, so a malformed run ID cannot become a directory name.
+    */
+  def runSegment(runId: String): String =
+    if (runId != null && Ids.isRunId(runId)) runId.replace(':', '-')
+    else if (runId != null && runId.matches(RunSegmentRe)) runId
+    else throw new IllegalArgumentException("not a run ID or run segment: " + runId)
+
+  /** Inverse of [[runSegment]]: the run ID of a segment, or None when it is not a run segment. */
+  def runIdFromSegment(segment: String): Option[String] =
+    if (segment != null && segment.matches(RunSegmentRe))
+      Some("sc-run:v1:" + segment.substring("sc-run-v1-".length))
+    else None
+
+  /** Output directory of one job run: `<base>/<job>/snapshot=<snapshot>/run=<runSegment>/`. The run
+    * segment is [[runSegment]] of the run ID, never the raw run ID.
+    */
+  def jobOutputPath(base: String, job: String, snapshot: String, runId: String): String =
+    base.reverse.dropWhile(_ == '/').reverse + "/" + job + "/snapshot=" + snapshot + "/run=" +
+      runSegment(runId) + "/"
+}
+
 final case class ScholarChainConfig(
     configVersion: Int,
     storage: StorageConfig,
@@ -97,7 +169,8 @@ final case class ScholarChainConfig(
     algorithms: AlgorithmConfig,
     llm: LlmConfig,
     embedding: EmbeddingConfig,
-    datasets: DatasetsConfig
+    datasets: DatasetsConfig,
+    hadoop: HadoopConfig
 )
 
 /** Configuration loader.
@@ -286,7 +359,18 @@ object ConfigLoader {
           c.getInt("embedding.maxConcurrency"),
           opt(c, "embedding.voyageSecretId")
         ),
-        datasets = DatasetsConfig(caps)
+        datasets = DatasetsConfig(caps),
+        hadoop = HadoopConfig(
+          c.getInt("hadoop.maxTeamSize"),
+          c.getInt("hadoop.maxBlockSize"),
+          c.getInt("hadoop.numReducers"),
+          opt(c, "hadoop.outputBase"),
+          c.getInt("hadoop.dblpMaxRecordBytes"),
+          c.getInt("hadoop.dblpMaxMarkupBytes"),
+          c.getLong("hadoop.dblpLookBehindBytes"),
+          c.getInt("hadoop.maxSideTableEntries"),
+          c.getBoolean("hadoop.skipSameWorkPairs")
+        )
       )
       validate(cfg) match {
         case Nil  => Right(cfg)
@@ -345,6 +429,21 @@ object ConfigLoader {
       )
         List("embedding.voyageSecretId is required when embedding.provider is voyage")
       else Nil,
+      if (c.hadoop.maxTeamSize >= 2) Nil else List("hadoop.maxTeamSize must be >= 2"),
+      if (c.hadoop.maxBlockSize >= 2) Nil else List("hadoop.maxBlockSize must be >= 2"),
+      Checks.positive("hadoop.numReducers", c.hadoop.numReducers),
+      Checks.positive("hadoop.dblpMaxRecordBytes", c.hadoop.dblpMaxRecordBytes),
+      Checks.positive("hadoop.dblpMaxMarkupBytes", c.hadoop.dblpMaxMarkupBytes),
+      if (c.hadoop.dblpLookBehindBytes >= 0L) Nil
+      else List("hadoop.dblpLookBehindBytes must be >= 0"),
+      if (c.hadoop.dblpLookBehindBytes > c.hadoop.dblpMaxMarkupBytes.toLong) Nil
+      else
+        List(
+          "hadoop.dblpLookBehindBytes must be greater than hadoop.dblpMaxMarkupBytes, got " +
+            c.hadoop.dblpLookBehindBytes + " and " + c.hadoop.dblpMaxMarkupBytes
+        ),
+      Checks.positive("hadoop.maxSideTableEntries", c.hadoop.maxSideTableEntries),
+      c.hadoop.outputBase.toList.flatMap(b => Checks.nonEmpty("hadoop.outputBase", b)),
       SourceType.values
         .filter(_ != SourceType.ScholarChain)
         .flatMap { st =>

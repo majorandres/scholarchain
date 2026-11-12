@@ -194,13 +194,22 @@ object PublicationTeam {
   }
 }
 
-/** An undirected coauthor pair from one work. researcherA sorts before researcherB (C4). */
+/** An undirected coauthor pair from one work. researcherA sorts before researcherB (C4).
+  *
+  * Before identity resolution the endpoints are author mention IDs (`sc-mention:v1:...`); after it
+  * they are researcher IDs. Both endpoints must be the same kind. positionA and positionB are the
+  * 0-based author positions in the work's author sequence of the endpoint held in researcherA and
+  * researcherB, so each position travels with its endpoint when the pair is ordered. Build pairs
+  * with `UndirectedPair.canonicalWithPositions`.
+  */
 final case class CoauthorPairCandidate(
     schemaVersion: Int,
     researcherA: String,
     researcherB: String,
     workId: String,
     year: Option[Int],
+    positionA: Int,
+    positionB: Int,
     provenance: Provenance
 )
 
@@ -209,17 +218,38 @@ object CoauthorPairCandidate {
   implicit val validator: Validator[CoauthorPairCandidate] = new Validator[CoauthorPairCandidate] {
     def validate(r: CoauthorPairCandidate): List[String] = Checks.all(
       Checks.schema(r.schemaVersion),
-      Checks.idCheck("researcherA", r.researcherA, Ids.isResearcherId),
-      Checks.idCheck("researcherB", r.researcherB, Ids.isResearcherId),
+      Checks.idCheck(
+        "researcherA",
+        r.researcherA,
+        id => Ids.isMentionId(id) || Ids.isResearcherId(id)
+      ),
+      Checks.idCheck(
+        "researcherB",
+        r.researcherB,
+        id => Ids.isMentionId(id) || Ids.isResearcherId(id)
+      ),
+      if (
+        r.researcherA != null && r.researcherB != null &&
+        Ids.isMentionId(r.researcherA) != Ids.isMentionId(r.researcherB)
+      )
+        List("researcherA and researcherB must both be mention IDs or both be researcher IDs")
+      else Nil,
       Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB),
       Checks.idCheck("workId", r.workId, Ids.isWorkId),
+      if (r.positionA >= 0) Nil else List("positionA must be >= 0, got " + r.positionA),
+      if (r.positionB >= 0) Nil else List("positionB must be >= 0, got " + r.positionB),
+      if (r.positionA != r.positionB) Nil
+      else List("positionA and positionB must differ, got " + r.positionA),
       Checks.nested("provenance", r.provenance)
     )
   }
 }
 
 /** Hadoop to entity resolution hand-off: a candidate pair from blocking. leftId sorts before
-  * rightId.
+  * rightId. Both endpoints are the same kind: two mention IDs, two researcher IDs (researcher
+  * blocking), or two work IDs (work blocking). A mixed pair is invalid. Not only "mention or
+  * researcher": work-work endpoints are ratified inside schemaVersion 1 (P4-25); no schema version
+  * or stable-ID formula changes.
   */
 final case class MatchCandidate(
     schemaVersion: Int,
@@ -233,13 +263,14 @@ final case class MatchCandidate(
 
 object MatchCandidate {
   implicit val rw: ReadWriter[MatchCandidate] = macroRW
-  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
+  private def endpoint(id: String): Boolean = Ids.entityKindOf(id).isDefined
   implicit val validator: Validator[MatchCandidate] = new Validator[MatchCandidate] {
     def validate(r: MatchCandidate): List[String] = Checks.all(
       Checks.schema(r.schemaVersion),
       Checks.idCheck("candidateId", r.candidateId, Ids.isHashed("sc-candidate", _)),
       Checks.idCheck("leftId", r.leftId, endpoint),
       Checks.idCheck("rightId", r.rightId, endpoint),
+      Checks.sameKind("leftId", r.leftId, "rightId", r.rightId),
       Checks.pair("leftId", r.leftId, "rightId", r.rightId),
       Checks.nonEmpty("blockingKey", r.blockingKey),
       r.features.toList.sortBy(_._1).flatMap { case (k, v) =>
@@ -251,7 +282,9 @@ object MatchCandidate {
 }
 
 /** Entity-resolution decision. chosenId, when present, is the matched identifier and must be one of
-  * leftId or rightId: a decision never creates an identifier outside the candidates.
+  * leftId or rightId: a decision never creates an identifier outside the candidates. leftId and
+  * rightId are two IDs of the same kind: two mention IDs, two researcher IDs or two work IDs
+  * (ratified inside schemaVersion 1, P4-25); a mixed-kind pair is invalid.
   */
 final case class MatchDecision(
     schemaVersion: Int,
@@ -268,13 +301,14 @@ final case class MatchDecision(
 
 object MatchDecision {
   implicit val rw: ReadWriter[MatchDecision] = macroRW
-  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
+  private def endpoint(id: String): Boolean = Ids.entityKindOf(id).isDefined
   implicit val validator: Validator[MatchDecision] = new Validator[MatchDecision] {
     def validate(r: MatchDecision): List[String] = Checks.all(
       Checks.schema(r.schemaVersion),
       Checks.idCheck("decisionId", r.decisionId, Ids.isHashed("sc-decision", _)),
       Checks.idCheck("leftId", r.leftId, endpoint),
       Checks.idCheck("rightId", r.rightId, endpoint),
+      Checks.sameKind("leftId", r.leftId, "rightId", r.rightId),
       Checks.pair("leftId", r.leftId, "rightId", r.rightId),
       Checks.unit("confidence", r.confidence),
       r.chosenId.toList.flatMap { c =>
@@ -312,11 +346,12 @@ object CoauthorEdge {
       val pairErrors = Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB)
       val windowErrors = Checks.nested("window", r.window)
       val idErrors =
-        if (
-          pairErrors.isEmpty && windowErrors.isEmpty && r.edgeId !=
+        if (pairErrors.isEmpty && windowErrors.isEmpty)
+          Checks.recomputed(
+            "edgeId",
+            r.edgeId,
             StableIds.coauthorEdgeId(r.researcherA, r.researcherB, r.window, r.policyVersion)
-        )
-          List("edgeId does not match the stable ID formula for its pair, window and policyVersion")
+          )
         else Nil
       Checks.all(
         Checks.schema(r.schemaVersion),
@@ -472,19 +507,19 @@ object GraphEdge {
       val pairErrors =
         if (r.directed) Nil else Checks.pair("source", r.source, "target", r.target)
       val idErrors =
-        if (
-          pairErrors.isEmpty && r.edgeId != StableIds.graphEdgeId(
-            r.edgeType,
-            r.directed,
-            r.source,
-            r.target,
-            r.policyVersion,
-            r.window,
-            r.evidenceIds
-          )
-        )
-          List(
-            "edgeId does not match the stable ID formula for its type, endpoints, policyVersion, window and evidence"
+        if (pairErrors.isEmpty)
+          Checks.recomputed(
+            "edgeId",
+            r.edgeId,
+            StableIds.graphEdgeId(
+              r.edgeType,
+              r.directed,
+              r.source,
+              r.target,
+              r.policyVersion,
+              r.window,
+              r.evidenceIds
+            )
           )
         else Nil
       Checks.all(
@@ -529,8 +564,10 @@ object EvidenceItem {
           List("contentHash does not match the text")
         else Nil
       val idErrors =
-        if (
-          hashErrors.isEmpty && r.evidenceId !=
+        if (hashErrors.isEmpty)
+          Checks.recomputed(
+            "evidenceId",
+            r.evidenceId,
             StableIds.evidenceId(
               r.evidenceType,
               r.contentHash,
@@ -538,8 +575,7 @@ object EvidenceItem {
               r.metricVersion,
               r.subjectIds
             )
-        )
-          List("evidenceId does not match the stable ID formula")
+          )
         else Nil
       Checks.all(
         Checks.schema(r.schemaVersion),
@@ -724,17 +760,18 @@ object RunManifest {
       val cfgErrors =
         if (Ids.isContentHash(r.configHash)) Nil else List("configHash must be sha256:<64 hex>")
       val idErrors =
-        if (
-          shaErrors.isEmpty && cfgErrors.isEmpty && r.attempt >= 1 &&
-          r.runId != StableIds.runId(
-            r.commitSha,
-            r.configHash,
-            r.stage,
-            r.attempt,
-            r.datasetSnapshots
+        if (shaErrors.isEmpty && cfgErrors.isEmpty && r.attempt >= 1)
+          Checks.recomputed(
+            "runId",
+            r.runId,
+            StableIds.runId(
+              r.commitSha,
+              r.configHash,
+              r.stage,
+              r.attempt,
+              r.datasetSnapshots
+            )
           )
-        )
-          List("runId does not match the stable ID formula")
         else Nil
       Checks.all(
         Checks.schema(r.schemaVersion),

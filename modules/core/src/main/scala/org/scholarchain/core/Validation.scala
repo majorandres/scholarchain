@@ -78,6 +78,18 @@ object Checks {
       List(nameA + " must sort before " + nameB + " in byte order, got " + a + " > " + b)
     else Nil
 
+  /** Both endpoints must name the same entity kind (work, mention or researcher). A malformed ID is
+    * reported by [[idCheck]], not here.
+    */
+  def sameKind(nameA: String, a: String, nameB: String, b: String): List[String] =
+    (Ids.entityKindOf(a), Ids.entityKindOf(b)) match {
+      case (Some(x), Some(y)) if x != y =>
+        List(
+          nameA + " and " + nameB + " must be the same entity kind, got " + x.wire + " and " + y.wire
+        )
+      case _ => Nil
+    }
+
   def each[T](name: String, xs: List[T])(implicit v: Validator[T]): List[String] =
     xs.zipWithIndex.flatMap { case (x, i) => v.validate(x).map(e => name + "[" + i + "]: " + e) }
 

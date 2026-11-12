@@ -218,6 +218,203 @@ class ConfigSpec extends munit.FunSuite {
     assert(!text.contains("sk-"))
   }
 
+  test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {
+    val d = loaded(fullEnv).hadoop
+    assertEquals(
+      d,
+      HadoopConfig(50, 1000, 2, None, 16777216, 65536, 262144L, 5000000, true)
+    )
+    val o = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> "3",
+        "SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE" -> "4",
+        "SCHOLARCHAIN_HADOOP_NUM_REDUCERS" -> "1",
+        "SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> "/tmp/sc-out/"
+      )
+    )
+    assertEquals(
+      o.hadoop,
+      d.copy(maxTeamSize = 3, maxBlockSize = 4, numReducers = 1, outputBase = Some("/tmp/sc-out/"))
+    )
+    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE" -> "1")).isLeft)
+    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE" -> "0")).isLeft)
+    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_NUM_REDUCERS" -> "0")).isLeft)
+    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> " ")).isLeft)
+  }
+
+  test("hadoop DBLP, side-table and same-work settings default to today's values (P4-10)") {
+    val h = loaded(fullEnv).hadoop
+    assertEquals(h.dblpMaxRecordBytes, 16 * 1024 * 1024)
+    assertEquals(h.dblpMaxMarkupBytes, 64 * 1024)
+    assertEquals(h.dblpLookBehindBytes, 4L * 64 * 1024)
+    assertEquals(h.maxSideTableEntries, 5000000)
+    assertEquals(h.skipSameWorkPairs, true)
+  }
+
+  test("hadoop DBLP, side-table and same-work settings take environment overrides (P4-10)") {
+    val h = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_HADOOP_DBLP_MAX_RECORD_BYTES" -> "1000",
+        "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES" -> "100",
+        "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> "400",
+        "SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES" -> "7",
+        "SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS" -> "false"
+      )
+    ).hadoop
+    assertEquals(h.dblpMaxRecordBytes, 1000)
+    assertEquals(h.dblpMaxMarkupBytes, 100)
+    assertEquals(h.dblpLookBehindBytes, 400L)
+    assertEquals(h.maxSideTableEntries, 7)
+    assertEquals(h.skipSameWorkPairs, false)
+  }
+
+  test("P4-26 8b: look-behind must be greater than the markup limit") {
+    def problems(markup: String, lookBehind: String): Option[List[String]] =
+      load(
+        fullEnv ++ Map(
+          "SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES" -> markup,
+          "SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES" -> lookBehind
+        )
+      ) match {
+        case Left(es) => Some(es)
+        case Right(_) => None
+      }
+    // raising only the markup limit above the default look-behind (262144) is rejected
+    val raised =
+      problems("300000", "262144").getOrElse(fail("markup 300000 over look-behind accepted"))
+    assert(raised.exists(_.contains("hadoop.dblpLookBehindBytes must be greater than")), raised)
+    // equal and below are rejected
+    assert(problems("100", "100").isDefined)
+    assert(problems("100", "99").isDefined)
+    assert(problems("100", "0").isDefined)
+    // a valid pair passes, and the shipped defaults are a valid pair
+    assertEquals(problems("100", "101"), None)
+    assertEquals(problems("300000", "1200000"), None)
+    val d = loaded(fullEnv).hadoop
+    assert(d.dblpLookBehindBytes > d.dblpMaxMarkupBytes.toLong)
+    // the direct validation path rejects it as well
+    val cfg = loaded(fullEnv)
+    val bad = cfg.copy(hadoop = cfg.hadoop.copy(dblpMaxMarkupBytes = 10, dblpLookBehindBytes = 10L))
+    assert(ConfigLoader.validate(bad).exists(_.contains("hadoop.dblpLookBehindBytes")))
+  }
+
+  test("P4-26 8b: Hadoop defaults live only in HOCON (no case-class default arguments)") {
+    // Scala emits a `$default$` method per default argument on the companion; there must be none.
+    val defaultMethods =
+      HadoopConfig.getClass.getMethods.map(_.getName).filter(_.contains("$default$"))
+    assertEquals(defaultMethods.toList, Nil)
+    // The loaded values are the file values: change the defaults file and the change is observed.
+    val file = ConfigLoader.classpathDefaults()
+    val changed = ConfigFactory
+      .parseString(
+        "scholarchain.hadoop { dblpMaxMarkupBytes = 11, dblpLookBehindBytes = 55, " +
+          "maxSideTableEntries = 3, skipSameWorkPairs = false, dblpMaxRecordBytes = 9 }"
+      )
+      .withFallback(file)
+    val h = ConfigLoader.load(changed, ConfigLoader.classpathVersioned(), fullEnv) match {
+      case Right(c) => c.hadoop
+      case Left(es) => fail("expected a valid configuration, got " + es)
+    }
+    assertEquals(h.dblpMaxMarkupBytes, 11)
+    assertEquals(h.dblpLookBehindBytes, 55L)
+    assertEquals(h.maxSideTableEntries, 3)
+    assertEquals(h.skipSameWorkPairs, false)
+    assertEquals(h.dblpMaxRecordBytes, 9)
+    // and the file values are exactly the ones the test above documents
+    val fromFile = file.getConfig("scholarchain.hadoop")
+    val loadedH = loaded(fullEnv).hadoop
+    assertEquals(loadedH.dblpMaxMarkupBytes, fromFile.getInt("dblpMaxMarkupBytes"))
+    assertEquals(loadedH.dblpLookBehindBytes, fromFile.getLong("dblpLookBehindBytes"))
+  }
+
+  test("invalid hadoop DBLP, side-table and same-work settings are rejected (P4-10)") {
+    def problems(k: String, v: String): List[String] =
+      load(fullEnv + (k -> v)) match {
+        case Left(es) => es
+        case Right(_) => fail(k + "=" + v + " was accepted")
+      }
+    assert(
+      problems("SCHOLARCHAIN_HADOOP_DBLP_MAX_RECORD_BYTES", "0").exists(
+        _.contains("hadoop.dblpMaxRecordBytes")
+      )
+    )
+    assert(
+      problems("SCHOLARCHAIN_HADOOP_DBLP_MAX_MARKUP_BYTES", "-1").exists(
+        _.contains("hadoop.dblpMaxMarkupBytes")
+      )
+    )
+    assert(
+      problems("SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES", "-1").exists(
+        _.contains("hadoop.dblpLookBehindBytes")
+      )
+    )
+    assert(
+      problems("SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES", "0").exists(
+        _.contains("hadoop.maxSideTableEntries")
+      )
+    )
+    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS" -> "maybe")).isLeft)
+  }
+
+  test("hadoop output base is derived from the bucket and prefix unless set (H6)") {
+    val c = loaded(fullEnv)
+    assertEquals(
+      HadoopConfig.resolvedOutputBase(c.hadoop, c.storage),
+      "s3://test-data-bucket/hadoop"
+    )
+    val local = loaded(fullEnv + ("SCHOLARCHAIN_HADOOP_OUTPUT_BASE" -> "/tmp/sc-out/"))
+    val base = HadoopConfig.resolvedOutputBase(local.hadoop, local.storage)
+    assertEquals(base, "/tmp/sc-out")
+    assertEquals(
+      HadoopConfig.jobOutputPath(base, "j01-parse", "dblp.xml.2026-11-01", Samples.RunId),
+      "/tmp/sc-out/j01-parse/snapshot=dblp.xml.2026-11-01/run=" +
+        Samples.RunId.replace(':', '-') + "/"
+    )
+  }
+
+  test("the run segment has no ':' and is injective for valid run IDs (repair-01)") {
+    val ids = (1 to 200).toList.map(i =>
+      StableIds.runId(Samples.Commit, Samples.ConfigHash, "stage-" + i, i, Samples.Snapshots)
+    )
+    assertEquals(ids.distinct.size, ids.size)
+    val segments = ids.map(HadoopConfig.runSegment)
+    segments.foreach { s =>
+      assert(!s.contains(":"), s)
+      assert(!s.contains("/"), s)
+    }
+    assertEquals(segments.distinct.size, ids.size)
+    // the provenance run ID is recoverable and unchanged
+    ids.zip(segments).foreach { case (id, s) =>
+      assertEquals(HadoopConfig.runIdFromSegment(s), Some(id))
+      assert(Ids.isRunId(id))
+    }
+    assertEquals(
+      Samples.RunId,
+      StableIds.runId(Samples.Commit, Samples.ConfigHash, "hadoop-parse", 1, Samples.Snapshots)
+    )
+    // idempotent on an existing segment, so a caller that already replaced ':' keeps working
+    assertEquals(HadoopConfig.runSegment(segments.head), segments.head)
+  }
+
+  test("the run segment rejects anything that is not a run ID or run segment (repair-01)") {
+    List("sc-run:v1:abc", "", "run-1", "sc-run:v1:" + "A" * 64, "sc-run-v1-abc", "a:b").foreach(s =>
+      intercept[IllegalArgumentException](HadoopConfig.runSegment(s))
+    )
+    assertEquals(HadoopConfig.runIdFromSegment("sc-run:v1:" + "a" * 64), None)
+    assertEquals(HadoopConfig.runIdFromSegment("x"), None)
+    intercept[IllegalArgumentException](
+      HadoopConfig.jobOutputPath("/b", "j", "s", "sc-run:v1:abc")
+    )
+  }
+
+  test("a job output path component can be read as a Hadoop-safe path (repair-01)") {
+    val p = HadoopConfig.jobOutputPath("s3://b/hadoop", "j07", "snap", Samples.RunId)
+    val last = p.split("/").filter(_.nonEmpty).last
+    assert(last.startsWith("run="))
+    assert(!last.contains(":"))
+    assert(p.startsWith("s3://b/hadoop/"))
+  }
+
   test("dataset caps exist for every external source token") {
     val c = loaded(fullEnv)
     assertEquals(

@@ -86,6 +86,21 @@ object Samples {
     prov("orcid:0000-0002-1825-0097")
   )
 
+  /** H10: a DBLP person (`www` homepage) record. The researcher ID is the homepage key; the dblp
+    * four-digit disambiguation suffix stays in the name variants; the ORCID, when present, is an
+    * external ID.
+    */
+  val DblpPersonKey: String = "homepages/165/9102"
+  val DblpPersonId: String = StableIds.researcherIdFromExternal("dblp", DblpPersonKey)
+  val dblpPerson: CanonicalResearcher = CanonicalResearcher(
+    V,
+    DblpPersonId,
+    "Wei Wang 0001",
+    List(DblpPersonId, ResearcherB),
+    List("Wei Wang 0001", "Wang Wei 0001"),
+    prov(DblpPersonKey)
+  )
+
   val authorship: AuthorshipRecord =
     AuthorshipRecord(V, WorkId, ResearcherA, MentionLow, 0, 0.97, prov("conf/x/Y20"))
 
@@ -93,7 +108,7 @@ object Samples {
     PublicationTeam(V, WorkId, Some(2020), List(ResearcherA, ResearcherB), prov("conf/x/Y20"))
 
   val pair: CoauthorPairCandidate =
-    CoauthorPairCandidate(V, ResearcherA, ResearcherB, WorkId, Some(2020), prov("conf/x/Y20"))
+    CoauthorPairCandidate(V, ResearcherA, ResearcherB, WorkId, Some(2020), 0, 1, prov("conf/x/Y20"))
 
   val candidate: MatchCandidate = MatchCandidate(
     V,
@@ -105,6 +120,125 @@ object Samples {
     prov("conf/x/Y20")
   )
 
+  /** Work-level candidate (work blocking): two work IDs of the same kind. */
+  val OtherWorkId: String = StableIds.workIdFromSource("doi", "10.1000/x.2020.1")
+  val workCandidate: MatchCandidate = MatchCandidate(
+    V,
+    StableIds.matchCandidateId(WorkId, OtherWorkId, "wk1|a study of x"),
+    WorkId,
+    OtherWorkId,
+    "wk1|a study of x",
+    Map("titleJaccard" -> 1.0),
+    prov("conf/x/Y20")
+  )
+
+  /** Provenance of a record derived by a ScholarChain stage (exact-identifier groups). */
+  def provDerived(recordId: String): Provenance =
+    Provenance(SourceType.ScholarChain, Snapshot, recordId, RunId, "hadoop-j04-v1", V)
+
+  // ----- Hadoop hand-off records (Phase 4) -----------------------------------------------------
+
+  /** Author order is position order (J. Smith first), not mention-ID byte order. */
+  val mentionTeam: MentionTeam = MentionTeam(
+    V,
+    WorkId,
+    Some(2020),
+    2,
+    false,
+    List(TeamMember(0, MentionIds.head, "J. Smith"), TeamMember(1, MentionIds(1), "A. Jones")),
+    prov("conf/x/Y20")
+  )
+
+  val authorPaper: AuthorPaperRecord = AuthorPaperRecord(
+    V,
+    MentionIds.head,
+    WorkId,
+    0,
+    2,
+    Some(2020),
+    Some(VenueId),
+    "j smith",
+    prov("conf/x/Y20")
+  )
+
+  val OrcidKey: String = "orcid:0000-0002-1825-0097"
+  val DoiKey: String = "doi:10.1000/x.2020.1"
+
+  val indexEntry: IdentifierIndexEntry = IdentifierIndexEntry(
+    V,
+    DoiKey,
+    "doi",
+    EntityKind.WorkEntity,
+    WorkId,
+    List(WorkId, DoiKey),
+    prov("conf/x/Y20")
+  )
+
+  /** A DOI shared by a DBLP work and an OpenAlex work: a work-to-work exact match. */
+  val OpenAlexWorkId: String = StableIds.workIdFromSource("openalex", "W2741809807")
+  val exactMatch: ExactIdentifierGroup = ExactIdentifierGroup(
+    V,
+    DoiKey,
+    "doi",
+    List(
+      GroupMember(EntityKind.WorkEntity, WorkId),
+      GroupMember(EntityKind.WorkEntity, OpenAlexWorkId)
+    ),
+    2,
+    false,
+    List(SourceType.Dblp, SourceType.OpenAlex),
+    Nil,
+    provDerived(DoiKey)
+  )
+
+  /** Two DBLP persons that share one ORCID: a conflict, never a merge. */
+  val exactConflict: ExactIdentifierGroup = ExactIdentifierGroup(
+    V,
+    OrcidKey,
+    "orcid",
+    List(
+      GroupMember(EntityKind.ResearcherEntity, DblpPersonId),
+      GroupMember(EntityKind.ResearcherEntity, ResearcherA)
+    ),
+    2,
+    false,
+    List(SourceType.Dblp),
+    List("dblp"),
+    provDerived(OrcidKey)
+  )
+
+  val oversizeMember: OversizeGroupMember = OversizeGroupMember(
+    V,
+    OrcidKey,
+    EntityKind.MentionEntity,
+    MentionHigh,
+    prov("conf/x/Y20")
+  )
+
+  // ----- Spark export carriers (J09) ------------------------------------------------------------
+
+  val details: SourceRecordDetails = SourceRecordDetails(
+    V,
+    "conf/x/Y20",
+    "inproceedings",
+    Some("2023-01-02"),
+    None,
+    Map("ee" -> List("https://doi.org/10.1000/x.2020.1"), "pages" -> List("1-10")),
+    prov("conf/x/Y20")
+  )
+
+  val workTopic: WorkTopicLink =
+    WorkTopicLink(V, WorkId, TopicId, Some(0.82), prov("conf/x/Y20"))
+
+  val affiliation: AffiliationLink =
+    AffiliationLink(V, MentionIds.head, Some(WorkId), InstitutionId, prov("conf/x/Y20"))
+
+  val researcherAffiliation: AffiliationLink =
+    AffiliationLink(V, ResearcherB, None, InstitutionId, prov("orcid:0000-0002-1825-0097"))
+
+  val workLink: WorkLink =
+    WorkLink(V, WorkId, "ee", "https://doi.org/10.1000/x.2020.1", prov("conf/x/Y20"))
+
   val decision: MatchDecision = MatchDecision(
     V,
     StableIds.matchDecisionId(MentionLow, MentionHigh, "er-policy-v1"),
@@ -115,6 +249,20 @@ object Samples {
     List("shared coauthors", "name similarity"),
     false,
     Some(MentionLow),
+    prov("conf/x/Y20")
+  )
+
+  /** Work-level decision (P4-25): two work IDs of the same kind. */
+  val workDecision: MatchDecision = MatchDecision(
+    V,
+    StableIds.matchDecisionId(WorkId, OtherWorkId, "er-policy-v1"),
+    WorkId,
+    OtherWorkId,
+    MatchOutcome.Accepted,
+    0.9,
+    List("same title and year"),
+    false,
+    Some(WorkId),
     prov("conf/x/Y20")
   )
 

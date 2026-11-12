@@ -54,6 +54,16 @@ object MatchOutcome extends WireEnum[MatchOutcome]("MatchOutcome") {
   protected def members: List[MatchOutcome] = List(Accepted, Rejected, Unresolved, Conflict)
 }
 
+/** Kind of entity an identifier or a match refers to. Wire strings: WORK, MENTION, RESEARCHER. */
+sealed trait EntityKind extends WireValue
+object EntityKind extends WireEnum[EntityKind]("EntityKind") {
+  case object WorkEntity extends EntityKind { val wire = "WORK" }
+  case object MentionEntity extends EntityKind { val wire = "MENTION" }
+  case object ResearcherEntity extends EntityKind { val wire = "RESEARCHER" }
+
+  protected def members: List[EntityKind] = List(WorkEntity, MentionEntity, ResearcherEntity)
+}
+
 /** Evidence type. */
 sealed trait EvidenceType extends WireValue
 object EvidenceType extends WireEnum[EvidenceType]("EvidenceType") {

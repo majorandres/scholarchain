@@ -152,6 +152,43 @@ class ValidationSpec extends munit.FunSuite {
     assertRejected(graphEdge.copy(source = ResearcherB, target = ResearcherA), "must sort before")
   }
 
+  test("pair positions travel with their endpoints when canonically ordered") {
+    val swapped = UndirectedPair.canonicalWithPositions(ResearcherB, 3, ResearcherA, 1)
+    assertEquals(swapped, Some(((ResearcherA, 1), (ResearcherB, 3))))
+    assertEquals(
+      UndirectedPair.canonicalWithPositions(ResearcherA, 1, ResearcherB, 3),
+      swapped
+    )
+    assertEquals(UndirectedPair.canonicalWithPositions(ResearcherA, 0, ResearcherA, 1), None)
+    val p = swapped.get
+    val rec = pair.copy(
+      researcherA = p._1._1,
+      positionA = p._1._2,
+      researcherB = p._2._1,
+      positionB = p._2._2
+    )
+    assertEquals(errs(rec), Nil)
+    val back = Wire.read[CoauthorPairCandidate](Wire.write(rec))
+    assertEquals(back.map(_.positionA), Right(1))
+    assertEquals(back.map(_.positionB), Right(3))
+  }
+
+  test("rejects negative or equal pair positions") {
+    assertRejected(pair.copy(positionA = -1), "positionA must be >= 0")
+    assertRejected(pair.copy(positionB = -1), "positionB must be >= 0")
+    assertRejected(pair.copy(positionA = 2, positionB = 2), "must differ")
+  }
+
+  test("accepts a mention-mention pair and rejects a mixed mention-researcher pair") {
+    assertEquals(errs(pair.copy(researcherA = MentionLow, researcherB = MentionHigh)), Nil)
+    val mixed = pair.copy(researcherA = MentionLow, researcherB = ResearcherB)
+    assertRejected(mixed, "both be mention IDs or both be researcher IDs")
+    assertRejected(
+      pair.copy(researcherA = ResearcherA, researcherB = MentionHigh),
+      "both be mention IDs or both be researcher IDs"
+    )
+  }
+
   test("rejects a self-pair") {
     assertRejected(pair.copy(researcherB = ResearcherA), "self-pair")
     assertRejected(edge.copy(researcherB = ResearcherA), "self-pair")
@@ -316,6 +353,32 @@ class ValidationSpec extends munit.FunSuite {
     )
   }
 
+  // F1 (P3-20): a field containing the hashing separator U+001F is a violation, never an exception
+
+  test("CoauthorEdge reports a U+001F field as a validation problem (F1)") {
+    val bad = edge.copy(policyVersion = "graph\u001fpolicy")
+    assertRejected(bad, "edgeId cannot be recomputed")
+    assert(Wire.read[CoauthorEdge](Wire.write(bad)).isLeft)
+  }
+
+  test("GraphEdge reports a U+001F field as a validation problem (F1)") {
+    assertRejected(
+      graphEdge.copy(policyVersion = "graph\u001fpolicy"),
+      "edgeId cannot be recomputed"
+    )
+  }
+
+  test("EvidenceItem reports a U+001F field as a validation problem (F1)") {
+    assertRejected(
+      evidence.copy(metricVersion = Some("metrics\u001fv1")),
+      "evidenceId cannot be recomputed"
+    )
+  }
+
+  test("RunManifest reports a U+001F field as a validation problem (F1)") {
+    assertRejected(manifest.copy(stage = "hadoop\u001fparse"), "runId cannot be recomputed")
+  }
+
   test("DBLP researcher IDs and work IDs are not interchangeable (P3-2, finding 4)") {
     assertRejected(authorship.copy(researcherId = WorkId), "researcherId")
     assertRejected(work.copy(workId = ResearcherA), "workId")
@@ -410,5 +473,186 @@ class ValidationSpec extends munit.FunSuite {
     val noYear = work.copy(year = None, venueId = None)
     val json = Wire.write(noYear)
     assertEquals(Wire.read[WorkRecord](json), Right(noYear))
+  }
+
+  // ----- repair-01: hand-off records ------------------------------------------------------------
+
+  test("hand-off sample records are valid and validate their provenance (repair-01)") {
+    assertEquals(
+      errs(mentionTeam) ++ errs(authorPaper) ++ errs(indexEntry) ++ errs(exactMatch) ++
+        errs(exactConflict) ++ errs(oversizeMember) ++ errs(details) ++ errs(workTopic) ++
+        errs(affiliation) ++ errs(researcherAffiliation) ++ errs(workLink) ++ errs(workCandidate),
+      Nil
+    )
+    val bad = badProv.copy(runId = "")
+    assertRejected(mentionTeam.copy(provenance = bad), "provenance")
+    assertRejected(authorPaper.copy(provenance = bad), "provenance")
+    assertRejected(indexEntry.copy(provenance = bad), "provenance")
+    assertRejected(exactMatch.copy(provenance = bad), "provenance")
+    assertRejected(oversizeMember.copy(provenance = bad), "provenance")
+    assertRejected(details.copy(provenance = bad), "provenance")
+    assertRejected(workTopic.copy(provenance = bad), "provenance")
+    assertRejected(affiliation.copy(provenance = bad), "provenance")
+    assertRejected(workLink.copy(provenance = bad), "provenance")
+    assertRejected(mentionTeam.copy(schemaVersion = 2), "unsupported schemaVersion")
+    assertRejected(exactMatch.copy(schemaVersion = 2), "unsupported schemaVersion")
+    assertRejected(details.copy(schemaVersion = 2), "unsupported schemaVersion")
+  }
+
+  test("a mention team keeps author order, positions and size (repair-01)") {
+    // author order is not byte order of the mention IDs
+    assert(MentionIds.head != MentionLow)
+    assertEquals(errs(mentionTeam), Nil)
+    assertEquals(mentionTeam.members.map(_.mentionId), MentionIds)
+    val back = Wire.read[MentionTeam](Wire.write(mentionTeam))
+    assertEquals(back.map(_.members.map(_.position)), Right(List(0, 1)))
+    assertRejected(mentionTeam.copy(teamSize = 3), "teamSize")
+    assertRejected(
+      mentionTeam.copy(members = mentionTeam.members.reverse),
+      "positions must strictly increase"
+    )
+    assertRejected(
+      mentionTeam.copy(members =
+        List(TeamMember(0, MentionIds.head, "a"), TeamMember(0, MentionIds(1), "b"))
+      ),
+      "strictly increase"
+    )
+    assertRejected(
+      mentionTeam.copy(members =
+        List(TeamMember(0, MentionIds.head, "a"), TeamMember(1, MentionIds.head, "b"))
+      ),
+      "duplicates"
+    )
+    assertRejected(
+      mentionTeam.copy(members =
+        List(TeamMember(0, ResearcherA, "a"), TeamMember(1, MentionIds(1), "b"))
+      ),
+      "mentionId"
+    )
+    // an empty team is a valid retained work
+    assertEquals(errs(mentionTeam.copy(teamSize = 0, members = Nil)), Nil)
+    assertRejected(mentionTeam.copy(workId = "dblp:homepages/a/B"), "workId")
+  }
+
+  test("author-paper records are keyed by mention and work (repair-01)") {
+    assertRejected(authorPaper.copy(mentionId = ResearcherA), "mentionId")
+    assertRejected(authorPaper.copy(workId = "x"), "workId")
+    assertRejected(authorPaper.copy(position = -1), "position")
+    assertRejected(authorPaper.copy(teamSize = 0), "teamSize")
+    assertRejected(authorPaper.copy(venueId = Some("v")), "venueId")
+    assertRejected(authorPaper.copy(normalizedName = " "), "normalizedName")
+  }
+
+  test("an index entry links works as well as people (repair-01)") {
+    assertEquals(indexEntry.entityKind, EntityKind.WorkEntity)
+    val orcid = indexEntry.copy(
+      identifierKey = OrcidKey,
+      namespace = "orcid",
+      entityKind = EntityKind.MentionEntity,
+      entityId = MentionLow,
+      entityExternalIds = List(ResearcherB)
+    )
+    assertEquals(errs(orcid), Nil)
+    assertRejected(indexEntry.copy(entityKind = EntityKind.MentionEntity), "entityId")
+    assertRejected(indexEntry.copy(entityId = MentionLow), "entityId")
+    assertRejected(indexEntry.copy(namespace = "arxiv"), "namespace")
+    assertRejected(indexEntry.copy(identifierKey = "orcid:0000-0002-1825-0097"), "identifierKey")
+    assertRejected(indexEntry.copy(entityExternalIds = List(ResearcherA)), "entityExternalIds")
+    assertRejected(orcid.copy(entityExternalIds = List(WorkId)), "entityExternalIds")
+  }
+
+  test("an unknown entity kind on the wire is rejected (repair-01)") {
+    val json = Wire.write(indexEntry).replace("\"WORK\"", "\"PAPER\"")
+    assert(Wire.read[IdentifierIndexEntry](json).isLeft)
+  }
+
+  test("exact groups are sorted, counted, and a conflict is marked, never merged (repair-01)") {
+    assert(!exactMatch.isConflict)
+    assert(exactConflict.isConflict)
+    assertEquals(exactMatch.members.map(_.entityKind).distinct, List(EntityKind.WorkEntity))
+    assertRejected(exactMatch.copy(members = exactMatch.members.reverse), "sorted")
+    assertRejected(exactMatch.copy(members = exactMatch.members.take(1)), "at least two")
+    assertRejected(
+      exactMatch.copy(members = List(exactMatch.members.head, exactMatch.members.head)),
+      "distinct"
+    )
+    assertRejected(exactMatch.copy(memberCount = 1), "memberCount")
+    assertRejected(exactMatch.copy(memberCount = 5), "truncated")
+    assertEquals(errs(exactMatch.copy(memberCount = 5, truncated = true)), Nil)
+    assertRejected(exactMatch.copy(truncated = true), "truncated")
+    assertRejected(exactMatch.copy(sourceDatasets = Nil), "sourceDatasets")
+    assertRejected(
+      exactMatch.copy(sourceDatasets = List(SourceType.Dblp, SourceType.Dblp)),
+      "duplicates"
+    )
+    assertRejected(exactConflict.copy(conflictNamespaces = List("zzz")), "unknown namespace")
+    assertRejected(
+      exactConflict.copy(conflictNamespaces = List("orcid", "dblp")),
+      "sorted and distinct"
+    )
+    assertRejected(
+      exactMatch.copy(members =
+        List(GroupMember(EntityKind.WorkEntity, ResearcherA), exactMatch.members(1))
+      ),
+      "entityId"
+    )
+    assertRejected(exactMatch.copy(namespace = "orcid"), "identifierKey")
+    assertRejected(oversizeMember.copy(entityId = WorkId), "entityId")
+  }
+
+  test("match candidates and decisions accept work pairs of one kind only (repair-01)") {
+    assertEquals(workCandidate.leftId, WorkId)
+    assert(Ids.isWorkId(workCandidate.rightId))
+    assertEquals(errs(workCandidate), Nil)
+    val workDecision = decision.copy(
+      decisionId = StableIds.matchDecisionId(WorkId, OtherWorkId, "er-policy-v1"),
+      leftId = WorkId,
+      rightId = OtherWorkId,
+      chosenId = Some(WorkId)
+    )
+    assertEquals(errs(workDecision), Nil)
+    // a mention against a work, a work against a researcher
+    assertRejected(workCandidate.copy(leftId = MentionLow), "same entity kind")
+    assertRejected(workCandidate.copy(rightId = ResearcherB), "same entity kind")
+    assertRejected(workDecision.copy(rightId = ResearcherB), "same entity kind")
+    assertRejected(candidate.copy(rightId = ResearcherB), "same entity kind")
+    // work pairs are ordered and may not be self-pairs
+    assertRejected(workCandidate.copy(leftId = OtherWorkId, rightId = WorkId), "must sort before")
+    assertRejected(workCandidate.copy(rightId = WorkId), "self-pair")
+    assertRejected(workCandidate.copy(rightId = "doi:not a doi"), "rightId")
+  }
+
+  test("source details refuse abstracts and raw affiliation strings (privacy rule, repair-01)") {
+    List(
+      "abstract",
+      "Abstract",
+      "abstract_inverted_index",
+      "crossref:abstract",
+      "raw_affiliation_strings"
+    )
+      .foreach(k =>
+        assertRejected(
+          details.copy(fields = details.fields + (k -> List("text"))),
+          "is not allowed"
+        )
+      )
+    assertRejected(details.copy(fields = Map("" -> List("x"))), "field name")
+    assertRejected(details.copy(fields = Map("pages" -> List(" "))), "blank value")
+    assertRejected(details.copy(recordKey = ""), "recordKey")
+    assertEquals(errs(details.copy(fields = Map("pages" -> List("1-10"), "volume" -> Nil))), Nil)
+  }
+
+  test("topic, affiliation and link records check their IDs (repair-01)") {
+    assertRejected(workTopic.copy(topicId = "topic"), "topicId")
+    assertRejected(workTopic.copy(workId = ResearcherA), "workId")
+    assertRejected(workTopic.copy(score = Some(Double.NaN)), "score")
+    assertEquals(errs(workTopic.copy(score = None)), Nil)
+    assertRejected(affiliation.copy(workId = None), "workId is required")
+    assertRejected(researcherAffiliation.copy(workId = Some(WorkId)), "workId must be absent")
+    assertRejected(affiliation.copy(subjectId = WorkId), "subjectId")
+    assertRejected(affiliation.copy(institutionId = "inst"), "institutionId")
+    assertRejected(workLink.copy(linkType = "EE"), "linkType")
+    assertRejected(workLink.copy(value = " "), "value")
+    assertRejected(workLink.copy(workId = MentionLow), "workId")
   }
 }
