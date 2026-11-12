@@ -6,7 +6,11 @@ hard caps (records and bytes) are present and positive; the schema note exists; 
 is listed, exists, matches its sha256 and record count, and carries a license; synthetic samples are
 labelled in the manifest and in the file; identifiers link across the four sources.
 
-Usage: python3 -B datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE]
+Phase 4 additions: the DBLP checksum entries (sha256, md5, bytes of the pinned dump and DTD); every DBLP sample
+is a complete document (declaration, DOCTYPE, </dblp>); a real DBLP sample lists record_keys and record_types
+that match the file and holds at most 60 records; --verify-raw recomputes the sha256 of the raw files.
+
+Usage: python3 -B datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE] [--verify-raw]
 Exit code 0 when valid, 1 when any check fails.
 """
 import argparse
@@ -24,7 +28,7 @@ REQUIRED = ["source", "license", "snapshot", "format", "size_estimate", "s3_pref
             "caps"]
 FACT_FIELDS = ["source", "license", "snapshot", "format", "size_estimate", "checksums", "update_method"]
 STATUSES = {"CITED", "UNVERIFIED", "PROJECT-CHOSEN", "MEASURED"}
-DBLP_TYPES = "article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|data"
+DBLP_TYPES = "article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|person|data"
 
 # A record start tag whose key attribute may be in any position (for example mdate before key).
 _ATTR = r"""\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*')"""
@@ -87,6 +91,83 @@ def count_records(path, text):
     return len(re.findall(DBLP_RECORD_RE, text))
 
 
+def dblp_record_list(text):
+    """[(type, key)] in file order, using the same start-tag regex as count_records."""
+    out = []
+    for m in re.finditer(DBLP_RECORD_RE, text):
+        t = re.match(r"<([A-Za-z]+)", m.group(0)).group(1)
+        out.append((t, re.search(r"""key\s*=\s*["']([^"']*)["']""", m.group(0)).group(1)))
+    return out
+
+
+def check_dblp_sample(rel, s, text):
+    """A DBLP sample must be a valid DBLP document shell; a real one must list its record keys and types."""
+    if not text.startswith("<?xml"):
+        err("sample %s: does not start with an XML declaration" % rel)
+    if "<!DOCTYPE dblp SYSTEM" not in text:
+        err("sample %s: has no DOCTYPE dblp SYSTEM line" % rel)
+    if not text.rstrip().endswith("</dblp>"):
+        err("sample %s: does not end with </dblp>" % rel)
+    recs = dblp_record_list(text)
+    if s.get("synthetic") is False:
+        keys = s.get("record_keys")
+        types = s.get("record_types")
+        if not keys or not types:
+            err("sample %s: a real DBLP sample needs record_keys and record_types" % rel)
+            return
+        if len(recs) > 60:
+            err("sample %s: %d records, the limit is 60" % (rel, len(recs)))
+        if [k for _, k in recs] != list(keys):
+            err("sample %s: record_keys do not match the keys in the file, in order" % rel)
+        if sorted({t for t, _ in recs}) != sorted(types):
+            err("sample %s: record_types %s do not match the types in the file %s" % (
+                rel, sorted(types), sorted({t for t, _ in recs})))
+
+
+def check_dblp_checksums(ds):
+    """datasets.dblp.checksums must give sha256, bytes and md5 for the pinned dump and DTD (phase 4 P3-20)."""
+    v = (ds.get("dblp", {}).get("checksums") or {}).get("value")
+    if not isinstance(v, dict):
+        err("dblp.checksums.value must be a mapping")
+        return
+    for name in ("dblp-2026-11-01.xml.gz", "dblp-2023-06-28.dtd"):
+        e = v.get(name)
+        if not isinstance(e, dict):
+            err("dblp.checksums.value lacks an entry for %s" % name)
+            continue
+        if not re.fullmatch(r"[0-9a-f]{64}", str(e.get("sha256", ""))):
+            err("dblp.checksums.%s.sha256 is not 64 lower-case hex digits" % name)
+        if not re.fullmatch(r"[0-9a-f]{32}", str(e.get("md5", ""))):
+            err("dblp.checksums.%s.md5 is not 32 lower-case hex digits" % name)
+        if not (isinstance(e.get("bytes"), int) and e["bytes"] > 0):
+            err("dblp.checksums.%s.bytes must be a positive integer" % name)
+
+
+def verify_raw(ds, root):
+    """Optional (--verify-raw): recompute the sha256 of the gitignored raw files and compare with the manifest."""
+    v = (ds.get("dblp", {}).get("checksums") or {}).get("value") or {}
+    raw = root / "raw" / "dblp" / "2026-11-01"
+    for name in ("dblp-2023-06-28.dtd", "dblp-2026-11-01.xml.gz"):
+        e = v.get(name)
+        p = raw / name
+        if not isinstance(e, dict):
+            continue
+        if not p.is_file():
+            err("--verify-raw: %s is not present" % p)
+            continue
+        h = hashlib.sha256()
+        n = 0
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 22), b""):
+                h.update(chunk)
+                n += len(chunk)
+        if h.hexdigest() != e.get("sha256") or n != e.get("bytes"):
+            err("--verify-raw: %s is %s, %d bytes; manifest says %s, %s bytes" % (
+                name, h.hexdigest(), n, e.get("sha256"), e.get("bytes")))
+        else:
+            print("verified raw file %s: sha256 %s, %d bytes" % (name, h.hexdigest(), n))
+
+
 def dois_in(text, kind):
     if kind == "xml":
         return {m.lower() for m in re.findall(r"<ee>https?://(?:dx\.)?doi\.org/([^<\s]+)</ee>", text)}
@@ -103,6 +184,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument("--manifest")
+    ap.add_argument("--verify-raw", action="store_true",
+                    help="also recompute sha256 of the gitignored raw DBLP dump and DTD (streams about 1.1 GB)")
     a = ap.parse_args()
     root = Path(a.root)
     mpath = Path(a.manifest) if a.manifest else root / "dataset-manifest.yaml"
@@ -143,6 +226,9 @@ def main():
                 p = sch.get("note")
                 if not p or not (root / p).is_file():
                     err("%s.schema.note %r does not exist under %s" % (name, p, root))
+    check_dblp_checksums(ds)
+    if a.verify_raw:
+        verify_raw(ds, root)
     listed = set()
     texts = {}
     for s in m.get("samples") or []:
@@ -172,6 +258,8 @@ def main():
             err("sample %s: file says SYNTHETIC but the manifest marks it real" % rel)
         if not isinstance(s.get("synthetic"), bool):
             err("sample %s: 'synthetic' must be true or false" % rel)
+        if s.get("source_dataset") == "dblp":
+            check_dblp_sample(rel, s, text)
     on_disk = {str(p.relative_to(root)) for p in (root / "samples").rglob("*") if p.is_file()}
     for extra in sorted(on_disk - listed):
         err("sample file %s is not listed in the manifest" % extra)

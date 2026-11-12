@@ -1,0 +1,120 @@
+# Candidate venue sets for the DBLP subset (phase 4 D-venues; decision P3-8). Input of
+# datasets/scripts/analyze_venue_options.py, which evaluates them on the tables measured by
+# count_dblp_venues.py. These are PROPOSALS: nothing here is approved, and datasets/subsets/rule.yaml still holds
+# the placeholder list. A venue key is the first two path segments of the DBLP key (conf/<x> or journals/<x>);
+# one key covers every proceedings year of that conference series or every volume of that journal.
+team_cap: 50   # same placeholder as rule.yaml team_cap
+
+# Windows are nested and all end in 2024; the human picks the three that fit the experiment (P3-8 names
+# 2015-2019 and 2020-2024 as the experiment windows, so the largest must start in 2015 or earlier).
+tiers:
+  - {name: y2024, year_from: 2024, year_to: 2024}
+  - {name: y2023-2024, year_from: 2023, year_to: 2024}
+  - {name: y2022-2024, year_from: 2022, year_to: 2024}
+  - {name: y2021-2024, year_from: 2021, year_to: 2024}
+  - {name: y2020-2024, year_from: 2020, year_to: 2024}
+  - {name: y2015-2024, year_from: 2015, year_to: 2024}
+  - {name: y2010-2024, year_from: 2010, year_to: 2024}
+
+options:
+  - id: A
+    title: "Data management, data mining, information retrieval and the Web"
+    venues:
+      - conf/sigmod
+      - journals/pvldb          # VLDB conference papers appear as the journal PVLDB since 2008
+      - journals/pacmmod        # SIGMOD papers appear here since 2023 (conf/sigmod: 228 works in 2019, 68 in 2023)
+      - conf/icde
+      - conf/edbt
+      - conf/icdt
+      - conf/cidr
+      - conf/dasfaa
+      - conf/ssdbm
+      - conf/dexa
+      - conf/er
+      - conf/kdd
+      - conf/icdm
+      - conf/sdm
+      - conf/pkdd
+      - conf/pakdd
+      - conf/cikm
+      - conf/www
+      - conf/wsdm
+      - conf/sigir
+      - conf/ecir
+      - conf/recsys
+      - conf/icwsm
+      - conf/asunam
+      - conf/semweb
+      - conf/esws
+      - conf/gis
+      - journals/vldb
+      - journals/tkde
+      - journals/kais
+      - journals/is
+      - journals/dke
+      - journals/tods
+      - journals/tois
+      - journals/datamine
+      - journals/ipm
+      - journals/tweb
+      - journals/ws
+      - journals/www
+      - journals/jiis
+      - journals/sigmod
+      - journals/tkdd
+      - journals/debu
+  - id: B
+    title: "Artificial intelligence, machine learning, computer vision and language technology"
+    venues:
+      - conf/nips
+      - conf/icml
+      - conf/iclr
+      - conf/aaai
+      - conf/ijcai
+      - conf/aistats
+      - conf/uai
+      - conf/colt
+      - conf/ecai
+      - conf/atal
+      - conf/cvpr
+      - conf/iccv
+      - conf/eccv
+      - conf/wacv
+      - conf/bmvc
+      - conf/acl
+      - conf/emnlp
+      - conf/naacl
+      - conf/eacl
+      - conf/coling
+      - conf/lrec
+      - conf/conll
+      - conf/semeval
+      - conf/interspeech
+      - conf/icassp
+      - conf/ijcnn
+      - conf/icpr
+      - conf/mm
+      - conf/miccai
+      - journals/jmlr
+      - journals/ai
+      - journals/jair
+      - journals/pami
+      - journals/ijcv
+      - journals/tnn
+      - journals/nn
+      - journals/ml
+      - journals/pr
+      - journals/tip
+      - journals/tmlr
+      - journals/aamas
+      - journals/taslp
+  - id: C
+    title: "Broad computer science: the 60 venue keys with the most articles and inproceedings in 2015-2024, excluding CoRR (a rule, not a topic)"
+    top_n: {n: 60, from: 2015, to: 2024, exclude: [journals/corr]}
+  - id: D
+    title: "Data and AI together: the union of A and B (the venues of both communities)"
+    union: [A, B]
+  - id: REF-CoRR
+    title: "Reference only, not a proposal: journals/corr (arXiv computer science preprints) alone"
+    venues:
+      - journals/corr

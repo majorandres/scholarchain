@@ -33,7 +33,7 @@ sample_mode:
 s3_layout:
   raw: "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
   status: PROJECT-CHOSEN
-  sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
+  sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), dblp-real-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
   core_config_mirror: "Core's config keys scholarchain.datasets.<source>.{maxRecords,maxBytes} (env SCHOLARCHAIN_DATASET_<SOURCE>_MAX_RECORDS and _MAX_BYTES) mirror each dataset's caps below. This manifest is the authority; core's defaults follow it (repair R-1)."
 
 namespaces:
@@ -57,6 +57,7 @@ datasets:
       status: CITED
       cite:
         - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
+        - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 (the release page; the human downloaded the dump from it by hand on 2026-11-11, decision P3-19; dataset-engineer did not fetch it)"
       note: "dblp.org/db/copyright was BLOCKED by Anubis bot protection for the orchestrator (Access Denied, Anubis v1.27.0). Our own scripted requests to https://dblp.org/rec/conf/kdd/ChenG16.xml and https://dblp.uni-trier.de/rec/conf/kdd/ChenG16.xml both returned HTTP 202 with a ~2983 byte body (a challenge page, not DBLP XML) on 2026-11-11. The block was recorded and not circumvented (D7)."
     license:
       value: "CC0 1.0 Universal; ODC-BY retained as a secondary license. Attribution is requested, not required."
@@ -70,43 +71,61 @@ datasets:
       cite:
         - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
     format:
-      value: "XML (dblp.xml.gz plus dblp.dtd). The names are the conventional DBLP names; the DROPS page shows no file names."
-      status: UNVERIFIED
-      note: "File names, sizes and checksums for the pinned release were not visible on the collection page. The full-download script therefore takes the URLs from the human."
+      value: "XML, ISO-8859-1 (declared), one file dblp-2026-11-01.xml.gz plus the DTD dblp-2023-06-28.dtd that the file's DOCTYPE names (<!DOCTYPE dblp SYSTEM \"dblp-2023-06-28.dtd\">). Characters outside Latin-1 are DTD entities. The pinned dump sometimes puts the next record's start tag on the same line as the previous closing tag, so a reader must not assume one record per line. Layout observed in the dump header and records by datasets/scripts/dblp_stream.py."
+      status: MEASURED
+      measured_by: "python3 -B datasets/scripts/extract_dblp_real_sample.py and datasets/scripts/count_dblp_venues.py on 2026-11-11: both streamed dblp-2026-11-01.xml.gz (sha256 verified first); the declaration, DOCTYPE and the glued record boundaries are in datasets/samples/dblp/dblp_real_sample.xml and datasets/scripts/test_make_dblp_subsets.py"
+      note: "File names and the DOCTYPE come from the human's download (decision P3-19) and the measurement above. The earlier UNVERIFIED conventional names dblp.xml.gz and dblp.dtd are replaced by the real names."
     size_estimate:
-      value: "UNVERIFIED for the full dump. Samples: see samples[]. Subset targets (PROJECT-CHOSEN, not measured): 25k, 100k and 400k works."
-      status: UNVERIFIED
+      value: "dblp-2026-11-01.xml.gz is 1,116,142,729 bytes (about 1.04 GiB); the DTD is 13,134 bytes. The dump holds 13,073,341 top-level records: article 4,500,269; inproceedings 3,994,940; www 4,230,393; phdthesis 158,401; incollection 71,247; proceedings 65,785; data 30,631; book 21,648; mastersthesis 27; person 0. Decompressed size was not measured. Subset targets (PROJECT-CHOSEN, not yet cut): about 25k, 100k and 400k works; the measured pool sizes are in datasets/subsets/venue-proposal.md."
+      status: MEASURED
+      measured_by: "bytes: dblp_stream.sha256_file during every script run (equal to the human's P3-19 sizes); record counts: python3 -B datasets/scripts/count_dblp_venues.py on 2026-11-11, one pass, datasets/raw/dblp/2026-11-01/venue-counts-v2/dump_facts.json (13,073,341 records read in 236.2 s)"
     s3_prefixes:
-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp.xml.gz, dblp.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp-2026-11-01.xml.gz, dblp-2023-06-28.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/subsets/<tier>/dblp-<tier>.xml.bz2   (subset tiers cut by datasets/scripts/make_dblp_subsets.py after the human approves the venue list; human upload; not cut yet)"
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-real-sample.2026-11-11/   (committed real sample; the label is PROJECT-CHOSEN)"
     checksums:
       value:
-        dblp.xml.gz: UNVERIFIED
-        dblp.dtd: UNVERIFIED
-        policy: "download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to .over-cap.<...>) with a no-clobber move, so it is kept and never replaced by a later quarantined file. The script never computes a checksum and trusts it."
+        dblp-2026-11-01.xml.gz:
+          sha256: "0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18"
+          md5: "18ad5db59592406ec74289975c4b44cb"
+          bytes: 1116142729
+        dblp-2023-06-28.dtd:
+          sha256: "03ec35cb34a4227572a0e89da407b06b6e44a6cc23e19cabc3b49b702a5f897d"
+          md5: "96e4283e71886dec2173718957293648"
+          bytes: 13134
+        md5_source: "The two MD5 values are the ones the DROPS pages publish, checked by the human against the downloads (decision P3-19, docs/agent-runs/phase-03/decisions.md): https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 and https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.dtd.2023-06-28. dataset-engineer did not fetch those pages and did not recompute the MD5 (CITED via the human's record)."
+        sha256_source: "The sha256 values were computed by the human (P3-19) and recomputed by dataset-engineer on 2026-11-11 by streaming the files with hashlib (datasets/scripts/dblp_stream.py sha256_file in every script run, and python3 -B datasets/scripts/validate_manifest.py --verify-raw). They are MEASURED; DROPS publishes no sha256, so they are not cited to a page."
+        policy: "The scripts refuse unless the input sha256 and size equal these values (make_dblp_subsets.py, count_dblp_venues.py, extract_dblp_real_sample.py). download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to .over-cap.<...>) with a no-clobber move, so it is kept and never replaced by a later quarantined file. The raw files are never modified, moved, deleted or overwritten by any script."
         samples: "see samples[].sha256"
-      status: UNVERIFIED
+      status: MEASURED
+      measured_by: "sha256 and byte size recomputed by streaming on 2026-11-11 (python3 -B datasets/scripts/validate_manifest.py --verify-raw); the MD5 values are CITED in md5_source and are not recomputed"
+      cite:
+        - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 (MD5 of the .xml.gz, via the human's check, decision P3-19)"
+        - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.dtd.2023-06-28 (MD5 of the DTD, via the human's check, decision P3-19)"
     subset_rule:
-      id: dblp-subset-v1
+      id: dblp-subset-v2
       status: PROJECT-CHOSEN
+      config: "datasets/subsets/rule.yaml (read by datasets/scripts/make_dblp_subsets.py)"
       rule:
-        - "Applied to the single pinned snapshot dblp.xml.2026-11-01."
-        - "Pool = records of type article or inproceedings whose year is in [YEAR_FROM, YEAR_TO] and whose journal or booktitle is in the venue allowlist VENUES."
-        - "Tier selection is deterministic and nested: sort the pool ascending by the lower-case hex sha256 of the DBLP record key (UTF-8), take the first N. Tier 25k is contained in tier 100k, which is contained in tier 400k."
+        - "Applied to the single pinned snapshot dblp.xml.2026-11-01, before Hadoop (decision H3): the subset script writes one bzip2 DBLP XML file per tier, records copied byte-for-byte; J01 parses whatever tier it is given."
+        - "Pool = records of type article or inproceedings whose venue key prefix (conf/<x> or journals/<x>) is in the approved venue list and whose year lies in the tier's year range."
+        - "Tiers are nested by year range inside the same venue set (decision P3-8): each tier's range contains the previous one's."
         - "Enrichment is DOI driven: a DBLP work with an ee https://doi.org/... link gets OpenAlex and Crossref lookups; ORCID lookups follow ORCID iDs found in the OpenAlex and Crossref authorships."
-      parameters_not_yet_fixed: "YEAR_FROM, YEAR_TO and VENUES are NOT fixed in this phase. They are an open question for the human (see unresolved_questions)."
+      parameters_fixed: "Venue list: Option D of datasets/subsets/venue-options.yaml (data and AI, 85 venue keys), rule.yaml venues.status APPROVED by decision P4-5 (docs/agent-runs/phase-04/decisions.md). team_cap 50 (P4-6). Person homepages (www records under homepages/) join a tier when an author name equals an author name of a selected work of that tier (P4-4). make_dblp_subsets.py --write still refuses the pinned dump while the status is not APPROVED. The v1 rule (first N by key hash) is retired."
       tiers_estimates:
-        - {name: tier-25k, target_works: 25000, status: "estimate, not measured"}
-        - {name: tier-100k, target_works: 100000, status: "estimate, not measured; spec S2 minimum for the integrated functional run"}
-        - {name: tier-400k, target_works: 400000, status: "estimate, not measured"}
-      note: "Whether the pool for any venue/year choice contains 400k works with DOIs was not measured. The resulting edge counts are not known (S2 requires reporting actual counts)."
+        - {name: tier-small, years: "2024", works_measured: 56345, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; DBLP-only scalability run"}
+        - {name: tier-main, years: "2023-2024", works_measured: 101934, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; integrated functional run (at least 100k works, P3-6)"}
+        - {name: tier-large, years: "2010-2024", works_measured: 394713, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; DBLP-only scalability run"}
+      note: "Measured (MEASURED, python3 -B datasets/scripts/count_dblp_venues.py then analyze_venue_options.py, 2026-11-11): no topical venue set reaches 400k works in 2015-2024; the volume-ranked broad option reaches 805,215 works with 5.3M distinct name pairs. The 25k : 100k : 400k ratio cannot come from year windows alone. See venue-proposal.md."
     schema:
       note: "schemas/dblp.md"
-      summary: "<dblp> root; record elements article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www (+ data in newer dumps, UNVERIFIED); each has a key attribute and mdate; children author, editor, title, year, journal, booktitle, pages, ee, url, crossref and others. Described from the dblp.dtd convention; the pinned DTD itself was not obtained."
+      summary: "<dblp> root; top-level records of the DTD's ten kinds (article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www, person, data; person has 0 records in the pinned dump); each has key and mdate (mdate before key in the real dump); children author, editor, title, year, journal, booktitle, pages, ee, url, crossref, note, stream, rel and others. Read from the pinned DTD dblp-2023-06-28.dtd and the real sample."
     linkage_keys:
       - "dblp: record key (attribute key=) -> dblp:<key>"
+      - "dblp person: www record key homepages/... -> dblp:homepages/... (researcher id, decision H10); its author elements are the person's name variants (including the four-digit disambiguation suffix) and its url elements may hold an orcid.org link (254,738 of 4,230,393 www records, MEASURED by count_dblp_venues.py)"
       - "doi: ee element https://doi.org/<doi> -> doi:<doi> (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
-      - "orcid: author orcid= attribute -> orcid:<iD>. Existence of this attribute in the real dump is UNVERIFIED; the synthetic sample uses it."
+      - "orcid: author or editor orcid= attribute -> orcid:<iD>. MEASURED in the real dump: 4,051,478 of 13,073,341 records carry at least one orcid attribute (article 2,390,253; inproceedings 1,605,628; data 23,039; others fewer), none on www records (count_dblp_venues.py, dump_facts.json)"
       - "author homonym suffix: names like 'Wei Wang 0001' are DBLP person disambiguation, not identifiers"
     update_method:
       value: "Monthly release pinned by label; never refreshed in place. A new month is a new snapshot label and a new S3 prefix. Download only through datasets/scripts/download_dblp.sh --full with human-supplied URLs and checksums."
@@ -114,18 +133,24 @@ datasets:
     caps:
       max_records: 400000
       max_bytes: 4294967296
-      basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real file size is UNVERIFIED so the human confirms it before approving the download."
+      basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real .xml.gz is 1,116,142,729 bytes (MEASURED, see size_estimate), below that ceiling."
     limitations:
-      - "The sample is SYNTHETIC. Both dblp.org and dblp.uni-trier.de answered scripted requests with HTTP 202 challenge pages, so no real DBLP record is committed."
+      - "samples/dblp/dblp_real_sample.xml holds 25 real records copied byte-for-byte from the pinned dump (CC0). samples/dblp/dblp_synthetic_sample.xml stays for edge cases real data does not cover (see its edge_cases and schemas/dblp.md). The real sample has no multiline title, no person record and no non-ASCII byte because the pinned dump has none: count_dblp_venues.py found no title whose text before its first inline tag contains a newline, no person record and no byte above 0x7F in any of 13,073,341 records (MEASURED, dump_facts.json); non-ASCII characters appear only as DTD entities."
       - "Record keys of the synthetic sample use the venue token 'synthetic' and match no real DBLP key."
-      - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD, which matters to Phase 4."
-      - "Author name strings are not identifiers; homonym suffixes exist."
+      - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD dblp-2023-06-28.dtd, which matters to Phase 4. The dump's DOCTYPE names the DTD by a relative file name."
+      - "The dump is not strictly one record per line: a closing tag can be followed by the next record's start tag on the same line. A line-based reader loses records (datasets/scripts/dblp_stream.py documents and handles this)."
+      - "Author name strings are not identifiers; homonym suffixes exist. orcid attributes are optional and mostly absent on older records."
+      - "Venue counts and tiers are specific to the pinned snapshot (datasets/subsets/venue-proposal.md)."
     privacy_notes:
       - "Personal data: author names and optional ORCID iDs of researchers; all published bibliographic metadata."
-      - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump. CC0 allows reuse; dblp asks for attribution."
-      - "The local cache holds no DBLP record (every scripted request was blocked); the committed sample is synthetic."
+      - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump, but www homepage records carry free-text affiliation notes and personal homepage URLs. CC0 allows reuse; dblp asks for attribution."
+      - "The committed real sample holds public bibliographic records only; its www records include affiliation notes and URLs as published by dblp. The gitignored raw folder holds the full dump and derived tables (venue counts, an author-name table with 3.2 million names); none of it is committed or uploaded by any script."
     validation_commands:
       - "python3 -B datasets/scripts/validate_manifest.py"
+      - "python3 -B datasets/scripts/validate_manifest.py --verify-raw   # also recomputes sha256 of the raw dump and DTD (streams 1.1 GB)"
+      - "python3 -B datasets/scripts/test_validate_manifest.py"
+      - "python3 -B datasets/scripts/test_make_dblp_subsets.py"
+      - "python3 -B datasets/scripts/make_dblp_subsets.py   # dry run: counts only; reads the whole dump; --write is refused until the venue list is APPROVED"
       - "bash -n datasets/scripts/download_dblp.sh && shellcheck datasets/scripts/download_dblp.sh"
       - "bash datasets/scripts/download_dblp.sh   # default: prints the plan, downloads nothing"
 
@@ -325,11 +350,47 @@ samples:
     source_dataset: dblp
     format: xml
     synthetic: true
-    sha256: 6d792ac3c9b677ebd8a8cb3231bab8ab310657eb5a86fc5d6e3323ac0cd4f5f9
+    sha256: 308a78e8acf84baa6ec73b0ebb07947b06c515c03a0330f6e720ac98f9c8690d
     record_count: 11
     license: "CC0 1.0, hand-written by the project (dataset-engineer); the bibliographic facts are public"
     provenance: "Hand-built from the dblp.dtd convention because scripted DBLP access returned HTTP 202 challenges (D8). Not real DBLP data."
     edge_cases: "DOCTYPE with external DTD; entities; multiline title; inline markup; numeric character references; missing optional fields; repeated author; homonym suffix; author orcid attribute; record types inproceedings, article, proceedings, incollection, phdthesis, book, www"
+  - path: samples/dblp/dblp_real_sample.xml
+    source_dataset: dblp
+    format: xml
+    synthetic: false
+    sha256: 997b5ca042129b25f3b22a7faa8209e86fada4cf41fd3484d1bc65d4dcf2ddb1
+    record_count: 25
+    license: "CC0 1.0 Universal (dblp metadata, cited at datasets.dblp.license); records copied byte-for-byte from the pinned dump"
+    provenance: "Extracted on 2026-11-11 by python3 -B datasets/scripts/extract_dblp_real_sample.py from dblp-2026-11-01.xml.gz (sha256 0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18, verified before reading), under the dump's own XML declaration and DOCTYPE. The first small record (at most 3500 bytes) that meets each criterion, in file order; the script prints the criterion each record satisfies. Record separators are newlines; record bytes are unchanged. Phase 4 repair-02 (P4-24) then added the two smallest www homepage records with publtype=\"disambiguation\" (homepages/27/0, 126 bytes) and publtype=\"group\" (homepages/439/8834, 120 bytes) from the same verified dump, inserted before the last article with the Edit tool and byte-compared with the dump's records (a one-off read-only streaming scan, not extract_dblp_real_sample.py, which does not select them)."
+    edge_cases: "all record types except person (none in the dump): incollection, book, proceedings, mastersthesis, data, article, inproceedings, phdthesis, www; author orcid attributes (series/sapere/Freed13, conf/dac/RoquetSRTSK24, data/13/WangB26a); www with an orcid.org url and a disambiguated name variant (homepages/52/2402-2); www with several name variants (homepages/52/2073); non-person www homepages with a publtype attribute, which are not persons (P4-24): publtype=\"disambiguation\" (homepages/27/0) and publtype=\"group\" (homepages/439/8834); disambiguated author names 0001/00NN (conf/dac/JiangLZWGWYLWHL25, conf/rlc/0001S024); entities in an author name (series/sci/GayB13), in a title (conf/dac/LevitanC09, a data title with &quot;), in a school (ms/Klaas2007) and in a www name (homepages/52/2402-2); inline markup in a title (reference/crypt/Kaliski11w); records without author, year, pages or ee (dblpnote/neverpublished, journals/cai/Nissan98, conf/dac/GordonO64); several ee links; a key venue prefix conf/rlc on an article; teams of 0, 1, 2, 3, 6, 7 and 11 authors. Not covered because absent from the dump: multiline title, person record, non-ASCII bytes."
+    record_types: [article, book, data, incollection, inproceedings, mastersthesis, phdthesis, proceedings, www]
+    record_keys:
+      - reference/vision/X14bd
+      - reference/vision/2014
+      - reference/crypt/Kaliski11w
+      - reference/med/2013
+      - ms/Klaas2007
+      - data/13/WangB26a
+      - dblpnote/neverpublished
+      - series/sapere/Freed13
+      - series/sapere/BerkeleyR13
+      - series/sapere/BishopNC13
+      - series/ssw/Vougiouklis20
+      - series/sci/MizunoL15
+      - series/sci/GayB13
+      - conf/dac/RoquetSRTSK24
+      - conf/dac/GordonO64
+      - conf/dac/JiangLZWGWYLWHL25
+      - conf/dac/LevitanC09
+      - conf/rlc/0001S024
+      - conf/rlc/AyoubSZCGSS24
+      - conf/www/CibranVVSJ07
+      - homepages/52/2402-2
+      - homepages/52/2073
+      - homepages/27/0
+      - homepages/439/8834
+      - journals/cai/Nissan98
   - path: samples/openalex/works_sample.jsonl
     source_dataset: openalex
     format: jsonl
@@ -356,9 +417,10 @@ samples:
     provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, rebuilt offline from the local cache under decision P3-9 (zero new requests), trimmed to iD, names and affiliation names"
 
 unresolved_questions:
-  - "Real DBLP sample: dblp.org and dblp.uni-trier.de returned HTTP 202 challenge pages to scripted requests. Needs the human (for example a hand-downloaded record or the official release) before a real DBLP sample can be committed."
-  - "DBLP release file names, sizes and checksums for dblp.xml.2026-11-01 are UNVERIFIED; the human must supply URLs and sha256 values to download_dblp.sh."
-  - "Subset parameters YEAR_FROM, YEAR_TO and VENUES are undecided, so the pool size and the 25k/100k/400k tiers are not measured."
+  - "RESOLVED in phase 4 wave 0 (P3-20): the real DBLP sample (samples/dblp/dblp_real_sample.xml, 25 records) and the DBLP file names, sizes and checksums. Still open: dblp.org and dblp.uni-trier.de challenge scripted requests, so the dblp copyright page is not cited by dataset-engineer; the license rests on the Dagstuhl announcement. The MD5 values are cited through the human's P3-19 record, not fetched."
+  - "Subset parameters: Option D with tiers 2024, 2023-2024 and 2010-2024 was chosen by decision P4-5; measured pool sizes for the candidate sets are in datasets/subsets/venue-proposal.md. The 25k : 100k : 400k numbers of Phase 3 were only an example (P4-5). The tier files are cut under the gitignored datasets/raw/dblp/2026-11-01/subsets/ (P4-15); their counts and sha256 are in the repair-01 dataset-engineer report."
+  - "The pinned dump has no multiline title, no person record and no non-ASCII byte (MEASURED over all 13,073,341 records); the real sample therefore cannot cover them. The synthetic sample keeps the multiline title and numeric character references."
+  - "datasets/raw/dblp/2026-11-01/venue-counts/ is superseded output of a first line-based scan that lost records; venue-counts-v2/ is the valid one. Only the human may delete the old folder."
   - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
   - "ORCID: whether the committed sample may be redistributed beyond the private repository under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented. The Public Data File CC0 page was cited by the human (P3-9) and not fetched by dataset-engineer."
   - "Details labelled UNVERIFIED by repair-02 (finding 17): the ODC-BY version and the attribution wording for dblp, OpenAlex 429 triggers, the help.openalex.org/pricing 404, and the OpenAlex rate-limit header name."

@@ -1,0 +1,116 @@
+# DBLP subset rule, read by datasets/scripts/make_dblp_subsets.py (decisions P3-8, H3; phase-04 D-split).
+# Applied to the single pinned snapshot dblp.xml.2026-11-01. Status: APPROVED by decision P4-5 (Option D, data and AI,
+# 85 venue keys, nested year tiers; docs/agent-runs/phase-04/decisions.md). The venue list is the union of options A
+# and B of datasets/subsets/venue-options.yaml; the counts were measured in datasets/subsets/venue-proposal.md.
+rule_version: dblp-subset-v2   # replaces dblp-subset-v1 (hash-sorted first-N) of the Phase 3 manifest
+snapshot: dblp.xml.2026-11-01
+
+# A work is selected when its record type is listed, its venue key prefix is in venues.keys, and its year
+# (the <year> element) lies in the tier's year range. Records are copied byte-for-byte, never rewritten.
+# Person homepages (www records with a key under homepages/) are added to a tier when one of their <author> names
+# equals an author name of a selected work of that tier (decision P4-4). Other www records stay out.
+record_types: [article, inproceedings]
+
+# Venue key prefix = the first two path segments of the DBLP key: conf/<x> or journals/<x>.
+venues:
+  status: APPROVED   # decision P4-5 (docs/agent-runs/phase-04/decisions.md): Option D
+  note: "Option D of venue-options.yaml (union of A and B): data management, data mining, retrieval and the Web, plus AI, machine learning, vision and language technology. 85 keys, sorted. Approved by P4-5."
+  keys:
+    - conf/aaai
+    - conf/acl
+    - conf/aistats
+    - conf/asunam
+    - conf/atal
+    - conf/bmvc
+    - conf/cidr
+    - conf/cikm
+    - conf/coling
+    - conf/colt
+    - conf/conll
+    - conf/cvpr
+    - conf/dasfaa
+    - conf/dexa
+    - conf/eacl
+    - conf/ecai
+    - conf/eccv
+    - conf/ecir
+    - conf/edbt
+    - conf/emnlp
+    - conf/er
+    - conf/esws
+    - conf/gis
+    - conf/icassp
+    - conf/iccv
+    - conf/icde
+    - conf/icdm
+    - conf/icdt
+    - conf/iclr
+    - conf/icml
+    - conf/icpr
+    - conf/icwsm
+    - conf/ijcai
+    - conf/ijcnn
+    - conf/interspeech
+    - conf/kdd
+    - conf/lrec
+    - conf/miccai
+    - conf/mm
+    - conf/naacl
+    - conf/nips
+    - conf/pakdd
+    - conf/pkdd
+    - conf/recsys
+    - conf/sdm
+    - conf/semeval
+    - conf/semweb
+    - conf/sigir
+    - conf/sigmod
+    - conf/ssdbm
+    - conf/uai
+    - conf/wacv
+    - conf/wsdm
+    - conf/www
+    - journals/aamas
+    - journals/ai
+    - journals/datamine
+    - journals/debu
+    - journals/dke
+    - journals/ijcv
+    - journals/ipm
+    - journals/is
+    - journals/jair
+    - journals/jiis
+    - journals/jmlr
+    - journals/kais
+    - journals/ml
+    - journals/nn
+    - journals/pacmmod
+    - journals/pami
+    - journals/pr
+    - journals/pvldb
+    - journals/sigmod
+    - journals/taslp
+    - journals/tip
+    - journals/tkdd
+    - journals/tkde
+    - journals/tmlr
+    - journals/tnn
+    - journals/tods
+    - journals/tois
+    - journals/tweb
+    - journals/vldb
+    - journals/ws
+    - journals/www
+
+# Team cap used for the pair count the script prints (sum of n(n-1)/2 for teams with 2..team_cap authors).
+# Confirmed by decision P4-6 (default team size 50; teams above it send their pairs to oversize-pairs/, H5).
+team_cap:
+  value: 50
+  status: CONFIRMED   # P4-6
+
+# Nested tiers: each tier's year range contains the previous one's, so tier N is a subset of tier N+1 (decision P4-5).
+# tier-main is the integrated functional run; tier-small and tier-large are DBLP-only scalability runs.
+tiers:
+  - {name: tier-small, year_from: 2024, year_to: 2024}
+  - {name: tier-main, year_from: 2023, year_to: 2024}
+  - {name: tier-large, year_from: 2010, year_to: 2024}

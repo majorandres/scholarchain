@@ -106,6 +106,36 @@ def main():
         save(root, m)
         cases.append(("missing pacing value (sample_mode.min_seconds_between_requests_per_source)", root,
                       "sample_mode.min_seconds_between_requests_per_source must be a positive number"))
+        def real_dblp(m):
+            return next(s for s in m["samples"] if s["source_dataset"] == "dblp" and s["synthetic"] is False)
+
+        root, m = scratch(tmp, "keys")
+        real_dblp(m)["record_keys"][0] = "reference/vision/WRONG"
+        save(root, m)
+        cases.append(("real DBLP sample: record_keys differ from the file", root,
+                      "record_keys do not match the keys in the file, in order"))
+        root, m = scratch(tmp, "types")
+        real_dblp(m)["record_types"] = real_dblp(m)["record_types"][1:]
+        save(root, m)
+        cases.append(("real DBLP sample: record_types differ from the file", root, "record_types"))
+        root, m = scratch(tmp, "nokeys")
+        del real_dblp(m)["record_keys"]
+        save(root, m)
+        cases.append(("real DBLP sample: record_keys missing", root, "a real DBLP sample needs record_keys and record_types"))
+        root, m = scratch(tmp, "dblpsha")
+        m["datasets"]["dblp"]["checksums"]["value"]["dblp-2026-11-01.xml.gz"]["sha256"] = "UNVERIFIED"
+        save(root, m)
+        cases.append(("DBLP dump sha256 not a hex digest", root,
+                      "dblp.checksums.dblp-2026-11-01.xml.gz.sha256 is not 64 lower-case hex digits"))
+        root, m = scratch(tmp, "dtdmissing")
+        del m["datasets"]["dblp"]["checksums"]["value"]["dblp-2023-06-28.dtd"]
+        save(root, m)
+        cases.append(("DBLP DTD checksum entry missing", root, "dblp.checksums.value lacks an entry for dblp-2023-06-28.dtd"))
+        root, m = scratch(tmp, "truncated")
+        save(root, m)
+        p = root / "samples" / "dblp" / "dblp_real_sample.xml"
+        p.write_bytes(p.read_bytes().replace(b"</dblp>\n", b""))
+        cases.append(("real DBLP sample without the closing </dblp>", root, "does not end with </dblp>"))
         for label, root, expected in cases:
             rc, out = run(root)
             check("broken: %s" % label, rc == 1 and expected in out,
@@ -117,6 +147,8 @@ def main():
         ('<article mdate="2020-01-01" key="a/b/C2">', 1),
         ("<inproceedings mdate='2020-01-01' publtype='x' key='a/b/C3'>", 1),
         ('<www mdate="2020-01-01" key="homepages/x/Y">', 1),
+        ('<data mdate="2026-10-30" key="data/13/WangB26a">', 1),
+        ('<person key="homepages/x/Z" mdate="2020-01-01">', 1),
         ('<article mdate="2020-01-01">', 0),
         ('<article-x key="a">', 0),
         ('<article mdate="k key=1">', 0),
