@@ -1,0 +1,367 @@
+# ScholarChain dataset manifest (Phase 3, dataset-engineer). Validate offline with:
+#   python3 -B datasets/scripts/validate_manifest.py
+#
+# Status vocabulary for every fact field:
+#   CITED           value is stated by the official page listed in `cite` (fetched on the date shown).
+#   MEASURED        value was measured by a command or script run by dataset-engineer; see `measured_by`.
+#   PROJECT-CHOSEN  a decision of this project (work order phase-03 D1/S2), not a property of the source.
+#   UNVERIFIED      not confirmed from an official page or a measurement. Nothing is invented. Listed under
+#                   `unresolved_questions` at the end of this file.
+# "2026-11-11 (orchestrator fetch)" means the orchestrator read the page with WebFetch, which passes the page
+# through a summarizing model; the quotes are that model's output, not raw page bytes.
+manifest_version: 1
+manifest_date: "2026-11-11"
+
+sample_mode:
+  # Decision D8: bounded sample mode. Enforced by datasets/scripts/fetch_samples.py (it reads these values).
+  max_requests_per_source_per_run: 50
+  max_response_bytes: 2097152
+  min_seconds_between_requests_per_source: 1   # fetch_samples.py reads this value for its pacing (finding 12)
+  raw_cache_policy: >-
+    Raw responses are cached under datasets/raw/sample-cache/ (gitignored; never committed, never uploaded).
+    The cache keeps FULL responses as received: OpenAlex abstract_inverted_index, Crossref abstract, and ORCID
+    biographies, keywords and other personal fields. fetch_samples.py never overwrites or deletes a cached
+    file; only the human may delete the cache. Committed samples and anything bound for S3 are trimmed: no
+    abstracts, no biographies, no keywords, no contact fields.
+  default_run_fetches: "only the repository samples; no full corpus; zero requests when the cache is complete"
+  env_vars_names_only:
+    SCHOLARCHAIN_CONTACT_EMAIL: "optional; adds the Crossref mailto parameter; never printed or logged"
+    SCHOLARCHAIN_OPENALEX_API_KEY: "optional secret (CLAUDE.md Security invariants); sent as a bearer header; never printed or logged"
+    SCHOLARCHAIN_DATA_BUCKET: "name only; core's bucket variable (modules/core scholarchain.conf, key scholarchain.storage.dataBucket); used only in printed `aws s3 cp` commands; never run, its value is never printed when unset"
+    SCHOLARCHAIN_PREFIX_RAW: "name only; core's raw prefix variable (key scholarchain.storage.prefixes.raw), default `raw/`; used in printed `aws s3 cp` commands"
+
+s3_layout:
+  raw: "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
+  status: PROJECT-CHOSEN
+  sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
+  core_config_mirror: "Core's config keys scholarchain.datasets.<source>.{maxRecords,maxBytes} (env SCHOLARCHAIN_DATASET_<SOURCE>_MAX_RECORDS and _MAX_BYTES) mirror each dataset's caps below. This manifest is the authority; core's defaults follow it (repair R-1)."
+
+namespaces:
+  # Shared vocabulary with domain-engineer (work order, "Shared vocabulary").
+  source_dataset_names: [dblp, openalex, crossref, orcid]
+  identifier_namespaces:
+    "dblp:": "DBLP record key, e.g. dblp:conf/x/Y20"
+    "doi:": "lower-cased DOI with no URL prefix"
+    "openalex:": "OpenAlex ID such as W... or A..., no URL prefix"
+    "orcid:": "16-character iD 0000-0000-0000-000X, no URL prefix, final X upper case. Accepted input forms follow the P3-4 rule in the P3-16 order: trim ASCII whitespace, strip an ASCII-case-insensitive http(s):// prefix then optional www. then orcid.org/, upper-case a final x, require dddd-dddd-dddd-dddX"
+  dblp_snapshot_label: "dblp.xml.2026-11-01"
+  doi_case_rule:
+    rule: "URL forms (http(s)://doi.org/ and http(s)://dx.doi.org/, prefix matched case-insensitively): strip the prefix, then percent-decode strictly (%XX as UTF-8 bytes; '+' unchanged; a malformed escape is rejected), then lower-case. Bare and doi: forms: strip 'doi:' (if present) and lower-case, with no decoding. This is the rule core's StableIds.normalizeDoi implements (repair R-3)."
+    status: UNVERIFIED
+    note: "Chosen so that the same DOI written with different case in DBLP, OpenAlex and Crossref yields one doi: key. The claim that DOI matching is case-insensitive is general knowledge; the DOI Handbook was not fetched in this phase and no run of ours exercised a DOI with upper-case letters. Confirm against the DOI Handbook before Phase 4 freezes normalization."
+
+datasets:
+  dblp:
+    source:
+      value: "dblp computer science bibliography, monthly snapshot XML release of November 2026, DOI 10.4230/dblp.xml.2026-11-01, archived at Dagstuhl DROPS"
+      status: CITED
+      cite:
+        - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
+      note: "dblp.org/db/copyright was BLOCKED by Anubis bot protection for the orchestrator (Access Denied, Anubis v1.27.0). Our own scripted requests to https://dblp.org/rec/conf/kdd/ChenG16.xml and https://dblp.uni-trier.de/rec/conf/kdd/ChenG16.xml both returned HTTP 202 with a ~2983 byte body (a challenge page, not DBLP XML) on 2026-11-11. The block was recorded and not circumvented (D7)."
+    license:
+      value: "CC0 1.0 Universal; ODC-BY retained as a secondary license. Attribution is requested, not required."
+      status: CITED
+      cite:
+        - "https://www.dagstuhl.de/en/dblp/news/2019/license-change-to-cc0 (2026-11-11, orchestrator fetch; change effective 2019-11-24; covers all metadata releases including the monthly dumps)"
+      note: "UNVERIFIED details removed from the cited value (finding 17): the version number of ODC-BY, and the wording of how to credit dblp (mention dblp as the source and/or link to it). Neither is in the facts the orchestrator recorded from the cited page."
+    snapshot:
+      value: "dblp.xml.2026-11-01 (DROPS DOI 10.4230/dblp.xml.2026-11-01). The previous release in the collection is 10.4230/dblp.xml.2026-10-03."
+      status: CITED
+      cite:
+        - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
+    format:
+      value: "XML (dblp.xml.gz plus dblp.dtd). The names are the conventional DBLP names; the DROPS page shows no file names."
+      status: UNVERIFIED
+      note: "File names, sizes and checksums for the pinned release were not visible on the collection page. The full-download script therefore takes the URLs from the human."
+    size_estimate:
+      value: "UNVERIFIED for the full dump. Samples: see samples[]. Subset targets (PROJECT-CHOSEN, not measured): 25k, 100k and 400k works."
+      status: UNVERIFIED
+    s3_prefixes:
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp.xml.gz, dblp.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
+    checksums:
+      value:
+        dblp.xml.gz: UNVERIFIED
+        dblp.dtd: UNVERIFIED
+        policy: "download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to .over-cap.<...>) with a no-clobber move, so it is kept and never replaced by a later quarantined file. The script never computes a checksum and trusts it."
+        samples: "see samples[].sha256"
+      status: UNVERIFIED
+    subset_rule:
+      id: dblp-subset-v1
+      status: PROJECT-CHOSEN
+      rule:
+        - "Applied to the single pinned snapshot dblp.xml.2026-11-01."
+        - "Pool = records of type article or inproceedings whose year is in [YEAR_FROM, YEAR_TO] and whose journal or booktitle is in the venue allowlist VENUES."
+        - "Tier selection is deterministic and nested: sort the pool ascending by the lower-case hex sha256 of the DBLP record key (UTF-8), take the first N. Tier 25k is contained in tier 100k, which is contained in tier 400k."
+        - "Enrichment is DOI driven: a DBLP work with an ee https://doi.org/... link gets OpenAlex and Crossref lookups; ORCID lookups follow ORCID iDs found in the OpenAlex and Crossref authorships."
+      parameters_not_yet_fixed: "YEAR_FROM, YEAR_TO and VENUES are NOT fixed in this phase. They are an open question for the human (see unresolved_questions)."
+      tiers_estimates:
+        - {name: tier-25k, target_works: 25000, status: "estimate, not measured"}
+        - {name: tier-100k, target_works: 100000, status: "estimate, not measured; spec S2 minimum for the integrated functional run"}
+        - {name: tier-400k, target_works: 400000, status: "estimate, not measured"}
+      note: "Whether the pool for any venue/year choice contains 400k works with DOIs was not measured. The resulting edge counts are not known (S2 requires reporting actual counts)."
+    schema:
+      note: "schemas/dblp.md"
+      summary: "<dblp> root; record elements article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www (+ data in newer dumps, UNVERIFIED); each has a key attribute and mdate; children author, editor, title, year, journal, booktitle, pages, ee, url, crossref and others. Described from the dblp.dtd convention; the pinned DTD itself was not obtained."
+    linkage_keys:
+      - "dblp: record key (attribute key=) -> dblp:<key>"
+      - "doi: ee element https://doi.org/<doi> -> doi:<doi> (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
+      - "orcid: author orcid= attribute -> orcid:<iD>. Existence of this attribute in the real dump is UNVERIFIED; the synthetic sample uses it."
+      - "author homonym suffix: names like 'Wei Wang 0001' are DBLP person disambiguation, not identifiers"
+    update_method:
+      value: "Monthly release pinned by label; never refreshed in place. A new month is a new snapshot label and a new S3 prefix. Download only through datasets/scripts/download_dblp.sh --full with human-supplied URLs and checksums."
+      status: PROJECT-CHOSEN
+    caps:
+      max_records: 400000
+      max_bytes: 4294967296
+      basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real file size is UNVERIFIED so the human confirms it before approving the download."
+    limitations:
+      - "The sample is SYNTHETIC. Both dblp.org and dblp.uni-trier.de answered scripted requests with HTTP 202 challenge pages, so no real DBLP record is committed."
+      - "Record keys of the synthetic sample use the venue token 'synthetic' and match no real DBLP key."
+      - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD, which matters to Phase 4."
+      - "Author name strings are not identifiers; homonym suffixes exist."
+    privacy_notes:
+      - "Personal data: author names and optional ORCID iDs of researchers; all published bibliographic metadata."
+      - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump. CC0 allows reuse; dblp asks for attribution."
+      - "The local cache holds no DBLP record (every scripted request was blocked); the committed sample is synthetic."
+    validation_commands:
+      - "python3 -B datasets/scripts/validate_manifest.py"
+      - "bash -n datasets/scripts/download_dblp.sh && shellcheck datasets/scripts/download_dblp.sh"
+      - "bash datasets/scripts/download_dblp.sh   # default: prints the plan, downloads nothing"
+
+  openalex:
+    source:
+      value: "OpenAlex REST API, https://api.openalex.org, works endpoint looked up by DOI (works/doi:<doi>)"
+      status: MEASURED
+      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 5 of 5 DOIs at works/doi:<doi>, logged in datasets/raw/logs/requests.jsonl"
+      note: "R-5 repair: was CITED to the authentication page (rates and key handling), which does not document the base URL or the works/doi:<doi> endpoint. The endpoint is observed, not documented."
+    license:
+      value: "CC0 (the statement comes from the page description field of https://openalex.org/about: 'Our data is CC0, our code is open source, and our governance is transparent.')"
+      status: UNVERIFIED
+      note: "The fetch could not confirm the page's exact URL path and no data-license page was read, so this stays UNVERIFIED."
+    snapshot:
+      value: "No pinned snapshot: live API. Sample label openalex-api.2026-11-11 (retrieval date). A full run label is chosen at run time."
+      status: PROJECT-CHOSEN
+    format:
+      value: "JSON (one work object per request); stored as JSON Lines"
+      status: MEASURED
+      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11: 5 of 5 responses parsed as JSON (datasets/raw/sample-cache/openalex/*.json); the sample is datasets/samples/openalex/works_sample.jsonl"
+      note: "R-5 repair: was CITED to the authentication page, which covers authentication, not the response format. JSON is observed, not documented."
+    size_estimate:
+      value: "UNVERIFIED for a full DOI-driven pull. Observed raw responses 14 KB to 21 KB per work (MEASURED, 5 works, fetch_samples.py request log); trimmed sample 6300 bytes for 5 works."
+      status: MEASURED
+      measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/openalex/works_sample.jsonl"
+    s3_prefixes:
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/<snapshot-label>/"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/openalex-api.2026-11-11/   (committed sample)"
+    checksums:
+      value:
+        full_pull: "no upstream checksum exists for API responses (UNVERIFIED); record the sha256 of each stored batch file in the run manifest"
+        samples: "see samples[].sha256"
+      status: UNVERIFIED
+    subset_rule:
+      id: openalex-doi-v1
+      status: PROJECT-CHOSEN
+      rule: "One lookup per DOI of the selected DBLP subset (DBLP works that have a DOI), in ascending doi: order. Works OpenAlex does not return are recorded as misses, not dropped silently."
+    schema:
+      note: "schemas/openalex.md"
+      summary: "Work object trimmed to id, doi, title, publication_year, type, counts, primary_source, authorships[author{id,display_name,orcid}, institutions[{id,display_name,ror,country_code}]]. abstract_inverted_index is not in the committed sample (the local cache keeps it, see sample_mode.raw_cache_policy)."
+    linkage_keys:
+      - "openalex: id https://openalex.org/W123 -> openalex:W123; author id https://openalex.org/A123 -> openalex:A123"
+      - "doi: field doi https://doi.org/10.1/ABC -> doi:10.1/abc (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
+      - "orcid: authorships[].author.orcid https://orcid.org/0000-0002-1825-0097 -> orcid:0000-0002-1825-0097"
+      - "institution: ror URL kept as-is in the raw sample (institution namespace not defined in this phase)"
+    update_method:
+      value: "Live API, DOI-driven, resumable by cache, 1 request/second per source (documented limit: 10/s with no key, 30/s with a free key). Not refreshed in place. Full-scale pulls are not implemented in this phase."
+      status: PROJECT-CHOSEN
+      documented_limits_cite: ["https://help.openalex.org/api-reference/authentication (2026-11-11, orchestrator fetch; supports only the 10/s and 30/s limits)"]
+      note: "R-5 repair: was CITED, but the page supports only the documented rate limits; the pacing, caching and no-refresh policy are this project's choices."
+    caps:
+      max_records: 100000
+      max_bytes: 2147483648
+      basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is roughly 100k responses at the ~20 KB observed (arithmetic on 5 measured responses, not a forecast)."
+    limitations:
+      - "Whether single-record DOI lookups are free is UNVERIFIED. https://openalex.org/pricing says every account gets $1 a day free (2026-11-11, orchestrator fetch). UNVERIFIED: that https://help.openalex.org/pricing returned 404 (not re-checked, no citation)."
+      - "At 1 request/second, 100k lookups take about 28 hours (arithmetic). UNVERIFIED: that a daily budget, reported in an X-RateLimit-Limit response header, could stop the run earlier; the header name and the budget behaviour are not cited. Batch filter requests were not evaluated."
+      - "A live API is not a reproducible snapshot; store raw responses and their checksums."
+      - "UNVERIFIED (no citation): the claim that an HTTP 429 has three triggers (daily budget, per-second pace, new-account pacing) and that a per-second 429 costs nothing. The script treats any 429 as a stop for that source."
+    privacy_notes:
+      - "Personal data: author display names, OpenAlex author IDs, ORCID iDs, institution affiliations."
+      - "The committed sample and anything bound for S3 keep only those fields: no abstracts, no raw affiliation strings."
+      - "The gitignored local cache (datasets/raw/sample-cache/openalex/) keeps the full responses, including abstract_inverted_index and raw affiliation strings. It is never committed or uploaded, is never overwritten by the scripts, and the human may delete it."
+      - "A free API key would be a secret handled via SCHOLARCHAIN_OPENALEX_API_KEY; none is needed or used."
+    validation_commands:
+      - "python3 -B datasets/scripts/validate_manifest.py"
+      - "python3 -B datasets/scripts/fetch_samples.py --stage assemble   # offline"
+
+  crossref:
+    source:
+      value: "Crossref REST API, https://api.crossref.org, works endpoint looked up by DOI (works/<doi>)"
+      status: MEASURED
+      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 5 of 5 DOIs at works/<doi>, logged in datasets/raw/logs/requests.jsonl"
+      note: "R-5 repair: was CITED to the REST API overview page, but the works/<doi> path is on no page we fetched (dataset report). The endpoint is observed, not documented."
+    license:
+      value: "No license identifier is stated. Crossref states 'almost none of the metadata is subject to copyright, and you may use it for any purpose.' Some abstracts may be copyrighted by publishers or authors; abstracts are NOT in the committed sample (the gitignored local cache keeps full responses, see sample_mode.raw_cache_policy)."
+      status: CITED
+      cite: ["https://www.crossref.org/documentation/retrieve-metadata/rest-api/ (2026-11-11, orchestrator fetch)"]
+    snapshot:
+      value: "No pinned snapshot: live API. Sample label crossref-api.2026-11-11 (retrieval date)."
+      status: PROJECT-CHOSEN
+    format:
+      value: "JSON ({status, message-type, message}); stored as JSON Lines of the trimmed message"
+      status: UNVERIFIED
+      note: "Observed in our run; no fetched page documents the envelope."
+    size_estimate:
+      value: "Observed raw responses 7 KB to 41 KB per work (MEASURED, 5 works); trimmed sample 3206 bytes for 5 works."
+      status: MEASURED
+      measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/crossref/works_sample.jsonl"
+    s3_prefixes:
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/<snapshot-label>/"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/crossref-api.2026-11-11/   (committed sample)"
+    checksums:
+      value:
+        full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
+        samples: "see samples[].sha256"
+      status: UNVERIFIED
+    subset_rule:
+      id: crossref-doi-v1
+      status: PROJECT-CHOSEN
+      rule: "One single-DOI request per DOI of the selected DBLP subset, ascending doi: order, at 1 request/second. Misses (404) are recorded, not dropped. The committed sample and anything bound for S3 hold no abstract; the gitignored local cache keeps the full responses (sample_mode.raw_cache_policy)."
+    schema:
+      note: "schemas/crossref.md"
+      summary: "message trimmed to DOI, type, title, container-title, publisher, ISSN, issued, reference-count, is-referenced-by-count, author[{given,family,sequence,ORCID,affiliation names}]. No abstract, no reference list."
+    linkage_keys:
+      - "doi: message.DOI (bare form, no decoding) -> doi:<lower-case DOI>; see namespaces.doi_case_rule"
+      - "orcid: author[].ORCID, a URL like http://orcid.org/0000-... -> orcid:<iD>"
+    update_method:
+      value: "Live API, single-DOI requests at 1 request/second (below the documented 5/s public and 10/s polite limits since 2025-12-01), polite pool when SCHOLARCHAIN_CONTACT_EMAIL is set (mailto parameter), rate headers x-rate-limit-limit, x-rate-limit-interval and x-concurrency-limit logged, HTTP 429 stops the source."
+      status: PROJECT-CHOSEN
+      documented_limits_cite:
+        - "https://www.crossref.org/blog/announcing-changes-to-rest-api-rate-limits/ (2026-11-11, orchestrator fetch; rate limits)"
+        - "https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/ (2026-11-11, orchestrator fetch; polite pool and access)"
+      note: "R-5 repair: was CITED, but the pages support only the documented limits and the polite pool; 1 request/second, the logged headers and stop-on-429 are this project's choices."
+    caps:
+      max_records: 100000
+      max_bytes: 2147483648
+      basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is an upper bound for 100k responses at up to ~41 KB observed on 5 works, not a forecast."
+    limitations:
+      - "At 1 request/second, 100k lookups take about 28 hours."
+      - "Crossref author ORCID was null for every author in the 5 sampled works, so ORCID links in the samples come from OpenAlex."
+      - "Affiliations are free text."
+    privacy_notes:
+      - "Personal data: author given and family names, optional ORCID, free-text affiliations."
+      - "The committed sample and anything bound for S3 keep only those: no abstracts (copyright), no reference list. The mailto value is never written to logs, files or reports."
+      - "The gitignored local cache (datasets/raw/sample-cache/crossref/) keeps the full responses, including the abstract field when Crossref returns one. It is never committed or uploaded, is never overwritten by the scripts, and the human may delete it."
+    validation_commands:
+      - "python3 -B datasets/scripts/validate_manifest.py"
+      - "python3 -B datasets/scripts/fetch_samples.py --stage assemble   # offline"
+
+  orcid:
+    source:
+      value: "ORCID anonymous Public API, https://pub.orcid.org/v3.0/<iD>/record (no token, no registration)"
+      status: MEASURED
+      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 6 of 6 iDs at v3.0/<iD>/record with no token, logged in datasets/raw/logs/requests.jsonl"
+      note: "R-5 repair: was CITED to the API-limits FAQ, which states no API version or endpoint path. v3.0 is observed as reachable, not documented. That page is used only for the rate limits (see update_method)."
+    license:
+      value: "Two sources (decision P3-9). (1) The anonymous Public API: ORCID grants 'a limited license to use any Registry data marked public' subject to the Public Client Terms of Service, which forbid continuously polling the Registry and implying ORCID affiliation or endorsement; no data attribution requirement was stated on the page. (2) ORCID's annual Public Data File is released under CC0, per ORCID's public data file use policy. The sample is retrieved through the API, so (1) governs it; (2) is a separate release and is cited for context only. The repository is private. ORCID community norms apply: credit ORCID as the source and do not misrepresent the data."
+      status: CITED
+      cite:
+        - "https://info.orcid.org/public-client-terms-of-service/ (2026-11-11, orchestrator fetch; the limited license and the polling and endorsement terms)"
+        - "https://info.orcid.org/public-data-file-use-policy (cited by the human in decision P3-9, docs/agent-runs/phase-03/decisions.md; the CC0 statement for the Public Data File; dataset-engineer did not fetch this page)"
+      note: "UNVERIFIED: the community norms (credit ORCID, do not misrepresent the data) come from the human's decision P3-9, with no page cited for them."
+    snapshot:
+      value: "No pinned snapshot: live API. Sample label orcid-public-api-v3.0.2026-11-11 (retrieval date)."
+      status: PROJECT-CHOSEN
+    format:
+      value: "JSON (Accept: application/json); stored as JSON Lines of a trimmed record"
+      status: UNVERIFIED
+      note: "Observed in our run; no fetched page documents content negotiation."
+    size_estimate:
+      value: "Observed raw /record responses 2.6 KB to 626 KB per iD (MEASURED, 6 iDs); trimmed sample 844 bytes for 6 iDs (rebuilt under P3-9; was 2026 bytes with work DOIs)."
+      status: MEASURED
+      measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/orcid/records_sample.jsonl"
+    s3_prefixes:
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/<snapshot-label>/"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/orcid-public-api-v3.0.2026-11-11/   (committed sample)"
+    checksums:
+      value:
+        full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
+        samples: "see samples[].sha256"
+      status: UNVERIFIED
+    subset_rule:
+      id: orcid-from-authorships-v1
+      status: PROJECT-CHOSEN
+      rule: "One /record request per distinct ORCID iD found in the OpenAlex and Crossref authorships of the selected works, first-seen order over ascending doi:. Not a crawl of the Registry; no polling loop; each iD is fetched once."
+    schema:
+      note: "schemas/orcid.md"
+      summary: "Decision P3-9: trimmed to orcid-identifier.path, person.name given-names and family-name, and the organization names of the employments and educations sections (affiliation_names, distinct, sorted). Works and their DOIs, biography, keywords, emails, addresses, other names and every other section are not in the committed sample (the local cache keeps the full responses, see sample_mode.raw_cache_policy)."
+    linkage_keys:
+      - "orcid: orcid-identifier.path (bare iD) -> orcid:<iD>. Normalization rule (decisions P3-4 and P3-16, the same in core's Scala), in this order: trim ASCII whitespace only; strip an ASCII-case-insensitive http:// or https:// prefix, an optional www., then orcid.org/; upper-case a final x; require dddd-dddd-dddd-dddX with ASCII digits, else reject."
+      - "affiliation: affiliation_names are free-text organization names, not identifiers (no institution namespace is defined in this phase)"
+    update_method:
+      value: "Anonymous API only: documented 12 requests/second, 40 burst/second, 25,000 reads/day per IP. Scripts use 1 request/second, fetch each iD once, and cache. No credentials are registered."
+      status: PROJECT-CHOSEN
+      documented_limits_cite: ["https://info.orcid.org/faq/what-are-the-api-limits/ (2026-11-11, orchestrator fetch; supports only the 12/s, 40 burst and 25,000/day limits)"]
+      note: "R-5 repair: was CITED, but the page supports only the documented limits; 1 request/second, fetch-once and caching are this project's choices."
+    caps:
+      max_records: 50000
+      max_bytes: 1073741824
+      basis: "PROJECT-CHOSEN ceilings: below the documented 25,000 reads/day per IP only if spread over at least two days; 1 GiB because one observed record was 626 KB (a heavy outlier). Not forecasts."
+    limitations:
+      - "Some records are very large (one observed /record response was 626009 bytes), so the 2 MiB response cap can reject a prolific author."
+      - "Only data marked public is returned; many iDs expose little."
+      - "The 25,000/day anonymous quota is per IP address."
+    privacy_notes:
+      - "Personal data in the committed sample (decision P3-9): researcher name, iD and affiliation (organization) names, 6 public records. Biographies, keywords, contact fields and work lists are dropped."
+      - "The gitignored local cache (datasets/raw/sample-cache/orcid/) keeps the FULL /record responses, including biographies and keywords (up to 626 KB each). It is never committed or uploaded, is never overwritten by the scripts, and the human may delete it. Committed samples and anything bound for S3 drop biographies, keywords and contact fields."
+      - "The API terms grant a limited license, not an open one; the Public Data File is CC0 but is a different release (see license). The repository is private. Redistribution beyond the repository is an open question (unresolved_questions)."
+      - "Do not imply ORCID endorsement. Do not poll continuously. Credit ORCID and do not misrepresent the data (community norms, decision P3-9)."
+    validation_commands:
+      - "python3 -B datasets/scripts/validate_manifest.py"
+      - "python3 -B datasets/scripts/fetch_samples.py --stage assemble   # offline"
+
+samples:
+  - path: samples/dblp/dblp_synthetic_sample.xml
+    source_dataset: dblp
+    format: xml
+    synthetic: true
+    sha256: 6d792ac3c9b677ebd8a8cb3231bab8ab310657eb5a86fc5d6e3323ac0cd4f5f9
+    record_count: 11
+    license: "CC0 1.0, hand-written by the project (dataset-engineer); the bibliographic facts are public"
+    provenance: "Hand-built from the dblp.dtd convention because scripted DBLP access returned HTTP 202 challenges (D8). Not real DBLP data."
+    edge_cases: "DOCTYPE with external DTD; entities; multiline title; inline markup; numeric character references; missing optional fields; repeated author; homonym suffix; author orcid attribute; record types inproceedings, article, proceedings, incollection, phdthesis, book, www"
+  - path: samples/openalex/works_sample.jsonl
+    source_dataset: openalex
+    format: jsonl
+    synthetic: false
+    sha256: 21bc3f41e4686855cf75edcbd05684f843b53b43a0ab936c1de3158a5d546e92
+    record_count: 5
+    license: "OpenAlex data, CC0 per the openalex.org about-page description (UNVERIFIED, see datasets.openalex.license)"
+    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://api.openalex.org/works/doi:<doi>, trimmed by the script"
+  - path: samples/crossref/works_sample.jsonl
+    source_dataset: crossref
+    format: jsonl
+    synthetic: false
+    sha256: 8b77e1b64f797c00ab7fab65d954f7c972685be73946bf8382e10a166f29d282
+    record_count: 5
+    license: "Crossref metadata: almost none subject to copyright, usable for any purpose (cited); abstracts not included"
+    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://api.crossref.org/works/<doi>, trimmed by the script"
+  - path: samples/orcid/records_sample.jsonl
+    source_dataset: orcid
+    format: jsonl
+    synthetic: false
+    sha256: 828cedbcfba79e81f6a728b29f23121d6bf2078b61dee002a85c1dd5318630f4
+    record_count: 6
+    license: "ORCID Public Client Terms of Service limited license for public data (cited); the Public Data File CC0 (cited via decision P3-9) is a separate release; the repository is private; wider redistribution is an UNVERIFIED assumption"
+    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, rebuilt offline from the local cache under decision P3-9 (zero new requests), trimmed to iD, names and affiliation names"
+
+unresolved_questions:
+  - "Real DBLP sample: dblp.org and dblp.uni-trier.de returned HTTP 202 challenge pages to scripted requests. Needs the human (for example a hand-downloaded record or the official release) before a real DBLP sample can be committed."
+  - "DBLP release file names, sizes and checksums for dblp.xml.2026-11-01 are UNVERIFIED; the human must supply URLs and sha256 values to download_dblp.sh."
+  - "Subset parameters YEAR_FROM, YEAR_TO and VENUES are undecided, so the pool size and the 25k/100k/400k tiers are not measured."
+  - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
+  - "ORCID: whether the committed sample may be redistributed beyond the private repository under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented. The Public Data File CC0 page was cited by the human (P3-9) and not fetched by dataset-engineer."
+  - "Details labelled UNVERIFIED by repair-02 (finding 17): the ODC-BY version and the attribution wording for dblp, OpenAlex 429 triggers, the help.openalex.org/pricing 404, and the OpenAlex rate-limit header name."
+  - "Throughput: 100k Crossref lookups at 1/s take about 28 hours; OpenAlex budget per day and batch filtering are unevaluated. Full-scale enrichment fetchers are not built in this phase."
+  - "DOI case rule is UNVERIFIED (see namespaces.doi_case_rule)."
+  - "The dblp sample snapshot label dblp-synthetic-sample.2026-11-11 is a project-chosen name; the human may rename it."
