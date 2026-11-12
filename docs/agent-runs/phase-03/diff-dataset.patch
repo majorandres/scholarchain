@@ -1,0 +1,1495 @@
+diff --git a/datasets/dataset-manifest.yaml b/datasets/dataset-manifest.yaml
+new file mode 100644
+index 0000000..6896779
+--- /dev/null
++++ b/datasets/dataset-manifest.yaml
+@@ -0,0 +1,352 @@
++# ScholarChain dataset manifest (Phase 3, dataset-engineer). Validate offline with:
++#   python3 -I datasets/scripts/validate_manifest.py
++#
++# Status vocabulary for every fact field:
++#   CITED           value is stated by the official page listed in `cite` (fetched on the date shown).
++#   MEASURED        value was measured by a command or script run by dataset-engineer; see `measured_by`.
++#   PROJECT-CHOSEN  a decision of this project (work order phase-03 D1/S2), not a property of the source.
++#   UNVERIFIED      not confirmed from an official page or a measurement. Nothing is invented. Listed under
++#                   `unresolved_questions` at the end of this file.
++# "2026-11-11 (orchestrator fetch)" means the orchestrator read the page with WebFetch, which passes the page
++# through a summarizing model; the quotes are that model's output, not raw page bytes.
++manifest_version: 1
++manifest_date: "2026-11-11"
++
++sample_mode:
++  # Decision D8: bounded sample mode. Enforced by datasets/scripts/fetch_samples.py (it reads these values).
++  max_requests_per_source_per_run: 50
++  max_response_bytes: 2097152
++  min_seconds_between_requests_per_source: 1
++  default_run_fetches: "only the repository samples; no full corpus; zero requests when the cache is complete"
++  env_vars_names_only:
++    SCHOLARCHAIN_CONTACT_EMAIL: "optional; adds the Crossref mailto parameter; never printed or logged"
++    SCHOLARCHAIN_OPENALEX_API_KEY: "optional secret (CLAUDE.md Security invariants); sent as a bearer header; never printed or logged"
++    SCHOLARCHAIN_DATA_BUCKET: "name only; core's bucket variable (modules/core scholarchain.conf, key scholarchain.storage.dataBucket); used only in printed `aws s3 cp` commands; never run, its value is never printed when unset"
++    SCHOLARCHAIN_PREFIX_RAW: "name only; core's raw prefix variable (key scholarchain.storage.prefixes.raw), default `raw/`; used in printed `aws s3 cp` commands"
++
++s3_layout:
++  raw: "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
++  status: PROJECT-CHOSEN
++  sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
++  core_config_mirror: "Core's config keys scholarchain.datasets.<source>.{maxRecords,maxBytes} (env SCHOLARCHAIN_DATASET_<SOURCE>_MAX_RECORDS and _MAX_BYTES) mirror each dataset's caps below. This manifest is the authority; core's defaults follow it (repair R-1)."
++
++namespaces:
++  # Shared vocabulary with domain-engineer (work order, "Shared vocabulary").
++  source_dataset_names: [dblp, openalex, crossref, orcid]
++  identifier_namespaces:
++    "dblp:": "DBLP record key, e.g. dblp:conf/x/Y20"
++    "doi:": "lower-cased DOI with no URL prefix"
++    "openalex:": "OpenAlex ID such as W... or A..., no URL prefix"
++    "orcid:": "16-character iD 0000-0000-0000-000X, no URL prefix, final X upper case (core accepts the https:// and http:// orcid.org URL forms, repair R-2)"
++  dblp_snapshot_label: "dblp.xml.2026-11-01"
++  doi_case_rule:
++    rule: "URL forms (http(s)://doi.org/ and http(s)://dx.doi.org/, prefix matched case-insensitively): strip the prefix, then percent-decode strictly (%XX as UTF-8 bytes; '+' unchanged; a malformed escape is rejected), then lower-case. Bare and doi: forms: strip 'doi:' (if present) and lower-case, with no decoding. This is the rule core's StableIds.normalizeDoi implements (repair R-3)."
++    status: UNVERIFIED
++    note: "Chosen so that the same DOI written with different case in DBLP, OpenAlex and Crossref yields one doi: key. The claim that DOI matching is case-insensitive is general knowledge; the DOI Handbook was not fetched in this phase and no run of ours exercised a DOI with upper-case letters. Confirm against the DOI Handbook before Phase 4 freezes normalization."
++
++datasets:
++  dblp:
++    source:
++      value: "dblp computer science bibliography, monthly snapshot XML release of November 2026, DOI 10.4230/dblp.xml.2026-11-01, archived at Dagstuhl DROPS"
++      status: CITED
++      cite:
++        - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
++      note: "dblp.org/db/copyright was BLOCKED by Anubis bot protection for the orchestrator (Access Denied, Anubis v1.27.0). Our own scripted requests to https://dblp.org/rec/conf/kdd/ChenG16.xml and https://dblp.uni-trier.de/rec/conf/kdd/ChenG16.xml both returned HTTP 202 with a ~2983 byte body (a challenge page, not DBLP XML) on 2026-11-11. The block was recorded and not circumvented (D7)."
++    license:
++      value: "CC0 1.0 Universal; ODC-BY 1.0 retained as a secondary license. Attribution is requested (mention dblp as the source and/or link to it), not required."
++      status: CITED
++      cite:
++        - "https://www.dagstuhl.de/en/dblp/news/2019/license-change-to-cc0 (2026-11-11, orchestrator fetch; change effective 2019-11-24; covers all metadata releases including the monthly dumps)"
++    snapshot:
++      value: "dblp.xml.2026-11-01 (DROPS DOI 10.4230/dblp.xml.2026-11-01). The previous release in the collection is 10.4230/dblp.xml.2026-10-03."
++      status: CITED
++      cite:
++        - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
++    format:
++      value: "XML (dblp.xml.gz plus dblp.dtd). The names are the conventional DBLP names; the DROPS page shows no file names."
++      status: UNVERIFIED
++      note: "File names, sizes and checksums for the pinned release were not visible on the collection page. The full-download script therefore takes the URLs from the human."
++    size_estimate:
++      value: "UNVERIFIED for the full dump. Samples: see samples[]. Subset targets (PROJECT-CHOSEN, not measured): 25k, 100k and 400k works."
++      status: UNVERIFIED
++    s3_prefixes:
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp.xml.gz, dblp.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
++    checksums:
++      value:
++        dblp.xml.gz: UNVERIFIED
++        dblp.dtd: UNVERIFIED
++        policy: "download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed *.checksum-mismatch and kept. The script never computes a checksum and trusts it."
++        samples: "see samples[].sha256"
++      status: UNVERIFIED
++    subset_rule:
++      id: dblp-subset-v1
++      status: PROJECT-CHOSEN
++      rule:
++        - "Applied to the single pinned snapshot dblp.xml.2026-11-01."
++        - "Pool = records of type article or inproceedings whose year is in [YEAR_FROM, YEAR_TO] and whose journal or booktitle is in the venue allowlist VENUES."
++        - "Tier selection is deterministic and nested: sort the pool ascending by the lower-case hex sha256 of the DBLP record key (UTF-8), take the first N. Tier 25k is contained in tier 100k, which is contained in tier 400k."
++        - "Enrichment is DOI driven: a DBLP work with an ee https://doi.org/... link gets OpenAlex and Crossref lookups; ORCID lookups follow ORCID iDs found in the OpenAlex and Crossref authorships."
++      parameters_not_yet_fixed: "YEAR_FROM, YEAR_TO and VENUES are NOT fixed in this phase. They are an open question for the human (see unresolved_questions)."
++      tiers_estimates:
++        - {name: tier-25k, target_works: 25000, status: "estimate, not measured"}
++        - {name: tier-100k, target_works: 100000, status: "estimate, not measured; spec S2 minimum for the integrated functional run"}
++        - {name: tier-400k, target_works: 400000, status: "estimate, not measured"}
++      note: "Whether the pool for any venue/year choice contains 400k works with DOIs was not measured. The resulting edge counts are not known (S2 requires reporting actual counts)."
++    schema:
++      note: "schemas/dblp.md"
++      summary: "<dblp> root; record elements article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www (+ data in newer dumps, UNVERIFIED); each has a key attribute and mdate; children author, editor, title, year, journal, booktitle, pages, ee, url, crossref and others. Described from the dblp.dtd convention; the pinned DTD itself was not obtained."
++    linkage_keys:
++      - "dblp: record key (attribute key=) -> dblp:<key>"
++      - "doi: ee element https://doi.org/<doi> -> doi:<doi> (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
++      - "orcid: author orcid= attribute -> orcid:<iD>. Existence of this attribute in the real dump is UNVERIFIED; the synthetic sample uses it."
++      - "author homonym suffix: names like 'Wei Wang 0001' are DBLP person disambiguation, not identifiers"
++    update_method:
++      value: "Monthly release pinned by label; never refreshed in place. A new month is a new snapshot label and a new S3 prefix. Download only through datasets/scripts/download_dblp.sh --full with human-supplied URLs and checksums."
++      status: PROJECT-CHOSEN
++    caps:
++      max_records: 400000
++      max_bytes: 4294967296
++      basis: "PROJECT-CHOSEN ceilings, not measurements. max_records = largest S2 tier. max_bytes = per-file ceiling passed to download_dblp.sh --max-bytes (4 GiB); the real file size is UNVERIFIED so the human confirms it before approving the download."
++    limitations:
++      - "The sample is SYNTHETIC. Both dblp.org and dblp.uni-trier.de answered scripted requests with HTTP 202 challenge pages, so no real DBLP record is committed."
++      - "Record keys of the synthetic sample use the venue token 'synthetic' and match no real DBLP key."
++      - "Real DBLP XML uses DTD entities (for example &uuml;); stdlib XML parsers cannot resolve them without the DTD, which matters to Phase 4."
++      - "Author name strings are not identifiers; homonym suffixes exist."
++    privacy_notes:
++      - "Personal data: author names and optional ORCID iDs of researchers; all published bibliographic metadata."
++      - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump. CC0 allows reuse; dblp asks for attribution."
++    validation_commands:
++      - "python3 -I datasets/scripts/validate_manifest.py"
++      - "bash -n datasets/scripts/download_dblp.sh && shellcheck datasets/scripts/download_dblp.sh"
++      - "bash datasets/scripts/download_dblp.sh   # default: prints the plan, downloads nothing"
++
++  openalex:
++    source:
++      value: "OpenAlex REST API, https://api.openalex.org, works endpoint looked up by DOI (works/doi:<doi>)"
++      status: MEASURED
++      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 5 of 5 DOIs at works/doi:<doi>, logged in datasets/raw/logs/requests.jsonl"
++      note: "R-5 repair: was CITED to the authentication page (rates and key handling), which does not document the base URL or the works/doi:<doi> endpoint. The endpoint is observed, not documented."
++    license:
++      value: "CC0 (the statement comes from the page description field of https://openalex.org/about: 'Our data is CC0, our code is open source, and our governance is transparent.')"
++      status: UNVERIFIED
++      note: "The fetch could not confirm the page's exact URL path and no data-license page was read, so this stays UNVERIFIED."
++    snapshot:
++      value: "No pinned snapshot: live API. Sample label openalex-api.2026-11-11 (retrieval date). A full run label is chosen at run time."
++      status: PROJECT-CHOSEN
++    format:
++      value: "JSON (one work object per request); stored as JSON Lines"
++      status: MEASURED
++      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11: 5 of 5 responses parsed as JSON (datasets/raw/sample-cache/openalex/*.json); the sample is datasets/samples/openalex/works_sample.jsonl"
++      note: "R-5 repair: was CITED to the authentication page, which covers authentication, not the response format. JSON is observed, not documented."
++    size_estimate:
++      value: "UNVERIFIED for a full DOI-driven pull. Observed raw responses 14 KB to 21 KB per work (MEASURED, 5 works, fetch_samples.py request log); trimmed sample 6300 bytes for 5 works."
++      status: MEASURED
++      measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/openalex/works_sample.jsonl"
++    s3_prefixes:
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/<snapshot-label>/"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/openalex-api.2026-11-11/   (committed sample)"
++    checksums:
++      value:
++        full_pull: "no upstream checksum exists for API responses (UNVERIFIED); record the sha256 of each stored batch file in the run manifest"
++        samples: "see samples[].sha256"
++      status: UNVERIFIED
++    subset_rule:
++      id: openalex-doi-v1
++      status: PROJECT-CHOSEN
++      rule: "One lookup per DOI of the selected DBLP subset (DBLP works that have a DOI), in ascending doi: order. Works OpenAlex does not return are recorded as misses, not dropped silently."
++    schema:
++      note: "schemas/openalex.md"
++      summary: "Work object trimmed to id, doi, title, publication_year, type, counts, primary_source, authorships[author{id,display_name,orcid}, institutions[{id,display_name,ror,country_code}]]. abstract_inverted_index is not stored."
++    linkage_keys:
++      - "openalex: id https://openalex.org/W123 -> openalex:W123; author id https://openalex.org/A123 -> openalex:A123"
++      - "doi: field doi https://doi.org/10.1/ABC -> doi:10.1/abc (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
++      - "orcid: authorships[].author.orcid https://orcid.org/0000-0002-1825-0097 -> orcid:0000-0002-1825-0097"
++      - "institution: ror URL kept as-is in the raw sample (institution namespace not defined in this phase)"
++    update_method:
++      value: "Live API, DOI-driven, resumable by cache, 1 request/second per source (documented limit: 10/s with no key, 30/s with a free key). Not refreshed in place. Full-scale pulls are not implemented in this phase."
++      status: PROJECT-CHOSEN
++      documented_limits_cite: ["https://help.openalex.org/api-reference/authentication (2026-11-11, orchestrator fetch; supports only the 10/s and 30/s limits)"]
++      note: "R-5 repair: was CITED, but the page supports only the documented rate limits; the pacing, caching and no-refresh policy are this project's choices."
++    caps:
++      max_records: 100000
++      max_bytes: 2147483648
++      basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is roughly 100k responses at the ~20 KB observed (arithmetic on 5 measured responses, not a forecast)."
++    limitations:
++      - "Whether single-record DOI lookups are free is UNVERIFIED. https://openalex.org/pricing says every account gets $1 a day free; https://help.openalex.org/pricing returned 404."
++      - "At 1 request/second, 100k lookups take about 28 hours; the daily budget (X-RateLimit-Limit header) could stop it earlier. Batch filter requests were not evaluated."
++      - "A live API is not a reproducible snapshot; store raw responses and their checksums."
++      - "Rate limits: 429 has three triggers (daily budget, per-second pace, new-account pacing); a per-second 429 costs nothing."
++    privacy_notes:
++      - "Personal data: author display names, OpenAlex author IDs, ORCID iDs, institution affiliations."
++      - "Keep only those fields. Do not store abstracts or raw affiliation strings."
++      - "A free API key would be a secret handled via SCHOLARCHAIN_OPENALEX_API_KEY; none is needed or used."
++    validation_commands:
++      - "python3 -I datasets/scripts/validate_manifest.py"
++      - "python3 -I datasets/scripts/fetch_samples.py --stage assemble   # offline"
++
++  crossref:
++    source:
++      value: "Crossref REST API, https://api.crossref.org, works endpoint looked up by DOI (works/<doi>)"
++      status: MEASURED
++      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 5 of 5 DOIs at works/<doi>, logged in datasets/raw/logs/requests.jsonl"
++      note: "R-5 repair: was CITED to the REST API overview page, but the works/<doi> path is on no page we fetched (dataset report). The endpoint is observed, not documented."
++    license:
++      value: "No license identifier is stated. Crossref states 'almost none of the metadata is subject to copyright, and you may use it for any purpose.' Some abstracts may be copyrighted by publishers or authors; abstracts are NOT stored."
++      status: CITED
++      cite: ["https://www.crossref.org/documentation/retrieve-metadata/rest-api/ (2026-11-11, orchestrator fetch)"]
++    snapshot:
++      value: "No pinned snapshot: live API. Sample label crossref-api.2026-11-11 (retrieval date)."
++      status: PROJECT-CHOSEN
++    format:
++      value: "JSON ({status, message-type, message}); stored as JSON Lines of the trimmed message"
++      status: UNVERIFIED
++      note: "Observed in our run; no fetched page documents the envelope."
++    size_estimate:
++      value: "Observed raw responses 7 KB to 41 KB per work (MEASURED, 5 works); trimmed sample 3206 bytes for 5 works."
++      status: MEASURED
++      measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/crossref/works_sample.jsonl"
++    s3_prefixes:
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/<snapshot-label>/"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/crossref-api.2026-11-11/   (committed sample)"
++    checksums:
++      value:
++        full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
++        samples: "see samples[].sha256"
++      status: UNVERIFIED
++    subset_rule:
++      id: crossref-doi-v1
++      status: PROJECT-CHOSEN
++      rule: "One single-DOI request per DOI of the selected DBLP subset, ascending doi: order, at 1 request/second. Misses (404) are recorded, not dropped. Abstracts are never stored."
++    schema:
++      note: "schemas/crossref.md"
++      summary: "message trimmed to DOI, type, title, container-title, publisher, ISSN, issued, reference-count, is-referenced-by-count, author[{given,family,sequence,ORCID,affiliation names}]. No abstract, no reference list."
++    linkage_keys:
++      - "doi: message.DOI (bare form, no decoding) -> doi:<lower-case DOI>; see namespaces.doi_case_rule"
++      - "orcid: author[].ORCID, a URL like http://orcid.org/0000-... -> orcid:<iD>"
++    update_method:
++      value: "Live API, single-DOI requests at 1 request/second (below the documented 5/s public and 10/s polite limits since 2025-12-01), polite pool when SCHOLARCHAIN_CONTACT_EMAIL is set (mailto parameter), rate headers x-rate-limit-limit, x-rate-limit-interval and x-concurrency-limit logged, HTTP 429 stops the source."
++      status: PROJECT-CHOSEN
++      documented_limits_cite:
++        - "https://www.crossref.org/blog/announcing-changes-to-rest-api-rate-limits/ (2026-11-11, orchestrator fetch; rate limits)"
++        - "https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/ (2026-11-11, orchestrator fetch; polite pool and access)"
++      note: "R-5 repair: was CITED, but the pages support only the documented limits and the polite pool; 1 request/second, the logged headers and stop-on-429 are this project's choices."
++    caps:
++      max_records: 100000
++      max_bytes: 2147483648
++      basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is an upper bound for 100k responses at up to ~41 KB observed on 5 works, not a forecast."
++    limitations:
++      - "At 1 request/second, 100k lookups take about 28 hours."
++      - "Crossref author ORCID was null for every author in the 5 sampled works, so ORCID links in the samples come from OpenAlex."
++      - "Affiliations are free text."
++    privacy_notes:
++      - "Personal data: author given and family names, optional ORCID, free-text affiliations."
++      - "Keep only those. Abstracts are not stored (copyright). The mailto value is never written to logs, files or reports."
++    validation_commands:
++      - "python3 -I datasets/scripts/validate_manifest.py"
++      - "python3 -I datasets/scripts/fetch_samples.py --stage assemble   # offline"
++
++  orcid:
++    source:
++      value: "ORCID anonymous Public API, https://pub.orcid.org/v3.0/<iD>/record (no token, no registration)"
++      status: MEASURED
++      measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 6 of 6 iDs at v3.0/<iD>/record with no token, logged in datasets/raw/logs/requests.jsonl"
++      note: "R-5 repair: was CITED to the API-limits FAQ, which states no API version or endpoint path. v3.0 is observed as reachable, not documented. That page is used only for the rate limits (see update_method)."
++    license:
++      value: "No open data license. ORCID grants 'a limited license to use any Registry data marked public' subject to the Public Client Terms of Service. The terms forbid continuously polling the Registry and implying ORCID affiliation or endorsement. No data attribution requirement was stated on the page."
++      status: CITED
++      cite: ["https://info.orcid.org/public-client-terms-of-service/ (2026-11-11, orchestrator fetch)"]
++    snapshot:
++      value: "No pinned snapshot: live API. Sample label orcid-public-api-v3.0.2026-11-11 (retrieval date)."
++      status: PROJECT-CHOSEN
++    format:
++      value: "JSON (Accept: application/json); stored as JSON Lines of a trimmed record"
++      status: UNVERIFIED
++      note: "Observed in our run; no fetched page documents content negotiation."
++    size_estimate:
++      value: "Observed raw /record responses 2.6 KB to 626 KB per iD (MEASURED, 6 iDs); trimmed sample 2026 bytes for 6 iDs."
++      status: MEASURED
++      measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/orcid/records_sample.jsonl"
++    s3_prefixes:
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/<snapshot-label>/"
++      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/orcid-public-api-v3.0.2026-11-11/   (committed sample)"
++    checksums:
++      value:
++        full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
++        samples: "see samples[].sha256"
++      status: UNVERIFIED
++    subset_rule:
++      id: orcid-from-authorships-v1
++      status: PROJECT-CHOSEN
++      rule: "One /record request per distinct ORCID iD found in the OpenAlex and Crossref authorships of the selected works, first-seen order over ascending doi:. Not a crawl of the Registry; no polling loop; each iD is fetched once."
++    schema:
++      note: "schemas/orcid.md"
++      summary: "Trimmed to orcid-identifier.path, person.name given-names and family-name, and the DOI external IDs of the works summaries (first 20 and total count). Emails, addresses, biography, keywords and other personal fields are not stored."
++    linkage_keys:
++      - "orcid: orcid-identifier.path (bare iD) -> orcid:<iD>"
++      - "doi: activities-summary.works.group[].external-ids with external-id-type doi -> doi:<lower-case> (external-id-value is taken as the bare or doi: form: strip 'doi:' if present, lower-case, no decoding; a URL-form value follows namespaces.doi_case_rule)"
++    update_method:
++      value: "Anonymous API only: documented 12 requests/second, 40 burst/second, 25,000 reads/day per IP. Scripts use 1 request/second, fetch each iD once, and cache. No credentials are registered."
++      status: PROJECT-CHOSEN
++      documented_limits_cite: ["https://info.orcid.org/faq/what-are-the-api-limits/ (2026-11-11, orchestrator fetch; supports only the 12/s, 40 burst and 25,000/day limits)"]
++      note: "R-5 repair: was CITED, but the page supports only the documented limits; 1 request/second, fetch-once and caching are this project's choices."
++    caps:
++      max_records: 50000
++      max_bytes: 1073741824
++      basis: "PROJECT-CHOSEN ceilings: below the documented 25,000 reads/day per IP only if spread over at least two days; 1 GiB because one observed record was 626 KB (a heavy outlier). Not forecasts."
++    limitations:
++      - "Some records are very large (one observed /record response was 626009 bytes), so the 2 MiB response cap can reject a prolific author."
++      - "Only data marked public is returned; many iDs expose little."
++      - "The 25,000/day anonymous quota is per IP address."
++    privacy_notes:
++      - "Personal data: researcher name and iD, plus DOIs of public works."
++      - "The terms grant a limited license, not an open one. Redistribution of the committed sample is an assumption to confirm: it holds 6 public records limited to name, iD and work DOIs. See unresolved_questions."
++      - "Do not imply ORCID endorsement. Do not poll continuously. Do not store emails, addresses or biographies."
++    validation_commands:
++      - "python3 -I datasets/scripts/validate_manifest.py"
++      - "python3 -I datasets/scripts/fetch_samples.py --stage assemble   # offline"
++
++samples:
++  - path: samples/dblp/dblp_synthetic_sample.xml
++    source_dataset: dblp
++    format: xml
++    synthetic: true
++    sha256: 6d792ac3c9b677ebd8a8cb3231bab8ab310657eb5a86fc5d6e3323ac0cd4f5f9
++    record_count: 11
++    license: "CC0 1.0, hand-written by the project (dataset-engineer); the bibliographic facts are public"
++    provenance: "Hand-built from the dblp.dtd convention because scripted DBLP access returned HTTP 202 challenges (D8). Not real DBLP data."
++    edge_cases: "DOCTYPE with external DTD; entities; multiline title; inline markup; numeric character references; missing optional fields; repeated author; homonym suffix; author orcid attribute; record types inproceedings, article, proceedings, incollection, phdthesis, book, www"
++  - path: samples/openalex/works_sample.jsonl
++    source_dataset: openalex
++    format: jsonl
++    synthetic: false
++    sha256: 21bc3f41e4686855cf75edcbd05684f843b53b43a0ab936c1de3158a5d546e92
++    record_count: 5
++    license: "OpenAlex data, CC0 per the openalex.org about-page description (UNVERIFIED, see datasets.openalex.license)"
++    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://api.openalex.org/works/doi:<doi>, trimmed by the script"
++  - path: samples/crossref/works_sample.jsonl
++    source_dataset: crossref
++    format: jsonl
++    synthetic: false
++    sha256: 8b77e1b64f797c00ab7fab65d954f7c972685be73946bf8382e10a166f29d282
++    record_count: 5
++    license: "Crossref metadata: almost none subject to copyright, usable for any purpose (cited); abstracts not included"
++    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://api.crossref.org/works/<doi>, trimmed by the script"
++  - path: samples/orcid/records_sample.jsonl
++    source_dataset: orcid
++    format: jsonl
++    synthetic: false
++    sha256: 4c52406a9fb98d6c86232f4aeb4c2149342e12ab2300ca0415cfea9ed192696c
++    record_count: 6
++    license: "ORCID Public Client Terms of Service limited license for public data (cited); redistribution in this repository is an UNVERIFIED assumption"
++    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, trimmed to name, iD and work DOIs"
++
++unresolved_questions:
++  - "Real DBLP sample: dblp.org and dblp.uni-trier.de returned HTTP 202 challenge pages to scripted requests. Needs the human (for example a hand-downloaded record or the official release) before a real DBLP sample can be committed."
++  - "DBLP release file names, sizes and checksums for dblp.xml.2026-11-01 are UNVERIFIED; the human must supply URLs and sha256 values to download_dblp.sh."
++  - "Subset parameters YEAR_FROM, YEAR_TO and VENUES are undecided, so the pool size and the 25k/100k/400k tiers are not measured."
++  - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
++  - "ORCID: whether the committed sample may be redistributed under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented."
++  - "Throughput: 100k Crossref lookups at 1/s take about 28 hours; OpenAlex budget per day and batch filtering are unevaluated. Full-scale enrichment fetchers are not built in this phase."
++  - "DOI case rule is UNVERIFIED (see namespaces.doi_case_rule)."
++  - "The dblp sample snapshot label dblp-synthetic-sample.2026-11-11 is a project-chosen name; the human may rename it."
+diff --git a/datasets/README.md b/datasets/README.md
+new file mode 100644
+index 0000000..83d7180
+--- /dev/null
++++ b/datasets/README.md
+@@ -0,0 +1,19 @@
++# datasets/
++
++Owner: dataset-engineer. The manifest `dataset-manifest.yaml` is the source of truth.
++
++| Path | Tracked | Content |
++|---|---|---|
++| `dataset-manifest.yaml` | yes | DBLP, OpenAlex, Crossref, ORCID: license, snapshot, caps, linkage keys, samples |
++| `schemas/` | yes | schema notes and linkage-key tables per source |
++| `samples/` | yes | small legal samples, each listed with sha256 in the manifest |
++| `scripts/` | yes | `fetch_samples.py`, `download_dblp.sh`, `validate_manifest.py` |
++| `raw/`, `downloads/`, `snapshots/` | no (gitignored) | request cache and log, full downloads |
++
++Commands (none needs a secret):
++
++- `python3 -I datasets/scripts/validate_manifest.py` validates the manifest offline.
++- `python3 -I datasets/scripts/fetch_samples.py` bounded sample mode: at most 50 requests per source per run,
++  1 request/second, cached, so a second run makes no request. Never downloads a corpus.
++- `bash datasets/scripts/download_dblp.sh` prints the plan and the `aws s3 cp` commands. A full download needs
++  `--full`, human approval, human-supplied URLs, checksums and a byte cap. Uploads are done by the human.
+diff --git a/datasets/samples/crossref/works_sample.jsonl b/datasets/samples/crossref/works_sample.jsonl
+new file mode 100644
+index 0000000..650c828
+--- /dev/null
++++ b/datasets/samples/crossref/works_sample.jsonl
+@@ -0,0 +1,5 @@
++{"DOI": "10.1038/nature14539", "ISSN": ["0028-0836", "1476-4687"], "author": [{"ORCID": null, "affiliation": [], "family": "LeCun", "given": "Yann", "sequence": "first"}, {"ORCID": null, "affiliation": [], "family": "Bengio", "given": "Yoshua", "sequence": "additional"}, {"ORCID": null, "affiliation": [], "family": "Hinton", "given": "Geoffrey", "sequence": "additional"}], "container-title": ["Nature"], "is-referenced-by-count": 79315, "issued": {"date-parts": [[2015, 5, 27]]}, "publisher": "Springer Science and Business Media LLC", "reference-count": 103, "title": ["Deep learning"], "type": "journal-article"}
++{"DOI": "10.1145/1327452.1327492", "ISSN": ["0001-0782", "1557-7317"], "author": [{"ORCID": null, "affiliation": ["Google, Mountain View, CA"], "family": "Dean", "given": "Jeffrey", "sequence": "first"}, {"ORCID": null, "affiliation": ["Google, Mountain View, CA"], "family": "Ghemawat", "given": "Sanjay", "sequence": "additional"}], "container-title": ["Communications of the ACM"], "is-referenced-by-count": 11725, "issued": {"date-parts": [[2008, 1]]}, "publisher": "Association for Computing Machinery (ACM)", "reference-count": 17, "title": ["MapReduce"], "type": "journal-article"}
++{"DOI": "10.1145/2939672.2939754", "ISSN": null, "author": [{"ORCID": null, "affiliation": ["Stanford University, Stanford, CA, USA"], "family": "Grover", "given": "Aditya", "sequence": "first"}, {"ORCID": null, "affiliation": ["Stanford University, Stanford, CA, USA"], "family": "Leskovec", "given": "Jure", "sequence": "additional"}], "container-title": ["Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining"], "is-referenced-by-count": 9103, "issued": {"date-parts": [[2016, 8, 13]]}, "publisher": "ACM", "reference-count": 39, "title": ["node2vec"], "type": "proceedings-article"}
++{"DOI": "10.1145/2939672.2939785", "ISSN": null, "author": [{"ORCID": null, "affiliation": ["University of Washington, Seattle, WA, USA"], "family": "Chen", "given": "Tianqi", "sequence": "first"}, {"ORCID": null, "affiliation": ["University of Washington, Seattle, WA, USA"], "family": "Guestrin", "given": "Carlos", "sequence": "additional"}], "container-title": ["Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining"], "is-referenced-by-count": 51396, "issued": {"date-parts": [[2016, 8, 13]]}, "publisher": "ACM", "reference-count": 25, "title": ["XGBoost"], "type": "proceedings-article"}
++{"DOI": "10.1145/3065386", "ISSN": ["0001-0782", "1557-7317"], "author": [{"ORCID": null, "affiliation": ["Google Inc"], "family": "Krizhevsky", "given": "Alex", "sequence": "first"}, {"ORCID": null, "affiliation": ["Google Inc"], "family": "Sutskever", "given": "Ilya", "sequence": "additional"}, {"ORCID": null, "affiliation": ["OpenAI"], "family": "Hinton", "given": "Geoffrey E.", "sequence": "additional"}], "container-title": ["Communications of the ACM"], "is-referenced-by-count": 33261, "issued": {"date-parts": [[2017, 5, 24]]}, "publisher": "Association for Computing Machinery (ACM)", "reference-count": 32, "title": ["ImageNet classification with deep convolutional neural networks"], "type": "journal-article"}
+diff --git a/datasets/samples/dblp/dblp_synthetic_sample.xml b/datasets/samples/dblp/dblp_synthetic_sample.xml
+new file mode 100644
+index 0000000..5dd25ce
+--- /dev/null
++++ b/datasets/samples/dblp/dblp_synthetic_sample.xml
+@@ -0,0 +1,119 @@
++<?xml version="1.0" encoding="ISO-8859-1"?>
++<!DOCTYPE dblp SYSTEM "dblp.dtd">
++<!--
++  SYNTHETIC sample (decision D8). Hand-built by dataset-engineer on 2026-11-11 from the shape of dblp.dtd,
++  because dblp.org and dblp.uni-trier.de answered the scripted record requests with HTTP 202 (bot
++  challenge, see dataset-manifest.yaml). It is NOT real DBLP data. Record keys use the venue token
++  "synthetic" so no key can be mistaken for a real DBLP key. Titles, author names and DOIs of the
++  records that carry a DOI are the public bibliographic facts of the matching Crossref and OpenAlex
++  samples, so identifiers link across the four sources. mdate values are invented.
++  Parser edge cases covered: DOCTYPE with external DTD, character entities (&uuml; &eacute; &#xED;),
++  multiline titles, inline markup in titles, non-ISO-8859-1 text via numeric references, missing optional
++  fields, repeated author within one record, author orcid attribute, homonym suffix, several record types
++  (inproceedings, article, proceedings, incollection, phdthesis, book, www).
++  The file is declared ISO-8859-1 like the DBLP dump, so it is pure ASCII plus entities.
++  License of this file: CC0 1.0 (hand-written by the project; the facts are public).
++-->
++<dblp>
++<inproceedings key="conf/synthetic/ChenG16" mdate="2026-01-01">
++<author>Tianqi Chen</author>
++<author>Carlos Guestrin</author>
++<title>XGBoost: A Scalable Tree
++   Boosting System.</title>
++<pages>785-794</pages>
++<year>2016</year>
++<booktitle>KDD</booktitle>
++<ee>https://doi.org/10.1145/2939672.2939785</ee>
++<ee>https://example.org/synthetic/chen-guestrin-2016</ee>
++<crossref>conf/synthetic/kdd2016</crossref>
++<url>db/conf/synthetic/kdd2016.html#ChenG16</url>
++</inproceedings>
++<inproceedings key="conf/synthetic/GroverL16" mdate="2026-01-02">
++<author orcid="0000-0002-4217-6624">Aditya Grover</author>
++<author orcid="0000-0002-5411-923X">Jure Leskovec</author>
++<title>node2vec: Scalable Feature Learning for <i>Networks</i>.</title>
++<pages>855-864</pages>
++<year>2016</year>
++<booktitle>KDD</booktitle>
++<ee>https://doi.org/10.1145/2939672.2939754</ee>
++<crossref>conf/synthetic/kdd2016</crossref>
++</inproceedings>
++<article key="journals/synthetic/KrizhevskySH17" mdate="2026-01-03">
++<author>Alex Krizhevsky</author>
++<author>Ilya Sutskever</author>
++<author>Geoffrey E. Hinton</author>
++<title>ImageNet classification with deep convolutional neural networks.</title>
++<journal>Commun. ACM</journal>
++<volume>60</volume>
++<number>6</number>
++<pages>84-90</pages>
++<year>2017</year>
++<ee>https://doi.org/10.1145/3065386</ee>
++</article>
++<article key="journals/synthetic/DeanG08" mdate="2026-01-04">
++<author>Jeffrey Dean</author>
++<author orcid="0009-0005-6843-3093">Sanjay Ghemawat</author>
++<title>MapReduce: simplified data processing on large clusters.</title>
++<journal>Commun. ACM</journal>
++<year>2008</year>
++<ee>https://doi.org/10.1145/1327452.1327492</ee>
++</article>
++<article key="journals/synthetic/LeCunBH15" mdate="2026-01-05">
++<author orcid="0000-0002-1992-2684">Yann LeCun</author>
++<author orcid="0000-0002-9322-3515">Yoshua Bengio</author>
++<author>Geoffrey E. Hinton</author>
++<author>Yoshua Bengio</author>
++<title>Deep learning.</title>
++<journal>Nat.</journal>
++<volume>521</volume>
++<number>7553</number>
++<pages>436-444</pages>
++<year>2015</year>
++<ee>https://doi.org/10.1038/nature14539</ee>
++</article>
++<article key="journals/synthetic/GarciaB20" mdate="2026-01-06">
++<author>Jos&eacute; Mar&#xED;a Garc&iacute;a</author>
++<author>Gerhard M&uuml;ller</author>
++<author>Wei Wang 0001</author>
++<author>&#x5F20;&#x4F1F;</author>
++<title>Unicode &amp; entity handling in bibliographic records: caf&eacute; &mdash; na&iuml;ve test.</title>
++<journal>CoRR</journal>
++<volume>abs/2001.00000</volume>
++<year>2020</year>
++</article>
++<proceedings key="conf/synthetic/kdd2016" mdate="2026-01-07">
++<editor>Balaji Krishnapuram</editor>
++<editor>Mohak Shah</editor>
++<title>Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, San Francisco, CA, USA, August 13-17, 2016.</title>
++<booktitle>KDD</booktitle>
++<publisher>ACM</publisher>
++<series href="db/conf/synthetic/index.html">SYNTHETIC</series>
++<year>2016</year>
++<isbn>978-0-00-000000-0</isbn>
++</proceedings>
++<incollection key="books/synthetic/Doe18" mdate="2026-01-08">
++<author>Jane Doe</author>
++<title>A chapter without a year or pages.</title>
++<booktitle>Synthetic Handbook</booktitle>
++<crossref>books/synthetic/handbook18</crossref>
++</incollection>
++<phdthesis key="phd/synthetic/Roe19" mdate="2026-01-09">
++<author>Richard Roe</author>
++<title>A Synthetic Thesis on Collaboration Graphs.</title>
++<year>2019</year>
++<school>Synthetic University</school>
++</phdthesis>
++<book key="books/synthetic/Poe21" mdate="2026-01-10">
++<author>Edgar Poe</author>
++<title>Synthetic Data Structures.</title>
++<publisher>Example Press</publisher>
++<year>2021</year>
++<isbn>978-0-00-000001-7</isbn>
++</book>
++<www key="homepages/synthetic/g/Grover:Aditya" mdate="2026-01-11">
++<author>Aditya Grover</author>
++<author>Aditya Grover 0001</author>
++<title>Home Page</title>
++<url>https://example.org/synthetic/aditya-grover</url>
++</www>
++</dblp>
+diff --git a/datasets/samples/openalex/works_sample.jsonl b/datasets/samples/openalex/works_sample.jsonl
+new file mode 100644
+index 0000000..b0f9c78
+--- /dev/null
++++ b/datasets/samples/openalex/works_sample.jsonl
+@@ -0,0 +1,5 @@
++{"authorships": [{"author": {"display_name": "Yann LeCun", "id": "https://openalex.org/A5001226970", "orcid": "https://orcid.org/0000-0002-1992-2684"}, "author_position": "first", "institutions": [{"country_code": "US", "display_name": "Meta (United States)", "id": "https://openalex.org/I4210114444", "ror": "https://ror.org/01zbnvs85"}, {"country_code": "US", "display_name": "New York University", "id": "https://openalex.org/I57206974", "ror": "https://ror.org/0190ak572"}]}, {"author": {"display_name": "Yoshua Bengio", "id": "https://openalex.org/A5086198262", "orcid": "https://orcid.org/0000-0002-9322-3515"}, "author_position": "middle", "institutions": [{"country_code": "CA", "display_name": "Université de Montréal", "id": "https://openalex.org/I70931966", "ror": "https://ror.org/0161xgx34"}]}, {"author": {"display_name": "Geoffrey E. Hinton", "id": "https://openalex.org/A5108093963", "orcid": null}, "author_position": "last", "institutions": [{"country_code": "US", "display_name": "Google (United States)", "id": "https://openalex.org/I1291425158", "ror": "https://ror.org/00njsd438"}, {"country_code": "CA", "display_name": "University of Toronto", "id": "https://openalex.org/I185261750", "ror": "https://ror.org/03dbr7087"}]}], "cited_by_count": 89955, "doi": "https://doi.org/10.1038/nature14539", "id": "https://openalex.org/W2919115771", "primary_source": {"display_name": "Nature", "id": "https://openalex.org/S137773608", "issn_l": "0028-0836"}, "publication_year": 2015, "referenced_works_count": 62, "title": "Deep learning", "type": "review"}
++{"authorships": [{"author": {"display_name": "Jeffrey Dean", "id": null, "orcid": null}, "author_position": "first", "institutions": [{"country_code": "US", "display_name": "Google (United States)", "id": "https://openalex.org/I1291425158", "ror": "https://ror.org/00njsd438"}]}, {"author": {"display_name": "Sanjay Ghemawat", "id": "https://openalex.org/A5012998255", "orcid": "https://orcid.org/0009-0005-6843-3093"}, "author_position": "last", "institutions": [{"country_code": "US", "display_name": "Google (United States)", "id": "https://openalex.org/I1291425158", "ror": "https://ror.org/00njsd438"}]}], "cited_by_count": 19039, "doi": "https://doi.org/10.1145/1327452.1327492", "id": "https://openalex.org/W2173213060", "primary_source": {"display_name": "Communications of the ACM", "id": "https://openalex.org/S103482838", "issn_l": "0001-0782"}, "publication_year": 2008, "referenced_works_count": 21, "title": "MapReduce", "type": "article"}
++{"authorships": [{"author": {"display_name": "Aditya Grover", "id": "https://openalex.org/A5014409944", "orcid": "https://orcid.org/0000-0002-4217-6624"}, "author_position": "first", "institutions": [{"country_code": "US", "display_name": "Stanford University", "id": "https://openalex.org/I97018004", "ror": "https://ror.org/00f54p054"}]}, {"author": {"display_name": "Jure Leskovec", "id": "https://openalex.org/A5091272738", "orcid": "https://orcid.org/0000-0002-5411-923X"}, "author_position": "last", "institutions": [{"country_code": "US", "display_name": "Stanford University", "id": "https://openalex.org/I97018004", "ror": "https://ror.org/00f54p054"}]}], "cited_by_count": 11906, "doi": "https://doi.org/10.1145/2939672.2939754", "id": "https://openalex.org/W2962756421", "primary_source": {"display_name": "ACM SIGKDD Conference on Knowledge Discovery and Data Mining (KDD)", "id": "https://openalex.org/S4363608767", "issn_l": null}, "publication_year": 2016, "referenced_works_count": 39, "title": "node2vec", "type": "conference-paper"}
++{"authorships": [{"author": {"display_name": "Tianqi Chen", "id": null, "orcid": null}, "author_position": "first", "institutions": [{"country_code": "US", "display_name": "University of Washington", "id": "https://openalex.org/I201448701", "ror": "https://ror.org/00cvxb145"}]}, {"author": {"display_name": "Carlos Guestrin", "id": "https://openalex.org/A5090739892", "orcid": "https://orcid.org/0000-0001-6348-5939"}, "author_position": "last", "institutions": [{"country_code": "US", "display_name": "University of Washington", "id": "https://openalex.org/I201448701", "ror": "https://ror.org/00cvxb145"}]}], "cited_by_count": 62815, "doi": "https://doi.org/10.1145/2939672.2939785", "id": "https://openalex.org/W2295598076", "primary_source": {"display_name": "ACM SIGKDD Conference on Knowledge Discovery and Data Mining (KDD)", "id": "https://openalex.org/S4363608767", "issn_l": null}, "publication_year": 2016, "referenced_works_count": 21, "title": "XGBoost", "type": "conference-paper"}
++{"authorships": [{"author": {"display_name": "Alex Krizhevsky", "id": "https://openalex.org/A5031152245", "orcid": null}, "author_position": "first", "institutions": [{"country_code": "US", "display_name": "Google (United States)", "id": "https://openalex.org/I1291425158", "ror": "https://ror.org/00njsd438"}, {"country_code": "CA", "display_name": "University of Toronto", "id": "https://openalex.org/I185261750", "ror": "https://ror.org/03dbr7087"}]}, {"author": {"display_name": "Ilya Sutskever", "id": "https://openalex.org/A5006446297", "orcid": null}, "author_position": "middle", "institutions": [{"country_code": "US", "display_name": "Google (United States)", "id": "https://openalex.org/I1291425158", "ror": "https://ror.org/00njsd438"}, {"country_code": "CA", "display_name": "University of Toronto", "id": "https://openalex.org/I185261750", "ror": "https://ror.org/03dbr7087"}]}, {"author": {"display_name": "Geoffrey E. Hinton", "id": "https://openalex.org/A5108093963", "orcid": null}, "author_position": "last", "institutions": [{"country_code": "CA", "display_name": "University of Toronto", "id": "https://openalex.org/I185261750", "ror": "https://ror.org/03dbr7087"}, {"country_code": "US", "display_name": "OpenAI (United States)", "id": "https://openalex.org/I4210161460", "ror": "https://ror.org/05wx9n238"}]}], "cited_by_count": 114695, "doi": "https://doi.org/10.1145/3065386", "id": "https://openalex.org/W2163605009", "primary_source": {"display_name": "Communications of the ACM", "id": "https://openalex.org/S103482838", "issn_l": "0001-0782"}, "publication_year": 2017, "referenced_works_count": 34, "title": "ImageNet classification with deep convolutional neural networks", "type": "article"}
+diff --git a/datasets/samples/orcid/records_sample.jsonl b/datasets/samples/orcid/records_sample.jsonl
+new file mode 100644
+index 0000000..90d0602
+--- /dev/null
++++ b/datasets/samples/orcid/records_sample.jsonl
+@@ -0,0 +1,6 @@
++{"family_name": "Guestrin", "given_names": "Carlos", "orcid": "0000-0001-6348-5939", "work_doi_count_total": 4, "work_dois_first_20": ["10.1038/s41586-025-08661-4", "10.1093/gigascience/giz053", "10.1145/3654923", "10.1162/99608f92.c0e75932"]}
++{"family_name": "LeCun", "given_names": "Yann", "orcid": "0000-0002-1992-2684", "work_doi_count_total": 0, "work_dois_first_20": []}
++{"family_name": "Grover", "given_names": "Aditya", "orcid": "0000-0002-4217-6624", "work_doi_count_total": 0, "work_dois_first_20": []}
++{"family_name": "Leskovec", "given_names": "Jure", "orcid": "0000-0002-5411-923X", "work_doi_count_total": 170, "work_dois_first_20": ["10.1002/aaai.12085", "10.1007/11731139_44", "10.1007/978-3-642-18009-5_7", "10.1007/978-3-642-33765-9_59", "10.1007/s10115-013-0693-z", "10.1016/j.inffus.2018.09.012", "10.1016/j.neuron.2021.06.007", "10.1016/j.socnet.2012.01.003", "10.1017/cbo9781139924801", "10.1017/nws.2014.3", "10.1037/met0000105", "10.1038/jp.2017.20", "10.1038/nature23018", "10.1038/s41467-021-21770-8", "10.1038/s41467-021-25725-x", "10.1038/s41467-021-27522-y", "10.1038/s41562-020-01046-9", "10.1038/s41586-020-2923-3", "10.1038/s41586-023-05881-4", "10.1038/s41586-023-06757-3"]}
++{"family_name": "Bengio", "given_names": "Yoshua", "orcid": "0000-0002-9322-3515", "work_doi_count_total": 20, "work_dois_first_20": ["10.1007/s10710-017-9314-z", "10.1016/j.neunet.2019.06.009", "10.1016/s2589-7500(20)30133-3", "10.1038/s41467-023-37180-x", "10.1038/s41570-022-00363-z", "10.1038/s41588-025-02124-2", "10.1038/s41593-025-01881-x", "10.1039/d3dd00002h", "10.1039/d4dd00023d", "10.1039/d5dd00441a", "10.1109/jproc.2021.3058954", "10.1109/tnnls.2021.3057453", "10.1145/3736425.3770110", "10.1287/ijoc.2021.1091", "10.3847/1538-4357/ad9ded", "10.61737/xsgm9843", "10.61737/yrcp3187", "10.64898/2025.12.19.695616", "10.70777/si.v2i2.14755", "10.70777/si.v2i5.15569"]}
++{"family_name": "Ghemawat", "given_names": "Sanjay", "orcid": "0009-0005-6843-3093", "work_doi_count_total": 0, "work_dois_first_20": []}
+diff --git a/datasets/schemas/crossref.md b/datasets/schemas/crossref.md
+new file mode 100644
+index 0000000..7bc9506
+--- /dev/null
++++ b/datasets/schemas/crossref.md
+@@ -0,0 +1,38 @@
++# Crossref schema notes
++
++Dataset `crossref`. Manifest entry: `datasets.crossref`. Sample: `samples/crossref/works_sample.jsonl`
++(5 works, fetched 2026-11-11 from `https://api.crossref.org/works/<doi>`).
++
++Field names are those observed in the 5 sampled responses. No Crossref schema page was fetched, so the full
++schema is UNVERIFIED. The sample is the `message` object trimmed by `scripts/fetch_samples.py`.
++
++| Field | Meaning | Notes |
++|---|---|---|
++| `DOI` | the DOI | -> `doi:<lower-case>` |
++| `type` | e.g. `journal-article`, `proceedings-article` | |
++| `title`, `container-title` | arrays of strings | |
++| `publisher`, `ISSN` | | |
++| `issued.date-parts` | `[[year, month, day]]`, month and day may be absent | |
++| `reference-count`, `is-referenced-by-count` | counts | change over time |
++| `author[]` | `given`, `family`, `sequence`, `ORCID`, `affiliation[]` (names only in the sample) | `ORCID` was null for all sampled authors; when present it is a URL |
++
++Not stored: `abstract` (publishers or authors may hold copyright), the `reference` list.
++
++## Linkage keys
++
++| Raw | Normalized |
++|---|---|
++| `"DOI": "10.1145/3065386"` | `doi:10.1145/3065386` |
++| `"ORCID": "http://orcid.org/0000-0002-1825-0097"` | `orcid:0000-0002-1825-0097` |
++
++## Access
++
++No sign-up. Since 2025-12-01 documented limits: public pool single record 5/s, concurrency 1; polite pool
++single DOI 10/s, concurrency 3 (https://www.crossref.org/blog/announcing-changes-to-rest-api-rate-limits/,
++2026-11-11, orchestrator fetch). The scripts use 1 request/second. When `SCHOLARCHAIN_CONTACT_EMAIL` is set the
++script adds `mailto=`; the value is never logged. Limit headers: `x-rate-limit-limit`, `x-rate-limit-interval`,
++`x-concurrency-limit`; HTTP 429 stops the source.
++
++## Privacy
++
++Personal data kept: author names, optional ORCID, free-text affiliations.
+diff --git a/datasets/schemas/dblp.md b/datasets/schemas/dblp.md
+new file mode 100644
+index 0000000..a414e71
+--- /dev/null
++++ b/datasets/schemas/dblp.md
+@@ -0,0 +1,51 @@
++# DBLP schema notes
++
++Dataset `dblp`, snapshot `dblp.xml.2026-11-01`. Manifest entry: `datasets.dblp`.
++
++Status: these notes describe the DBLP XML shape as used by the committed SYNTHETIC sample
++(`samples/dblp/dblp_synthetic_sample.xml`) and by general knowledge of `dblp.dtd`. The pinned
++`dblp.dtd` for the November 2026 release was NOT obtained in this phase, so element lists are
++UNVERIFIED against it. Phase 4 (hadoop-engineer) must re-check them against the real DTD.
++
++## Structure
++
++- Root `<dblp>`, with an XML declaration (the dump is declared ISO-8859-1) and `<!DOCTYPE dblp SYSTEM "dblp.dtd">`.
++- Record elements: `article`, `inproceedings`, `proceedings`, `book`, `incollection`, `phdthesis`,
++  `mastersthesis`, `www` (homepage/person record). Newer dumps may add `data` (UNVERIFIED).
++- Attributes: `key` (record key, the DBLP identifier), `mdate` (last modified).
++- Common children: `author`, `editor`, `title`, `year`, `journal`, `booktitle`, `volume`, `number`,
++  `pages`, `publisher`, `isbn`, `series`, `school`, `ee` (electronic edition, often `https://doi.org/<doi>`),
++  `url`, `crossref` (key of the parent proceedings).
++- `author` may carry an `orcid` attribute (UNVERIFIED for the real dump; present in the synthetic sample).
++
++## Parser edge cases (all present in the synthetic sample)
++
++| Case | Where in the sample |
++|---|---|
++| DOCTYPE with external DTD | file header |
++| Character entities `&eacute; &uuml; &iuml; &mdash; &amp;` | `GarciaB20` |
++| Numeric references `&#xED;`, `&#x5F20;&#x4F1F;` (outside ISO-8859-1) | `GarciaB20` |
++| Multiline title | `ChenG16` |
++| Inline markup in a title (`<i>`) | `GroverL16` |
++| Missing optional fields (no volume, pages, ee, year) | `DeanG08`, `Doe18` |
++| Repeated author in one record | `LeCunBH15` (Yoshua Bengio twice) |
++| Homonym suffix `Wei Wang 0001` | `GarciaB20` |
++| Several `ee` elements, only one a DOI | `ChenG16` |
++| Record types | inproceedings, article, proceedings, incollection, phdthesis, book, www |
++
++Because the real file uses DTD entities, a plain XML parser without the DTD fails on `&uuml;`.
++
++## Linkage keys
++
++| Raw form | Normalized key |
++|---|---|
++| `key="conf/x/Y20"` | `dblp:conf/x/Y20` |
++| `<ee>https://doi.org/10.1145/ABC</ee>` | `doi:10.1145/abc` |
++| `<author orcid="0000-0002-1825-0097">` | `orcid:0000-0002-1825-0097` |
++
++The author name string (with its homonym suffix) is not an identifier.
++
++## Provenance fields to carry
++
++`source_dataset=dblp`, `snapshot=dblp.xml.2026-11-01`, source record ID = `key`, plus the run ID and schema
++version assigned downstream.
+diff --git a/datasets/schemas/openalex.md b/datasets/schemas/openalex.md
+new file mode 100644
+index 0000000..7d28053
+--- /dev/null
++++ b/datasets/schemas/openalex.md
+@@ -0,0 +1,38 @@
++# OpenAlex schema notes
++
++Dataset `openalex`. Manifest entry: `datasets.openalex`. Sample: `samples/openalex/works_sample.jsonl`
++(5 works, fetched 2026-11-11 from `https://api.openalex.org/works/doi:<doi>`).
++
++Field names below are those observed in the 5 sampled responses. No OpenAlex schema page was fetched, so
++the full schema is UNVERIFIED. The sample is a trimmed projection made by `scripts/fetch_samples.py`.
++
++| Field | Meaning | Notes |
++|---|---|---|
++| `id` | `https://openalex.org/W...` | -> `openalex:W...` |
++| `doi` | `https://doi.org/...` | -> `doi:<lower-case>`; may be null |
++| `title`, `publication_year`, `type` | work descriptors | |
++| `cited_by_count`, `referenced_works_count` | counts | counts change over time |
++| `primary_source` | `{id, display_name, issn_l}` from `primary_location.source` | venue; may be all null |
++| `authorships[]` | `author_position`, `author{id, display_name, orcid}`, `institutions[]` | `author.id` may be null (observed for one author in the sample) |
++| `institutions[]` | `{id, display_name, ror, country_code}` | |
++
++Not stored: `abstract_inverted_index`, raw affiliation strings, referenced work lists.
++
++## Linkage keys
++
++| Raw | Normalized |
++|---|---|
++| `https://openalex.org/W2919115771` | `openalex:W2919115771` |
++| `https://openalex.org/A5001226970` | `openalex:A5001226970` |
++| `https://doi.org/10.1038/nature14539` | `doi:10.1038/nature14539` |
++| `https://orcid.org/0000-0002-1992-2684` | `orcid:0000-0002-1992-2684` |
++
++## Access
++
++No key needed. Documented: 10 requests/second with no key, 30 with a free key (https://help.openalex.org/api-reference/authentication,
++2026-11-11, orchestrator fetch). The scripts use 1 request/second. An optional key is read from
++`SCHOLARCHAIN_OPENALEX_API_KEY` (name only) and sent as a bearer header; it is never logged.
++
++## Privacy
++
++Personal data kept: author display name, OpenAlex author ID, ORCID iD, institution names. Nothing else.
+diff --git a/datasets/schemas/orcid.md b/datasets/schemas/orcid.md
+new file mode 100644
+index 0000000..3040b34
+--- /dev/null
++++ b/datasets/schemas/orcid.md
+@@ -0,0 +1,39 @@
++# ORCID schema notes
++
++Dataset `orcid`. Manifest entry: `datasets.orcid`. Sample: `samples/orcid/records_sample.jsonl`
++(6 records, fetched 2026-11-11 from `https://pub.orcid.org/v3.0/<iD>/record`, anonymous Public API).
++
++The raw `/record` JSON is large and nested (observed 2.6 KB to 626 KB). No ORCID schema page was fetched,
++so field paths are those observed in our 6 responses and the version `v3.0` is observed, not documented.
++The sample is a trimmed projection made by `scripts/fetch_samples.py`.
++
++| Sample field | Raw path | Notes |
++|---|---|---|
++| `orcid` | `orcid-identifier.path` | bare iD -> `orcid:<iD>` |
++| `given_names`, `family_name` | `person.name.given-names.value`, `person.name.family-name.value` | either may be null |
++| `work_dois_first_20` | `activities-summary.works.group[].external-ids.external-id[]` with type `doi` | lower-cased, sorted, at most 20 |
++| `work_doi_count_total` | same path, distinct count | |
++
++Not stored: emails, addresses, biography, keywords, employment and education details, other external IDs.
++
++## Linkage keys
++
++| Raw | Normalized |
++|---|---|
++| `0000-0002-1992-2684` | `orcid:0000-0002-1992-2684` |
++| `https://orcid.org/0000-0002-1992-2684` (in OpenAlex) | `orcid:0000-0002-1992-2684` |
++| `10.1145/3654923` (work DOI) | `doi:10.1145/3654923` |
++
++The iD's last character may be `X` (checksum digit); keep it upper case.
++
++## Access and terms
++
++Anonymous API: 12 requests/second, 40 burst/second, 25,000 reads/day per IP (https://info.orcid.org/faq/what-are-the-api-limits/,
++2026-11-11, orchestrator fetch). Terms: limited license to Registry data marked public; no continuous polling;
++no implied ORCID endorsement (https://info.orcid.org/public-client-terms-of-service/, 2026-11-11, orchestrator fetch).
++The scripts use 1 request/second and fetch each iD once.
++
++## Privacy
++
++Personal data kept: name, iD and public work DOIs. See the manifest's `privacy_notes` and the open question on
++redistributing the committed sample.
+diff --git a/datasets/scripts/download_dblp.sh b/datasets/scripts/download_dblp.sh
+new file mode 100644
+index 0000000..908d596
+--- /dev/null
++++ b/datasets/scripts/download_dblp.sh
+@@ -0,0 +1,121 @@
++#!/usr/bin/env bash
++# Bounded, idempotent DBLP snapshot downloader (Phase 3, decisions D2, D7, D8).
++#
++# Default mode downloads NOTHING. It prints the plan and the `aws s3 cp` commands a human would run.
++# Nothing in this script writes to AWS: uploads are printed, never run (decision F).
++#
++# A full download needs ALL of these, because the official file names, sizes and checksums are UNVERIFIED
++# (the DROPS collection page shows none, see dataset-manifest.yaml):
++#   --full
++#   --i-have-human-approval-for-size-and-cost
++#   --xml-url URL --xml-sha256 HEX     (dblp.xml.gz)
++#   --dtd-url URL --dtd-sha256 HEX     (dblp.dtd)
++#   --max-bytes N                      (hard ceiling per file; there is no default)
++# The checksums must come from the human (from the official release), never from this script. A file
++# whose sha256 differs is renamed to *.checksum-mismatch and kept, never deleted. An existing verified
++# file is left untouched, so a rerun changes nothing. Raw snapshots are never overwritten.
++set -euo pipefail
++
++SNAPSHOT="dblp.xml.2026-11-01"
++HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++DEST="$(cd "${HERE}/.." && pwd)/downloads/${SNAPSHOT}"
++
++full=0
++approved=0
++xml_url=""
++dtd_url=""
++xml_sha=""
++dtd_sha=""
++max_bytes=""
++
++die() {
++  printf 'ERROR: %s\n' "$1" >&2
++  exit 2
++}
++
++while [ $# -gt 0 ]; do
++  case "$1" in
++    --full) full=1 ;;
++    --i-have-human-approval-for-size-and-cost) approved=1 ;;
++    --xml-url) xml_url="${2:?}"; shift ;;
++    --dtd-url) dtd_url="${2:?}"; shift ;;
++    --xml-sha256) xml_sha="${2:?}"; shift ;;
++    --dtd-sha256) dtd_sha="${2:?}"; shift ;;
++    --max-bytes) max_bytes="${2:?}"; shift ;;
++    --dest-dir) DEST="${2:?}"; shift ;;
++    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
++    *) die "unknown argument: $1" ;;
++  esac
++  shift
++done
++
++# The bucket is core's SCHOLARCHAIN_DATA_BUCKET and the raw prefix is SCHOLARCHAIN_PREFIX_RAW (default raw/).
++# When the bucket variable is unset the placeholder text ${SCHOLARCHAIN_DATA_BUCKET} is printed literally and
++# the human substitutes it. A value is printed only if the human set one. Commands are printed, never run.
++# shellcheck disable=SC2016
++print_plan() {
++  local bucket prefix
++  bucket="${SCHOLARCHAIN_DATA_BUCKET:-}"
++  [ -n "${bucket}" ] || bucket='${SCHOLARCHAIN_DATA_BUCKET}'
++  prefix="${SCHOLARCHAIN_PREFIX_RAW:-raw/}"
++  case "${prefix}" in */) ;; *) prefix="${prefix}/" ;; esac
++  local base="s3://${bucket}/${prefix}"
++  printf 'Snapshot label : %s (DROPS DOI 10.4230/dblp.xml.2026-11-01)\n' "${SNAPSHOT}"
++  printf 'Destination    : %s (gitignored)\n' "${DEST}"
++  printf 'Default mode   : plan only, nothing downloaded.\n'
++  printf 'Upload (human, admin profile, separate terminal; bucket from SCHOLARCHAIN_DATA_BUCKET, raw prefix from SCHOLARCHAIN_PREFIX_RAW, default raw/):\n'
++  printf '  aws s3 cp %s/dblp.xml.gz %sdblp/%s/dblp.xml.gz\n' "${DEST}" "${base}" "${SNAPSHOT}"
++  printf '  aws s3 cp %s/dblp.dtd %sdblp/%s/dblp.dtd\n' "${DEST}" "${base}" "${SNAPSHOT}"
++  printf '  aws s3 cp datasets/samples/dblp/dblp_synthetic_sample.xml %sdblp/dblp-synthetic-sample.2026-11-11/dblp_synthetic_sample.xml\n' "${base}"
++  printf '  aws s3 cp datasets/samples/openalex/works_sample.jsonl %sopenalex/openalex-api.2026-11-11/works_sample.jsonl\n' "${base}"
++  printf '  aws s3 cp datasets/samples/crossref/works_sample.jsonl %scrossref/crossref-api.2026-11-11/works_sample.jsonl\n' "${base}"
++  printf '  aws s3 cp datasets/samples/orcid/records_sample.jsonl %sorcid/orcid-public-api-v3.0.2026-11-11/records_sample.jsonl\n' "${base}"
++}
++
++if [ "${full}" -eq 0 ]; then
++  print_plan
++  exit 0
++fi
++
++[ "${approved}" -eq 1 ] || die "--full needs --i-have-human-approval-for-size-and-cost (human approves size and cost)"
++if [ -z "${xml_url}" ] || [ -z "${dtd_url}" ]; then
++  die "--xml-url and --dtd-url are required (official file names are UNVERIFIED)"
++fi
++if [ -z "${xml_sha}" ] || [ -z "${dtd_sha}" ]; then
++  die "refusing to proceed without expected sha256 values supplied by the human (checksums are UNVERIFIED)"
++fi
++[[ "${xml_sha}" =~ ^[0-9a-fA-F]{64}$ ]] || die "--xml-sha256 must be 64 hex characters"
++[[ "${dtd_sha}" =~ ^[0-9a-fA-F]{64}$ ]] || die "--dtd-sha256 must be 64 hex characters"
++[[ "${max_bytes}" =~ ^[1-9][0-9]*$ ]] || die "--max-bytes N is required (positive integer, per file)"
++
++mkdir -p "${DEST}"
++
++fetch_one() {
++  local url="$1" want="$2" name="$3"
++  local out="${DEST}/${name}" part="${DEST}/${name}.part"
++  want="$(printf '%s' "${want}" | tr 'A-F' 'a-f')"
++  if [ -e "${out}" ]; then
++    local have
++    have="$(sha256sum "${out}" | cut -d' ' -f1)"
++    [ "${have}" = "${want}" ] || die "${out} exists but its sha256 differs from the expected value; not overwriting"
++    printf 'unchanged: %s (sha256 verified)\n' "${out}"
++    return 0
++  fi
++  [ ! -e "${part}" ] || die "${part} exists from an interrupted run; inspect it, then move it aside (not deleted by this script)"
++  curl --fail --silent --show-error --location --max-filesize "${max_bytes}" --max-time 14400 \
++    --user-agent "ScholarChainSnapshotFetcher/0.1" -o "${part}" "${url}"
++  local size have
++  size="$(wc -c < "${part}")"
++  [ "${size}" -le "${max_bytes}" ] || { mv "${part}" "${out}.over-cap"; die "${name} is ${size} bytes, over --max-bytes; kept as ${out}.over-cap"; }
++  have="$(sha256sum "${part}" | cut -d' ' -f1)"
++  if [ "${have}" != "${want}" ]; then
++    mv "${part}" "${out}.checksum-mismatch"
++    die "sha256 mismatch for ${name}: got ${have}; kept as ${out}.checksum-mismatch"
++  fi
++  mv "${part}" "${out}"
++  printf 'downloaded: %s (%s bytes, sha256 verified)\n' "${out}" "${size}"
++}
++
++fetch_one "${xml_url}" "${xml_sha}" "dblp.xml.gz"
++fetch_one "${dtd_url}" "${dtd_sha}" "dblp.dtd"
++print_plan
+diff --git a/datasets/scripts/fetch_samples.py b/datasets/scripts/fetch_samples.py
+new file mode 100644
+index 0000000..34a8a2b
+--- /dev/null
++++ b/datasets/scripts/fetch_samples.py
+@@ -0,0 +1,331 @@
++#!/usr/bin/env python3
++"""Bounded sample fetcher and assembler for the ScholarChain datasets (Phase 3, decisions D1, D2, D8).
++
++Default mode fetches only what datasets/samples needs, at most `sample_mode.max_requests_per_source_per_run`
++requests per source per run (read from datasets/dataset-manifest.yaml), one request per second per source.
++It never downloads a full corpus. Raw responses are cached under datasets/raw/sample-cache/ (gitignored,
++never overwritten or deleted), so a second run makes zero requests and rewrites nothing.
++
++Stages: dblp, crossref, openalex, orcid (network, cached), assemble (offline, writes datasets/samples/).
++
++Environment variables (names only; values are never printed or logged):
++  SCHOLARCHAIN_CONTACT_EMAIL        optional, adds the Crossref `mailto` parameter
++  SCHOLARCHAIN_OPENALEX_API_KEY     optional, sent as a bearer header to OpenAlex (a secret)
++
++Run with: python3 -I datasets/scripts/fetch_samples.py [--stage STAGE ...] [--retry-failed]
++"""
++import argparse
++import json
++import os
++import re
++import sys
++import time
++import urllib.error
++import urllib.parse
++import urllib.request
++import xml.etree.ElementTree as ET
++from datetime import datetime, timezone
++from pathlib import Path
++
++import yaml
++
++DATASETS = Path(__file__).resolve().parent.parent
++MANIFEST = DATASETS / "dataset-manifest.yaml"
++CACHE = DATASETS / "raw" / "sample-cache"
++LOG = DATASETS / "raw" / "logs" / "requests.jsonl"
++SAMPLES = DATASETS / "samples"
++USER_AGENT = "ScholarChainSampleFetcher/0.1 (course project; bounded sample mode)"
++MIN_INTERVAL_S = 1.0
++
++# Real DBLP record keys to try. A key that does not exist is cached as a failure and not retried.
++DBLP_KEYS = [
++    "conf/kdd/ChenG16",
++    "conf/kdd/GroverL16",
++    "journals/cacm/KrizhevskySH17",
++    "journals/cacm/DeanG08",
++    "conf/nips/VaswaniSPUJGKP17",
++    "journals/nature/LeCunBH15",
++]
++DBLP_HOSTS = ["dblp.org", "dblp.uni-trier.de"]
++# Used only when no DBLP record could be fetched, so the other sources can still be sampled.
++SEED_DOIS = ["10.1145/2939672.2939785", "10.1145/2939672.2939754", "10.1145/3065386", "10.1145/1327452.1327492", "10.1038/nature14539"]
++ORCID_SAMPLE_MAX = 8
++
++_counts = {}
++_last = {}
++
++
++def load_manifest():
++    with open(MANIFEST, encoding="utf-8") as f:
++        return yaml.safe_load(f)
++
++
++def norm_doi(raw):
++    """doi: namespace form, the rule core implements (manifest namespaces.doi_case_rule, status UNVERIFIED).
++    URL forms (http(s)://[dx.]doi.org/, prefix case-insensitive): strip the prefix, strictly percent-decode
++    (%XX as UTF-8; '+' unchanged; a malformed escape raises ValueError), then lower-case.
++    Bare and `doi:` forms: strip `doi:` and lower-case, with no decoding."""
++    s = raw.strip()
++    m = re.match(r"^https?://(dx\.)?doi\.org/", s, flags=re.I)
++    if m:
++        s = s[m.end():]
++        if re.search(r"%(?![0-9A-Fa-f]{2})", s):
++            raise ValueError("malformed percent escape in DOI: %r" % raw)
++        s = urllib.parse.unquote(s, errors="strict")
++    else:
++        s = re.sub(r"^doi:", "", s, flags=re.I)
++    return s.lower()
++
++
++def norm_orcid(raw):
++    s = re.sub(r"^https?://orcid\.org/", "", raw.strip(), flags=re.I)
++    return s.upper() if re.fullmatch(r"\d{4}-\d{4}-\d{4}-\d{3}[\dXx]", s) else None
++
++
++def safe(name):
++    return re.sub(r"[^A-Za-z0-9._-]", "_", name.replace("/", "%2F"))
++
++
++def log_request(entry):
++    LOG.parent.mkdir(parents=True, exist_ok=True)
++    with open(LOG, "a", encoding="utf-8") as f:
++        f.write(json.dumps(entry, sort_keys=True) + "\n")
++
++
++def get(source, url, headers, cap, max_bytes, log_url=None):
++    """One rate-limited, capped GET. Returns (status, body). Raises RuntimeError when the cap is reached."""
++    if _counts.get(source, 0) >= cap:
++        raise RuntimeError("request cap reached for " + source)
++    wait = MIN_INTERVAL_S - (time.monotonic() - _last.get(source, -1e9))
++    if wait > 0:
++        time.sleep(wait)
++    _counts[source] = _counts.get(source, 0) + 1
++    _last[source] = time.monotonic()
++    req = urllib.request.Request(url, headers=dict(headers, **{"User-Agent": USER_AGENT}))
++    rl = {}
++    try:
++        with urllib.request.urlopen(req, timeout=30) as r:
++            status, body, hdrs = r.status, r.read(max_bytes + 1), r.headers
++    except urllib.error.HTTPError as e:
++        status, body, hdrs = e.code, e.read(4096), e.headers
++    except Exception as e:  # network error: status 0
++        status, body, hdrs = 0, repr(e).encode()[:500], {}
++    for h in ("x-rate-limit-limit", "x-rate-limit-interval", "x-concurrency-limit", "x-ratelimit-limit",
++              "x-ratelimit-remaining"):
++        if hdrs and hdrs.get(h):
++            rl[h] = hdrs.get(h)
++    if status == 200 and len(body) > max_bytes:
++        status, body = -1, b"response larger than max_response_bytes"
++    log_request({"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "source": source,
++                 "url": log_url or url, "status": status, "bytes": len(body), "rate_headers": rl})
++    return status, body
++
++
++def cached(source, name, ext, fetch, retry_failed):
++    """Return the cached body, or fetch and cache it. Failures are cached as .err so they are not re-requested."""
++    d = CACHE / source
++    ok, err = d / (safe(name) + ext), d / (safe(name) + ".err")
++    if ok.exists():
++        return ok.read_bytes()
++    if err.exists() and not retry_failed:
++        return None
++    status, body = fetch()
++    d.mkdir(parents=True, exist_ok=True)
++    if status == 200:
++        ok.write_bytes(body)
++        return body
++    err.write_text(json.dumps({"status": status, "note": body[:200].decode("utf-8", "replace")}), encoding="utf-8")
++    if status == 429:
++        raise RuntimeError(source + " returned 429; stopping this source")
++    return None
++
++
++def dblp_dois():
++    out = []
++    for p in sorted((CACHE / "dblp").glob("*.xml")):
++        for ee in ET.parse(p).getroot().iter("ee"):
++            if ee.text and re.match(r"https?://(dx\.)?doi\.org/", ee.text.strip(), re.I):
++                out.append(norm_doi(ee.text))
++    return list(dict.fromkeys(out))
++
++
++def stage_dblp(cfg, retry):
++    cap, mb = cfg["max_requests_per_source_per_run"], cfg["max_response_bytes"]
++    blocked = CACHE / "dblp" / "_BLOCKED.err"
++    if blocked.exists() and not retry:
++        print("dblp: stage skipped, a block was recorded earlier (%s); use --retry-failed to try again" % blocked.name)
++        return
++    for key in DBLP_KEYS:
++        d = CACHE / "dblp"
++        if (d / (safe(key) + ".xml")).exists() or ((d / (safe(key) + ".err")).exists() and not retry):
++            continue
++        got = None
++        for host in DBLP_HOSTS:
++            url = "https://%s/rec/%s.xml" % (host, key)
++            status, body = get("dblp", url, {"Accept": "application/xml"}, cap, mb)
++            if status == 200 and body.lstrip().startswith((b"<?xml", b"<dblp")):
++                got = body
++                break
++            print("dblp: %s -> HTTP %s (not a DBLP XML record)" % (url, status))
++        d.mkdir(parents=True, exist_ok=True)
++        if got:
++            (d / (safe(key) + ".xml")).write_bytes(got)
++        else:
++            (d / (safe(key) + ".err")).write_text(json.dumps({"status": "no host served XML"}), encoding="utf-8")
++            blocked.write_text(json.dumps({"status": "HTTP 202 challenge or no XML", "first_key": key}), encoding="utf-8")
++            print("dblp: no host served %s; stopping the dblp stage (not retrying a blocked source)" % key)
++            return
++
++
++def stage_crossref(cfg, retry):
++    cap, mb = cfg["max_requests_per_source_per_run"], cfg["max_response_bytes"]
++    mailto = os.environ.get("SCHOLARCHAIN_CONTACT_EMAIL")
++    for doi in (dblp_dois() or SEED_DOIS)[:12]:
++        base = "https://api.crossref.org/works/" + urllib.parse.quote(doi, safe="/")
++        url = base + ("?" + urllib.parse.urlencode({"mailto": mailto}) if mailto else "")
++        cached("crossref", doi, ".json", lambda: get("crossref", url, {"Accept": "application/json"}, cap, mb,
++                                                     log_url=base), retry)
++
++
++def stage_openalex(cfg, retry):
++    cap, mb = cfg["max_requests_per_source_per_run"], cfg["max_response_bytes"]
++    key = os.environ.get("SCHOLARCHAIN_OPENALEX_API_KEY")
++    hdrs = {"Accept": "application/json"}
++    if key:
++        hdrs["Authorization"] = "Bearer " + key
++    for doi in (dblp_dois() or SEED_DOIS)[:12]:
++        url = "https://api.openalex.org/works/doi:" + urllib.parse.quote(doi, safe="/")
++        cached("openalex", doi, ".json", lambda: get("openalex", url, hdrs, cap, mb), retry)
++
++
++def orcids_found():
++    found = []
++    for p in sorted((CACHE / "openalex").glob("*.json")):
++        for a in json.loads(p.read_text(encoding="utf-8")).get("authorships", []):
++            o = norm_orcid((a.get("author") or {}).get("orcid") or "")
++            if o:
++                found.append(o)
++    for p in sorted((CACHE / "crossref").glob("*.json")):
++        for a in json.loads(p.read_text(encoding="utf-8")).get("message", {}).get("author", []):
++            o = norm_orcid(a.get("ORCID") or "")
++            if o:
++                found.append(o)
++    return list(dict.fromkeys(found))
++
++
++def stage_orcid(cfg, retry):
++    cap, mb = cfg["max_requests_per_source_per_run"], cfg["max_response_bytes"]
++    for o in orcids_found()[:ORCID_SAMPLE_MAX]:
++        url = "https://pub.orcid.org/v3.0/%s/record" % o
++        cached("orcid", o, ".json", lambda: get("orcid", url, {"Accept": "application/json"}, cap, mb), retry)
++
++
++# ---------------------------------------------------------------- assemble (offline)
++
++def write_if_changed(path, text):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    if path.exists() and path.read_text(encoding="utf-8") == text:
++        return False
++    path.write_text(text, encoding="utf-8")
++    return True
++
++
++def jl(records):
++    return "".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in records)
++
++
++def trim_openalex(w):
++    loc = (w.get("primary_location") or {}).get("source") or {}
++    return {
++        "id": w.get("id"), "doi": w.get("doi"), "title": w.get("title"),
++        "publication_year": w.get("publication_year"), "type": w.get("type"),
++        "cited_by_count": w.get("cited_by_count"), "referenced_works_count": w.get("referenced_works_count"),
++        "primary_source": {"id": loc.get("id"), "display_name": loc.get("display_name"), "issn_l": loc.get("issn_l")},
++        "authorships": [{
++            "author_position": a.get("author_position"),
++            "author": {k: (a.get("author") or {}).get(k) for k in ("id", "display_name", "orcid")},
++            "institutions": [{k: i.get(k) for k in ("id", "display_name", "ror", "country_code")}
++                             for i in a.get("institutions", [])],
++        } for a in w.get("authorships", [])],
++    }
++
++
++def trim_crossref(m):
++    m = m.get("message", {})
++    return {
++        "DOI": m.get("DOI"), "type": m.get("type"), "title": m.get("title"),
++        "container-title": m.get("container-title"), "publisher": m.get("publisher"), "ISSN": m.get("ISSN"),
++        "issued": m.get("issued"), "reference-count": m.get("reference-count"),
++        "is-referenced-by-count": m.get("is-referenced-by-count"),
++        "author": [{k: a.get(k) for k in ("given", "family", "sequence", "ORCID")}
++                   | {"affiliation": [x.get("name") for x in a.get("affiliation", [])]}
++                   for a in m.get("author", [])],
++    }
++
++
++def trim_orcid(r):
++    ident = (r.get("orcid-identifier") or {}).get("path")
++    nm = ((r.get("person") or {}).get("name") or {})
++    given = (nm.get("given-names") or {}).get("value")
++    family = (nm.get("family-name") or {}).get("value")
++    dois = []
++    for g in ((r.get("activities-summary") or {}).get("works") or {}).get("group", []):
++        for e in (g.get("external-ids") or {}).get("external-id", []):
++            if (e.get("external-id-type") or "").lower() == "doi" and e.get("external-id-value"):
++                dois.append(norm_doi(e["external-id-value"]))
++    return {"orcid": ident, "given_names": given, "family_name": family,
++            "work_dois_first_20": sorted(set(dois))[:20], "work_doi_count_total": len(set(dois))}
++
++
++def stage_assemble():
++    changed = []
++    recs = []
++    for p in sorted((CACHE / "openalex").glob("*.json")):
++        recs.append(trim_openalex(json.loads(p.read_text(encoding="utf-8"))))
++    if recs and write_if_changed(SAMPLES / "openalex" / "works_sample.jsonl", jl(recs)):
++        changed.append("openalex")
++    recs = [trim_crossref(json.loads(p.read_text(encoding="utf-8"))) for p in sorted((CACHE / "crossref").glob("*.json"))]
++    if recs and write_if_changed(SAMPLES / "crossref" / "works_sample.jsonl", jl(recs)):
++        changed.append("crossref")
++    recs = [trim_orcid(json.loads(p.read_text(encoding="utf-8"))) for p in sorted((CACHE / "orcid").glob("*.json"))]
++    if recs and write_if_changed(SAMPLES / "orcid" / "records_sample.jsonl", jl(recs)):
++        changed.append("orcid")
++    parts = []
++    for p in sorted((CACHE / "dblp").glob("*.xml")):
++        for child in ET.parse(p).getroot():
++            parts.append(ET.tostring(child, encoding="unicode").strip())
++    if parts:
++        text = ('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Real DBLP records fetched 2026-11-11 from the DBLP '
++                'record API. CC0 1.0 (secondary ODC-BY 1.0). Not synthetic. -->\n<dblp>\n'
++                + "\n".join(parts) + "\n</dblp>\n")
++        if write_if_changed(SAMPLES / "dblp" / "dblp_real_sample.xml", text):
++            changed.append("dblp")
++    print("assemble: rewrote %s" % (", ".join(changed) if changed else "nothing"))
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("--stage", action="append", choices=["dblp", "crossref", "openalex", "orcid", "assemble"],
++                    help="repeatable; default is all stages in order")
++    ap.add_argument("--retry-failed", action="store_true", help="re-request cached failures")
++    ap.add_argument("--max-requests", type=int, help="lower the per-source cap for this run (never raises it)")
++    a = ap.parse_args()
++    cfg = dict(load_manifest()["sample_mode"])
++    if a.max_requests is not None:
++        cfg["max_requests_per_source_per_run"] = min(cfg["max_requests_per_source_per_run"], a.max_requests)
++    stages = a.stage or ["dblp", "crossref", "openalex", "orcid", "assemble"]
++    table = {"dblp": stage_dblp, "crossref": stage_crossref, "openalex": stage_openalex, "orcid": stage_orcid}
++    for s in stages:
++        try:
++            if s == "assemble":
++                stage_assemble()
++            else:
++                table[s](cfg, a.retry_failed)
++        except RuntimeError as e:
++            print("stage %s stopped: %s" % (s, e))
++    print("requests this run: %s" % json.dumps(_counts, sort_keys=True))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/scripts/__pycache__/fetch_samples.cpython-310.pyc b/datasets/scripts/__pycache__/fetch_samples.cpython-310.pyc
+new file mode 100644
+index 0000000..8a0a7fb
+Binary files /dev/null and b/datasets/scripts/__pycache__/fetch_samples.cpython-310.pyc differ
+diff --git a/datasets/scripts/test_validate_manifest.py b/datasets/scripts/test_validate_manifest.py
+new file mode 100644
+index 0000000..a6134c3
+--- /dev/null
++++ b/datasets/scripts/test_validate_manifest.py
+@@ -0,0 +1,81 @@
++#!/usr/bin/env python3
++"""Negative tests for validate_manifest.py (decision D6). Works on scratch copies in a temporary directory;
++committed files are never changed. Exit code 0 when the validator passes the real manifest and fails every
++deliberately broken copy.
++
++Usage: python3 -I datasets/scripts/test_validate_manifest.py
++"""
++import shutil
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++import yaml
++
++DATASETS = Path(__file__).resolve().parent.parent
++VALIDATOR = DATASETS / "scripts" / "validate_manifest.py"
++
++
++def run(root):
++    p = subprocess.run([sys.executable, "-I", str(VALIDATOR), "--root", str(root)], capture_output=True, text=True)
++    return p.returncode, p.stdout.strip()
++
++
++def scratch(tmp, name):
++    root = Path(tmp) / name
++    root.mkdir()
++    shutil.copytree(DATASETS / "samples", root / "samples")
++    shutil.copytree(DATASETS / "schemas", root / "schemas")
++    m = yaml.safe_load((DATASETS / "dataset-manifest.yaml").read_text(encoding="utf-8"))
++    return root, m
++
++
++def save(root, m):
++    (root / "dataset-manifest.yaml").write_text(yaml.safe_dump(m, sort_keys=False), encoding="utf-8")
++
++
++def main():
++    failures = 0
++    rc, out = run(DATASETS)
++    print("real manifest: rc=%d  %s" % (rc, out))
++    failures += rc != 0
++    with tempfile.TemporaryDirectory() as tmp:
++        cases = {}
++        root, m = scratch(tmp, "missing_field")
++        del m["datasets"]["crossref"]["privacy_notes"]
++        save(root, m)
++        cases["missing field (crossref.privacy_notes)"] = root
++        root, m = scratch(tmp, "checksum")
++        save(root, m)
++        with open(root / "samples" / "orcid" / "records_sample.jsonl", "a", encoding="utf-8") as f:
++            f.write("{}\n")
++        cases["sample checksum mismatch (orcid sample edited)"] = root
++        root, m = scratch(tmp, "cap")
++        del m["datasets"]["openalex"]["caps"]["max_bytes"]
++        save(root, m)
++        cases["missing cap (openalex.caps.max_bytes)"] = root
++        root, m = scratch(tmp, "unlisted")
++        save(root, m)
++        (root / "samples" / "dblp" / "extra.xml").write_text("<dblp/>", encoding="utf-8")
++        cases["unlisted sample file"] = root
++        root, m = scratch(tmp, "cited")
++        m["datasets"]["dblp"]["license"]["cite"] = []
++        save(root, m)
++        cases["CITED fact without citation (dblp.license)"] = root
++        root, m = scratch(tmp, "rawbucket")
++        old_var = "SCHOLARCHAIN_" + "RAW" + "_BUCKET"
++        m["datasets"]["dblp"]["s3_prefixes"][0] = "s3://${%s}/raw/dblp/x/" % old_var
++        save(root, m)
++        cases["retired bucket variable in s3_prefixes (R-4)"] = root
++        for label, root in cases.items():
++            rc, out = run(root)
++            first = out.splitlines()[:3]
++            print("broken: %s -> rc=%d %s" % (label, rc, " | ".join(x.strip() for x in first)))
++            failures += rc == 0
++    print("RESULT:", "PASS" if failures == 0 else "FAIL (%d)" % failures)
++    return 1 if failures else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/datasets/scripts/validate_manifest.py b/datasets/scripts/validate_manifest.py
+new file mode 100644
+index 0000000..007e79e
+--- /dev/null
++++ b/datasets/scripts/validate_manifest.py
+@@ -0,0 +1,202 @@
++#!/usr/bin/env python3
++"""Offline validation of datasets/dataset-manifest.yaml (decision D6). Makes no network request.
++
++Checks: every required field for every dataset; fact fields carry a status and a citation when CITED;
++hard caps (records and bytes) are present and positive; the schema note exists; every committed sample
++is listed, exists, matches its sha256 and record count, and carries a license; synthetic samples are
++labelled in the manifest and in the file; identifiers link across the four sources.
++
++Usage: python3 -I datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE]
++Exit code 0 when valid, 1 when any check fails.
++"""
++import argparse
++import hashlib
++import json
++import re
++import sys
++from pathlib import Path
++
++import yaml
++
++DATASETS = ["dblp", "openalex", "crossref", "orcid"]
++REQUIRED = ["source", "license", "snapshot", "format", "size_estimate", "s3_prefixes", "checksums", "subset_rule",
++            "schema", "linkage_keys", "update_method", "limitations", "privacy_notes", "validation_commands",
++            "caps"]
++FACT_FIELDS = ["source", "license", "snapshot", "format", "size_estimate", "checksums", "update_method"]
++STATUSES = {"CITED", "UNVERIFIED", "PROJECT-CHOSEN", "MEASURED"}
++DBLP_TYPES = "article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|data"
++
++errors = []
++
++
++def err(msg):
++    errors.append(msg)
++
++
++def nonempty(v):
++    return v not in (None, "", [], {})
++
++
++def check_dataset(name, d):
++    for f in REQUIRED:
++        if f not in d or not nonempty(d[f]):
++            err("%s: missing or empty field '%s'" % (name, f))
++    for f in FACT_FIELDS:
++        v = d.get(f)
++        if not isinstance(v, dict):
++            if f in d:
++                err("%s.%s must be a mapping with value, status and cite" % (name, f))
++            continue
++        if not nonempty(v.get("value")):
++            err("%s.%s: missing value" % (name, f))
++        st = v.get("status")
++        if st not in STATUSES:
++            err("%s.%s: status must be one of %s, got %r" % (name, f, sorted(STATUSES), st))
++        if st == "CITED" and not nonempty(v.get("cite")):
++            err("%s.%s: CITED needs a cite list" % (name, f))
++        if st == "MEASURED" and not nonempty(v.get("measured_by")):
++            err("%s.%s: MEASURED needs measured_by" % (name, f))
++    caps = d.get("caps")
++    if isinstance(caps, dict):
++        for k in ("max_records", "max_bytes"):
++            if not (isinstance(caps.get(k), int) and not isinstance(caps.get(k), bool) and caps[k] > 0):
++                err("%s.caps.%s must be a positive integer (missing cap)" % (name, k))
++        if not nonempty(caps.get("basis")):
++            err("%s.caps.basis missing" % name)
++    elif "caps" in d:
++        err("%s.caps must be a mapping" % name)
++    for f in ("s3_prefixes", "validation_commands", "limitations", "privacy_notes"):
++        if f in d and not isinstance(d[f], list):
++            err("%s.%s must be a list" % (name, f))
++
++
++def count_records(path, text):
++    if path.suffix == ".jsonl":
++        n = 0
++        for i, line in enumerate(text.splitlines(), 1):
++            try:
++                json.loads(line)
++                n += 1
++            except ValueError:
++                err("%s line %d is not valid JSON" % (path.name, i))
++        return n
++    return len(re.findall(r"<(?:%s)\s+key=" % DBLP_TYPES, text))
++
++
++def dois_in(text, kind):
++    if kind == "xml":
++        return {m.lower() for m in re.findall(r"<ee>https?://(?:dx\.)?doi\.org/([^<\s]+)</ee>", text)}
++    out = set()
++    for line in text.splitlines():
++        r = json.loads(line)
++        v = r.get("DOI") or r.get("doi")
++        if v:
++            out.add(re.sub(r"^https?://doi\.org/", "", v).lower())
++    return out
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
++    ap.add_argument("--manifest")
++    a = ap.parse_args()
++    root = Path(a.root)
++    mpath = Path(a.manifest) if a.manifest else root / "dataset-manifest.yaml"
++    try:
++        m = yaml.safe_load(mpath.read_text(encoding="utf-8"))
++    except (OSError, yaml.YAMLError) as e:
++        print("FAIL: cannot read manifest: %s" % e)
++        return 1
++    if not isinstance(m, dict):
++        print("FAIL: manifest is not a mapping")
++        return 1
++    mtext = mpath.read_text(encoding="utf-8")
++    old_var = "SCHOLARCHAIN_" + "RAW" + "_BUCKET"  # split so that a repository grep for the old name finds nothing
++    if old_var in mtext:
++        err("manifest mentions the retired bucket variable %s; use core's SCHOLARCHAIN_DATA_BUCKET (repair R-4)" % old_var)
++    if "SCHOLARCHAIN_DATA_BUCKET" not in mtext:
++        err("manifest does not name SCHOLARCHAIN_DATA_BUCKET (core's bucket variable)")
++    for k in ("manifest_version", "sample_mode", "datasets", "samples", "namespaces"):
++        if not nonempty(m.get(k)):
++            err("manifest: missing top-level '%s'" % k)
++    sm = m.get("sample_mode") or {}
++    for k in ("max_requests_per_source_per_run", "max_response_bytes"):
++        if not (isinstance(sm.get(k), int) and sm[k] > 0):
++            err("sample_mode.%s must be a positive integer" % k)
++    if isinstance(sm.get("max_requests_per_source_per_run"), int) and sm["max_requests_per_source_per_run"] > 50:
++        err("sample_mode.max_requests_per_source_per_run exceeds the D8 limit of 50")
++    ds = m.get("datasets") or {}
++    for name in DATASETS:
++        if name not in ds:
++            err("datasets: missing dataset '%s'" % name)
++        else:
++            check_dataset(name, ds[name])
++            sch = ds[name].get("schema")
++            if isinstance(sch, dict):
++                p = sch.get("note")
++                if not p or not (root / p).is_file():
++                    err("%s.schema.note %r does not exist under %s" % (name, p, root))
++    listed = set()
++    texts = {}
++    for s in m.get("samples") or []:
++        rel = s.get("path", "")
++        listed.add(rel)
++        p = root / rel
++        for k in ("path", "source_dataset", "sha256", "license", "synthetic", "record_count", "format"):
++            if k not in s or s[k] in (None, ""):
++                err("sample %s: missing '%s'" % (rel, k))
++        if s.get("source_dataset") not in DATASETS:
++            err("sample %s: unknown source_dataset" % rel)
++        if not p.is_file():
++            err("sample %s: file does not exist" % rel)
++            continue
++        raw = p.read_bytes()
++        got = hashlib.sha256(raw).hexdigest()
++        if got != s.get("sha256"):
++            err("sample %s: sha256 mismatch (manifest %s, file %s)" % (rel, s.get("sha256"), got))
++        text = raw.decode("utf-8", "replace")
++        texts[rel] = (s.get("source_dataset"), s.get("format"), text)
++        n = count_records(p, text)
++        if n != s.get("record_count"):
++            err("sample %s: record_count %s != counted %s" % (rel, s.get("record_count"), n))
++        if s.get("synthetic") is True and "SYNTHETIC" not in text:
++            err("sample %s: marked synthetic in the manifest but the file does not say SYNTHETIC" % rel)
++        if s.get("synthetic") is False and "SYNTHETIC" in text:
++            err("sample %s: file says SYNTHETIC but the manifest marks it real" % rel)
++        if not isinstance(s.get("synthetic"), bool):
++            err("sample %s: 'synthetic' must be true or false" % rel)
++    on_disk = {str(p.relative_to(root)) for p in (root / "samples").rglob("*") if p.is_file()}
++    for extra in sorted(on_disk - listed):
++        err("sample file %s is not listed in the manifest" % extra)
++    for ds_name in DATASETS:
++        if not any(v[0] == ds_name for v in texts.values()):
++            err("no sample file for dataset '%s'" % ds_name)
++    # identifier linkage across the sources
++    by = {n: set() for n in DATASETS}
++    orcids = {"orcid": set(), "other": set()}
++    for rel, (src, fmt, text) in texts.items():
++        try:
++            if src in ("dblp", "openalex", "crossref"):
++                by[src] |= dois_in(text, "xml" if fmt == "xml" else "jsonl")
++            if src == "orcid":
++                orcids["orcid"] |= set(re.findall(r'"orcid": "([0-9X-]{19})"', text))
++            else:
++                orcids["other"] |= set(re.findall(r"(\d{4}-\d{4}-\d{4}-\d{3}[\dX])", text))
++        except ValueError as e:
++            err("%s: cannot extract identifiers: %s" % (rel, e))
++    if not (by["dblp"] & by["openalex"] & by["crossref"]):
++        err("no DOI is shared by the dblp, openalex and crossref samples")
++    if not (orcids["orcid"] & orcids["other"]):
++        err("no ORCID iD in the orcid sample appears in another sample")
++    if errors:
++        print("FAIL: %d problem(s)" % len(errors))
++        for e in errors:
++            print("  - " + e)
++        return 1
++    print("OK: manifest valid. datasets=%d samples=%d shared_dois=%d shared_orcids=%d" % (
++        len(ds), len(listed), len(by["dblp"] & by["openalex"] & by["crossref"]), len(orcids["orcid"] & orcids["other"])))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())

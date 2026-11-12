@@ -1,0 +1,801 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala	2026-11-11 19:17:11.423652015 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Configuration.scala	2026-11-11 19:48:23.759041939 -0600
+@@ -140,7 +140,9 @@
+     ConfigFactory.parseResources(getClass.getClassLoader, VersionedResource)
+ 
+   /** Layers the three sources into a resolved Config (throws ConfigException on unresolved required
+-    * substitutions).
++    * substitutions). The result holds only the `scholarchain` subtree: the injected environment
++    * variables are used for substitution and then dropped, so no other variable (for example a
++    * secret that happens to carry the prefix) appears in the returned Config.
+     */
+   def resolve(defaults: Config, versioned: Config, env: Map[String, String]): Config =
+     // The environment is merged in as the lowest layer at the root, so that `${?VAR}` in the
+@@ -150,6 +152,7 @@
+       .withFallback(defaults)
+       .withFallback(envConfig(env))
+       .resolve(ConfigResolveOptions.defaults().setUseSystemEnvironment(false))
++      .withOnlyPath(Root)
+ 
+   def load(env: Map[String, String]): Either[List[String], ScholarChainConfig] =
+     load(classpathDefaults(), classpathVersioned(), env)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/main/scala/org/scholarchain/core/Records.scala modules/core/src/main/scala/org/scholarchain/core/Records.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/main/scala/org/scholarchain/core/Records.scala	2026-11-11 19:17:11.426894521 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Records.scala	2026-11-11 19:44:43.576832558 -0600
+@@ -284,6 +284,9 @@
+       if (r.outcome == MatchOutcome.Accepted && r.chosenId.isEmpty)
+         List("an ACCEPTED decision needs a chosenId")
+       else Nil,
++      if (r.outcome != MatchOutcome.Accepted && r.chosenId.isDefined)
++        List("a " + r.outcome.wire + " decision must not have a chosenId")
++      else Nil,
+       Checks.nested("provenance", r.provenance)
+     )
+   }
+@@ -476,11 +479,12 @@
+             r.source,
+             r.target,
+             r.policyVersion,
++            r.window,
+             r.evidenceIds
+           )
+         )
+           List(
+-            "edgeId does not match the stable ID formula for its type, endpoints, policyVersion and evidence"
++            "edgeId does not match the stable ID formula for its type, endpoints, policyVersion, window and evidence"
+           )
+         else Nil
+       Checks.all(
+@@ -527,7 +531,13 @@
+       val idErrors =
+         if (
+           hashErrors.isEmpty && r.evidenceId !=
+-            StableIds.evidenceId(r.evidenceType, r.contentHash, r.subjectIds)
++            StableIds.evidenceId(
++              r.evidenceType,
++              r.contentHash,
++              r.window,
++              r.metricVersion,
++              r.subjectIds
++            )
+         )
+           List("evidenceId does not match the stable ID formula")
+         else Nil
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala	2026-11-11 19:23:03.270947883 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/StableIds.scala	2026-11-11 19:47:22.562238783 -0600
+@@ -6,7 +6,8 @@
+   * `parts` listed per function are exactly the fields hashed, in that order.
+   *
+   * External IDs, used as-is when validated (namespace plus identifier, no URL prefix):
+-  *   - `dblp:<record key>`, for example `dblp:conf/x/Y20`
++  *   - `dblp:<record key>`, for example `dblp:conf/x/Y20` (a work). A researcher is the DBLP person
++  *     key `dblp:homepages/...`; a work ID is never a `homepages/` key.
+   *   - `doi:<lower-case DOI>`, for example `doi:10.1000/abc`
+   *   - `openalex:<letter><digits>`, for example `openalex:W2741809807`
+   *   - `orcid:<0000-0000-0000-000X>` (ISO 7064 mod 11-2 check character verified)
+@@ -81,16 +82,38 @@
+     if (t.startsWith(p)) t.substring(p.length) else t
+   }
+ 
+-  /** Strips `https://orcid.org/` or `http://orcid.org/` and upper-cases a final `x` check
+-    * character. It does not verify the check digit; the ID builders do.
++  private val OrcidUrlPrefix = "(?i)^https?://(www\\.)?orcid\\.org/".r
++  private val OrcidShape = "^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$"
++
++  private def trimAsciiWhitespace(s: String): String = {
++    def ws(c: Char): Boolean =
++      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B'
++    var start = 0
++    var end = s.length
++    while (start < end && ws(s.charAt(start))) start += 1
++    while (end > start && ws(s.charAt(end - 1))) end -= 1
++    s.substring(start, end)
++  }
++
++  /** ORCID normalization (P3-4, one rule shared with the Python dataset tooling):
++    *   1. trim ASCII whitespace only (space, tab, LF, CR, FF, VT; no Unicode whitespace);
++    *   2. strip a case-insensitive `http://` or `https://` prefix, optionally followed by `www.`,
++    *      then `orcid.org/`;
++    *   3. upper-case a final `x`;
++    *   4. require the shape `dddd-dddd-dddd-dddX` (X is a digit or `X`); otherwise throw
++    *      `IllegalArgumentException`.
++    * It does not verify the check digit; the ID builders do.
+     */
+   def normalizeOrcid(raw: String): String = {
+-    val t = raw.trim
+-    val stripped = List("https://orcid.org/", "http://orcid.org/")
+-      .find(t.startsWith)
+-      .map(p => t.substring(p.length))
+-      .getOrElse(t)
+-    if (stripped.endsWith("x")) stripped.dropRight(1) + "X" else stripped
++    val t = trimAsciiWhitespace(raw)
++    val stripped = OrcidUrlPrefix.findFirstIn(t) match {
++      case Some(p) => t.substring(p.length)
++      case None    => t
++    }
++    val upper = if (stripped.endsWith("x")) stripped.dropRight(1) + "X" else stripped
++    if (!upper.matches(OrcidShape))
++      throw new IllegalArgumentException("malformed ORCID: " + raw)
++    upper
+   }
+ 
+   private def external(namespace: String, rawId: String): String =
+@@ -177,9 +200,14 @@
+     Hashing.hashedId("sc-edge", List(a, b, windowKey(window), policyVersion))
+   }
+ 
+-  /** Graph edge ID. parts = edge type wire, "D" or "U", source, target, policy version, then the
+-    * evidence IDs sorted by byte order and de-duplicated. Prefix `sc-gedge`. An undirected edge
+-    * must have canonically ordered endpoints.
++  /** Graph edge ID. parts = edge type wire, "D" or "U", source, target, policy version, window key
++    * ("startYear-endYear", or "" when the edge has no window), then the evidence IDs sorted by byte
++    * order and de-duplicated. Prefix `sc-gedge`. An undirected edge must have canonically ordered
++    * endpoints.
++    *
++    * Refinement of the specification (P3-1): the specification's graph edge ID principle names
++    * type, endpoints, policy version and evidence. GraphEdge also carries a window, so the window
++    * key is hashed too. Without it, two edges that differ only in window would collide.
+     */
+   def graphEdgeId(
+       edgeType: EdgeType,
+@@ -187,30 +215,46 @@
+       source: String,
+       target: String,
+       policyVersion: String,
++      window: Option[TimeWindow],
+       evidenceIds: List[String]
+   ): String = {
+     if (!directed && !UndirectedPair.isCanonical(source, target))
+       throw new IllegalArgumentException("undirected edge endpoints must be canonically ordered")
+     Hashing.hashedId(
+       "sc-gedge",
+-      List(edgeType.wire, if (directed) "D" else "U", source, target, policyVersion) ++
+-        ByteOrder.sortedDistinct(evidenceIds)
++      List(
++        edgeType.wire,
++        if (directed) "D" else "U",
++        source,
++        target,
++        policyVersion,
++        window.map(windowKey).getOrElse("")
++      ) ++ ByteOrder.sortedDistinct(evidenceIds)
+     )
+   }
+ 
+   // ----- evidence, chunks, runs, plans ---------------------------------------------------------
+ 
+-  /** Evidence ID. parts = evidence type wire, content hash (`sha256:<hex>`), then the subject IDs
+-    * sorted by byte order and de-duplicated. Prefix `sc-evidence`.
++  /** Evidence ID. parts = evidence type wire, content hash (`sha256:<hex>`), window key
++    * ("startYear-endYear" or ""), metric version (or ""), then the subject IDs sorted by byte order
++    * and de-duplicated. Prefix `sc-evidence`. Window and metric version are hashed because the same
++    * text and subjects can be evidence for different windows or metric versions (P3-1).
+     */
+   def evidenceId(
+       evidenceType: EvidenceType,
+       contentHash: String,
++      window: Option[TimeWindow],
++      metricVersion: Option[String],
+       subjectIds: List[String]
+   ): String =
+     Hashing.hashedId(
+       "sc-evidence",
+-      evidenceType.wire :: contentHash :: ByteOrder.sortedDistinct(subjectIds)
++      List(
++        evidenceType.wire,
++        contentHash,
++        window.map(windowKey).getOrElse(""),
++        metricVersion.getOrElse("")
++      ) ++ ByteOrder.sortedDistinct(subjectIds)
+     )
+ 
+   /** Chunk or profile ID. parts = entity ID, source version, document type, ordinal ("" when not
+@@ -245,8 +289,10 @@
+         ByteOrder.sortedDistinct(snapshots.map(s => s.source.wire + "=" + s.snapshot))
+     )
+ 
+-  /** Query plan ID. parts = operation wire, template ID, window key or "", sorted "k=v" parameters.
+-    * Prefix `sc-plan`.
++  /** Query plan ID. parts = operation wire, template ID, window key or "", then each parameter as
++    * two parts, key then value, in byte order of the key. Parts cannot contain the separator
++    * U+001F, so the encoding is unambiguous (a key or value containing `=` cannot collide). Prefix
++    * `sc-plan`.
+     */
+   def queryPlanId(
+       operation: QueryOperation,
+@@ -257,7 +303,7 @@
+     Hashing.hashedId(
+       "sc-plan",
+       List(operation.wire, templateId, window.map(windowKey).getOrElse("")) ++
+-        ByteOrder.sortedDistinct(parameters.toList.map { case (k, v) => k + "=" + v })
++        parameters.toList.sortBy(_._1)(ByteOrder.ordering).flatMap { case (k, v) => List(k, v) }
+     )
+ 
+   /** Evidence bundle ID. parts = plan ID, then sorted evidence IDs. Prefix `sc-bundle`. */
+@@ -318,14 +364,22 @@
+ 
+   def isDblp(id: String): Boolean = DblpRe.findFirstIn(id).isDefined
+ 
++  private val DblpHomepagePrefix = "dblp:homepages/"
++
++  /** A DBLP person key: `dblp:homepages/...`. */
++  def isDblpResearcher(id: String): Boolean = isDblp(id) && id.startsWith(DblpHomepagePrefix)
++
++  /** A DBLP record key that is not a person key, for example `dblp:conf/x/Y20`. */
++  def isDblpWork(id: String): Boolean = isDblp(id) && !id.startsWith(DblpHomepagePrefix)
++
+   private def openAlex(id: String, letters: String): Boolean =
+     id.matches("^openalex:[" + letters + "][0-9]{1,15}$")
+ 
+   def isWorkId(id: String): Boolean =
+-    isDblp(id) || isDoi(id) || openAlex(id, "W") || isHashed("sc-work", id)
++    isDblpWork(id) || isDoi(id) || openAlex(id, "W") || isHashed("sc-work", id)
+ 
+   def isResearcherId(id: String): Boolean =
+-    isOrcid(id) || isDblp(id) || openAlex(id, "A") || isHashed("sc-researcher", id)
++    isOrcid(id) || isDblpResearcher(id) || openAlex(id, "A") || isHashed("sc-researcher", id)
+ 
+   def isMentionId(id: String): Boolean = isHashed("sc-mention", id)
+   def isVenueId(id: String): Boolean = openAlex(id, "S") || isHashed("sc-venue", id)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/AnswerClaim.json modules/core/src/test/resources/wire/AnswerClaim.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/AnswerClaim.json	2026-11-11 19:13:54.898723362 -0600
++++ modules/core/src/test/resources/wire/AnswerClaim.json	2026-11-11 19:46:54.064238365 -0600
+@@ -1,8 +1,8 @@
+ {
+   "schemaVersion": 1,
+-  "claimId": "sc-claim:v1:ed67f9ea15e372ce3d045203fe5a1fccd3c0008d36ead07be98b1f9742b4e15f",
++  "claimId": "sc-claim:v1:064ddad5dd2802d424aeecfc51f3c17f4350b3623399b64ceed2e828b90e9c63",
+   "text": "J. Smith and A. Jones coauthored one work between 2020 and 2024.",
+-  "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++  "evidenceIds": ["sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6"],
+   "status": "SUPPORTED",
+   "provenance": {
+     "sourceDataset": "dblp",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/AnswerResponse.json modules/core/src/test/resources/wire/AnswerResponse.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/AnswerResponse.json	2026-11-11 19:13:55.026323357 -0600
++++ modules/core/src/test/resources/wire/AnswerResponse.json	2026-11-11 19:46:55.758238293 -0600
+@@ -1,17 +1,17 @@
+ {
+   "schemaVersion": 1,
+-  "responseId": "sc-response:v1:26f13f7ec833602d05d52e7240a8483b587bccca83526c780a162243184ea102",
+-  "planId": "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797",
+-  "bundleId": "sc-bundle:v1:5d7f077e29c5a0fc32898602ac0dfa414d31fe5719ae7118e222d1b4a6510659",
++  "responseId": "sc-response:v1:74d04865c7530c5ac54681c0e6ed331bd91c27545764b36c627f3ca09aafd7e2",
++  "planId": "sc-plan:v1:99457459720765242b8d4ae2008591dc4f09060a830fa0dbaada763dd2de6973",
++  "bundleId": "sc-bundle:v1:0ba32dfb1e9cd947239b493c4b962d2cddd7896fd68e2e9c7c2837bb1cac9b72",
+   "window": {"startYear": 2020, "endYear": 2024},
+   "metricVersion": "metrics-v1",
+   "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
+   "claims": [
+     {
+       "schemaVersion": 1,
+-      "claimId": "sc-claim:v1:ed67f9ea15e372ce3d045203fe5a1fccd3c0008d36ead07be98b1f9742b4e15f",
++      "claimId": "sc-claim:v1:064ddad5dd2802d424aeecfc51f3c17f4350b3623399b64ceed2e828b90e9c63",
+       "text": "J. Smith and A. Jones coauthored one work between 2020 and 2024.",
+-      "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++      "evidenceIds": ["sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6"],
+       "status": "SUPPORTED",
+       "provenance": {
+         "sourceDataset": "dblp",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/CoauthorEdge.json modules/core/src/test/resources/wire/CoauthorEdge.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/CoauthorEdge.json	2026-11-11 19:13:54.000618753 -0600
++++ modules/core/src/test/resources/wire/CoauthorEdge.json	2026-11-11 19:46:54.213838358 -0600
+@@ -7,7 +7,7 @@
+   "policyVersion": "graph-policy-v1",
+   "weight": 1.5,
+   "workCount": 1,
+-  "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++  "evidenceIds": ["sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6"],
+   "provenance": {
+     "sourceDataset": "dblp",
+     "snapshot": "dblp.xml.2026-11-01",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/EvidenceBundle.json modules/core/src/test/resources/wire/EvidenceBundle.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/EvidenceBundle.json	2026-11-11 19:13:54.602409589 -0600
++++ modules/core/src/test/resources/wire/EvidenceBundle.json	2026-11-11 19:46:54.631838341 -0600
+@@ -1,14 +1,14 @@
+ {
+   "schemaVersion": 1,
+-  "bundleId": "sc-bundle:v1:5d7f077e29c5a0fc32898602ac0dfa414d31fe5719ae7118e222d1b4a6510659",
+-  "planId": "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797",
++  "bundleId": "sc-bundle:v1:0ba32dfb1e9cd947239b493c4b962d2cddd7896fd68e2e9c7c2837bb1cac9b72",
++  "planId": "sc-plan:v1:99457459720765242b8d4ae2008591dc4f09060a830fa0dbaada763dd2de6973",
+   "window": {"startYear": 2020, "endYear": 2024},
+   "metricVersion": "metrics-v1",
+   "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
+   "items": [
+     {
+       "schemaVersion": 1,
+-      "evidenceId": "sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e",
++      "evidenceId": "sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6",
+       "evidenceType": "PUBLICATION",
+       "subjectIds": ["dblp:conf/x/Y20", "dblp:homepages/s/JSmith", "orcid:0000-0002-1825-0097"],
+       "text": "J. Smith and A. Jones coauthored conf/x/Y20 in 2020.",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/EvidenceItem.json modules/core/src/test/resources/wire/EvidenceItem.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/EvidenceItem.json	2026-11-11 19:14:00.511081098 -0600
++++ modules/core/src/test/resources/wire/EvidenceItem.json	2026-11-11 19:46:54.772638335 -0600
+@@ -1,6 +1,6 @@
+ {
+   "schemaVersion": 1,
+-  "evidenceId": "sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e",
++  "evidenceId": "sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6",
+   "evidenceType": "PUBLICATION",
+   "subjectIds": ["dblp:conf/x/Y20", "dblp:homepages/s/JSmith", "orcid:0000-0002-1825-0097"],
+   "text": "J. Smith and A. Jones coauthored conf/x/Y20 in 2020.",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/GraphEdge.json modules/core/src/test/resources/wire/GraphEdge.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/GraphEdge.json	2026-11-11 19:13:54.819018718 -0600
++++ modules/core/src/test/resources/wire/GraphEdge.json	2026-11-11 19:46:55.045438323 -0600
+@@ -1,13 +1,13 @@
+ {
+   "schemaVersion": 1,
+-  "edgeId": "sc-gedge:v1:5fd4cade7a1406ed7c4bc9ac16cedec39d2495a13c64b205731157791c643015",
++  "edgeId": "sc-gedge:v1:b3909048155499def4e4b4520905a410a7d5e5b919d4f95f001c3c541805ad10",
+   "edgeType": "COAUTHOR",
+   "source": "dblp:homepages/s/JSmith",
+   "target": "orcid:0000-0002-1825-0097",
+   "directed": false,
+   "window": {"startYear": 2020, "endYear": 2024},
+   "policyVersion": "graph-policy-v1",
+-  "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++  "evidenceIds": ["sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6"],
+   "provenance": {
+     "sourceDataset": "dblp",
+     "snapshot": "dblp.xml.2026-11-01",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/QueryPlan.json modules/core/src/test/resources/wire/QueryPlan.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/QueryPlan.json	2026-11-11 19:13:54.753523368 -0600
++++ modules/core/src/test/resources/wire/QueryPlan.json	2026-11-11 19:46:55.890238287 -0600
+@@ -1,6 +1,6 @@
+ {
+   "schemaVersion": 1,
+-  "planId": "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797",
++  "planId": "sc-plan:v1:99457459720765242b8d4ae2008591dc4f09060a830fa0dbaada763dd2de6973",
+   "operation": "COAUTHOR_LOOKUP",
+   "templateId": "coauthor-lookup-v1",
+   "parameters": {"researcherId": "dblp:homepages/s/JSmith"},
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/WorkRecordNoOptionals.json modules/core/src/test/resources/wire/WorkRecordNoOptionals.json
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/resources/wire/WorkRecordNoOptionals.json	1969-12-31 18:00:00.000000000 -0600
++++ modules/core/src/test/resources/wire/WorkRecordNoOptionals.json	2026-11-11 19:46:56.039838281 -0600
+@@ -0,0 +1,17 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "title": "A Study of X",
++  "year": null,
++  "venueId": null,
++  "workType": "inproceedings",
++  "externalIds": ["doi:10.1000/x.2020.1"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala	2026-11-11 19:22:15.693148042 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala	2026-11-11 19:47:23.091517965 -0600
+@@ -89,14 +89,18 @@
+   }
+ 
+   test("precedence is defaults < versioned file < environment (three synthetic layers)") {
+-    val defaults = ConfigFactory.parseString("x { a = 1, b = 1, c = 1 }")
+-    val versioned = ConfigFactory.parseString("x { b = 2, c = 2, c = ${?SCHOLARCHAIN_VAR_C} }")
++    val defaults = ConfigFactory.parseString("scholarchain.x { a = 1, b = 1, c = 1 }")
++    val versioned =
++      ConfigFactory.parseString("scholarchain.x { b = 2, c = 2, c = ${?SCHOLARCHAIN_VAR_C} }")
+     val env = Map("SCHOLARCHAIN_VAR_C" -> "3")
+     val r = ConfigLoader.resolve(defaults, versioned, env)
+-    assertEquals(r.getInt("x.a"), 1)
+-    assertEquals(r.getInt("x.b"), 2)
+-    assertEquals(r.getInt("x.c"), 3)
+-    assertEquals(ConfigLoader.resolve(defaults, versioned, Map.empty).getInt("x.c"), 2)
++    assertEquals(r.getInt("scholarchain.x.a"), 1)
++    assertEquals(r.getInt("scholarchain.x.b"), 2)
++    assertEquals(r.getInt("scholarchain.x.c"), 3)
++    assertEquals(
++      ConfigLoader.resolve(defaults, versioned, Map.empty).getInt("scholarchain.x.c"),
++      2
++    )
+   }
+ 
+   test("the process environment and system properties are not consulted") {
+@@ -221,4 +225,32 @@
+       Set("dblp", "openalex", "crossref", "orcid")
+     )
+   }
++
++  test(
++    "an always-set process variable referenced in a versioned file is not resolved (finding 6)"
++  ) {
++    // PATH is set in every environment. If resolution fell back to the real environment, x.p
++    // would be present.
++    assert(sys.env.contains("PATH"), "test precondition: PATH is set")
++    val versioned = ConfigFactory.parseString("scholarchain { p = ${?PATH}, q = 1 }")
++    val r = ConfigLoader.resolve(ConfigFactory.empty(), versioned, Map.empty)
++    assert(!r.hasPath("scholarchain.p"))
++    assertEquals(r.getInt("scholarchain.q"), 1)
++    // the same name supplied in the injected map is also ignored: it lacks the prefix
++    val r2 = ConfigLoader.resolve(ConfigFactory.empty(), versioned, Map("PATH" -> "/fake"))
++    assert(!r2.hasPath("scholarchain.p"))
++  }
++
++  test("resolve returns only the scholarchain subtree (finding 8)") {
++    val secret = "SCHOLARCHAIN_OPENALEX_API_KEY"
++    val r = ConfigLoader.resolve(
++      ConfigLoader.classpathDefaults(),
++      ConfigLoader.classpathVersioned(),
++      fullEnv + (secret -> "fake-not-a-real-key")
++    )
++    assertEquals(r.root().keySet().size(), 1)
++    assert(r.root().keySet().contains(ConfigLoader.Root))
++    assert(!r.hasPath(secret))
++    assert(!r.root().render().contains("fake-not-a-real-key"))
++  }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/Samples.scala modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/Samples.scala	2026-11-11 19:17:11.057993141 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/Samples.scala	2026-11-11 19:46:19.891427017 -0600
+@@ -38,6 +38,8 @@
+     StableIds.evidenceId(
+       EvidenceType.Publication,
+       EvidenceHash,
++      Some(Window),
++      Some(MetricVersion),
+       List(WorkId, ResearcherA, ResearcherB)
+     )
+   val EdgeId: String = StableIds.coauthorEdgeId(ResearcherA, ResearcherB, Window, PolicyVersion)
+@@ -60,6 +62,9 @@
+     prov("conf/x/Y20")
+   )
+ 
++  /** A work with absent optional fields, to freeze the encoding of None (finding 7). */
++  val workNoOptionals: WorkRecord = work.copy(year = None, venueId = None)
++
+   val mention: AuthorMention = AuthorMention(
+     V,
+     MentionLow,
+@@ -162,6 +167,7 @@
+       ResearcherA,
+       ResearcherB,
+       PolicyVersion,
++      Some(Window),
+       List(EvidenceId)
+     ),
+     EdgeType.Coauthor,
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala	2026-11-11 19:23:03.404028694 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala	2026-11-11 19:47:23.090244432 -0600
+@@ -79,30 +79,30 @@
+     )
+     assertEquals(
+       EvidenceId,
+-      "sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"
++      "sc-evidence:v1:3a8ca90d41b72b5f2f3a248d4f4164c78f459cfa2781525aff5e0c43b1b24fd6"
+     )
+     assertEquals(
+       graphEdge.edgeId,
+-      "sc-gedge:v1:5fd4cade7a1406ed7c4bc9ac16cedec39d2495a13c64b205731157791c643015"
++      "sc-gedge:v1:b3909048155499def4e4b4520905a410a7d5e5b919d4f95f001c3c541805ad10"
+     )
+   }
+ 
+   test("plan, bundle, claim, response, candidate, decision, mention IDs are pinned") {
+     assertEquals(
+       PlanId,
+-      "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797"
++      "sc-plan:v1:99457459720765242b8d4ae2008591dc4f09060a830fa0dbaada763dd2de6973"
+     )
+     assertEquals(
+       BundleId,
+-      "sc-bundle:v1:5d7f077e29c5a0fc32898602ac0dfa414d31fe5719ae7118e222d1b4a6510659"
++      "sc-bundle:v1:0ba32dfb1e9cd947239b493c4b962d2cddd7896fd68e2e9c7c2837bb1cac9b72"
+     )
+     assertEquals(
+       claim.claimId,
+-      "sc-claim:v1:ed67f9ea15e372ce3d045203fe5a1fccd3c0008d36ead07be98b1f9742b4e15f"
++      "sc-claim:v1:064ddad5dd2802d424aeecfc51f3c17f4350b3623399b64ceed2e828b90e9c63"
+     )
+     assertEquals(
+       response.responseId,
+-      "sc-response:v1:26f13f7ec833602d05d52e7240a8483b587bccca83526c780a162243184ea102"
++      "sc-response:v1:74d04865c7530c5ac54681c0e6ed331bd91c27545764b36c627f3ca09aafd7e2"
+     )
+     assertEquals(
+       candidate.candidateId,
+@@ -217,7 +217,13 @@
+   test("evidence and bundle IDs ignore the order of subject and evidence lists") {
+     assertEquals(
+       StableIds
+-        .evidenceId(EvidenceType.Publication, EvidenceHash, List(ResearcherB, WorkId, ResearcherA)),
++        .evidenceId(
++          EvidenceType.Publication,
++          EvidenceHash,
++          Some(Window),
++          Some(MetricVersion),
++          List(ResearcherB, WorkId, ResearcherA)
++        ),
+       EvidenceId
+     )
+     assertEquals(StableIds.bundleId(PlanId, List(EvidenceId, EvidenceId)), BundleId)
+@@ -254,10 +260,85 @@
+       StableIds.coauthorEdgeId(ResearcherA, ResearcherA, Window, PolicyVersion)
+     )
+     intercept[IllegalArgumentException](
+-      StableIds.graphEdgeId(EdgeType.Coauthor, false, ResearcherB, ResearcherA, PolicyVersion, Nil)
++      StableIds.graphEdgeId(
++        EdgeType.Coauthor,
++        false,
++        ResearcherB,
++        ResearcherA,
++        PolicyVersion,
++        None,
++        Nil
++      )
+     )
+     // a directed edge may point from the larger to the smaller ID
+-    StableIds.graphEdgeId(EdgeType.AuthoredBy, true, ResearcherB, ResearcherA, PolicyVersion, Nil)
++    StableIds.graphEdgeId(
++      EdgeType.AuthoredBy,
++      true,
++      ResearcherB,
++      ResearcherA,
++      PolicyVersion,
++      None,
++      Nil
++    )
++  }
++
++  test("graph edge ID hashes the window key after the policy version; none is empty (finding 1)") {
++    def gid(w: Option[TimeWindow]) =
++      StableIds.graphEdgeId(
++        EdgeType.Coauthor,
++        false,
++        ResearcherA,
++        ResearcherB,
++        PolicyVersion,
++        w,
++        List(EvidenceId)
++      )
++    assertEquals(gid(Some(Window)), graphEdge.edgeId)
++    assertEquals(
++      gid(Some(Window)),
++      Hashing.hashedId(
++        "sc-gedge",
++        List("COAUTHOR", "U", ResearcherA, ResearcherB, PolicyVersion, "2020-2024", EvidenceId)
++      )
++    )
++    assertEquals(
++      gid(None),
++      Hashing.hashedId(
++        "sc-gedge",
++        List("COAUTHOR", "U", ResearcherA, ResearcherB, PolicyVersion, "", EvidenceId)
++      )
++    )
++    assertEquals(
++      List(gid(Some(Window)), gid(Some(TimeWindow(2015, 2019))), gid(None)).distinct.size,
++      3
++    )
++  }
++
++  test("evidence ID hashes window key and metric version after the content hash (finding 2)") {
++    def eid(w: Option[TimeWindow], m: Option[String]) =
++      StableIds.evidenceId(EvidenceType.Publication, EvidenceHash, w, m, List(WorkId))
++    assertEquals(
++      eid(Some(Window), Some(MetricVersion)),
++      Hashing.hashedId(
++        "sc-evidence",
++        List("PUBLICATION", EvidenceHash, "2020-2024", MetricVersion, WorkId)
++      )
++    )
++    assertEquals(
++      eid(None, None),
++      Hashing.hashedId("sc-evidence", List("PUBLICATION", EvidenceHash, "", "", WorkId))
++    )
++    assertEquals(
++      List(
++        eid(Some(Window), Some(MetricVersion)),
++        eid(Some(TimeWindow(2015, 2019)), Some(MetricVersion)),
++        eid(Some(Window), Some("metrics-v2")),
++        eid(Some(Window), None),
++        eid(None, Some(MetricVersion)),
++        eid(None, None)
++      ).distinct.size,
++      6
++    )
+   }
+ 
+   test("byte order is unsigned UTF-8 order and differs from String.compareTo") {
+@@ -286,4 +367,78 @@
+     assert(!UndirectedPair.isCanonical(ResearcherB, ResearcherA))
+     assert(!UndirectedPair.isCanonical(ResearcherA, ResearcherA))
+   }
++
++  test("DBLP IDs split by kind: homepages are researchers, other keys are works (finding 4)") {
++    assert(Ids.isResearcherId("dblp:homepages/s/JSmith"))
++    assert(!Ids.isResearcherId("dblp:conf/x/Y20"))
++    assert(Ids.isWorkId("dblp:conf/x/Y20"))
++    assert(!Ids.isWorkId("dblp:homepages/s/JSmith"))
++    assert(Ids.isAnyNodeId("dblp:homepages/s/JSmith"))
++    assert(Ids.isAnyNodeId("dblp:conf/x/Y20"))
++    intercept[IllegalArgumentException](StableIds.researcherIdFromExternal("dblp", "conf/x/Y20"))
++    intercept[IllegalArgumentException](StableIds.workIdFromSource("dblp", "homepages/s/JSmith"))
++  }
++
++  test("NFC is applied where IDs are built: composed and decomposed names agree (finding 5)") {
++    val composed = "Jos\u00e9 Garc\u00eda"
++    val decomposed = "Jose\u0301 Garci\u0301a"
++    assertNotEquals(composed, decomposed)
++    assertEquals(
++      StableIds.researcherIdFromIdentity("er-policy-v1", List("sc-mention:v1:" + composed)),
++      StableIds.researcherIdFromIdentity("er-policy-v1", List("sc-mention:v1:" + decomposed))
++    )
++    assertEquals(
++      StableIds.mentionId(SourceType.Dblp, Snapshot, composed, 0),
++      StableIds.mentionId(SourceType.Dblp, Snapshot, decomposed, 0)
++    )
++    assertEquals(
++      StableIds.claimId(composed, Nil),
++      StableIds.claimId(decomposed, Nil)
++    )
++  }
++
++  test("pair order uses UTF-8 byte order, not UTF-16 order, through UndirectedPair (finding 5)") {
++    val supplementary = new String(Character.toChars(0x1f600)) // UTF-16 D83D DE00, UTF-8 F0 ..
++    val high = "\uff5e" // UTF-16 FF5E, UTF-8 EF BD 9E
++    assert(high.compareTo(supplementary) > 0, "UTF-16 order puts the surrogate first")
++    assert(UndirectedPair.isCanonical(high, supplementary))
++    assert(!UndirectedPair.isCanonical(supplementary, high))
++    assertEquals(UndirectedPair.canonical(supplementary, high), (high, supplementary))
++    assertEquals(UndirectedPair.canonicalOrDrop(supplementary, high), Some((high, supplementary)))
++    StableIds.coauthorEdgeId(high, supplementary, Window, PolicyVersion)
++    intercept[IllegalArgumentException](
++      StableIds.coauthorEdgeId(supplementary, high, Window, PolicyVersion)
++    )
++  }
++
++  test("query plan parameters are encoded as key then value parts (finding 9)") {
++    def plan(m: Map[String, String]) =
++      StableIds.queryPlanId(QueryOperation.CoauthorLookup, "t", None, m)
++    assertNotEquals(plan(Map("a=b" -> "c")), plan(Map("a" -> "b=c")))
++    assertEquals(
++      plan(Map("b" -> "2", "a" -> "1")),
++      plan(Map("a" -> "1", "b" -> "2"))
++    )
++  }
++
++  test("ORCID normalization: the five agreed inputs (finding 16)") {
++    def id(raw: String): Either[String, String] =
++      try Right(StableIds.researcherIdFromExternal("orcid", raw))
++      catch { case e: IllegalArgumentException => Left(e.getMessage) }
++    assertEquals(id("0000-0002-1825-0097"), Right("orcid:0000-0002-1825-0097"))
++    assertEquals(id("HTTPS://ORCID.ORG/0000-0002-1825-0097"), Right("orcid:0000-0002-1825-0097"))
++    assertEquals(id("http://www.orcid.org/0000-0002-1694-233x"), Right("orcid:0000-0002-1694-233X"))
++    assertEquals(
++      id("  https://orcid.org/0000-0002-1825-0097 "),
++      Right("orcid:0000-0002-1825-0097")
++    )
++    assert(id("https://orcid.org/0000-0002-1825-009").isLeft)
++    assertEquals(
++      StableIds.normalizeOrcid("HTTPS://WWW.ORCID.ORG/0000-0002-1694-233x"),
++      "0000-0002-1694-233X"
++    )
++    // ASCII whitespace only: a non-breaking space is not trimmed, so the ID is rejected
++    assert(id("\u00a00000-0002-1825-0097").isLeft)
++    assert(id("0000-0002-1825-0097\u2003").isLeft)
++  }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala	2026-11-11 19:17:11.060867266 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala	2026-11-11 19:47:23.088402625 -0600
+@@ -161,7 +161,15 @@
+ 
+   test("a directed graph edge may run from the larger to the smaller ID") {
+     val id =
+-      StableIds.graphEdgeId(EdgeType.AuthoredBy, true, WorkId, ResearcherA, PolicyVersion, Nil)
++      StableIds.graphEdgeId(
++        EdgeType.AuthoredBy,
++        true,
++        WorkId,
++        ResearcherA,
++        PolicyVersion,
++        Some(Window),
++        Nil
++      )
+     val directed = graphEdge.copy(
+       edgeId = id,
+       edgeType = EdgeType.AuthoredBy,
+@@ -206,6 +214,7 @@
+     obj("outcome") = ujson.Str("accepted")
+     assert(Wire.read[MatchDecision](ujson.write(obj)).isLeft)
+     obj("outcome") = ujson.Str("CONFLICT")
++    obj("chosenId") = ujson.Null
+     assert(Wire.read[MatchDecision](ujson.write(obj)).isRight)
+   }
+ 
+@@ -215,6 +224,57 @@
+     assertEquals(errs(decision.copy(outcome = MatchOutcome.Unresolved, chosenId = None)), Nil)
+   }
+ 
++  test("a decision other than ACCEPTED must not name a chosenId (P3-1, finding 3)") {
++    List(MatchOutcome.Conflict, MatchOutcome.Rejected, MatchOutcome.Unresolved).foreach { o =>
++      assertRejected(
++        decision.copy(outcome = o, chosenId = Some(MentionLow)),
++        "must not have a chosenId"
++      )
++      assertEquals(errs(decision.copy(outcome = o, chosenId = None)), Nil)
++    }
++  }
++
++  test("graph edge ID covers the window (P3-1, finding 1)") {
++    val other = Some(TimeWindow(2015, 2019))
++    assertRejected(graphEdge.copy(window = other), "does not match")
++    assertRejected(graphEdge.copy(window = None), "does not match")
++    val noWindow = graphEdge.copy(
++      window = None,
++      edgeId = StableIds.graphEdgeId(
++        EdgeType.Coauthor,
++        false,
++        ResearcherA,
++        ResearcherB,
++        PolicyVersion,
++        None,
++        List(EvidenceId)
++      )
++    )
++    assertEquals(errs(noWindow), Nil)
++    assertNotEquals(noWindow.edgeId, graphEdge.edgeId)
++  }
++
++  test("evidence ID covers the window and the metric version (P3-1, finding 2)") {
++    assertRejected(
++      evidence.copy(window = Some(TimeWindow(2015, 2019))),
++      "evidenceId does not match"
++    )
++    assertRejected(evidence.copy(window = None), "evidenceId does not match")
++    assertRejected(evidence.copy(metricVersion = Some("metrics-v2")), "evidenceId does not match")
++    assertRejected(evidence.copy(metricVersion = None), "evidenceId does not match")
++  }
++
++  test("DBLP researcher IDs and work IDs are not interchangeable (P3-2, finding 4)") {
++    assertRejected(authorship.copy(researcherId = WorkId), "researcherId")
++    assertRejected(work.copy(workId = ResearcherA), "workId")
++    assertRejected(
++      work.copy(externalIds = List(ResearcherA)),
++      "externalIds"
++    )
++    assertRejected(researcher.copy(externalIds = List(WorkId)), "externalIds")
++    assertRejected(node.copy(nodeType = NodeType.WorkNode), "nodeId")
++  }
++
+   // ----- evidence and answers ------------------------------------------------------------------
+ 
+   test("evidence content hash must match the text") {
+@@ -238,7 +298,13 @@
+   test("citations resolve against the evidence bundle") {
+     assertEquals(AnswerResponse.citationsResolve(response, bundle), Nil)
+     val other =
+-      StableIds.evidenceId(EvidenceType.Metric, Hashing.contentHash("x"), List(ResearcherA))
++      StableIds.evidenceId(
++        EvidenceType.Metric,
++        Hashing.contentHash("x"),
++        None,
++        None,
++        List(ResearcherA)
++      )
+     val bad = response.copy(claims = List(claim.copy(evidenceIds = List(other))))
+     assertEquals(AnswerResponse.citationsResolve(bad, bundle).size, 1)
+     assertEquals(
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala	2026-11-11 19:17:11.061782852 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala	2026-11-11 19:45:14.741618744 -0600
+@@ -33,6 +33,7 @@
+     }
+ 
+   check("WorkRecord", Samples.work)
++  check("WorkRecordNoOptionals", Samples.workNoOptionals)
+   check("AuthorMention", Samples.mention)
+   check("CanonicalResearcher", Samples.researcher)
+   check("AuthorshipRecord", Samples.authorship)

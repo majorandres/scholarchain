@@ -1,0 +1,294 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala modules/core/src/main/scala/org/scholarchain/core/Hashing.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala	2026-11-11 19:48:05.073489691 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Hashing.scala	2026-11-11 20:29:56.489422768 -0600
+@@ -17,7 +17,7 @@
+   *   6. ID = tag + ":" + hex.
+   *
+   * Optional parts are encoded as an empty string. Lists that are sets (evidence IDs, member IDs)
+-  * are sorted by [[ByteOrder]] and de-duplicated before they are appended.
++  * are NFC-normalized, then sorted by [[ByteOrder]] and de-duplicated, before they are appended.
+   */
+ object Hashing {
+ 
+@@ -89,7 +89,11 @@
+     def compare(a: String, b: String): Int = ByteOrder.compare(a, b)
+   }
+ 
+-  def sortedDistinct(xs: List[String]): List[String] = xs.distinct.sorted(ordering)
++  /** NFC-normalizes every element first, then de-duplicates and sorts by byte order, so canonically
++    * equivalent inputs give one list (N3).
++    */
++  def sortedDistinct(xs: List[String]): List[String] =
++    xs.map(Hashing.nfc).distinct.sorted(ordering)
+ }
+ 
+ /** Canonical ordering of undirected pairs (decision C4): the pair (a, b) is canonical when
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/Records.scala modules/core/src/main/scala/org/scholarchain/core/Records.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/Records.scala	2026-11-11 19:44:43.576832558 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Records.scala	2026-11-11 20:30:33.709229688 -0600
+@@ -545,6 +545,7 @@
+         Checks.schema(r.schemaVersion),
+         Checks.idCheck("evidenceId", r.evidenceId, Ids.isEvidenceId),
+         Checks.idsCheck("subjectIds", r.subjectIds, Ids.isAnyNodeId),
++        r.metricVersion.toList.flatMap(m => Checks.nonEmpty("metricVersion", m)),
+         Checks.nonEmpty("text", r.text),
+         hashErrors,
+         idErrors,
+@@ -573,6 +574,11 @@
+       Checks.schema(r.schemaVersion),
+       Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
+       Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
++      Checks.recomputed(
++        "bundleId",
++        r.bundleId,
++        StableIds.bundleId(r.planId, r.items.map(_.evidenceId))
++      ),
+       Checks.nested("window", r.window),
+       Checks.nonEmpty("metricVersion", r.metricVersion),
+       Checks.idCheck("runId", r.runId, Ids.isRunId),
+@@ -601,6 +607,11 @@
+     def validate(r: QueryPlan): List[String] = Checks.all(
+       Checks.schema(r.schemaVersion),
+       Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
++      Checks.recomputed(
++        "planId",
++        r.planId,
++        StableIds.queryPlanId(r.operation, r.templateId, r.window, r.parameters)
++      ),
+       Checks.nonEmpty("templateId", r.templateId),
+       r.window.toList.flatMap(w => Checks.nested("window", w)),
+       Checks.nested("provenance", r.provenance)
+@@ -624,6 +635,7 @@
+     def validate(r: AnswerClaim): List[String] = Checks.all(
+       Checks.schema(r.schemaVersion),
+       Checks.idCheck("claimId", r.claimId, Ids.isHashed("sc-claim", _)),
++      Checks.recomputed("claimId", r.claimId, StableIds.claimId(r.text, r.evidenceIds)),
+       Checks.nonEmpty("text", r.text),
+       Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
+       if (
+@@ -657,6 +669,11 @@
+       Checks.idCheck("responseId", r.responseId, Ids.isHashed("sc-response", _)),
+       Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
+       Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
++      Checks.recomputed(
++        "responseId",
++        r.responseId,
++        StableIds.responseId(r.planId, r.bundleId, r.claims.map(_.claimId))
++      ),
+       Checks.nested("window", r.window),
+       Checks.nonEmpty("metricVersion", r.metricVersion),
+       Checks.idCheck("runId", r.runId, Ids.isRunId),
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala	2026-11-11 19:47:22.562238783 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/StableIds.scala	2026-11-11 20:30:03.392065916 -0600
+@@ -290,9 +290,9 @@
+     )
+ 
+   /** Query plan ID. parts = operation wire, template ID, window key or "", then each parameter as
+-    * two parts, key then value, in byte order of the key. Parts cannot contain the separator
+-    * U+001F, so the encoding is unambiguous (a key or value containing `=` cannot collide). Prefix
+-    * `sc-plan`.
++    * two parts, key then value, NFC-normalized, in byte order of (key, value). Parts cannot contain
++    * the separator U+001F, so the encoding is unambiguous (a key or value containing `=` cannot
++    * collide). Prefix `sc-plan`.
+     */
+   def queryPlanId(
+       operation: QueryOperation,
+@@ -303,7 +303,11 @@
+     Hashing.hashedId(
+       "sc-plan",
+       List(operation.wire, templateId, window.map(windowKey).getOrElse("")) ++
+-        parameters.toList.sortBy(_._1)(ByteOrder.ordering).flatMap { case (k, v) => List(k, v) }
++        parameters.toList
++          .map { case (k, v) => (Hashing.nfc(k), Hashing.nfc(v)) }
++          .distinct
++          .sorted(Ordering.Tuple2(ByteOrder.ordering, ByteOrder.ordering))
++          .flatMap { case (k, v) => List(k, v) }
+     )
+ 
+   /** Evidence bundle ID. parts = plan ID, then sorted evidence IDs. Prefix `sc-bundle`. */
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/Validation.scala modules/core/src/main/scala/org/scholarchain/core/Validation.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/main/scala/org/scholarchain/core/Validation.scala	2026-11-11 19:17:11.424352058 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Validation.scala	2026-11-11 20:29:57.123022742 -0600
+@@ -59,6 +59,18 @@
+   def idsCheck(name: String, ids: List[String], ok: String => Boolean): List[String] =
+     ids.flatMap(i => idCheck(name, i, ok))
+ 
++  /** The stored ID must equal the one recomputed from the record's fields. A field that the ID
++    * function rejects (for example one containing U+001F) is a violation, not an exception.
++    */
++  def recomputed(name: String, actual: String, expected: => String): List[String] =
++    try {
++      if (actual == expected) Nil
++      else List(name + " does not match the stable ID formula for its fields")
++    } catch {
++      case _: IllegalArgumentException =>
++        List(name + " cannot be recomputed: a field is not a valid ID part")
++    }
++
+   /** An undirected pair must be in canonical byte order and not a self-pair. */
+   def pair(nameA: String, a: String, nameB: String, b: String): List[String] =
+     if (a == b) List(nameA + " and " + nameB + " form a self-pair: " + a)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala	2026-11-11 19:47:23.090244432 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala	2026-11-11 20:28:41.012957579 -0600
+@@ -441,4 +441,79 @@
+     assert(id("\u00a00000-0002-1825-0097").isLeft)
+     assert(id("0000-0002-1825-0097\u2003").isLeft)
+   }
++
++  test("ORCID prefix matching is ASCII-only case-insensitive (N1)") {
++    def rejected(raw: String): Boolean =
++      try { StableIds.normalizeOrcid(raw); false }
++      catch { case _: IllegalArgumentException => true }
++    assert(rejected("http\u017f://orcid.org/0000-0002-1825-0097")) // long s folds to s
++    assert(rejected("https://orc\u0131d.org/0000-0002-1825-0097")) // dotless i folds to i
++    assert(rejected("https://orc\u0130d.org/0000-0002-1825-0097")) // dotted capital I folds to i
++  }
++
++  test("ORCID trim is ASCII whitespace only: a C0 control is not trimmed (N2)") {
++    // String.trim would strip U+001C (any char <= U+0020); the ASCII-whitespace rule must not.
++    def rejected(raw: String): Boolean =
++      try { StableIds.normalizeOrcid(raw); false }
++      catch { case _: IllegalArgumentException => true }
++    assert(rejected("\u001c0000-0002-1825-0097"))
++    assert(rejected("0000-0002-1825-0097\u001c"))
++    assert(rejected("\u001chttps://orcid.org/0000-0002-1825-0097"))
++    assertEquals(StableIds.normalizeOrcid("\u000b0000-0002-1825-0097\f"), "0000-0002-1825-0097")
++  }
++
++  test("list parts are NFC-normalized before sorting and de-duplication (N3)") {
++    val composed = "doi:10.1000/\u00e1"
++    val decomposed = "doi:10.1000/a\u0301"
++    val b = "doi:10.1000/b"
++    assertNotEquals(composed, decomposed)
++    def ev(subjects: List[String]) =
++      StableIds.evidenceId(EvidenceType.Publication, EvidenceHash, None, None, subjects)
++    val one = ev(List(b, composed))
++    assertEquals(ev(List(b, decomposed)), one)
++    assertEquals(ev(List(decomposed, b)), one)
++    assertEquals(ev(List(composed, decomposed, b)), one) // duplicates collapse after NFC
++    assertEquals(ByteOrder.sortedDistinct(List(b, decomposed, composed)), List(b, composed))
++    // the other list-valued IDs
++    assertEquals(
++      StableIds.bundleId(PlanId, List(b, decomposed)),
++      StableIds.bundleId(PlanId, List(b, composed))
++    )
++    assertEquals(
++      StableIds.claimId("c", List(b, decomposed)),
++      StableIds.claimId("c", List(b, composed))
++    )
++    assertEquals(
++      StableIds.responseId(PlanId, BundleId, List(b, decomposed)),
++      StableIds.responseId(PlanId, BundleId, List(b, composed))
++    )
++    assertEquals(
++      StableIds.graphEdgeId(
++        EdgeType.Coauthor,
++        false,
++        ResearcherA,
++        ResearcherB,
++        PolicyVersion,
++        None,
++        List(b, decomposed)
++      ),
++      StableIds.graphEdgeId(
++        EdgeType.Coauthor,
++        false,
++        ResearcherA,
++        ResearcherB,
++        PolicyVersion,
++        None,
++        List(b, composed)
++      )
++    )
++    // plan parameter keys and values: map-key sorting happens after NFC
++    def plan(m: Map[String, String]) =
++      StableIds.queryPlanId(QueryOperation.CoauthorLookup, "t", None, m)
++    assertEquals(
++      plan(Map("b" -> "1", "a\u0301" -> "2")),
++      plan(Map("b" -> "1", "\u00e1" -> "2"))
++    )
++    assertEquals(plan(Map("k" -> "a\u0301")), plan(Map("k" -> "\u00e1")))
++  }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/a9e63232-420c-4f1a-9fae-708b2c4845ee/scratchpad/pre-repair-03/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala	2026-11-11 19:47:23.088402625 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala	2026-11-11 20:30:09.562517199 -0600
+@@ -264,6 +264,58 @@
+     assertRejected(evidence.copy(metricVersion = None), "evidenceId does not match")
+   }
+ 
++  test("an empty metricVersion is invalid; None is the only absent form (N5)") {
++    // the ID is recomputed for the empty value, so only the empty-metricVersion rule can reject it
++    def withMetric(m: String): EvidenceItem =
++      evidence.copy(
++        metricVersion = Some(m),
++        evidenceId = StableIds.evidenceId(
++          evidence.evidenceType,
++          evidence.contentHash,
++          evidence.window,
++          Some(m),
++          evidence.subjectIds
++        )
++      )
++    assertEquals(errs(withMetric(MetricVersion)), Nil)
++    assertRejected(withMetric(""), "metricVersion must be non-empty")
++    assertRejected(withMetric("  "), "metricVersion must be non-empty")
++    assertEquals(errs(evidence.copy(metricVersion = None, evidenceId = evidenceIdNoMetric)), Nil)
++  }
++
++  private val OtherPlanId: String =
++    StableIds.queryPlanId(QueryOperation.CoauthorLookup, "other", None, Map.empty)
++
++  private def evidenceIdNoMetric: String =
++    StableIds.evidenceId(
++      evidence.evidenceType,
++      evidence.contentHash,
++      evidence.window,
++      None,
++      evidence.subjectIds
++    )
++
++  test("plan, bundle, claim and response IDs are recomputed from their fields (N4)") {
++    assertRejected(
++      plan.copy(parameters = Map("researcherId" -> ResearcherB)),
++      "planId does not match"
++    )
++    assertRejected(plan.copy(templateId = "other-template"), "planId does not match")
++    assertRejected(plan.copy(window = None), "planId does not match")
++    assertRejected(bundle.copy(items = Nil), "bundleId does not match")
++    assertRejected(bundle.copy(planId = OtherPlanId), "bundleId does not match")
++    assertRejected(claim.copy(text = "A different claim."), "claimId does not match")
++    assertRejected(claim.copy(evidenceIds = Nil), "claimId does not match")
++    assertRejected(response.copy(claims = Nil), "responseId does not match")
++    assertRejected(response.copy(planId = OtherPlanId), "responseId does not match")
++    // a field that cannot be an ID part is a violation, not an exception
++    assertRejected(claim.copy(text = "bad\u001fclaim"), "claimId cannot be recomputed")
++    assertRejected(
++      plan.copy(parameters = Map("k" -> "a\u001fb")),
++      "planId cannot be recomputed"
++    )
++  }
++
+   test("DBLP researcher IDs and work IDs are not interchangeable (P3-2, finding 4)") {
+     assertRejected(authorship.copy(researcherId = WorkId), "researcherId")
+     assertRejected(work.copy(workId = ResearcherA), "workId")
+@@ -292,7 +344,16 @@
+       claim.copy(status = VerificationStatus.Weakened, evidenceIds = Nil),
+       "at least one evidence ID"
+     )
+-    assertEquals(errs(claim.copy(status = VerificationStatus.Unsupported, evidenceIds = Nil)), Nil)
++    assertEquals(
++      errs(
++        claim.copy(
++          claimId = StableIds.claimId(ClaimText, Nil),
++          status = VerificationStatus.Unsupported,
++          evidenceIds = Nil
++        )
++      ),
++      Nil
++    )
+   }
+ 
+   test("citations resolve against the evidence bundle") {

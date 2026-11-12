@@ -1,0 +1,684 @@
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/dataset-manifest.yaml datasets/dataset-manifest.yaml
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/dataset-manifest.yaml	2026-11-11 19:23:16.442284796 -0600
++++ datasets/dataset-manifest.yaml	2026-11-11 19:45:32.171067691 -0600
+@@ -1,5 +1,5 @@
+ # ScholarChain dataset manifest (Phase 3, dataset-engineer). Validate offline with:
+-#   python3 -I datasets/scripts/validate_manifest.py
++#   python3 -B datasets/scripts/validate_manifest.py
+ #
+ # Status vocabulary for every fact field:
+ #   CITED           value is stated by the official page listed in `cite` (fetched on the date shown).
+@@ -16,7 +16,13 @@
+   # Decision D8: bounded sample mode. Enforced by datasets/scripts/fetch_samples.py (it reads these values).
+   max_requests_per_source_per_run: 50
+   max_response_bytes: 2097152
+-  min_seconds_between_requests_per_source: 1
++  min_seconds_between_requests_per_source: 1   # fetch_samples.py reads this value for its pacing (finding 12)
++  raw_cache_policy: >-
++    Raw responses are cached under datasets/raw/sample-cache/ (gitignored; never committed, never uploaded).
++    The cache keeps FULL responses as received: OpenAlex abstract_inverted_index, Crossref abstract, and ORCID
++    biographies, keywords and other personal fields. fetch_samples.py never overwrites or deletes a cached
++    file; only the human may delete the cache. Committed samples and anything bound for S3 are trimmed: no
++    abstracts, no biographies, no keywords, no contact fields.
+   default_run_fetches: "only the repository samples; no full corpus; zero requests when the cache is complete"
+   env_vars_names_only:
+     SCHOLARCHAIN_CONTACT_EMAIL: "optional; adds the Crossref mailto parameter; never printed or logged"
+@@ -37,7 +43,7 @@
+     "dblp:": "DBLP record key, e.g. dblp:conf/x/Y20"
+     "doi:": "lower-cased DOI with no URL prefix"
+     "openalex:": "OpenAlex ID such as W... or A..., no URL prefix"
+-    "orcid:": "16-character iD 0000-0000-0000-000X, no URL prefix, final X upper case (core accepts the https:// and http:// orcid.org URL forms, repair R-2)"
++    "orcid:": "16-character iD 0000-0000-0000-000X, no URL prefix, final X upper case. Accepted input forms follow the P3-4 rule: case-insensitive http(s):// prefix, optional www., orcid.org/, ASCII-whitespace trim, final x upper-cased, dddd-dddd-dddd-dddX required"
+   dblp_snapshot_label: "dblp.xml.2026-11-01"
+   doi_case_rule:
+     rule: "URL forms (http(s)://doi.org/ and http(s)://dx.doi.org/, prefix matched case-insensitively): strip the prefix, then percent-decode strictly (%XX as UTF-8 bytes; '+' unchanged; a malformed escape is rejected), then lower-case. Bare and doi: forms: strip 'doi:' (if present) and lower-case, with no decoding. This is the rule core's StableIds.normalizeDoi implements (repair R-3)."
+@@ -53,10 +59,11 @@
+         - "https://drops.dagstuhl.de/entities/collection/10.4230/dblp.xml (2026-11-11, orchestrator fetch)"
+       note: "dblp.org/db/copyright was BLOCKED by Anubis bot protection for the orchestrator (Access Denied, Anubis v1.27.0). Our own scripted requests to https://dblp.org/rec/conf/kdd/ChenG16.xml and https://dblp.uni-trier.de/rec/conf/kdd/ChenG16.xml both returned HTTP 202 with a ~2983 byte body (a challenge page, not DBLP XML) on 2026-11-11. The block was recorded and not circumvented (D7)."
+     license:
+-      value: "CC0 1.0 Universal; ODC-BY 1.0 retained as a secondary license. Attribution is requested (mention dblp as the source and/or link to it), not required."
++      value: "CC0 1.0 Universal; ODC-BY retained as a secondary license. Attribution is requested, not required."
+       status: CITED
+       cite:
+         - "https://www.dagstuhl.de/en/dblp/news/2019/license-change-to-cc0 (2026-11-11, orchestrator fetch; change effective 2019-11-24; covers all metadata releases including the monthly dumps)"
++      note: "UNVERIFIED details removed from the cited value (finding 17): the version number of ODC-BY, and the wording of how to credit dblp (mention dblp as the source and/or link to it). Neither is in the facts the orchestrator recorded from the cited page."
+     snapshot:
+       value: "dblp.xml.2026-11-01 (DROPS DOI 10.4230/dblp.xml.2026-11-01). The previous release in the collection is 10.4230/dblp.xml.2026-10-03."
+       status: CITED
+@@ -76,7 +83,7 @@
+       value:
+         dblp.xml.gz: UNVERIFIED
+         dblp.dtd: UNVERIFIED
+-        policy: "download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed *.checksum-mismatch and kept. The script never computes a checksum and trusts it."
++        policy: "download_dblp.sh --full refuses to run without --xml-sha256 and --dtd-sha256 supplied by the human; a mismatching file is renamed <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to .over-cap.<...>) with a no-clobber move, so it is kept and never replaced by a later quarantined file. The script never computes a checksum and trusts it."
+         samples: "see samples[].sha256"
+       status: UNVERIFIED
+     subset_rule:
+@@ -116,8 +123,9 @@
+     privacy_notes:
+       - "Personal data: author names and optional ORCID iDs of researchers; all published bibliographic metadata."
+       - "Keep only fields the analysis needs (names, keys, years, venues, ee/DOI). No contact data exists in the dump. CC0 allows reuse; dblp asks for attribution."
++      - "The local cache holds no DBLP record (every scripted request was blocked); the committed sample is synthetic."
+     validation_commands:
+-      - "python3 -I datasets/scripts/validate_manifest.py"
++      - "python3 -B datasets/scripts/validate_manifest.py"
+       - "bash -n datasets/scripts/download_dblp.sh && shellcheck datasets/scripts/download_dblp.sh"
+       - "bash datasets/scripts/download_dblp.sh   # default: prints the plan, downloads nothing"
+ 
+@@ -157,7 +165,7 @@
+       rule: "One lookup per DOI of the selected DBLP subset (DBLP works that have a DOI), in ascending doi: order. Works OpenAlex does not return are recorded as misses, not dropped silently."
+     schema:
+       note: "schemas/openalex.md"
+-      summary: "Work object trimmed to id, doi, title, publication_year, type, counts, primary_source, authorships[author{id,display_name,orcid}, institutions[{id,display_name,ror,country_code}]]. abstract_inverted_index is not stored."
++      summary: "Work object trimmed to id, doi, title, publication_year, type, counts, primary_source, authorships[author{id,display_name,orcid}, institutions[{id,display_name,ror,country_code}]]. abstract_inverted_index is not in the committed sample (the local cache keeps it, see sample_mode.raw_cache_policy)."
+     linkage_keys:
+       - "openalex: id https://openalex.org/W123 -> openalex:W123; author id https://openalex.org/A123 -> openalex:A123"
+       - "doi: field doi https://doi.org/10.1/ABC -> doi:10.1/abc (URL form: strip prefix, strict percent-decode, lower-case; see namespaces.doi_case_rule)"
+@@ -173,17 +181,18 @@
+       max_bytes: 2147483648
+       basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is roughly 100k responses at the ~20 KB observed (arithmetic on 5 measured responses, not a forecast)."
+     limitations:
+-      - "Whether single-record DOI lookups are free is UNVERIFIED. https://openalex.org/pricing says every account gets $1 a day free; https://help.openalex.org/pricing returned 404."
+-      - "At 1 request/second, 100k lookups take about 28 hours; the daily budget (X-RateLimit-Limit header) could stop it earlier. Batch filter requests were not evaluated."
++      - "Whether single-record DOI lookups are free is UNVERIFIED. https://openalex.org/pricing says every account gets $1 a day free (2026-11-11, orchestrator fetch). UNVERIFIED: that https://help.openalex.org/pricing returned 404 (not re-checked, no citation)."
++      - "At 1 request/second, 100k lookups take about 28 hours (arithmetic). UNVERIFIED: that a daily budget, reported in an X-RateLimit-Limit response header, could stop the run earlier; the header name and the budget behaviour are not cited. Batch filter requests were not evaluated."
+       - "A live API is not a reproducible snapshot; store raw responses and their checksums."
+-      - "Rate limits: 429 has three triggers (daily budget, per-second pace, new-account pacing); a per-second 429 costs nothing."
++      - "UNVERIFIED (no citation): the claim that an HTTP 429 has three triggers (daily budget, per-second pace, new-account pacing) and that a per-second 429 costs nothing. The script treats any 429 as a stop for that source."
+     privacy_notes:
+       - "Personal data: author display names, OpenAlex author IDs, ORCID iDs, institution affiliations."
+-      - "Keep only those fields. Do not store abstracts or raw affiliation strings."
++      - "The committed sample and anything bound for S3 keep only those fields: no abstracts, no raw affiliation strings."
++      - "The gitignored local cache (datasets/raw/sample-cache/openalex/) keeps the full responses, including abstract_inverted_index and raw affiliation strings. It is never committed or uploaded, is never overwritten by the scripts, and the human may delete it."
+       - "A free API key would be a secret handled via SCHOLARCHAIN_OPENALEX_API_KEY; none is needed or used."
+     validation_commands:
+-      - "python3 -I datasets/scripts/validate_manifest.py"
+-      - "python3 -I datasets/scripts/fetch_samples.py --stage assemble   # offline"
++      - "python3 -B datasets/scripts/validate_manifest.py"
++      - "python3 -B datasets/scripts/fetch_samples.py --stage assemble   # offline"
+ 
+   crossref:
+     source:
+@@ -192,7 +201,7 @@
+       measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 5 of 5 DOIs at works/<doi>, logged in datasets/raw/logs/requests.jsonl"
+       note: "R-5 repair: was CITED to the REST API overview page, but the works/<doi> path is on no page we fetched (dataset report). The endpoint is observed, not documented."
+     license:
+-      value: "No license identifier is stated. Crossref states 'almost none of the metadata is subject to copyright, and you may use it for any purpose.' Some abstracts may be copyrighted by publishers or authors; abstracts are NOT stored."
++      value: "No license identifier is stated. Crossref states 'almost none of the metadata is subject to copyright, and you may use it for any purpose.' Some abstracts may be copyrighted by publishers or authors; abstracts are NOT in the committed sample (the gitignored local cache keeps full responses, see sample_mode.raw_cache_policy)."
+       status: CITED
+       cite: ["https://www.crossref.org/documentation/retrieve-metadata/rest-api/ (2026-11-11, orchestrator fetch)"]
+     snapshot:
+@@ -241,10 +250,11 @@
+       - "Affiliations are free text."
+     privacy_notes:
+       - "Personal data: author given and family names, optional ORCID, free-text affiliations."
+-      - "Keep only those. Abstracts are not stored (copyright). The mailto value is never written to logs, files or reports."
++      - "The committed sample and anything bound for S3 keep only those: no abstracts (copyright), no reference list. The mailto value is never written to logs, files or reports."
++      - "The gitignored local cache (datasets/raw/sample-cache/crossref/) keeps the full responses, including the abstract field when Crossref returns one. It is never committed or uploaded, is never overwritten by the scripts, and the human may delete it."
+     validation_commands:
+-      - "python3 -I datasets/scripts/validate_manifest.py"
+-      - "python3 -I datasets/scripts/fetch_samples.py --stage assemble   # offline"
++      - "python3 -B datasets/scripts/validate_manifest.py"
++      - "python3 -B datasets/scripts/fetch_samples.py --stage assemble   # offline"
+ 
+   orcid:
+     source:
+@@ -253,9 +263,12 @@
+       measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 6 of 6 iDs at v3.0/<iD>/record with no token, logged in datasets/raw/logs/requests.jsonl"
+       note: "R-5 repair: was CITED to the API-limits FAQ, which states no API version or endpoint path. v3.0 is observed as reachable, not documented. That page is used only for the rate limits (see update_method)."
+     license:
+-      value: "No open data license. ORCID grants 'a limited license to use any Registry data marked public' subject to the Public Client Terms of Service. The terms forbid continuously polling the Registry and implying ORCID affiliation or endorsement. No data attribution requirement was stated on the page."
++      value: "Two sources (decision P3-9). (1) The anonymous Public API: ORCID grants 'a limited license to use any Registry data marked public' subject to the Public Client Terms of Service, which forbid continuously polling the Registry and implying ORCID affiliation or endorsement; no data attribution requirement was stated on the page. (2) ORCID's annual Public Data File is released under CC0, per ORCID's public data file use policy. The sample is retrieved through the API, so (1) governs it; (2) is a separate release and is cited for context only. The repository is private. ORCID community norms apply: credit ORCID as the source and do not misrepresent the data."
+       status: CITED
+-      cite: ["https://info.orcid.org/public-client-terms-of-service/ (2026-11-11, orchestrator fetch)"]
++      cite:
++        - "https://info.orcid.org/public-client-terms-of-service/ (2026-11-11, orchestrator fetch; the limited license and the polling and endorsement terms)"
++        - "https://info.orcid.org/public-data-file-use-policy (cited by the human in decision P3-9, docs/agent-runs/phase-03/decisions.md; the CC0 statement for the Public Data File; dataset-engineer did not fetch this page)"
++      note: "UNVERIFIED: the community norms (credit ORCID, do not misrepresent the data) come from the human's decision P3-9, with no page cited for them."
+     snapshot:
+       value: "No pinned snapshot: live API. Sample label orcid-public-api-v3.0.2026-11-11 (retrieval date)."
+       status: PROJECT-CHOSEN
+@@ -264,7 +277,7 @@
+       status: UNVERIFIED
+       note: "Observed in our run; no fetched page documents content negotiation."
+     size_estimate:
+-      value: "Observed raw /record responses 2.6 KB to 626 KB per iD (MEASURED, 6 iDs); trimmed sample 2026 bytes for 6 iDs."
++      value: "Observed raw /record responses 2.6 KB to 626 KB per iD (MEASURED, 6 iDs); trimmed sample 844 bytes for 6 iDs (rebuilt under P3-9; was 2026 bytes with work DOIs)."
+       status: MEASURED
+       measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/orcid/records_sample.jsonl"
+     s3_prefixes:
+@@ -281,10 +294,10 @@
+       rule: "One /record request per distinct ORCID iD found in the OpenAlex and Crossref authorships of the selected works, first-seen order over ascending doi:. Not a crawl of the Registry; no polling loop; each iD is fetched once."
+     schema:
+       note: "schemas/orcid.md"
+-      summary: "Trimmed to orcid-identifier.path, person.name given-names and family-name, and the DOI external IDs of the works summaries (first 20 and total count). Emails, addresses, biography, keywords and other personal fields are not stored."
++      summary: "Decision P3-9: trimmed to orcid-identifier.path, person.name given-names and family-name, and the organization names of the employments and educations sections (affiliation_names, distinct, sorted). Works and their DOIs, biography, keywords, emails, addresses, other names and every other section are not in the committed sample (the local cache keeps the full responses, see sample_mode.raw_cache_policy)."
+     linkage_keys:
+-      - "orcid: orcid-identifier.path (bare iD) -> orcid:<iD>"
+-      - "doi: activities-summary.works.group[].external-ids with external-id-type doi -> doi:<lower-case> (external-id-value is taken as the bare or doi: form: strip 'doi:' if present, lower-case, no decoding; a URL-form value follows namespaces.doi_case_rule)"
++      - "orcid: orcid-identifier.path (bare iD) -> orcid:<iD>. Normalization rule (decision P3-4, the same in core's Scala): strip a case-insensitive http:// or https:// prefix, optionally followed by www., then orcid.org/; trim ASCII whitespace only; upper-case a final x; require dddd-dddd-dddd-dddX with ASCII digits, else reject."
++      - "affiliation: affiliation_names are free-text organization names, not identifiers (no institution namespace is defined in this phase)"
+     update_method:
+       value: "Anonymous API only: documented 12 requests/second, 40 burst/second, 25,000 reads/day per IP. Scripts use 1 request/second, fetch each iD once, and cache. No credentials are registered."
+       status: PROJECT-CHOSEN
+@@ -299,12 +312,13 @@
+       - "Only data marked public is returned; many iDs expose little."
+       - "The 25,000/day anonymous quota is per IP address."
+     privacy_notes:
+-      - "Personal data: researcher name and iD, plus DOIs of public works."
+-      - "The terms grant a limited license, not an open one. Redistribution of the committed sample is an assumption to confirm: it holds 6 public records limited to name, iD and work DOIs. See unresolved_questions."
+-      - "Do not imply ORCID endorsement. Do not poll continuously. Do not store emails, addresses or biographies."
++      - "Personal data in the committed sample (decision P3-9): researcher name, iD and affiliation (organization) names, 6 public records. Biographies, keywords, contact fields and work lists are dropped."
++      - "The gitignored local cache (datasets/raw/sample-cache/orcid/) keeps the FULL /record responses, including biographies and keywords (up to 626 KB each). It is never committed or uploaded, is never overwritten by the scripts, and the human may delete it. Committed samples and anything bound for S3 drop biographies, keywords and contact fields."
++      - "The API terms grant a limited license, not an open one; the Public Data File is CC0 but is a different release (see license). The repository is private. Redistribution beyond the repository is an open question (unresolved_questions)."
++      - "Do not imply ORCID endorsement. Do not poll continuously. Credit ORCID and do not misrepresent the data (community norms, decision P3-9)."
+     validation_commands:
+-      - "python3 -I datasets/scripts/validate_manifest.py"
+-      - "python3 -I datasets/scripts/fetch_samples.py --stage assemble   # offline"
++      - "python3 -B datasets/scripts/validate_manifest.py"
++      - "python3 -B datasets/scripts/fetch_samples.py --stage assemble   # offline"
+ 
+ samples:
+   - path: samples/dblp/dblp_synthetic_sample.xml
+@@ -336,17 +350,18 @@
+     source_dataset: orcid
+     format: jsonl
+     synthetic: false
+-    sha256: 4c52406a9fb98d6c86232f4aeb4c2149342e12ab2300ca0415cfea9ed192696c
++    sha256: 828cedbcfba79e81f6a728b29f23121d6bf2078b61dee002a85c1dd5318630f4
+     record_count: 6
+-    license: "ORCID Public Client Terms of Service limited license for public data (cited); redistribution in this repository is an UNVERIFIED assumption"
+-    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, trimmed to name, iD and work DOIs"
++    license: "ORCID Public Client Terms of Service limited license for public data (cited); the Public Data File CC0 (cited via decision P3-9) is a separate release; the repository is private; wider redistribution is an UNVERIFIED assumption"
++    provenance: "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://pub.orcid.org/v3.0/<iD>/record, rebuilt offline from the local cache under decision P3-9 (zero new requests), trimmed to iD, names and affiliation names"
+ 
+ unresolved_questions:
+   - "Real DBLP sample: dblp.org and dblp.uni-trier.de returned HTTP 202 challenge pages to scripted requests. Needs the human (for example a hand-downloaded record or the official release) before a real DBLP sample can be committed."
+   - "DBLP release file names, sizes and checksums for dblp.xml.2026-11-01 are UNVERIFIED; the human must supply URLs and sha256 values to download_dblp.sh."
+   - "Subset parameters YEAR_FROM, YEAR_TO and VENUES are undecided, so the pool size and the 25k/100k/400k tiers are not measured."
+   - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
+-  - "ORCID: whether the committed sample may be redistributed under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented."
++  - "ORCID: whether the committed sample may be redistributed beyond the private repository under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented. The Public Data File CC0 page was cited by the human (P3-9) and not fetched by dataset-engineer."
++  - "Details labelled UNVERIFIED by repair-02 (finding 17): the ODC-BY version and the attribution wording for dblp, OpenAlex 429 triggers, the help.openalex.org/pricing 404, and the OpenAlex rate-limit header name."
+   - "Throughput: 100k Crossref lookups at 1/s take about 28 hours; OpenAlex budget per day and batch filtering are unevaluated. Full-scale enrichment fetchers are not built in this phase."
+   - "DOI case rule is UNVERIFIED (see namespaces.doi_case_rule)."
+   - "The dblp sample snapshot label dblp-synthetic-sample.2026-11-11 is a project-chosen name; the human may rename it."
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/README.md datasets/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/README.md	2026-11-11 19:10:23.289540815 -0600
++++ datasets/README.md	2026-11-11 19:45:46.309368410 -0600
+@@ -8,12 +8,14 @@
+ | `schemas/` | yes | schema notes and linkage-key tables per source |
+ | `samples/` | yes | small legal samples, each listed with sha256 in the manifest |
+ | `scripts/` | yes | `fetch_samples.py`, `download_dblp.sh`, `validate_manifest.py` |
+-| `raw/`, `downloads/`, `snapshots/` | no (gitignored) | request cache and log, full downloads |
++| `raw/`, `downloads/`, `snapshots/` | no (gitignored) | request cache and log, full downloads. The cache keeps FULL responses (abstracts, ORCID biographies and keywords). It is never committed or uploaded, the scripts never overwrite it, and the human may delete it. Committed samples drop all of those. |
+ 
+ Commands (none needs a secret):
+ 
+-- `python3 -I datasets/scripts/validate_manifest.py` validates the manifest offline.
+-- `python3 -I datasets/scripts/fetch_samples.py` bounded sample mode: at most 50 requests per source per run,
++- Run every script from the repository root as `python3 -B datasets/scripts/<script>.py` (no bytecode is written).
++- `python3 -B datasets/scripts/validate_manifest.py` validates the manifest offline;
++  `python3 -B datasets/scripts/test_validate_manifest.py` tests it and the ORCID rule.
++- `python3 -B datasets/scripts/fetch_samples.py` bounded sample mode: at most 50 requests per source per run,
+   1 request/second, cached, so a second run makes no request. Never downloads a corpus.
+ - `bash datasets/scripts/download_dblp.sh` prints the plan and the `aws s3 cp` commands. A full download needs
+   `--full`, human approval, human-supplied URLs, checksums and a byte cap. Uploads are done by the human.
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/samples/orcid/records_sample.jsonl datasets/samples/orcid/records_sample.jsonl
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/samples/orcid/records_sample.jsonl	2026-11-11 19:07:19.003940699 -0600
++++ datasets/samples/orcid/records_sample.jsonl	2026-11-11 19:44:34.247206345 -0600
+@@ -1,6 +1,6 @@
+-{"family_name": "Guestrin", "given_names": "Carlos", "orcid": "0000-0001-6348-5939", "work_doi_count_total": 4, "work_dois_first_20": ["10.1038/s41586-025-08661-4", "10.1093/gigascience/giz053", "10.1145/3654923", "10.1162/99608f92.c0e75932"]}
+-{"family_name": "LeCun", "given_names": "Yann", "orcid": "0000-0002-1992-2684", "work_doi_count_total": 0, "work_dois_first_20": []}
+-{"family_name": "Grover", "given_names": "Aditya", "orcid": "0000-0002-4217-6624", "work_doi_count_total": 0, "work_dois_first_20": []}
+-{"family_name": "Leskovec", "given_names": "Jure", "orcid": "0000-0002-5411-923X", "work_doi_count_total": 170, "work_dois_first_20": ["10.1002/aaai.12085", "10.1007/11731139_44", "10.1007/978-3-642-18009-5_7", "10.1007/978-3-642-33765-9_59", "10.1007/s10115-013-0693-z", "10.1016/j.inffus.2018.09.012", "10.1016/j.neuron.2021.06.007", "10.1016/j.socnet.2012.01.003", "10.1017/cbo9781139924801", "10.1017/nws.2014.3", "10.1037/met0000105", "10.1038/jp.2017.20", "10.1038/nature23018", "10.1038/s41467-021-21770-8", "10.1038/s41467-021-25725-x", "10.1038/s41467-021-27522-y", "10.1038/s41562-020-01046-9", "10.1038/s41586-020-2923-3", "10.1038/s41586-023-05881-4", "10.1038/s41586-023-06757-3"]}
+-{"family_name": "Bengio", "given_names": "Yoshua", "orcid": "0000-0002-9322-3515", "work_doi_count_total": 20, "work_dois_first_20": ["10.1007/s10710-017-9314-z", "10.1016/j.neunet.2019.06.009", "10.1016/s2589-7500(20)30133-3", "10.1038/s41467-023-37180-x", "10.1038/s41570-022-00363-z", "10.1038/s41588-025-02124-2", "10.1038/s41593-025-01881-x", "10.1039/d3dd00002h", "10.1039/d4dd00023d", "10.1039/d5dd00441a", "10.1109/jproc.2021.3058954", "10.1109/tnnls.2021.3057453", "10.1145/3736425.3770110", "10.1287/ijoc.2021.1091", "10.3847/1538-4357/ad9ded", "10.61737/xsgm9843", "10.61737/yrcp3187", "10.64898/2025.12.19.695616", "10.70777/si.v2i2.14755", "10.70777/si.v2i5.15569"]}
+-{"family_name": "Ghemawat", "given_names": "Sanjay", "orcid": "0009-0005-6843-3093", "work_doi_count_total": 0, "work_dois_first_20": []}
++{"affiliation_names": ["Stanford University"], "family_name": "Guestrin", "given_names": "Carlos", "orcid": "0000-0001-6348-5939"}
++{"affiliation_names": ["ESIEE", "New York University", "Sorbonne Université"], "family_name": "LeCun", "given_names": "Yann", "orcid": "0000-0002-1992-2684"}
++{"affiliation_names": [], "family_name": "Grover", "given_names": "Aditya", "orcid": "0000-0002-4217-6624"}
++{"affiliation_names": ["Carnegie Mellon University", "Cornell University", "Stanford University"], "family_name": "Leskovec", "given_names": "Jure", "orcid": "0000-0002-5411-923X"}
++{"affiliation_names": ["McGill University", "Université de Montréal"], "family_name": "Bengio", "given_names": "Yoshua", "orcid": "0000-0002-9322-3515"}
++{"affiliation_names": [], "family_name": "Ghemawat", "given_names": "Sanjay", "orcid": "0009-0005-6843-3093"}
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/schemas/crossref.md datasets/schemas/crossref.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/schemas/crossref.md	2026-11-11 19:10:23.025540826 -0600
++++ datasets/schemas/crossref.md	2026-11-11 19:45:45.922168426 -0600
+@@ -16,7 +16,9 @@
+ | `reference-count`, `is-referenced-by-count` | counts | change over time |
+ | `author[]` | `given`, `family`, `sequence`, `ORCID`, `affiliation[]` (names only in the sample) | `ORCID` was null for all sampled authors; when present it is a URL |
+ 
+-Not stored: `abstract` (publishers or authors may hold copyright), the `reference` list.
++Not in the committed sample: `abstract` (publishers or authors may hold copyright), the `reference` list. The
++gitignored local cache keeps the full responses (including `abstract` where present); it is never committed or
++uploaded, the scripts never overwrite it, and the human may delete it.
+ 
+ ## Linkage keys
+ 
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/schemas/openalex.md datasets/schemas/openalex.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/schemas/openalex.md	2026-11-11 19:10:22.884740832 -0600
++++ datasets/schemas/openalex.md	2026-11-11 19:45:45.750568434 -0600
+@@ -16,7 +16,9 @@
+ | `authorships[]` | `author_position`, `author{id, display_name, orcid}`, `institutions[]` | `author.id` may be null (observed for one author in the sample) |
+ | `institutions[]` | `{id, display_name, ror, country_code}` | |
+ 
+-Not stored: `abstract_inverted_index`, raw affiliation strings, referenced work lists.
++Not in the committed sample: `abstract_inverted_index`, raw affiliation strings, referenced work lists. The
++gitignored local cache keeps the full responses (including `abstract_inverted_index`); it is never committed or
++uploaded, the scripts never overwrite it, and the human may delete it.
+ 
+ ## Linkage keys
+ 
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/schemas/orcid.md datasets/schemas/orcid.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/schemas/orcid.md	2026-11-11 19:10:23.153140821 -0600
++++ datasets/schemas/orcid.md	2026-11-11 19:45:45.574568441 -0600
+@@ -11,10 +11,12 @@
+ |---|---|---|
+ | `orcid` | `orcid-identifier.path` | bare iD -> `orcid:<iD>` |
+ | `given_names`, `family_name` | `person.name.given-names.value`, `person.name.family-name.value` | either may be null |
+-| `work_dois_first_20` | `activities-summary.works.group[].external-ids.external-id[]` with type `doi` | lower-cased, sorted, at most 20 |
+-| `work_doi_count_total` | same path, distinct count | |
++| `affiliation_names` | `activities-summary.{employments,educations}.affiliation-group[].summaries[].*.organization.name` | distinct, sorted, free text, not identifiers |
+ 
+-Not stored: emails, addresses, biography, keywords, employment and education details, other external IDs.
++Not in the committed sample (decision P3-9): biography, keywords, emails, addresses and other contact fields,
++other names, works and their DOIs, and every other section. The gitignored local cache under
++`raw/sample-cache/orcid/` keeps the full responses, including biographies and keywords. It is never committed or
++uploaded, the scripts never overwrite it, and the human may delete it.
+ 
+ ## Linkage keys
+ 
+@@ -22,9 +24,10 @@
+ |---|---|
+ | `0000-0002-1992-2684` | `orcid:0000-0002-1992-2684` |
+ | `https://orcid.org/0000-0002-1992-2684` (in OpenAlex) | `orcid:0000-0002-1992-2684` |
+-| `10.1145/3654923` (work DOI) | `doi:10.1145/3654923` |
+ 
+-The iD's last character may be `X` (checksum digit); keep it upper case.
++The iD's last character may be `X` (checksum digit); keep it upper case. One rule (decision P3-4, the same in
++core): strip a case-insensitive `http://` or `https://` prefix, optionally followed by `www.`, then `orcid.org/`;
++trim ASCII whitespace only; upper-case a final `x`; require `dddd-dddd-dddd-dddX`, otherwise reject.
+ 
+ ## Access and terms
+ 
+@@ -35,5 +38,7 @@
+ 
+ ## Privacy
+ 
+-Personal data kept: name, iD and public work DOIs. See the manifest's `privacy_notes` and the open question on
+-redistributing the committed sample.
++Personal data kept in the committed sample: name, iD and affiliation names. Licence sources (the API's limited
++license, and the Public Data File's CC0 as a separate release) and ORCID's community norms (credit ORCID, do not
++misrepresent the data) are in the manifest's `datasets.orcid.license`. See also its `privacy_notes` and the open
++question on redistributing the committed sample.
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/download_dblp.sh datasets/scripts/download_dblp.sh
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/download_dblp.sh	2026-11-11 19:23:25.658326309 -0600
++++ datasets/scripts/download_dblp.sh	2026-11-11 19:44:14.480317378 -0600
+@@ -12,8 +12,10 @@
+ #   --dtd-url URL --dtd-sha256 HEX     (dblp.dtd)
+ #   --max-bytes N                      (hard ceiling per file; there is no default)
+ # The checksums must come from the human (from the official release), never from this script. A file
+-# whose sha256 differs is renamed to *.checksum-mismatch and kept, never deleted. An existing verified
+-# file is left untouched, so a rerun changes nothing. Raw snapshots are never overwritten.
++# whose sha256 differs is renamed to <file>.checksum-mismatch.<UTC timestamp>.<pid> (an oversized one to
++# <file>.over-cap.<...>) and kept, never deleted and never replaced by a later quarantined file (unique
++# suffix, no-clobber move). An existing verified file is left untouched, so a rerun changes nothing.
++# Raw snapshots are never overwritten.
+ set -euo pipefail
+ 
+ SNAPSHOT="dblp.xml.2026-11-01"
+@@ -90,6 +92,21 @@
+ 
+ mkdir -p "${DEST}"
+ 
++# Move a rejected download aside under a unique name and never replace an earlier quarantined file:
++# <out>.<tag>.<UTC timestamp>.<pid>[.<n>], with a no-clobber move. Prints the new path.
++quarantine() {
++  local src="$1" out="$2" tag="$3" stamp dest n=0
++  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
++  dest="${out}.${tag}.${stamp}.$$"
++  while [ -e "${dest}" ]; do
++    n=$((n + 1))
++    dest="${out}.${tag}.${stamp}.$$.${n}"
++  done
++  mv -n -- "${src}" "${dest}"
++  [ ! -e "${src}" ] || die "could not move ${src} aside without replacing an existing file"
++  printf '%s' "${dest}"
++}
++
+ fetch_one() {
+   local url="$1" want="$2" name="$3"
+   local out="${DEST}/${name}" part="${DEST}/${name}.part"
+@@ -106,11 +123,15 @@
+     --user-agent "ScholarChainSnapshotFetcher/0.1" -o "${part}" "${url}"
+   local size have
+   size="$(wc -c < "${part}")"
+-  [ "${size}" -le "${max_bytes}" ] || { mv "${part}" "${out}.over-cap"; die "${name} is ${size} bytes, over --max-bytes; kept as ${out}.over-cap"; }
++  local kept
++  if [ "${size}" -gt "${max_bytes}" ]; then
++    kept="$(quarantine "${part}" "${out}" over-cap)"
++    die "${name} is ${size} bytes, over --max-bytes; kept as ${kept}"
++  fi
+   have="$(sha256sum "${part}" | cut -d' ' -f1)"
+   if [ "${have}" != "${want}" ]; then
+-    mv "${part}" "${out}.checksum-mismatch"
+-    die "sha256 mismatch for ${name}: got ${have}; kept as ${out}.checksum-mismatch"
++    kept="$(quarantine "${part}" "${out}" checksum-mismatch)"
++    die "sha256 mismatch for ${name}: got ${have}; kept as ${kept}"
+   fi
+   mv "${part}" "${out}"
+   printf 'downloaded: %s (%s bytes, sha256 verified)\n' "${out}" "${size}"
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/fetch_samples.py datasets/scripts/fetch_samples.py
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/fetch_samples.py	2026-11-11 19:23:29.893034118 -0600
++++ datasets/scripts/fetch_samples.py	2026-11-11 19:43:30.942280635 -0600
+@@ -2,9 +2,18 @@
+ """Bounded sample fetcher and assembler for the ScholarChain datasets (Phase 3, decisions D1, D2, D8).
+ 
+ Default mode fetches only what datasets/samples needs, at most `sample_mode.max_requests_per_source_per_run`
+-requests per source per run (read from datasets/dataset-manifest.yaml), one request per second per source.
+-It never downloads a full corpus. Raw responses are cached under datasets/raw/sample-cache/ (gitignored,
+-never overwritten or deleted), so a second run makes zero requests and rewrites nothing.
++requests per source per run and at least `sample_mode.min_seconds_between_requests_per_source` seconds between
++requests to one source (both read from datasets/dataset-manifest.yaml). It never downloads a full corpus.
++
++Local cache and privacy (exactly what is kept):
++  * Raw responses are cached under datasets/raw/sample-cache/ (gitignored). The cache keeps the FULL
++    responses as received, including OpenAlex abstract_inverted_index, Crossref abstract, and ORCID
++    biographies, keywords and other personal fields. It is never committed and never uploaded.
++  * A cached file is never overwritten or deleted by this script, so a second run makes zero requests and
++    rewrites nothing. Only the human may delete the cache; a deleted entry is fetched again on the next run.
++  * Committed samples (datasets/samples/) and anything bound for S3 are trimmed by the assemble stage:
++    no abstracts, no biographies, no keywords, no contact fields. The ORCID sample keeps only the iD,
++    names and affiliation (organization) names (decision P3-9).
+ 
+ Stages: dblp, crossref, openalex, orcid (network, cached), assemble (offline, writes datasets/samples/).
+ 
+@@ -12,7 +21,7 @@
+   SCHOLARCHAIN_CONTACT_EMAIL        optional, adds the Crossref `mailto` parameter
+   SCHOLARCHAIN_OPENALEX_API_KEY     optional, sent as a bearer header to OpenAlex (a secret)
+ 
+-Run with: python3 -I datasets/scripts/fetch_samples.py [--stage STAGE ...] [--retry-failed]
++Run with: python3 -B datasets/scripts/fetch_samples.py [--stage STAGE ...] [--retry-failed]
+ """
+ import argparse
+ import json
+@@ -35,7 +44,7 @@
+ LOG = DATASETS / "raw" / "logs" / "requests.jsonl"
+ SAMPLES = DATASETS / "samples"
+ USER_AGENT = "ScholarChainSampleFetcher/0.1 (course project; bounded sample mode)"
+-MIN_INTERVAL_S = 1.0
++MIN_INTERVAL_S = 1.0  # fallback; main() replaces it with the manifest's sample_mode.min_seconds_between_requests_per_source
+ 
+ # Real DBLP record keys to try. A key that does not exist is cached as a failure and not retried.
+ DBLP_KEYS = [
+@@ -77,9 +86,19 @@
+     return s.lower()
+ 
+ 
++ASCII_WS = " \t\n\r\f\v"
++
++
+ def norm_orcid(raw):
+-    s = re.sub(r"^https?://orcid\.org/", "", raw.strip(), flags=re.I)
+-    return s.upper() if re.fullmatch(r"\d{4}-\d{4}-\d{4}-\d{3}[\dXx]", s) else None
++    """The single ORCID rule (decision P3-4), the same as core's Scala version. Trim ASCII whitespace only,
++    strip a case-insensitive http:// or https:// prefix, optionally followed by www., then orcid.org/,
++    upper-case a final x, and require dddd-dddd-dddd-dddX with ASCII digits. Returns the bare iD, or None
++    for REJECT."""
++    s = raw.strip(ASCII_WS)
++    s = re.sub(r"^https?://(www\.)?orcid\.org/", "", s, flags=re.I)
++    if s.endswith("x"):
++        s = s[:-1] + "X"
++    return s if re.fullmatch(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]", s) else None
+ 
+ 
+ def safe(name):
+@@ -263,18 +282,26 @@
+     }
+ 
+ 
++AFFILIATION_SECTIONS = ("employments", "educations")
++
++
+ def trim_orcid(r):
++    """Decision P3-9: keep only the iD, the names and the affiliation (organization) names. Biographies,
++    keywords, contact fields, other names, works and every other section are dropped."""
+     ident = (r.get("orcid-identifier") or {}).get("path")
+     nm = ((r.get("person") or {}).get("name") or {})
+     given = (nm.get("given-names") or {}).get("value")
+     family = (nm.get("family-name") or {}).get("value")
+-    dois = []
+-    for g in ((r.get("activities-summary") or {}).get("works") or {}).get("group", []):
+-        for e in (g.get("external-ids") or {}).get("external-id", []):
+-            if (e.get("external-id-type") or "").lower() == "doi" and e.get("external-id-value"):
+-                dois.append(norm_doi(e["external-id-value"]))
+-    return {"orcid": ident, "given_names": given, "family_name": family,
+-            "work_dois_first_20": sorted(set(dois))[:20], "work_doi_count_total": len(set(dois))}
++    orgs = []
++    acts = r.get("activities-summary") or {}
++    for sec in AFFILIATION_SECTIONS:
++        for g in (acts.get(sec) or {}).get("affiliation-group", []):
++            for summ in g.get("summaries", []):
++                for body in summ.values():
++                    name = ((body or {}).get("organization") or {}).get("name")
++                    if name:
++                        orgs.append(name)
++    return {"orcid": ident, "given_names": given, "family_name": family, "affiliation_names": sorted(set(orgs))}
+ 
+ 
+ def stage_assemble():
+@@ -296,7 +323,7 @@
+             parts.append(ET.tostring(child, encoding="unicode").strip())
+     if parts:
+         text = ('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Real DBLP records fetched 2026-11-11 from the DBLP '
+-                'record API. CC0 1.0 (secondary ODC-BY 1.0). Not synthetic. -->\n<dblp>\n'
++                'record API. CC0 1.0 (secondary ODC-BY). Not synthetic. -->\n<dblp>\n'
+                 + "\n".join(parts) + "\n</dblp>\n")
+         if write_if_changed(SAMPLES / "dblp" / "dblp_real_sample.xml", text):
+             changed.append("dblp")
+@@ -310,7 +337,9 @@
+     ap.add_argument("--retry-failed", action="store_true", help="re-request cached failures")
+     ap.add_argument("--max-requests", type=int, help="lower the per-source cap for this run (never raises it)")
+     a = ap.parse_args()
++    global MIN_INTERVAL_S
+     cfg = dict(load_manifest()["sample_mode"])
++    MIN_INTERVAL_S = float(cfg["min_seconds_between_requests_per_source"])
+     if a.max_requests is not None:
+         cfg["max_requests_per_source_per_run"] = min(cfg["max_requests_per_source_per_run"], a.max_requests)
+     stages = a.stage or ["dblp", "crossref", "openalex", "orcid", "assemble"]
+Binary files /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/__pycache__/fetch_samples.cpython-310.pyc and datasets/scripts/__pycache__/fetch_samples.cpython-310.pyc differ
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/test_validate_manifest.py datasets/scripts/test_validate_manifest.py
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/test_validate_manifest.py	2026-11-11 19:23:53.281536526 -0600
++++ datasets/scripts/test_validate_manifest.py	2026-11-11 19:44:06.700158685 -0600
+@@ -1,9 +1,15 @@
+ #!/usr/bin/env python3
+-"""Negative tests for validate_manifest.py (decision D6). Works on scratch copies in a temporary directory;
+-committed files are never changed. Exit code 0 when the validator passes the real manifest and fails every
+-deliberately broken copy.
++"""Tests for validate_manifest.py and the ORCID rule of fetch_samples.py (decisions D6, P3-3, P3-4).
+ 
+-Usage: python3 -I datasets/scripts/test_validate_manifest.py
++Manifest cases work on scratch copies in a temporary directory; committed files are never changed.
++  * a CONTROL case (an unmodified copy, round-tripped through yaml.safe_dump) must pass with rc 0;
++  * every broken copy must fail with rc 1 AND print the expected error text, so a case cannot pass for an
++    unrelated reason;
++  * the DBLP record regex is tested with key= in first and later attribute positions (mdate first);
++  * the ORCID normalization is tested with the five agreed inputs (identical to core's Scala tests).
++Exit code 0 when all pass.
++
++Usage: python3 -B datasets/scripts/test_validate_manifest.py
+ """
+ import shutil
+ import subprocess
+@@ -11,14 +17,19 @@
+ import tempfile
+ from pathlib import Path
+ 
+-import yaml
++sys.dont_write_bytecode = True
++import yaml  # noqa: E402
+ 
+ DATASETS = Path(__file__).resolve().parent.parent
+-VALIDATOR = DATASETS / "scripts" / "validate_manifest.py"
++SCRIPTS = DATASETS / "scripts"
++VALIDATOR = SCRIPTS / "validate_manifest.py"
++sys.path.insert(0, str(SCRIPTS))
++import fetch_samples  # noqa: E402
++import validate_manifest  # noqa: E402
+ 
+ 
+ def run(root):
+-    p = subprocess.run([sys.executable, "-I", str(VALIDATOR), "--root", str(root)], capture_output=True, text=True)
++    p = subprocess.run([sys.executable, "-I", "-B", str(VALIDATOR), "--root", str(root)], capture_output=True, text=True)
+     return p.returncode, p.stdout.strip()
+ 
+ 
+@@ -35,44 +46,94 @@
+     (root / "dataset-manifest.yaml").write_text(yaml.safe_dump(m, sort_keys=False), encoding="utf-8")
+ 
+ 
++ORCID_CASES = [
++    ("0000-0002-1825-0097", "0000-0002-1825-0097"),
++    ("HTTPS://ORCID.ORG/0000-0002-1825-0097", "0000-0002-1825-0097"),
++    ("http://www.orcid.org/0000-0002-1694-233x", "0000-0002-1694-233X"),
++    ("  https://orcid.org/0000-0002-1825-0097 ", "0000-0002-1825-0097"),
++    ("https://orcid.org/0000-0002-1825-009", None),
++]
++
++
+ def main():
+     failures = 0
++
++    def check(label, ok, detail=""):
++        nonlocal failures
++        print("%s: %s %s" % ("ok  " if ok else "FAIL", label, detail))
++        failures += not ok
++
+     rc, out = run(DATASETS)
+-    print("real manifest: rc=%d  %s" % (rc, out))
+-    failures += rc != 0
++    check("real manifest", rc == 0, "rc=%d  %s" % (rc, out))
++
+     with tempfile.TemporaryDirectory() as tmp:
+-        cases = {}
++        root, m = scratch(tmp, "control")
++        save(root, m)
++        rc, out = run(root)
++        check("control: unmodified round-trip copy passes", rc == 0 and out.startswith("OK:"), "rc=%d %s" % (rc, out[:80]))
++
++        cases = []  # (label, root, expected error text)
+         root, m = scratch(tmp, "missing_field")
+         del m["datasets"]["crossref"]["privacy_notes"]
+         save(root, m)
+-        cases["missing field (crossref.privacy_notes)"] = root
++        cases.append(("missing field (crossref.privacy_notes)", root, "crossref: missing or empty field 'privacy_notes'"))
+         root, m = scratch(tmp, "checksum")
+         save(root, m)
+         with open(root / "samples" / "orcid" / "records_sample.jsonl", "a", encoding="utf-8") as f:
+             f.write("{}\n")
+-        cases["sample checksum mismatch (orcid sample edited)"] = root
++        cases.append(("sample checksum mismatch (orcid sample edited)", root,
++                      "sample samples/orcid/records_sample.jsonl: sha256 mismatch"))
+         root, m = scratch(tmp, "cap")
+         del m["datasets"]["openalex"]["caps"]["max_bytes"]
+         save(root, m)
+-        cases["missing cap (openalex.caps.max_bytes)"] = root
++        cases.append(("missing cap (openalex.caps.max_bytes)", root,
++                      "openalex.caps.max_bytes must be a positive integer (missing cap)"))
+         root, m = scratch(tmp, "unlisted")
+         save(root, m)
+         (root / "samples" / "dblp" / "extra.xml").write_text("<dblp/>", encoding="utf-8")
+-        cases["unlisted sample file"] = root
++        cases.append(("unlisted sample file", root, "sample file samples/dblp/extra.xml is not listed in the manifest"))
+         root, m = scratch(tmp, "cited")
+         m["datasets"]["dblp"]["license"]["cite"] = []
+         save(root, m)
+-        cases["CITED fact without citation (dblp.license)"] = root
++        cases.append(("CITED fact without citation (dblp.license)", root, "dblp.license: CITED needs a cite list"))
+         root, m = scratch(tmp, "rawbucket")
+         old_var = "SCHOLARCHAIN_" + "RAW" + "_BUCKET"
+         m["datasets"]["dblp"]["s3_prefixes"][0] = "s3://${%s}/raw/dblp/x/" % old_var
+         save(root, m)
+-        cases["retired bucket variable in s3_prefixes (R-4)"] = root
+-        for label, root in cases.items():
++        cases.append(("retired bucket variable in s3_prefixes (R-4)", root, "retired bucket variable"))
++        root, m = scratch(tmp, "pacing")
++        del m["sample_mode"]["min_seconds_between_requests_per_source"]
++        save(root, m)
++        cases.append(("missing pacing value (sample_mode.min_seconds_between_requests_per_source)", root,
++                      "sample_mode.min_seconds_between_requests_per_source must be a positive number"))
++        for label, root, expected in cases:
+             rc, out = run(root)
+-            first = out.splitlines()[:3]
+-            print("broken: %s -> rc=%d %s" % (label, rc, " | ".join(x.strip() for x in first)))
+-            failures += rc == 0
++            check("broken: %s" % label, rc == 1 and expected in out,
++                  "rc=%d expected-text-present=%s" % (rc, expected in out))
++
++    # DBLP record regex: key= in any attribute position (finding 14).
++    xml_cases = [
++        ('<article key="a/b/C1" mdate="2020-01-01">', 1),
++        ('<article mdate="2020-01-01" key="a/b/C2">', 1),
++        ("<inproceedings mdate='2020-01-01' publtype='x' key='a/b/C3'>", 1),
++        ('<www mdate="2020-01-01" key="homepages/x/Y">', 1),
++        ('<article mdate="2020-01-01">', 0),
++        ('<article-x key="a">', 0),
++        ('<article mdate="k key=1">', 0),
++    ]
++    for text, want in xml_cases:
++        got = validate_manifest.count_records(Path("x.xml"), text)
++        check("dblp record regex %s" % text, got == want, "got %d want %d" % (got, want))
++    validate_manifest.errors.clear()
++
++    # ORCID normalization: the five agreed inputs (decision P3-4).
++    for raw, want in ORCID_CASES:
++        got = fetch_samples.norm_orcid(raw)
++        check("orcid %r" % raw, got == want, "got %r want %r" % (got, want))
++    # Unicode whitespace is not trimmed and non-ASCII digits are rejected (ASCII-only rule).
++    check("orcid unicode space is not trimmed", fetch_samples.norm_orcid(" 0000-0002-1825-0097") is None)
++    check("orcid non-ASCII digits rejected", fetch_samples.norm_orcid("٠٠٠٠-0002-1825-0097") is None)
++
+     print("RESULT:", "PASS" if failures == 0 else "FAIL (%d)" % failures)
+     return 1 if failures else 0
+ 
+diff -ruN -x sample-cache /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/validate_manifest.py datasets/scripts/validate_manifest.py
+--- /tmp/claude-1001/-home-majorandres-scholarchain/c6a403ad-73d7-4ed1-93ca-9183fbc1d67f/scratchpad/pre-repair-02/datasets/scripts/validate_manifest.py	2026-11-11 19:23:53.131936532 -0600
++++ datasets/scripts/validate_manifest.py	2026-11-11 19:43:36.801774161 -0600
+@@ -6,7 +6,7 @@
+ is listed, exists, matches its sha256 and record count, and carries a license; synthetic samples are
+ labelled in the manifest and in the file; identifiers link across the four sources.
+ 
+-Usage: python3 -I datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE]
++Usage: python3 -B datasets/scripts/validate_manifest.py [--root DATASETS_DIR] [--manifest FILE]
+ Exit code 0 when valid, 1 when any check fails.
+ """
+ import argparse
+@@ -26,6 +26,10 @@
+ STATUSES = {"CITED", "UNVERIFIED", "PROJECT-CHOSEN", "MEASURED"}
+ DBLP_TYPES = "article|inproceedings|proceedings|book|incollection|phdthesis|mastersthesis|www|data"
+ 
++# A record start tag whose key attribute may be in any position (for example mdate before key).
++_ATTR = r"""\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*')"""
++DBLP_RECORD_RE = r"""<(?:%s)(?:%s)*?\s+key\s*=\s*(?:"[^"]*"|'[^']*')""" % (DBLP_TYPES, _ATTR)
++
+ errors = []
+ 
+ 
+@@ -80,7 +84,7 @@
+             except ValueError:
+                 err("%s line %d is not valid JSON" % (path.name, i))
+         return n
+-    return len(re.findall(r"<(?:%s)\s+key=" % DBLP_TYPES, text))
++    return len(re.findall(DBLP_RECORD_RE, text))
+ 
+ 
+ def dois_in(text, kind):
+@@ -125,6 +129,9 @@
+             err("sample_mode.%s must be a positive integer" % k)
+     if isinstance(sm.get("max_requests_per_source_per_run"), int) and sm["max_requests_per_source_per_run"] > 50:
+         err("sample_mode.max_requests_per_source_per_run exceeds the D8 limit of 50")
++    pace = sm.get("min_seconds_between_requests_per_source")
++    if not (isinstance(pace, (int, float)) and not isinstance(pace, bool) and pace > 0):
++        err("sample_mode.min_seconds_between_requests_per_source must be a positive number (fetch_samples.py reads it)")
+     ds = m.get("datasets") or {}
+     for name in DATASETS:
+         if name not in ds:

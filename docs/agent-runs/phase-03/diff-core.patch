@@ -1,0 +1,3723 @@
+diff --git a/modules/core/src/main/resources/scholarchain.conf b/modules/core/src/main/resources/scholarchain.conf
+new file mode 100644
+index 0000000..1444104
+--- /dev/null
++++ b/modules/core/src/main/resources/scholarchain.conf
+@@ -0,0 +1,91 @@
++# ScholarChain versioned configuration. Overrides scholarchain-defaults.conf.
++# Environment variables win: each key that can be overridden ends with an optional ${?VAR}
++# reference. A key with no default and no variable set is missing, and the load fails.
++# Secrets: only secret IDs (names or ARNs of AWS Secrets Manager entries) come from the
++# environment. Secret values never appear here.
++
++scholarchain {
++  storage {
++    region = ${?SCHOLARCHAIN_AWS_REGION}
++    dataBucket = ${?SCHOLARCHAIN_DATA_BUCKET}
++    vectorBucket = ${?SCHOLARCHAIN_VECTOR_BUCKET}
++    vectorIndex = ${?SCHOLARCHAIN_VECTOR_INDEX}
++    neptuneEndpoint = ${?SCHOLARCHAIN_NEPTUNE_ENDPOINT}
++    neptunePort = ${?SCHOLARCHAIN_NEPTUNE_PORT}
++    dynamoTable = ${?SCHOLARCHAIN_DYNAMODB_TABLE}
++    prefixes {
++      raw = ${?SCHOLARCHAIN_PREFIX_RAW}
++      hadoop = ${?SCHOLARCHAIN_PREFIX_HADOOP}
++      resolved = ${?SCHOLARCHAIN_PREFIX_RESOLVED}
++      graph = ${?SCHOLARCHAIN_PREFIX_GRAPH}
++      metrics = ${?SCHOLARCHAIN_PREFIX_METRICS}
++      evidence = ${?SCHOLARCHAIN_PREFIX_EVIDENCE}
++      runs = ${?SCHOLARCHAIN_PREFIX_RUNS}
++    }
++  }
++
++  graph {
++    policyVersion = "graph-policy-v1"
++    policyVersion = ${?SCHOLARCHAIN_GRAPH_POLICY_VERSION}
++    metricVersion = "metrics-v1"
++    metricVersion = ${?SCHOLARCHAIN_METRIC_VERSION}
++  }
++
++  entityResolution {
++    policyVersion = "er-policy-v1"
++    policyVersion = ${?SCHOLARCHAIN_ER_POLICY_VERSION}
++    acceptThreshold = ${?SCHOLARCHAIN_ER_ACCEPT_THRESHOLD}
++    rejectThreshold = ${?SCHOLARCHAIN_ER_REJECT_THRESHOLD}
++    maxAdjudicationsPerRun = ${?SCHOLARCHAIN_ER_MAX_ADJUDICATIONS}
++  }
++
++  algorithms {
++    bridge {
++      topK = ${?SCHOLARCHAIN_BRIDGE_TOP_K}
++      minEdgeWeight = ${?SCHOLARCHAIN_BRIDGE_MIN_EDGE_WEIGHT}
++      maxPathLength = ${?SCHOLARCHAIN_BRIDGE_MAX_PATH_LENGTH}
++    }
++    community {
++      resolution = ${?SCHOLARCHAIN_COMMUNITY_RESOLUTION}
++      maxIterations = ${?SCHOLARCHAIN_COMMUNITY_MAX_ITERATIONS}
++      randomSeed = ${?SCHOLARCHAIN_COMMUNITY_SEED}
++    }
++  }
++
++  llm {
++    provider = ${?SCHOLARCHAIN_LLM_PROVIDER}
++    synthesisModelId = ${?SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID}
++    adjudicationModelId = ${?SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID}
++    maxOutputTokens = ${?SCHOLARCHAIN_LLM_MAX_OUTPUT_TOKENS}
++    maxTokensPerRun = ${?SCHOLARCHAIN_LLM_MAX_TOKENS_PER_RUN}
++    maxConcurrency = ${?SCHOLARCHAIN_LLM_MAX_CONCURRENCY}
++    anthropicSecretId = ${?SCHOLARCHAIN_ANTHROPIC_SECRET_ID}
++  }
++
++  embedding {
++    provider = ${?SCHOLARCHAIN_EMBEDDING_PROVIDER}
++    modelId = ${?SCHOLARCHAIN_EMBEDDING_MODEL_ID}
++    dimension = ${?SCHOLARCHAIN_EMBEDDING_DIMENSION}
++    maxConcurrency = ${?SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY}
++    voyageSecretId = ${?SCHOLARCHAIN_VOYAGE_SECRET_ID}
++  }
++
++  datasets {
++    dblp {
++      maxRecords = ${?SCHOLARCHAIN_DATASET_DBLP_MAX_RECORDS}
++      maxBytes = ${?SCHOLARCHAIN_DATASET_DBLP_MAX_BYTES}
++    }
++    openalex {
++      maxRecords = ${?SCHOLARCHAIN_DATASET_OPENALEX_MAX_RECORDS}
++      maxBytes = ${?SCHOLARCHAIN_DATASET_OPENALEX_MAX_BYTES}
++    }
++    crossref {
++      maxRecords = ${?SCHOLARCHAIN_DATASET_CROSSREF_MAX_RECORDS}
++      maxBytes = ${?SCHOLARCHAIN_DATASET_CROSSREF_MAX_BYTES}
++    }
++    orcid {
++      maxRecords = ${?SCHOLARCHAIN_DATASET_ORCID_MAX_RECORDS}
++      maxBytes = ${?SCHOLARCHAIN_DATASET_ORCID_MAX_BYTES}
++    }
++  }
++}
+diff --git a/modules/core/src/main/resources/scholarchain-defaults.conf b/modules/core/src/main/resources/scholarchain-defaults.conf
+new file mode 100644
+index 0000000..a8be32c
+--- /dev/null
++++ b/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -0,0 +1,70 @@
++# ScholarChain built-in defaults (lowest precedence). Config layout version 1.
++# Keys with no default here are REQUIRED and come from environment variables through the
++# versioned file scholarchain.conf: region, buckets, vector index, store endpoints, table name,
++# model IDs and the embedding dimension. No secret value appears in any configuration file.
++# Provisional values (marked below) are planning defaults, to be confirmed by the human.
++
++scholarchain {
++  configVersion = 1
++
++  storage {
++    neptunePort = 8182
++    prefixes {
++      raw = "raw/"
++      hadoop = "hadoop/"
++      resolved = "resolved/"
++      graph = "graph/"
++      metrics = "metrics/"
++      evidence = "evidence/"
++      runs = "runs/"
++    }
++  }
++
++  graph {
++    policyVersion = "graph-policy-default"
++    metricVersion = "metrics-default"
++    # PROVISIONAL windows (label -> inclusive year range).
++    windows {
++      w2015_2019 { startYear = 2015, endYear = 2019 }
++      w2020_2024 { startYear = 2020, endYear = 2024 }
++    }
++  }
++
++  entityResolution {
++    policyVersion = "er-policy-default"
++    # PROVISIONAL. Scores in (rejectThreshold, acceptThreshold) are the unresolved band that
++    # may go to bounded LLM adjudication.
++    acceptThreshold = 0.90
++    rejectThreshold = 0.40
++    maxAdjudicationsPerRun = 1000
++  }
++
++  algorithms {
++    # PROVISIONAL bridge and community algorithm parameters.
++    bridge { topK = 20, minEdgeWeight = 0.0, maxPathLength = 4 }
++    community { resolution = 1.0, maxIterations = 10, randomSeed = 441 }
++  }
++
++  llm {
++    # Instructor-approved fallback: Anthropic API for synthesis and adjudication (Bedrock
++    # quotas are 0 on this account). Switch with SCHOLARCHAIN_LLM_PROVIDER=bedrock.
++    provider = "anthropic"
++    maxOutputTokens = 1024
++    maxTokensPerRun = 200000
++    maxConcurrency = 2
++  }
++
++  embedding {
++    provider = "voyage"
++    maxConcurrency = 2
++  }
++
++  # Caps per source (records, bytes). Source of these values: datasets/dataset-manifest.yaml
++  # (datasets.*.caps).
++  datasets {
++    dblp { maxRecords = 400000, maxBytes = 4294967296 }
++    openalex { maxRecords = 100000, maxBytes = 2147483648 }
++    crossref { maxRecords = 100000, maxBytes = 2147483648 }
++    orcid { maxRecords = 50000, maxBytes = 1073741824 }
++  }
++}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+new file mode 100644
+index 0000000..8277313
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -0,0 +1,359 @@
++package org.scholarchain.core
++
++import com.typesafe.config.{
++  Config,
++  ConfigException,
++  ConfigFactory,
++  ConfigRenderOptions,
++  ConfigResolveOptions,
++  ConfigValueFactory
++}
++
++import scala.collection.mutable.ListBuffer
++import scala.util.control.NonFatal
++
++sealed trait LlmProvider extends WireValue
++object LlmProvider extends WireEnum[LlmProvider]("LlmProvider") {
++  case object BedrockLlm extends LlmProvider { val wire = "bedrock" }
++  case object AnthropicLlm extends LlmProvider { val wire = "anthropic" }
++
++  protected def members: List[LlmProvider] = List(BedrockLlm, AnthropicLlm)
++}
++
++sealed trait EmbeddingProvider extends WireValue
++object EmbeddingProvider extends WireEnum[EmbeddingProvider]("EmbeddingProvider") {
++  case object BedrockEmbedding extends EmbeddingProvider { val wire = "bedrock" }
++  case object VoyageEmbedding extends EmbeddingProvider { val wire = "voyage" }
++
++  protected def members: List[EmbeddingProvider] = List(BedrockEmbedding, VoyageEmbedding)
++}
++
++final case class StoragePrefixes(
++    raw: String,
++    hadoop: String,
++    resolved: String,
++    graph: String,
++    metrics: String,
++    evidence: String,
++    runs: String
++)
++
++final case class StorageConfig(
++    region: String,
++    dataBucket: String,
++    vectorBucket: String,
++    vectorIndex: String,
++    neptuneEndpoint: String,
++    neptunePort: Int,
++    dynamoTable: String,
++    prefixes: StoragePrefixes
++)
++
++final case class GraphConfig(
++    policyVersion: String,
++    metricVersion: String,
++    windows: Map[String, TimeWindow]
++)
++
++final case class EntityResolutionConfig(
++    policyVersion: String,
++    acceptThreshold: Double,
++    rejectThreshold: Double,
++    maxAdjudicationsPerRun: Int
++)
++
++final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: Int)
++final case class CommunityConfig(resolution: Double, maxIterations: Int, randomSeed: Long)
++final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfig)
++
++final case class LlmConfig(
++    provider: LlmProvider,
++    synthesisModelId: String,
++    adjudicationModelId: String,
++    maxOutputTokens: Int,
++    maxTokensPerRun: Long,
++    maxConcurrency: Int,
++    anthropicSecretId: Option[String]
++)
++
++final case class EmbeddingConfig(
++    provider: EmbeddingProvider,
++    modelId: String,
++    dimension: Int,
++    maxConcurrency: Int,
++    voyageSecretId: Option[String]
++)
++
++final case class DatasetCap(maxRecords: Long, maxBytes: Long)
++
++/** Caps per source token: dblp, openalex, crossref, orcid. */
++final case class DatasetsConfig(caps: Map[SourceType, DatasetCap])
++
++final case class ScholarChainConfig(
++    configVersion: Int,
++    storage: StorageConfig,
++    graph: GraphConfig,
++    entityResolution: EntityResolutionConfig,
++    algorithms: AlgorithmConfig,
++    llm: LlmConfig,
++    embedding: EmbeddingConfig,
++    datasets: DatasetsConfig
++)
++
++/** Configuration loader.
++  *
++  * Precedence, lowest to highest:
++  *   1. built-in defaults: classpath resource `scholarchain-defaults.conf`;
++  *   2. the versioned file: classpath resource `scholarchain.conf`, which overrides the defaults
++  *      and declares, per key, the optional environment override `key = ${?SCHOLARCHAIN_...}`;
++  *   3. environment variables, supplied as a Map (the process environment by default). An
++  *      environment variable replaces the value of the key that references it.
++  *
++  * Only variables named in the versioned file take effect. Process system properties are not
++  * consulted. Secrets appear only as secret IDs (references to AWS Secrets Manager entries), never
++  * as values. Required keys have no default: a missing one fails the load.
++  */
++object ConfigLoader {
++
++  val DefaultsResource: String = "scholarchain-defaults.conf"
++  val VersionedResource: String = "scholarchain.conf"
++  val Root: String = "scholarchain"
++
++  /** Only variables with this prefix are read. */
++  val EnvPrefix: String = "SCHOLARCHAIN_"
++
++  private val EnvName = "^[A-Za-z_][A-Za-z0-9_]*$"
++
++  private def envConfig(env: Map[String, String]): Config = {
++    var c = ConfigFactory.empty()
++    env.foreach { case (k, v) =>
++      if (k.startsWith(EnvPrefix) && k.matches(EnvName))
++        c = c.withValue(k, ConfigValueFactory.fromAnyRef(v))
++    }
++    c
++  }
++
++  def classpathDefaults(): Config =
++    ConfigFactory.parseResources(getClass.getClassLoader, DefaultsResource)
++
++  def classpathVersioned(): Config =
++    ConfigFactory.parseResources(getClass.getClassLoader, VersionedResource)
++
++  /** Layers the three sources into a resolved Config (throws ConfigException on unresolved required
++    * substitutions).
++    */
++  def resolve(defaults: Config, versioned: Config, env: Map[String, String]): Config =
++    // The environment is merged in as the lowest layer at the root, so that `${?VAR}` in the
++    // versioned file finds it. (resolveWith cannot be used: Typesafe Config fails with "replace in
++    // parent not possible" when an optional substitution overrides a default.)
++    versioned
++      .withFallback(defaults)
++      .withFallback(envConfig(env))
++      .resolve(ConfigResolveOptions.defaults().setUseSystemEnvironment(false))
++
++  def load(env: Map[String, String]): Either[List[String], ScholarChainConfig] =
++    load(classpathDefaults(), classpathVersioned(), env)
++
++  def load(
++      defaults: Config,
++      versioned: Config,
++      env: Map[String, String]
++  ): Either[List[String], ScholarChainConfig] =
++    try {
++      val c = resolve(defaults, versioned, env)
++      parse(c)
++    } catch {
++      case e: ConfigException => Left(List("configuration error: " + e.getMessage))
++      case NonFatal(e)        => Left(List("configuration error: " + e.getMessage))
++    }
++
++  /** Loads from the process environment; throws IllegalStateException with every violation. */
++  def loadFromProcessEnvironment(): ScholarChainConfig =
++    load(sys.env) match {
++      case Right(c) => c
++      case Left(es) => throw new IllegalStateException(es.mkString("; "))
++    }
++
++  /** Hash of the resolved configuration for the run manifest: `sha256:` over sorted `path=value`
++    * lines.
++    */
++  def configHash(resolved: Config): String = {
++    val lines = ListBuffer.empty[String]
++    val it = resolved.getConfig(Root).entrySet().iterator()
++    while (it.hasNext) {
++      val e = it.next()
++      lines += (e.getKey + "=" + e.getValue.render(ConfigRenderOptions.concise()))
++    }
++    Hashing.contentHash(lines.toList.sorted(ByteOrder.ordering).mkString("\n"))
++  }
++
++  private def keys(c: Config, path: String): List[String] = {
++    val buf = ListBuffer.empty[String]
++    val it = c.getObject(path).keySet().iterator()
++    while (it.hasNext) buf += it.next()
++    buf.toList.sorted(ByteOrder.ordering)
++  }
++
++  private def opt(c: Config, path: String): Option[String] =
++    if (c.hasPath(path)) Some(c.getString(path)) else None
++
++  private def provider[T <: WireValue](e: WireEnum[T], c: Config, path: String): T = {
++    val s = c.getString(path)
++    e.fromWire(s)
++      .getOrElse(
++        throw new IllegalArgumentException(
++          path + " must be one of " + e.values.map(_.wire).mkString(", ") + ", was " + s
++        )
++      )
++  }
++
++  /** Parses and validates a resolved Config (root key `scholarchain`). */
++  def parse(resolved: Config): Either[List[String], ScholarChainConfig] =
++    try {
++      val c = resolved.getConfig(Root)
++      val pre = c.getConfig("storage.prefixes")
++      val windows = keys(c, "graph.windows").map { k =>
++        k -> TimeWindow(
++          c.getInt("graph.windows." + k + ".startYear"),
++          c.getInt("graph.windows." + k + ".endYear")
++        )
++      }.toMap
++      val caps = SourceType.values.flatMap { s =>
++        val p = "datasets." + s.wire
++        if (c.hasPath(p))
++          List(s -> DatasetCap(c.getLong(p + ".maxRecords"), c.getLong(p + ".maxBytes")))
++        else Nil
++      }.toMap
++      val cfg = ScholarChainConfig(
++        configVersion = c.getInt("configVersion"),
++        storage = StorageConfig(
++          region = c.getString("storage.region"),
++          dataBucket = c.getString("storage.dataBucket"),
++          vectorBucket = c.getString("storage.vectorBucket"),
++          vectorIndex = c.getString("storage.vectorIndex"),
++          neptuneEndpoint = c.getString("storage.neptuneEndpoint"),
++          neptunePort = c.getInt("storage.neptunePort"),
++          dynamoTable = c.getString("storage.dynamoTable"),
++          prefixes = StoragePrefixes(
++            pre.getString("raw"),
++            pre.getString("hadoop"),
++            pre.getString("resolved"),
++            pre.getString("graph"),
++            pre.getString("metrics"),
++            pre.getString("evidence"),
++            pre.getString("runs")
++          )
++        ),
++        graph = GraphConfig(
++          c.getString("graph.policyVersion"),
++          c.getString("graph.metricVersion"),
++          windows
++        ),
++        entityResolution = EntityResolutionConfig(
++          c.getString("entityResolution.policyVersion"),
++          c.getDouble("entityResolution.acceptThreshold"),
++          c.getDouble("entityResolution.rejectThreshold"),
++          c.getInt("entityResolution.maxAdjudicationsPerRun")
++        ),
++        algorithms = AlgorithmConfig(
++          BridgeConfig(
++            c.getInt("algorithms.bridge.topK"),
++            c.getDouble("algorithms.bridge.minEdgeWeight"),
++            c.getInt("algorithms.bridge.maxPathLength")
++          ),
++          CommunityConfig(
++            c.getDouble("algorithms.community.resolution"),
++            c.getInt("algorithms.community.maxIterations"),
++            c.getLong("algorithms.community.randomSeed")
++          )
++        ),
++        llm = LlmConfig(
++          provider(LlmProvider, c, "llm.provider"),
++          c.getString("llm.synthesisModelId"),
++          c.getString("llm.adjudicationModelId"),
++          c.getInt("llm.maxOutputTokens"),
++          c.getLong("llm.maxTokensPerRun"),
++          c.getInt("llm.maxConcurrency"),
++          opt(c, "llm.anthropicSecretId")
++        ),
++        embedding = EmbeddingConfig(
++          provider(EmbeddingProvider, c, "embedding.provider"),
++          c.getString("embedding.modelId"),
++          c.getInt("embedding.dimension"),
++          c.getInt("embedding.maxConcurrency"),
++          opt(c, "embedding.voyageSecretId")
++        ),
++        datasets = DatasetsConfig(caps)
++      )
++      validate(cfg) match {
++        case Nil  => Right(cfg)
++        case errs => Left(errs)
++      }
++    } catch {
++      case e: ConfigException => Left(List("configuration error: " + e.getMessage))
++      case NonFatal(e)        => Left(List("configuration error: " + e.getMessage))
++    }
++
++  /** Semantic rules on a parsed configuration. */
++  def validate(c: ScholarChainConfig): List[String] = {
++    val s = c.storage
++    Checks.all(
++      if (SchemaVersions.SupportedConfig.contains(c.configVersion)) Nil
++      else List("unsupported configVersion " + c.configVersion),
++      Checks.nonEmpty("storage.region", s.region),
++      Checks.nonEmpty("storage.dataBucket", s.dataBucket),
++      Checks.nonEmpty("storage.vectorBucket", s.vectorBucket),
++      Checks.nonEmpty("storage.vectorIndex", s.vectorIndex),
++      Checks.nonEmpty("storage.neptuneEndpoint", s.neptuneEndpoint),
++      Checks.nonEmpty("storage.dynamoTable", s.dynamoTable),
++      Checks.positive("storage.neptunePort", s.neptunePort),
++      Checks.nonEmpty("graph.policyVersion", c.graph.policyVersion),
++      Checks.nonEmpty("graph.metricVersion", c.graph.metricVersion),
++      if (c.graph.windows.isEmpty) List("graph.windows must define at least one window") else Nil,
++      c.graph.windows.toList.sortBy(_._1).flatMap { case (k, w) =>
++        Checks.nested("graph.windows." + k, w)
++      },
++      Checks.unit("entityResolution.acceptThreshold", c.entityResolution.acceptThreshold),
++      Checks.unit("entityResolution.rejectThreshold", c.entityResolution.rejectThreshold),
++      if (c.entityResolution.rejectThreshold < c.entityResolution.acceptThreshold) Nil
++      else List("entityResolution.rejectThreshold must be below acceptThreshold"),
++      Checks.nonNegative(
++        "entityResolution.maxAdjudicationsPerRun",
++        c.entityResolution.maxAdjudicationsPerRun
++      ),
++      Checks.positive("algorithms.bridge.topK", c.algorithms.bridge.topK),
++      Checks
++        .finiteNonNegative("algorithms.bridge.minEdgeWeight", c.algorithms.bridge.minEdgeWeight),
++      Checks.positive("algorithms.bridge.maxPathLength", c.algorithms.bridge.maxPathLength),
++      Checks.positive("algorithms.community.maxIterations", c.algorithms.community.maxIterations),
++      Checks.nonEmpty("llm.synthesisModelId", c.llm.synthesisModelId),
++      Checks.nonEmpty("llm.adjudicationModelId", c.llm.adjudicationModelId),
++      Checks.positive("llm.maxOutputTokens", c.llm.maxOutputTokens),
++      Checks.positive("llm.maxConcurrency", c.llm.maxConcurrency),
++      if (c.llm.maxTokensPerRun > 0) Nil else List("llm.maxTokensPerRun must be > 0"),
++      if (c.llm.provider == LlmProvider.AnthropicLlm && c.llm.anthropicSecretId.isEmpty)
++        List("llm.anthropicSecretId is required when llm.provider is anthropic")
++      else Nil,
++      Checks.nonEmpty("embedding.modelId", c.embedding.modelId),
++      Checks.positive("embedding.dimension", c.embedding.dimension),
++      Checks.positive("embedding.maxConcurrency", c.embedding.maxConcurrency),
++      if (
++        c.embedding.provider == EmbeddingProvider.VoyageEmbedding && c.embedding.voyageSecretId.isEmpty
++      )
++        List("embedding.voyageSecretId is required when embedding.provider is voyage")
++      else Nil,
++      SourceType.values
++        .filter(_ != SourceType.ScholarChain)
++        .flatMap { st =>
++          c.datasets.caps.get(st) match {
++            case None      => List("datasets." + st.wire + " cap is missing")
++            case Some(cap) =>
++              (if (cap.maxRecords > 0) Nil
++               else List("datasets." + st.wire + ".maxRecords must be > 0")) ++
++                (if (cap.maxBytes > 0) Nil
++                 else List("datasets." + st.wire + ".maxBytes must be > 0"))
++          }
++        }
++    )
++  }
++}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Enums.scala b/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+new file mode 100644
+index 0000000..3cb2c99
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+@@ -0,0 +1,144 @@
++package org.scholarchain.core
++
++import upickle.default.{readwriter, ReadWriter}
++
++/** A closed set of values with frozen wire strings. */
++trait WireValue {
++  def wire: String
++}
++
++/** Companion base: provides the uPickle ReadWriter (a JSON string) and the parser. The companion
++  * lists its case objects in `members`.
++  */
++abstract class WireEnum[T <: WireValue](kind: String) {
++
++  protected def members: List[T]
++
++  lazy val values: List[T] = members
++
++  def fromWire(s: String): Option[T] = values.find(_.wire == s)
++
++  implicit val rw: ReadWriter[T] = readwriter[String].bimap[T](
++    _.wire,
++    s =>
++      fromWire(s).getOrElse(
++        throw new IllegalArgumentException(
++          "unknown " + kind + " '" + s + "', expected one of " + values.map(_.wire).mkString(", ")
++        )
++      )
++  )
++}
++
++/** Source dataset type. Wire strings: dblp, openalex, crossref, orcid, scholarchain (derived). */
++sealed trait SourceType extends WireValue
++object SourceType extends WireEnum[SourceType]("SourceType") {
++  case object Dblp extends SourceType { val wire = "dblp" }
++  case object OpenAlex extends SourceType { val wire = "openalex" }
++  case object Crossref extends SourceType { val wire = "crossref" }
++  case object Orcid extends SourceType { val wire = "orcid" }
++
++  /** Internal source: records derived by ScholarChain's own stages (no external dataset). */
++  case object ScholarChain extends SourceType { val wire = "scholarchain" }
++
++  protected def members: List[SourceType] = List(Dblp, OpenAlex, Crossref, Orcid, ScholarChain)
++}
++
++/** Entity-resolution outcome. Wire strings: ACCEPTED, REJECTED, UNRESOLVED, CONFLICT. */
++sealed trait MatchOutcome extends WireValue
++object MatchOutcome extends WireEnum[MatchOutcome]("MatchOutcome") {
++  case object Accepted extends MatchOutcome { val wire = "ACCEPTED" }
++  case object Rejected extends MatchOutcome { val wire = "REJECTED" }
++  case object Unresolved extends MatchOutcome { val wire = "UNRESOLVED" }
++  case object Conflict extends MatchOutcome { val wire = "CONFLICT" }
++
++  protected def members: List[MatchOutcome] = List(Accepted, Rejected, Unresolved, Conflict)
++}
++
++/** Evidence type. */
++sealed trait EvidenceType extends WireValue
++object EvidenceType extends WireEnum[EvidenceType]("EvidenceType") {
++  case object Publication extends EvidenceType { val wire = "PUBLICATION" }
++  case object CoauthorEdge extends EvidenceType { val wire = "COAUTHOR_EDGE" }
++  case object Metric extends EvidenceType { val wire = "METRIC" }
++  case object PathEvidence extends EvidenceType { val wire = "PATH" }
++  case object Community extends EvidenceType { val wire = "COMMUNITY" }
++  case object Bridge extends EvidenceType { val wire = "BRIDGE" }
++  case object Profile extends EvidenceType { val wire = "PROFILE" }
++
++  protected def members: List[EvidenceType] =
++    List(Publication, CoauthorEdge, Metric, PathEvidence, Community, Bridge, Profile)
++}
++
++/** The six collaboration metrics. They stay separate. Wire strings: P_r, C_r, T_r, A_r, M_r, W_r.
++  */
++sealed trait CollaborationMetric extends WireValue
++object CollaborationMetric extends WireEnum[CollaborationMetric]("CollaborationMetric") {
++  case object PR extends CollaborationMetric { val wire = "P_r" }
++  case object CR extends CollaborationMetric { val wire = "C_r" }
++  case object TR extends CollaborationMetric { val wire = "T_r" }
++  case object AR extends CollaborationMetric { val wire = "A_r" }
++  case object MR extends CollaborationMetric { val wire = "M_r" }
++  case object WR extends CollaborationMetric { val wire = "W_r" }
++
++  protected def members: List[CollaborationMetric] = List(PR, CR, TR, AR, MR, WR)
++}
++
++/** Allowlisted runtime query operations (no free-form database code). */
++sealed trait QueryOperation extends WireValue
++object QueryOperation extends WireEnum[QueryOperation]("QueryOperation") {
++  case object CoauthorLookup extends QueryOperation { val wire = "COAUTHOR_LOOKUP" }
++  case object TopCollaborators extends QueryOperation { val wire = "TOP_COLLABORATORS" }
++  case object ShortestPath extends QueryOperation { val wire = "SHORTEST_PATH" }
++  case object CommunityOf extends QueryOperation { val wire = "COMMUNITY_OF" }
++  case object BridgeResearchers extends QueryOperation { val wire = "BRIDGE_RESEARCHERS" }
++  case object MetricLookup extends QueryOperation { val wire = "METRIC_LOOKUP" }
++  case object ProfileSummary extends QueryOperation { val wire = "PROFILE_SUMMARY" }
++
++  protected def members: List[QueryOperation] =
++    List(
++      CoauthorLookup,
++      TopCollaborators,
++      ShortestPath,
++      CommunityOf,
++      BridgeResearchers,
++      MetricLookup,
++      ProfileSummary
++    )
++}
++
++/** Claim verification status. */
++sealed trait VerificationStatus extends WireValue
++object VerificationStatus extends WireEnum[VerificationStatus]("VerificationStatus") {
++  case object Supported extends VerificationStatus { val wire = "SUPPORTED" }
++  case object Weakened extends VerificationStatus { val wire = "WEAKENED" }
++  case object Unsupported extends VerificationStatus { val wire = "UNSUPPORTED" }
++  case object Removed extends VerificationStatus { val wire = "REMOVED" }
++
++  protected def members: List[VerificationStatus] = List(Supported, Weakened, Unsupported, Removed)
++}
++
++/** Graph node type. */
++sealed trait NodeType extends WireValue
++object NodeType extends WireEnum[NodeType]("NodeType") {
++  case object ResearcherNode extends NodeType { val wire = "RESEARCHER" }
++  case object WorkNode extends NodeType { val wire = "WORK" }
++  case object VenueNode extends NodeType { val wire = "VENUE" }
++  case object InstitutionNode extends NodeType { val wire = "INSTITUTION" }
++  case object TopicNode extends NodeType { val wire = "TOPIC" }
++
++  protected def members: List[NodeType] =
++    List(ResearcherNode, WorkNode, VenueNode, InstitutionNode, TopicNode)
++}
++
++/** Graph edge type. */
++sealed trait EdgeType extends WireValue
++object EdgeType extends WireEnum[EdgeType]("EdgeType") {
++  case object Coauthor extends EdgeType { val wire = "COAUTHOR" }
++  case object AuthoredBy extends EdgeType { val wire = "AUTHORED_BY" }
++  case object PublishedIn extends EdgeType { val wire = "PUBLISHED_IN" }
++  case object AffiliatedWith extends EdgeType { val wire = "AFFILIATED_WITH" }
++  case object HasTopic extends EdgeType { val wire = "HAS_TOPIC" }
++
++  protected def members: List[EdgeType] =
++    List(Coauthor, AuthoredBy, PublishedIn, AffiliatedWith, HasTopic)
++}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala b/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala
+new file mode 100644
+index 0000000..3be0ddf
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/Hashing.scala
+@@ -0,0 +1,113 @@
++package org.scholarchain.core
++
++import java.nio.charset.StandardCharsets
++import java.security.MessageDigest
++import java.text.Normalizer
++import java.util.Locale
++
++/** Canonical byte encoding and hashing used by every stable ID (contract: ID format v1).
++  *
++  * Encoding of a hashed ID `prefix:v1:<hex>`:
++  *   1. tag = prefix + ":v1" (for example `sc-edge:v1`).
++  *   2. Every part is NFC-normalized (java.text.Normalizer, Form.NFC). A part must not contain the
++  *      separator U+001F.
++  *   3. S = tag + U+001F + part1 + U+001F + part2 ... (the tag is always the first field).
++  *   4. bytes = UTF-8 encoding of S.
++  *   5. hex = lowercase hexadecimal SHA-256 of bytes (64 characters).
++  *   6. ID = tag + ":" + hex.
++  *
++  * Optional parts are encoded as an empty string. Lists that are sets (evidence IDs, member IDs)
++  * are sorted by [[ByteOrder]] and de-duplicated before they are appended.
++  */
++object Hashing {
++
++  /** Field separator: the ASCII unit separator U+001F. */
++  val Separator: Char = '\u001F'
++
++  /** The ID format version carried in every hashed ID. */
++  val IdVersion: String = "v1"
++
++  def nfc(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC)
++
++  def sha256Hex(bytes: Array[Byte]): String = {
++    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
++    val sb = new StringBuilder(64)
++    digest.foreach(b => sb.append("%02x".format(b & 0xff)))
++    sb.toString
++  }
++
++  /** The canonical string S of step 3 above. */
++  def canonicalString(tag: String, parts: List[String]): String = {
++    parts.foreach { p =>
++      if (p.indexOf(Separator.toInt) >= 0)
++        throw new IllegalArgumentException("ID part contains the reserved separator U+001F")
++    }
++    (tag :: parts).map(nfc).mkString(Separator.toString)
++  }
++
++  def canonicalBytes(tag: String, parts: List[String]): Array[Byte] =
++    canonicalString(tag, parts).getBytes(StandardCharsets.UTF_8)
++
++  /** `prefix:v1:<64 hex>` over the canonical encoding of `parts`. */
++  def hashedId(prefix: String, parts: List[String]): String = {
++    val tag = prefix + ":" + IdVersion
++    tag + ":" + sha256Hex(canonicalBytes(tag, parts))
++  }
++
++  /** Content hash of text: `sha256:` plus SHA-256 over the UTF-8 bytes of the NFC-normalized text.
++    */
++  def contentHash(text: String): String =
++    "sha256:" + sha256Hex(nfc(text).getBytes(StandardCharsets.UTF_8))
++
++  /** Lenient key for fallback identity IDs: NFC, trimmed, whitespace collapsed, lower-cased. */
++  def normalizeKey(s: String): String =
++    nfc(s).trim.replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
++}
++
++/** Byte-order comparison (decision C4): strings are compared by their UTF-8 bytes, each byte read
++  * as an unsigned value (0 to 255), shorter-prefix first. This equals Unicode code point order. It
++  * is NOT the same as java.lang.String.compareTo, which compares UTF-16 code units: a supplementary
++  * character (surrogates 0xD800 to 0xDFFF) sorts before a BMP character above U+E000 under
++  * String.compareTo, and after it under byte order.
++  */
++object ByteOrder {
++
++  def compare(a: String, b: String): Int = {
++    val x = a.getBytes(StandardCharsets.UTF_8)
++    val y = b.getBytes(StandardCharsets.UTF_8)
++    val n = math.min(x.length, y.length)
++    var i = 0
++    while (i < n) {
++      val d = (x(i) & 0xff) - (y(i) & 0xff)
++      if (d != 0) return d
++      i += 1
++    }
++    x.length - y.length
++  }
++
++  val ordering: Ordering[String] = new Ordering[String] {
++    def compare(a: String, b: String): Int = ByteOrder.compare(a, b)
++  }
++
++  def sortedDistinct(xs: List[String]): List[String] = xs.distinct.sorted(ordering)
++}
++
++/** Canonical ordering of undirected pairs (decision C4): the pair (a, b) is canonical when
++  * `ByteOrder.compare(a, b) < 0`. Self-pairs are never canonical.
++  */
++object UndirectedPair {
++
++  def isCanonical(a: String, b: String): Boolean = ByteOrder.compare(a, b) < 0
++
++  /** Orders the pair, or throws for a self-pair. */
++  def canonical(a: String, b: String): (String, String) = {
++    val c = ByteOrder.compare(a, b)
++    if (c == 0) throw new IllegalArgumentException("self-pair is not a valid coauthor pair")
++    if (c < 0) (a, b) else (b, a)
++  }
++
++  /** Orders the pair; None for a self-pair (self-pairs created by identity resolution are dropped).
++    */
++  def canonicalOrDrop(a: String, b: String): Option[(String, String)] =
++    if (a == b) None else Some(canonical(a, b))
++}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Records.scala b/modules/core/src/main/scala/org/scholarchain/core/Records.scala
+new file mode 100644
+index 0000000..155f9bb
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/Records.scala
+@@ -0,0 +1,728 @@
++package org.scholarchain.core
++
++import upickle.default.{macroRW, ReadWriter}
++
++/*
++ * Wire contract, schema version 1 (SchemaVersions.Records).
++ *  - JSON object per record, field names are the Scala field names.
++ *  - Option[T] is the bare value for Some and null (or an absent field) for None (uPickle 4.x
++ *    default).
++ *  - Enums are JSON strings (see Enums.scala). Lists are JSON arrays. Maps with String keys are
++ *    JSON objects.
++ *  - Every record has `schemaVersion` and `provenance`.
++ */
++
++/** Closed range of years. Invalid when startYear > endYear. */
++final case class TimeWindow(startYear: Int, endYear: Int)
++
++object TimeWindow {
++  implicit val rw: ReadWriter[TimeWindow] = macroRW
++  implicit val validator: Validator[TimeWindow] = new Validator[TimeWindow] {
++    def validate(w: TimeWindow): List[String] =
++      if (w.startYear <= w.endYear) Nil
++      else List("time window start year " + w.startYear + " is after end year " + w.endYear)
++  }
++}
++
++/** A dataset snapshot used by a run. */
++final case class DatasetSnapshot(source: SourceType, snapshot: String)
++
++object DatasetSnapshot {
++  implicit val rw: ReadWriter[DatasetSnapshot] = macroRW
++  implicit val validator: Validator[DatasetSnapshot] = new Validator[DatasetSnapshot] {
++    def validate(s: DatasetSnapshot): List[String] = Checks.nonEmpty("snapshot", s.snapshot)
++  }
++}
++
++/** Where a run wrote an output. The URI is a configured location, never a literal in code. */
++final case class OutputLocation(name: String, uri: String)
++
++object OutputLocation {
++  implicit val rw: ReadWriter[OutputLocation] = macroRW
++  implicit val validator: Validator[OutputLocation] = new Validator[OutputLocation] {
++    def validate(o: OutputLocation): List[String] =
++      Checks.all(Checks.nonEmpty("name", o.name), Checks.nonEmpty("uri", o.uri))
++  }
++}
++
++/** Provenance: source dataset, snapshot, source record ID, run ID, and the policy or schema version
++  * that produced the record.
++  */
++final case class Provenance(
++    sourceDataset: SourceType,
++    snapshot: String,
++    sourceRecordId: String,
++    runId: String,
++    policyVersion: String,
++    schemaVersion: Int
++)
++
++object Provenance {
++  implicit val rw: ReadWriter[Provenance] = macroRW
++  implicit val validator: Validator[Provenance] = new Validator[Provenance] {
++    def validate(p: Provenance): List[String] = Checks.all(
++      Checks.nonEmpty("provenance.snapshot", p.snapshot),
++      Checks.nonEmpty("provenance.sourceRecordId", p.sourceRecordId),
++      Checks.idCheck("provenance.runId", p.runId, Ids.isRunId),
++      Checks.nonEmpty("provenance.policyVersion", p.policyVersion),
++      Checks.schema(p.schemaVersion)
++    )
++  }
++}
++
++final case class WorkRecord(
++    schemaVersion: Int,
++    workId: String,
++    title: String,
++    year: Option[Int],
++    venueId: Option[String],
++    workType: String,
++    externalIds: List[String],
++    provenance: Provenance
++)
++
++object WorkRecord {
++  implicit val rw: ReadWriter[WorkRecord] = macroRW
++  implicit val validator: Validator[WorkRecord] = new Validator[WorkRecord] {
++    def validate(r: WorkRecord): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.nonEmpty("title", r.title),
++      r.venueId.toList.flatMap(v => Checks.idCheck("venueId", v, Ids.isVenueId)),
++      Checks.nonEmpty("workType", r.workType),
++      Checks.idsCheck("externalIds", r.externalIds, Ids.isWorkId),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class AuthorMention(
++    schemaVersion: Int,
++    mentionId: String,
++    workId: String,
++    position: Int,
++    rawName: String,
++    normalizedName: String,
++    externalIds: List[String],
++    affiliation: Option[String],
++    provenance: Provenance
++)
++
++object AuthorMention {
++  implicit val rw: ReadWriter[AuthorMention] = macroRW
++  implicit val validator: Validator[AuthorMention] = new Validator[AuthorMention] {
++    def validate(r: AuthorMention): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("mentionId", r.mentionId, Ids.isMentionId),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.nonNegative("position", r.position),
++      Checks.nonEmpty("rawName", r.rawName),
++      Checks.nonEmpty("normalizedName", r.normalizedName),
++      Checks.idsCheck("externalIds", r.externalIds, Ids.isResearcherId),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class CanonicalResearcher(
++    schemaVersion: Int,
++    researcherId: String,
++    displayName: String,
++    externalIds: List[String],
++    nameVariants: List[String],
++    provenance: Provenance
++)
++
++object CanonicalResearcher {
++  implicit val rw: ReadWriter[CanonicalResearcher] = macroRW
++  implicit val validator: Validator[CanonicalResearcher] = new Validator[CanonicalResearcher] {
++    def validate(r: CanonicalResearcher): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
++      Checks.nonEmpty("displayName", r.displayName),
++      Checks.idsCheck("externalIds", r.externalIds, Ids.isResearcherId),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class AuthorshipRecord(
++    schemaVersion: Int,
++    workId: String,
++    researcherId: String,
++    mentionId: String,
++    position: Int,
++    matchConfidence: Double,
++    provenance: Provenance
++)
++
++object AuthorshipRecord {
++  implicit val rw: ReadWriter[AuthorshipRecord] = macroRW
++  implicit val validator: Validator[AuthorshipRecord] = new Validator[AuthorshipRecord] {
++    def validate(r: AuthorshipRecord): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
++      Checks.idCheck("mentionId", r.mentionId, Ids.isMentionId),
++      Checks.nonNegative("position", r.position),
++      Checks.unit("matchConfidence", r.matchConfidence),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** The authors of one work. researcherIds are byte-order sorted and distinct. */
++final case class PublicationTeam(
++    schemaVersion: Int,
++    workId: String,
++    year: Option[Int],
++    researcherIds: List[String],
++    provenance: Provenance
++)
++
++object PublicationTeam {
++  implicit val rw: ReadWriter[PublicationTeam] = macroRW
++  implicit val validator: Validator[PublicationTeam] = new Validator[PublicationTeam] {
++    def validate(r: PublicationTeam): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.idsCheck("researcherIds", r.researcherIds, Ids.isResearcherId),
++      if (r.researcherIds == ByteOrder.sortedDistinct(r.researcherIds)) Nil
++      else List("researcherIds must be sorted by byte order and distinct"),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** An undirected coauthor pair from one work. researcherA sorts before researcherB (C4). */
++final case class CoauthorPairCandidate(
++    schemaVersion: Int,
++    researcherA: String,
++    researcherB: String,
++    workId: String,
++    year: Option[Int],
++    provenance: Provenance
++)
++
++object CoauthorPairCandidate {
++  implicit val rw: ReadWriter[CoauthorPairCandidate] = macroRW
++  implicit val validator: Validator[CoauthorPairCandidate] = new Validator[CoauthorPairCandidate] {
++    def validate(r: CoauthorPairCandidate): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("researcherA", r.researcherA, Ids.isResearcherId),
++      Checks.idCheck("researcherB", r.researcherB, Ids.isResearcherId),
++      Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB),
++      Checks.idCheck("workId", r.workId, Ids.isWorkId),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** Hadoop to entity resolution hand-off: a candidate pair from blocking. leftId sorts before
++  * rightId.
++  */
++final case class MatchCandidate(
++    schemaVersion: Int,
++    candidateId: String,
++    leftId: String,
++    rightId: String,
++    blockingKey: String,
++    features: Map[String, Double],
++    provenance: Provenance
++)
++
++object MatchCandidate {
++  implicit val rw: ReadWriter[MatchCandidate] = macroRW
++  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
++  implicit val validator: Validator[MatchCandidate] = new Validator[MatchCandidate] {
++    def validate(r: MatchCandidate): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("candidateId", r.candidateId, Ids.isHashed("sc-candidate", _)),
++      Checks.idCheck("leftId", r.leftId, endpoint),
++      Checks.idCheck("rightId", r.rightId, endpoint),
++      Checks.pair("leftId", r.leftId, "rightId", r.rightId),
++      Checks.nonEmpty("blockingKey", r.blockingKey),
++      r.features.toList.sortBy(_._1).flatMap { case (k, v) =>
++        if (v.isNaN || v.isInfinity) List("feature " + k + " must be finite") else Nil
++      },
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** Entity-resolution decision. chosenId, when present, is the matched identifier and must be one of
++  * leftId or rightId: a decision never creates an identifier outside the candidates.
++  */
++final case class MatchDecision(
++    schemaVersion: Int,
++    decisionId: String,
++    leftId: String,
++    rightId: String,
++    outcome: MatchOutcome,
++    confidence: Double,
++    reasons: List[String],
++    adjudicated: Boolean,
++    chosenId: Option[String],
++    provenance: Provenance
++)
++
++object MatchDecision {
++  implicit val rw: ReadWriter[MatchDecision] = macroRW
++  private def endpoint(id: String): Boolean = Ids.isMentionId(id) || Ids.isResearcherId(id)
++  implicit val validator: Validator[MatchDecision] = new Validator[MatchDecision] {
++    def validate(r: MatchDecision): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("decisionId", r.decisionId, Ids.isHashed("sc-decision", _)),
++      Checks.idCheck("leftId", r.leftId, endpoint),
++      Checks.idCheck("rightId", r.rightId, endpoint),
++      Checks.pair("leftId", r.leftId, "rightId", r.rightId),
++      Checks.unit("confidence", r.confidence),
++      r.chosenId.toList.flatMap { c =>
++        if (c == r.leftId || c == r.rightId) Nil
++        else List("chosenId " + c + " is not one of the candidates")
++      },
++      if (r.outcome == MatchOutcome.Accepted && r.chosenId.isEmpty)
++        List("an ACCEPTED decision needs a chosenId")
++      else Nil,
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class CoauthorEdge(
++    schemaVersion: Int,
++    edgeId: String,
++    researcherA: String,
++    researcherB: String,
++    window: TimeWindow,
++    policyVersion: String,
++    weight: Double,
++    workCount: Int,
++    evidenceIds: List[String],
++    provenance: Provenance
++)
++
++object CoauthorEdge {
++  implicit val rw: ReadWriter[CoauthorEdge] = macroRW
++  implicit val validator: Validator[CoauthorEdge] = new Validator[CoauthorEdge] {
++    def validate(r: CoauthorEdge): List[String] = {
++      val pairErrors = Checks.pair("researcherA", r.researcherA, "researcherB", r.researcherB)
++      val windowErrors = Checks.nested("window", r.window)
++      val idErrors =
++        if (
++          pairErrors.isEmpty && windowErrors.isEmpty && r.edgeId !=
++            StableIds.coauthorEdgeId(r.researcherA, r.researcherB, r.window, r.policyVersion)
++        )
++          List("edgeId does not match the stable ID formula for its pair, window and policyVersion")
++        else Nil
++      Checks.all(
++        Checks.schema(r.schemaVersion),
++        Checks.idCheck("edgeId", r.edgeId, Ids.isHashed("sc-edge", _)),
++        Checks.idCheck("researcherA", r.researcherA, Ids.isResearcherId),
++        Checks.idCheck("researcherB", r.researcherB, Ids.isResearcherId),
++        pairErrors,
++        windowErrors,
++        idErrors,
++        Checks.nonEmpty("policyVersion", r.policyVersion),
++        Checks.finiteNonNegative("weight", r.weight),
++        Checks.nonNegative("workCount", r.workCount),
++        Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
++        Checks.nested("provenance", r.provenance)
++      )
++    }
++  }
++}
++
++/** The six metrics for one researcher in one window. They are never combined. */
++final case class ResearcherMetrics(
++    schemaVersion: Int,
++    researcherId: String,
++    window: TimeWindow,
++    metricVersion: String,
++    pR: Double,
++    cR: Double,
++    tR: Double,
++    aR: Double,
++    mR: Double,
++    wR: Double,
++    provenance: Provenance
++)
++
++object ResearcherMetrics {
++  implicit val rw: ReadWriter[ResearcherMetrics] = macroRW
++  implicit val validator: Validator[ResearcherMetrics] = new Validator[ResearcherMetrics] {
++    def validate(r: ResearcherMetrics): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
++      Checks.nested("window", r.window),
++      Checks.nonEmpty("metricVersion", r.metricVersion),
++      Checks.finiteNonNegative("pR", r.pR),
++      Checks.finiteNonNegative("cR", r.cR),
++      Checks.finiteNonNegative("tR", r.tR),
++      Checks.finiteNonNegative("aR", r.aR),
++      Checks.finiteNonNegative("mR", r.mR),
++      Checks.finiteNonNegative("wR", r.wR),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class Venue(
++    schemaVersion: Int,
++    venueId: String,
++    name: String,
++    venueType: String,
++    provenance: Provenance
++)
++
++object Venue {
++  implicit val rw: ReadWriter[Venue] = macroRW
++  implicit val validator: Validator[Venue] = new Validator[Venue] {
++    def validate(r: Venue): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("venueId", r.venueId, Ids.isVenueId),
++      Checks.nonEmpty("name", r.name),
++      Checks.nonEmpty("venueType", r.venueType),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class Institution(
++    schemaVersion: Int,
++    institutionId: String,
++    name: String,
++    country: Option[String],
++    provenance: Provenance
++)
++
++object Institution {
++  implicit val rw: ReadWriter[Institution] = macroRW
++  implicit val validator: Validator[Institution] = new Validator[Institution] {
++    def validate(r: Institution): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("institutionId", r.institutionId, Ids.isInstitutionId),
++      Checks.nonEmpty("name", r.name),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class Topic(
++    schemaVersion: Int,
++    topicId: String,
++    label: String,
++    provenance: Provenance
++)
++
++object Topic {
++  implicit val rw: ReadWriter[Topic] = macroRW
++  implicit val validator: Validator[Topic] = new Validator[Topic] {
++    def validate(r: Topic): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("topicId", r.topicId, Ids.isTopicId),
++      Checks.nonEmpty("label", r.label),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++final case class GraphNode(
++    schemaVersion: Int,
++    nodeId: String,
++    nodeType: NodeType,
++    label: String,
++    properties: Map[String, String],
++    provenance: Provenance
++)
++
++object GraphNode {
++  implicit val rw: ReadWriter[GraphNode] = macroRW
++  implicit val validator: Validator[GraphNode] = new Validator[GraphNode] {
++    def validate(r: GraphNode): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("nodeId", r.nodeId, id => Ids.isNodeId(r.nodeType, id)),
++      Checks.nonEmpty("label", r.label),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** A graph edge. An undirected edge has canonically ordered endpoints (C4). */
++final case class GraphEdge(
++    schemaVersion: Int,
++    edgeId: String,
++    edgeType: EdgeType,
++    source: String,
++    target: String,
++    directed: Boolean,
++    window: Option[TimeWindow],
++    policyVersion: String,
++    evidenceIds: List[String],
++    provenance: Provenance
++)
++
++object GraphEdge {
++  implicit val rw: ReadWriter[GraphEdge] = macroRW
++  implicit val validator: Validator[GraphEdge] = new Validator[GraphEdge] {
++    def validate(r: GraphEdge): List[String] = {
++      val pairErrors =
++        if (r.directed) Nil else Checks.pair("source", r.source, "target", r.target)
++      val idErrors =
++        if (
++          pairErrors.isEmpty && r.edgeId != StableIds.graphEdgeId(
++            r.edgeType,
++            r.directed,
++            r.source,
++            r.target,
++            r.policyVersion,
++            r.evidenceIds
++          )
++        )
++          List(
++            "edgeId does not match the stable ID formula for its type, endpoints, policyVersion and evidence"
++          )
++        else Nil
++      Checks.all(
++        Checks.schema(r.schemaVersion),
++        Checks.idCheck("edgeId", r.edgeId, Ids.isHashed("sc-gedge", _)),
++        Checks.idCheck("source", r.source, Ids.isAnyNodeId),
++        Checks.idCheck("target", r.target, Ids.isAnyNodeId),
++        pairErrors,
++        idErrors,
++        r.window.toList.flatMap(w => Checks.nested("window", w)),
++        Checks.nonEmpty("policyVersion", r.policyVersion),
++        Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
++        Checks.nested("provenance", r.provenance)
++      )
++    }
++  }
++}
++
++/** One piece of evidence. contentHash is `sha256:` + hash of `text` (Hashing.contentHash). Long
++  * text lives in S3: s3Pointer then points at it and `text` holds the excerpt that was hashed.
++  */
++final case class EvidenceItem(
++    schemaVersion: Int,
++    evidenceId: String,
++    evidenceType: EvidenceType,
++    subjectIds: List[String],
++    text: String,
++    contentHash: String,
++    s3Pointer: Option[String],
++    window: Option[TimeWindow],
++    metricVersion: Option[String],
++    provenance: Provenance
++)
++
++object EvidenceItem {
++  implicit val rw: ReadWriter[EvidenceItem] = macroRW
++  implicit val validator: Validator[EvidenceItem] = new Validator[EvidenceItem] {
++    def validate(r: EvidenceItem): List[String] = {
++      val hashErrors =
++        if (!Ids.isContentHash(r.contentHash)) List("contentHash must be sha256:<64 hex>")
++        else if (r.contentHash != Hashing.contentHash(r.text))
++          List("contentHash does not match the text")
++        else Nil
++      val idErrors =
++        if (
++          hashErrors.isEmpty && r.evidenceId !=
++            StableIds.evidenceId(r.evidenceType, r.contentHash, r.subjectIds)
++        )
++          List("evidenceId does not match the stable ID formula")
++        else Nil
++      Checks.all(
++        Checks.schema(r.schemaVersion),
++        Checks.idCheck("evidenceId", r.evidenceId, Ids.isEvidenceId),
++        Checks.idsCheck("subjectIds", r.subjectIds, Ids.isAnyNodeId),
++        Checks.nonEmpty("text", r.text),
++        hashErrors,
++        idErrors,
++        r.window.toList.flatMap(w => Checks.nested("window", w)),
++        Checks.nested("provenance", r.provenance)
++      )
++    }
++  }
++}
++
++final case class EvidenceBundle(
++    schemaVersion: Int,
++    bundleId: String,
++    planId: String,
++    window: TimeWindow,
++    metricVersion: String,
++    runId: String,
++    items: List[EvidenceItem],
++    provenance: Provenance
++)
++
++object EvidenceBundle {
++  implicit val rw: ReadWriter[EvidenceBundle] = macroRW
++  implicit val validator: Validator[EvidenceBundle] = new Validator[EvidenceBundle] {
++    def validate(r: EvidenceBundle): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
++      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
++      Checks.nested("window", r.window),
++      Checks.nonEmpty("metricVersion", r.metricVersion),
++      Checks.idCheck("runId", r.runId, Ids.isRunId),
++      if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
++      Checks.unique("items.evidenceId", r.items.map(_.evidenceId)),
++      Checks.each("items", r.items),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** A runtime query plan: an allowlisted operation plus parameters for a fixed template. */
++final case class QueryPlan(
++    schemaVersion: Int,
++    planId: String,
++    operation: QueryOperation,
++    templateId: String,
++    parameters: Map[String, String],
++    window: Option[TimeWindow],
++    provenance: Provenance
++)
++
++object QueryPlan {
++  implicit val rw: ReadWriter[QueryPlan] = macroRW
++  implicit val validator: Validator[QueryPlan] = new Validator[QueryPlan] {
++    def validate(r: QueryPlan): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
++      Checks.nonEmpty("templateId", r.templateId),
++      r.window.toList.flatMap(w => Checks.nested("window", w)),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** One claim in an answer. A SUPPORTED or WEAKENED claim cites at least one evidence ID. */
++final case class AnswerClaim(
++    schemaVersion: Int,
++    claimId: String,
++    text: String,
++    evidenceIds: List[String],
++    status: VerificationStatus,
++    provenance: Provenance
++)
++
++object AnswerClaim {
++  implicit val rw: ReadWriter[AnswerClaim] = macroRW
++  implicit val validator: Validator[AnswerClaim] = new Validator[AnswerClaim] {
++    def validate(r: AnswerClaim): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("claimId", r.claimId, Ids.isHashed("sc-claim", _)),
++      Checks.nonEmpty("text", r.text),
++      Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
++      if (
++        (r.status == VerificationStatus.Supported || r.status == VerificationStatus.Weakened) &&
++        r.evidenceIds.isEmpty
++      ) List("a " + r.status.wire + " claim must cite at least one evidence ID")
++      else Nil,
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++}
++
++/** The runtime answer. Reports its time window, metric version and run ID. */
++final case class AnswerResponse(
++    schemaVersion: Int,
++    responseId: String,
++    planId: String,
++    bundleId: String,
++    window: TimeWindow,
++    metricVersion: String,
++    runId: String,
++    claims: List[AnswerClaim],
++    provenance: Provenance
++)
++
++object AnswerResponse {
++  implicit val rw: ReadWriter[AnswerResponse] = macroRW
++  implicit val validator: Validator[AnswerResponse] = new Validator[AnswerResponse] {
++    def validate(r: AnswerResponse): List[String] = Checks.all(
++      Checks.schema(r.schemaVersion),
++      Checks.idCheck("responseId", r.responseId, Ids.isHashed("sc-response", _)),
++      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
++      Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
++      Checks.nested("window", r.window),
++      Checks.nonEmpty("metricVersion", r.metricVersion),
++      Checks.idCheck("runId", r.runId, Ids.isRunId),
++      if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
++      Checks.each("claims", r.claims),
++      Checks.nested("provenance", r.provenance)
++    )
++  }
++
++  /** Cross-check: every evidence ID cited by a claim must be in the bundle. Unsupported cites are
++    * violations.
++    */
++  def citationsResolve(response: AnswerResponse, bundle: EvidenceBundle): List[String] = {
++    val known = bundle.items.map(_.evidenceId).toSet
++    if (response.bundleId != bundle.bundleId) List("response.bundleId does not match the bundle")
++    else
++      response.claims.flatMap(c =>
++        c.evidenceIds
++          .filterNot(known.contains)
++          .map(e => "claim " + c.claimId + " cites unknown evidence " + e)
++      )
++  }
++}
++
++/** Immutable run manifest. The run ID hashes commit SHA, configHash, stage, attempt and dataset
++  * snapshots (StableIds.runId), so it is independent of any timestamp. Output locations are
++  * recorded but not hashed.
++  */
++final case class RunManifest(
++    schemaVersion: Int,
++    runId: String,
++    commitSha: String,
++    configHash: String,
++    stage: String,
++    attempt: Int,
++    datasetSnapshots: List[DatasetSnapshot],
++    outputLocations: List[OutputLocation],
++    provenance: Provenance
++)
++
++object RunManifest {
++  implicit val rw: ReadWriter[RunManifest] = macroRW
++  implicit val validator: Validator[RunManifest] = new Validator[RunManifest] {
++    def validate(r: RunManifest): List[String] = {
++      val shaErrors =
++        if (r.commitSha.matches("^[0-9a-f]{40}$")) Nil
++        else List("commitSha must be 40 lowercase hex characters")
++      val cfgErrors =
++        if (Ids.isContentHash(r.configHash)) Nil else List("configHash must be sha256:<64 hex>")
++      val idErrors =
++        if (
++          shaErrors.isEmpty && cfgErrors.isEmpty && r.attempt >= 1 &&
++          r.runId != StableIds.runId(
++            r.commitSha,
++            r.configHash,
++            r.stage,
++            r.attempt,
++            r.datasetSnapshots
++          )
++        )
++          List("runId does not match the stable ID formula")
++        else Nil
++      Checks.all(
++        Checks.schema(r.schemaVersion),
++        Checks.idCheck("runId", r.runId, Ids.isRunId),
++        shaErrors,
++        cfgErrors,
++        Checks.nonEmpty("stage", r.stage),
++        Checks.positive("attempt", r.attempt),
++        if (r.datasetSnapshots.isEmpty) List("datasetSnapshots must not be empty") else Nil,
++        idErrors,
++        Checks.each("datasetSnapshots", r.datasetSnapshots),
++        Checks.each("outputLocations", r.outputLocations),
++        if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
++        Checks.nested("provenance", r.provenance)
++      )
++    }
++  }
++}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala b/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+new file mode 100644
+index 0000000..99003d6
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+@@ -0,0 +1,348 @@
++package org.scholarchain.core
++
++import java.util.Locale
++
++/** Stable ID formulas (ID format v1). The hashing encoding is documented on [[Hashing]]. The
++  * `parts` listed per function are exactly the fields hashed, in that order.
++  *
++  * External IDs, used as-is when validated (namespace plus identifier, no URL prefix):
++  *   - `dblp:<record key>`, for example `dblp:conf/x/Y20`
++  *   - `doi:<lower-case DOI>`, for example `doi:10.1000/abc`
++  *   - `openalex:<letter><digits>`, for example `openalex:W2741809807`
++  *   - `orcid:<0000-0000-0000-000X>` (ISO 7064 mod 11-2 check character verified)
++  *
++  * Hashed IDs: `sc-<kind>:v1:<64 lowercase hex>`.
++  */
++object StableIds {
++
++  // ----- external ID normalization -----------------------------------------------------------
++
++  private val DoiUrlPrefixes: List[String] = List(
++    "https://doi.org/",
++    "http://doi.org/",
++    "https://dx.doi.org/",
++    "http://dx.doi.org/"
++  )
++
++  /** Normalizes a DOI to its lower-case bare form (no namespace).
++    *
++    * Percent-decoding rule: only the URL forms `http(s)://doi.org/` and `http(s)://dx.doi.org/`
++    * (prefix matched case-insensitively) are percent-decoded, after the prefix is stripped. The
++    * decoding is strict: each `%XX` is one byte, the bytes are decoded as UTF-8, and `+` stays `+`
++    * (unlike `java.net.URLDecoder`). A malformed or truncated escape, or invalid UTF-8, throws
++    * `IllegalArgumentException`. The result is then lower-cased with `Locale.ROOT`. A bare DOI and
++    * the `doi:` form are not percent-decoded: a `%` in them is kept as is.
++    */
++  def normalizeDoi(raw: String): String = {
++    val t = raw.trim
++    DoiUrlPrefixes.find(p => t.regionMatches(true, 0, p, 0, p.length)) match {
++      case Some(p) => percentDecodeStrict(t.substring(p.length)).toLowerCase(Locale.ROOT)
++      case None    =>
++        val l = t.toLowerCase(Locale.ROOT)
++        if (l.startsWith("doi:")) l.substring("doi:".length) else l
++    }
++  }
++
++  private def percentDecodeStrict(s: String): String = {
++    val in = s.getBytes(java.nio.charset.StandardCharsets.UTF_8)
++    val out = new java.io.ByteArrayOutputStream(in.length)
++    def hex(b: Byte): Int = {
++      val v = Character.digit(b.toInt, 16)
++      if (b < 0 || v < 0)
++        throw new IllegalArgumentException("malformed percent escape in DOI: " + s)
++      v
++    }
++    var i = 0
++    while (i < in.length) {
++      if (in(i) == '%'.toByte) {
++        if (i + 2 >= in.length)
++          throw new IllegalArgumentException("truncated percent escape in DOI: " + s)
++        out.write(hex(in(i + 1)) * 16 + hex(in(i + 2)))
++        i += 3
++      } else {
++        out.write(in(i).toInt)
++        i += 1
++      }
++    }
++    val decoder = java.nio.charset.StandardCharsets.UTF_8
++      .newDecoder()
++      .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
++      .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
++    try decoder.decode(java.nio.ByteBuffer.wrap(out.toByteArray)).toString
++    catch {
++      case _: java.nio.charset.CharacterCodingException =>
++        throw new IllegalArgumentException("invalid UTF-8 after percent-decoding DOI: " + s)
++    }
++  }
++
++  def normalizeOpenAlex(raw: String): String = {
++    val t = raw.trim
++    val p = "https://openalex.org/"
++    if (t.startsWith(p)) t.substring(p.length) else t
++  }
++
++  /** Strips `https://orcid.org/` or `http://orcid.org/` and upper-cases a final `x` check
++    * character. It does not verify the check digit; the ID builders do.
++    */
++  def normalizeOrcid(raw: String): String = {
++    val t = raw.trim
++    val stripped = List("https://orcid.org/", "http://orcid.org/")
++      .find(t.startsWith)
++      .map(p => t.substring(p.length))
++      .getOrElse(t)
++    if (stripped.endsWith("x")) stripped.dropRight(1) + "X" else stripped
++  }
++
++  private def external(namespace: String, rawId: String): String =
++    namespace match {
++      case "doi"      => "doi:" + normalizeDoi(rawId)
++      case "openalex" => "openalex:" + normalizeOpenAlex(rawId)
++      case "orcid"    => "orcid:" + normalizeOrcid(rawId)
++      case "dblp"     => "dblp:" + rawId.trim
++      case other      => throw new IllegalArgumentException("unsupported ID namespace: " + other)
++    }
++
++  // ----- work, researcher ----------------------------------------------------------------------
++
++  /** Work ID: namespace plus authoritative source ID (`dblp`, `doi`, `openalex`), used as-is. */
++  def workIdFromSource(namespace: String, rawId: String): String = {
++    val id = external(namespace, rawId)
++    if (!Ids.isWorkId(id)) throw new IllegalArgumentException("malformed work ID: " + id)
++    id
++  }
++
++  /** Fallback work ID when no authoritative ID exists. parts = normalizeKey(title), year ("" when
++    * unknown), normalizeKey(firstAuthorKey). Prefix `sc-work`.
++    */
++  def workIdFallback(title: String, year: Option[Int], firstAuthorKey: String): String =
++    Hashing.hashedId(
++      "sc-work",
++      List(
++        Hashing.normalizeKey(title),
++        year.map(_.toString).getOrElse(""),
++        Hashing.normalizeKey(firstAuthorKey)
++      )
++    )
++
++  /** Researcher ID from a validated canonical external ID (`orcid`, `openalex`, `dblp`), as-is. */
++  def researcherIdFromExternal(namespace: String, rawId: String): String = {
++    val id = external(namespace, rawId)
++    if (!Ids.isResearcherId(id))
++      throw new IllegalArgumentException("malformed researcher ID: " + id)
++    id
++  }
++
++  /** Versioned ScholarChain identity ID for a researcher cluster without a validated external ID.
++    * parts = policyVersion, then the byte-order-smallest member mention ID. Prefix `sc-researcher`.
++    * The ID is stable while the smallest member stays the same.
++    */
++  def researcherIdFromIdentity(policyVersion: String, memberMentionIds: List[String]): String = {
++    require(memberMentionIds.nonEmpty, "an identity cluster needs at least one member")
++    Hashing.hashedId(
++      "sc-researcher",
++      List(policyVersion, ByteOrder.sortedDistinct(memberMentionIds).head)
++    )
++  }
++
++  /** Author mention ID. parts = source type wire, snapshot, source record ID, position. Prefix
++    * `sc-mention`.
++    */
++  def mentionId(
++      source: SourceType,
++      snapshot: String,
++      sourceRecordId: String,
++      position: Int
++  ): String =
++    Hashing.hashedId("sc-mention", List(source.wire, snapshot, sourceRecordId, position.toString))
++
++  def venueId(name: String): String = Hashing.hashedId("sc-venue", List(Hashing.normalizeKey(name)))
++  def institutionId(name: String): String =
++    Hashing.hashedId("sc-institution", List(Hashing.normalizeKey(name)))
++  def topicId(label: String): String =
++    Hashing.hashedId("sc-topic", List(Hashing.normalizeKey(label)))
++
++  // ----- edges ---------------------------------------------------------------------------------
++
++  def windowKey(w: TimeWindow): String = w.startYear.toString + "-" + w.endYear.toString
++
++  /** Coauthor edge ID: hash of the canonically ordered researcher IDs, graph window and policy
++    * version. parts = researcherA, researcherB, "startYear-endYear", policyVersion. Prefix
++    * `sc-edge`. Throws when (a, b) is not in canonical order.
++    */
++  def coauthorEdgeId(a: String, b: String, window: TimeWindow, policyVersion: String): String = {
++    if (!UndirectedPair.isCanonical(a, b))
++      throw new IllegalArgumentException(
++        "coauthor pair must be canonically ordered and not a self-pair"
++      )
++    Hashing.hashedId("sc-edge", List(a, b, windowKey(window), policyVersion))
++  }
++
++  /** Graph edge ID. parts = edge type wire, "D" or "U", source, target, policy version, then the
++    * evidence IDs sorted by byte order and de-duplicated. Prefix `sc-gedge`. An undirected edge
++    * must have canonically ordered endpoints.
++    */
++  def graphEdgeId(
++      edgeType: EdgeType,
++      directed: Boolean,
++      source: String,
++      target: String,
++      policyVersion: String,
++      evidenceIds: List[String]
++  ): String = {
++    if (!directed && !UndirectedPair.isCanonical(source, target))
++      throw new IllegalArgumentException("undirected edge endpoints must be canonically ordered")
++    Hashing.hashedId(
++      "sc-gedge",
++      List(edgeType.wire, if (directed) "D" else "U", source, target, policyVersion) ++
++        ByteOrder.sortedDistinct(evidenceIds)
++    )
++  }
++
++  // ----- evidence, chunks, runs, plans ---------------------------------------------------------
++
++  /** Evidence ID. parts = evidence type wire, content hash (`sha256:<hex>`), then the subject IDs
++    * sorted by byte order and de-duplicated. Prefix `sc-evidence`.
++    */
++  def evidenceId(
++      evidenceType: EvidenceType,
++      contentHash: String,
++      subjectIds: List[String]
++  ): String =
++    Hashing.hashedId(
++      "sc-evidence",
++      evidenceType.wire :: contentHash :: ByteOrder.sortedDistinct(subjectIds)
++    )
++
++  /** Chunk or profile ID. parts = entity ID, source version, document type, ordinal ("" when not
++    * needed), text hash (`sha256:<hex>`). Prefix `sc-chunk`.
++    */
++  def chunkId(
++      entityId: String,
++      sourceVersion: String,
++      documentType: String,
++      ordinal: Option[Int],
++      textHash: String
++  ): String =
++    Hashing.hashedId(
++      "sc-chunk",
++      List(entityId, sourceVersion, documentType, ordinal.map(_.toString).getOrElse(""), textHash)
++    )
++
++  /** Run ID, independent of any timestamp. parts = commit SHA, configuration hash, stage name,
++    * attempt number, then the dataset snapshots as "source=snapshot" strings sorted by byte order.
++    * Output locations are not hashed (they typically contain the run ID). Prefix `sc-run`.
++    */
++  def runId(
++      commitSha: String,
++      configHash: String,
++      stage: String,
++      attempt: Int,
++      snapshots: List[DatasetSnapshot]
++  ): String =
++    Hashing.hashedId(
++      "sc-run",
++      List(commitSha, configHash, stage, attempt.toString) ++
++        ByteOrder.sortedDistinct(snapshots.map(s => s.source.wire + "=" + s.snapshot))
++    )
++
++  /** Query plan ID. parts = operation wire, template ID, window key or "", sorted "k=v" parameters.
++    * Prefix `sc-plan`.
++    */
++  def queryPlanId(
++      operation: QueryOperation,
++      templateId: String,
++      window: Option[TimeWindow],
++      parameters: Map[String, String]
++  ): String =
++    Hashing.hashedId(
++      "sc-plan",
++      List(operation.wire, templateId, window.map(windowKey).getOrElse("")) ++
++        ByteOrder.sortedDistinct(parameters.toList.map { case (k, v) => k + "=" + v })
++    )
++
++  /** Evidence bundle ID. parts = plan ID, then sorted evidence IDs. Prefix `sc-bundle`. */
++  def bundleId(planId: String, evidenceIds: List[String]): String =
++    Hashing.hashedId("sc-bundle", planId :: ByteOrder.sortedDistinct(evidenceIds))
++
++  /** Claim ID. parts = NFC claim text, then sorted evidence IDs. Prefix `sc-claim`. */
++  def claimId(text: String, evidenceIds: List[String]): String =
++    Hashing.hashedId("sc-claim", text :: ByteOrder.sortedDistinct(evidenceIds))
++
++  /** Answer response ID. parts = plan ID, bundle ID, then sorted claim IDs. Prefix `sc-response`.
++    */
++  def responseId(planId: String, bundleId: String, claimIds: List[String]): String =
++    Hashing.hashedId("sc-response", planId :: bundleId :: ByteOrder.sortedDistinct(claimIds))
++
++  /** Match candidate ID. parts = left, right (canonical order), blocking key. Prefix
++    * `sc-candidate`.
++    */
++  def matchCandidateId(left: String, right: String, blockingKey: String): String =
++    Hashing.hashedId("sc-candidate", List(left, right, blockingKey))
++
++  /** Match decision ID. parts = left, right (canonical order), policy version. Prefix
++    * `sc-decision`.
++    */
++  def matchDecisionId(left: String, right: String, policyVersion: String): String =
++    Hashing.hashedId("sc-decision", List(left, right, policyVersion))
++}
++
++/** Format checks for stable IDs. */
++object Ids {
++
++  private val Hex64 = "[0-9a-f]{64}"
++  private val OrcidRe = "^orcid:[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$".r
++  private val DoiRe = "^doi:10\\.[0-9]{4,9}/\\S+$".r
++  private val DblpRe = "^dblp:[A-Za-z0-9_.:=+\\-]+(/[A-Za-z0-9_.:=+\\-]+)+$".r
++
++  def isHashed(prefix: String, id: String): Boolean =
++    id.matches(
++      "^" + java.util.regex.Pattern.quote(prefix + ":" + Hashing.IdVersion + ":") + Hex64 + "$"
++    )
++
++  /** ISO 7064 mod 11-2 check character of the first 15 digits. */
++  def orcidCheckChar(first15Digits: String): Char = {
++    var total = 0
++    first15Digits.foreach(c => total = (total + (c - '0')) * 2)
++    val r = (12 - (total % 11)) % 11
++    if (r == 10) 'X' else ('0' + r).toChar
++  }
++
++  def isOrcid(id: String): Boolean =
++    OrcidRe.findFirstIn(id).isDefined && {
++      val digits = id.substring("orcid:".length).replace("-", "")
++      orcidCheckChar(digits.substring(0, 15)) == digits.charAt(15)
++    }
++
++  def isDoi(id: String): Boolean =
++    DoiRe.findFirstIn(id).isDefined && id == id.toLowerCase(Locale.ROOT)
++
++  def isDblp(id: String): Boolean = DblpRe.findFirstIn(id).isDefined
++
++  private def openAlex(id: String, letters: String): Boolean =
++    id.matches("^openalex:[" + letters + "][0-9]{1,15}$")
++
++  def isWorkId(id: String): Boolean =
++    isDblp(id) || isDoi(id) || openAlex(id, "W") || isHashed("sc-work", id)
++
++  def isResearcherId(id: String): Boolean =
++    isOrcid(id) || isDblp(id) || openAlex(id, "A") || isHashed("sc-researcher", id)
++
++  def isMentionId(id: String): Boolean = isHashed("sc-mention", id)
++  def isVenueId(id: String): Boolean = openAlex(id, "S") || isHashed("sc-venue", id)
++  def isInstitutionId(id: String): Boolean = openAlex(id, "I") || isHashed("sc-institution", id)
++  def isTopicId(id: String): Boolean = openAlex(id, "TC") || isHashed("sc-topic", id)
++
++  def isNodeId(t: NodeType, id: String): Boolean = t match {
++    case NodeType.ResearcherNode  => isResearcherId(id)
++    case NodeType.WorkNode        => isWorkId(id)
++    case NodeType.VenueNode       => isVenueId(id)
++    case NodeType.InstitutionNode => isInstitutionId(id)
++    case NodeType.TopicNode       => isTopicId(id)
++  }
++
++  def isAnyNodeId(id: String): Boolean = NodeType.values.exists(t => isNodeId(t, id))
++
++  def isRunId(id: String): Boolean = isHashed("sc-run", id)
++  def isEvidenceId(id: String): Boolean = isHashed("sc-evidence", id)
++  def isContentHash(h: String): Boolean = h.matches("^sha256:" + Hex64 + "$")
++}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Validation.scala b/modules/core/src/main/scala/org/scholarchain/core/Validation.scala
+new file mode 100644
+index 0000000..3127ac3
+--- /dev/null
++++ b/modules/core/src/main/scala/org/scholarchain/core/Validation.scala
+@@ -0,0 +1,97 @@
++package org.scholarchain.core
++
++import scala.util.control.NonFatal
++import upickle.default.{Reader, Writer}
++
++/** Schema versions. Explicit constants. Bumping a version is a breaking contract change. */
++object SchemaVersions {
++
++  /** Schema version of every wire record in this contract release. */
++  val Records: Int = 1
++
++  /** Schema version of the configuration file layout. */
++  val Config: Int = 1
++
++  /** Versions that readers and validators accept. */
++  val SupportedRecords: Set[Int] = Set(Records)
++  val SupportedConfig: Set[Int] = Set(Config)
++}
++
++/** A validator returns the list of violations; empty means valid. */
++trait Validator[T] {
++  def validate(t: T): List[String]
++}
++
++/** Reusable validation rules. Each returns violations, empty when the rule holds. */
++object Checks {
++
++  def all(xs: List[String]*): List[String] = xs.toList.flatten
++
++  def schema(v: Int): List[String] =
++    if (SchemaVersions.SupportedRecords.contains(v)) Nil
++    else
++      List(
++        "unsupported schemaVersion " + v + ", supported " + SchemaVersions.SupportedRecords.toList.sorted
++          .mkString(",")
++      )
++
++  def nonEmpty(name: String, s: String): List[String] =
++    if (s != null && s.trim.nonEmpty) Nil else List(name + " must be non-empty")
++
++  /** A value in [0, 1] (confidence). */
++  def unit(name: String, d: Double): List[String] =
++    if (!d.isNaN && d >= 0.0 && d <= 1.0) Nil
++    else List(name + " must be within [0, 1], was " + d)
++
++  def finiteNonNegative(name: String, d: Double): List[String] =
++    if (!d.isNaN && !d.isInfinity && d >= 0.0) Nil
++    else List(name + " must be finite and >= 0, was " + d)
++
++  def nonNegative(name: String, i: Int): List[String] =
++    if (i >= 0) Nil else List(name + " must be >= 0, was " + i)
++
++  def positive(name: String, i: Int): List[String] =
++    if (i > 0) Nil else List(name + " must be > 0, was " + i)
++
++  def idCheck(name: String, id: String, ok: String => Boolean): List[String] =
++    if (id != null && ok(id)) Nil else List("malformed stable ID in " + name + ": " + id)
++
++  def idsCheck(name: String, ids: List[String], ok: String => Boolean): List[String] =
++    ids.flatMap(i => idCheck(name, i, ok))
++
++  /** An undirected pair must be in canonical byte order and not a self-pair. */
++  def pair(nameA: String, a: String, nameB: String, b: String): List[String] =
++    if (a == b) List(nameA + " and " + nameB + " form a self-pair: " + a)
++    else if (!UndirectedPair.isCanonical(a, b))
++      List(nameA + " must sort before " + nameB + " in byte order, got " + a + " > " + b)
++    else Nil
++
++  def each[T](name: String, xs: List[T])(implicit v: Validator[T]): List[String] =
++    xs.zipWithIndex.flatMap { case (x, i) => v.validate(x).map(e => name + "[" + i + "]: " + e) }
++
++  def nested[T](name: String, x: T)(implicit v: Validator[T]): List[String] =
++    v.validate(x).map(e => name + ": " + e)
++
++  def unique(name: String, xs: List[String]): List[String] =
++    if (xs.distinct.size == xs.size) Nil else List(name + " must not contain duplicates")
++}
++
++/** JSON wire helpers: uPickle encoding with validation on read. */
++object Wire {
++
++  def write[T](t: T)(implicit w: Writer[T]): String = upickle.default.write(t)
++
++  /** Reads and validates. Malformed JSON, a missing field (such as provenance), and every
++    * validation failure return Left with the reasons.
++    */
++  def read[T](json: String)(implicit r: Reader[T], v: Validator[T]): Either[List[String], T] =
++    try {
++      val t = upickle.default.read[T](json)
++      v.validate(t) match {
++        case Nil  => Right(t)
++        case errs => Left(errs)
++      }
++    } catch {
++      case NonFatal(e) => Left(List("cannot parse: " + e.getMessage))
++    }
++}
+diff --git a/modules/core/src/test/resources/wire/AnswerClaim.json b/modules/core/src/test/resources/wire/AnswerClaim.json
+new file mode 100644
+index 0000000..0379080
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AnswerClaim.json
+@@ -0,0 +1,15 @@
++{
++  "schemaVersion": 1,
++  "claimId": "sc-claim:v1:ed67f9ea15e372ce3d045203fe5a1fccd3c0008d36ead07be98b1f9742b4e15f",
++  "text": "J. Smith and A. Jones coauthored one work between 2020 and 2024.",
++  "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++  "status": "SUPPORTED",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "query",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/AnswerResponse.json b/modules/core/src/test/resources/wire/AnswerResponse.json
+new file mode 100644
+index 0000000..6ab007f
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AnswerResponse.json
+@@ -0,0 +1,34 @@
++{
++  "schemaVersion": 1,
++  "responseId": "sc-response:v1:26f13f7ec833602d05d52e7240a8483b587bccca83526c780a162243184ea102",
++  "planId": "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797",
++  "bundleId": "sc-bundle:v1:5d7f077e29c5a0fc32898602ac0dfa414d31fe5719ae7118e222d1b4a6510659",
++  "window": {"startYear": 2020, "endYear": 2024},
++  "metricVersion": "metrics-v1",
++  "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++  "claims": [
++    {
++      "schemaVersion": 1,
++      "claimId": "sc-claim:v1:ed67f9ea15e372ce3d045203fe5a1fccd3c0008d36ead07be98b1f9742b4e15f",
++      "text": "J. Smith and A. Jones coauthored one work between 2020 and 2024.",
++      "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++      "status": "SUPPORTED",
++      "provenance": {
++        "sourceDataset": "dblp",
++        "snapshot": "dblp.xml.2026-11-01",
++        "sourceRecordId": "query",
++        "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++        "policyVersion": "graph-policy-v1",
++        "schemaVersion": 1
++      }
++    }
++  ],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "query",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/AuthorMention.json b/modules/core/src/test/resources/wire/AuthorMention.json
+new file mode 100644
+index 0000000..fdace5d
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AuthorMention.json
+@@ -0,0 +1,18 @@
++{
++  "schemaVersion": 1,
++  "mentionId": "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++  "workId": "dblp:conf/x/Y20",
++  "position": 0,
++  "rawName": "J. Smith",
++  "normalizedName": "j smith",
++  "externalIds": [],
++  "affiliation": "Example University",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/AuthorshipRecord.json b/modules/core/src/test/resources/wire/AuthorshipRecord.json
+new file mode 100644
+index 0000000..0b689bf
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/AuthorshipRecord.json
+@@ -0,0 +1,16 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "researcherId": "dblp:homepages/s/JSmith",
++  "mentionId": "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++  "position": 0,
++  "matchConfidence": 0.97,
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/CanonicalResearcher.json b/modules/core/src/test/resources/wire/CanonicalResearcher.json
+new file mode 100644
+index 0000000..f25a748
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/CanonicalResearcher.json
+@@ -0,0 +1,15 @@
++{
++  "schemaVersion": 1,
++  "researcherId": "orcid:0000-0002-1825-0097",
++  "displayName": "A. Jones",
++  "externalIds": ["orcid:0000-0002-1825-0097"],
++  "nameVariants": ["A. Jones", "Alex Jones"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "orcid:0000-0002-1825-0097",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/CoauthorEdge.json b/modules/core/src/test/resources/wire/CoauthorEdge.json
+new file mode 100644
+index 0000000..3121802
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/CoauthorEdge.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "edgeId": "sc-edge:v1:305b3a968464fbe1e6f7749f2d23ed77e7cd86b7aa500f7359cbad4e0037c29a",
++  "researcherA": "dblp:homepages/s/JSmith",
++  "researcherB": "orcid:0000-0002-1825-0097",
++  "window": {"startYear": 2020, "endYear": 2024},
++  "policyVersion": "graph-policy-v1",
++  "weight": 1.5,
++  "workCount": 1,
++  "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/CoauthorPairCandidate.json b/modules/core/src/test/resources/wire/CoauthorPairCandidate.json
+new file mode 100644
+index 0000000..ce4bc19
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/CoauthorPairCandidate.json
+@@ -0,0 +1,15 @@
++{
++  "schemaVersion": 1,
++  "researcherA": "dblp:homepages/s/JSmith",
++  "researcherB": "orcid:0000-0002-1825-0097",
++  "workId": "dblp:conf/x/Y20",
++  "year": 2020,
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/EvidenceBundle.json b/modules/core/src/test/resources/wire/EvidenceBundle.json
+new file mode 100644
+index 0000000..30e82d3
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/EvidenceBundle.json
+@@ -0,0 +1,37 @@
++{
++  "schemaVersion": 1,
++  "bundleId": "sc-bundle:v1:5d7f077e29c5a0fc32898602ac0dfa414d31fe5719ae7118e222d1b4a6510659",
++  "planId": "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797",
++  "window": {"startYear": 2020, "endYear": 2024},
++  "metricVersion": "metrics-v1",
++  "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++  "items": [
++    {
++      "schemaVersion": 1,
++      "evidenceId": "sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e",
++      "evidenceType": "PUBLICATION",
++      "subjectIds": ["dblp:conf/x/Y20", "dblp:homepages/s/JSmith", "orcid:0000-0002-1825-0097"],
++      "text": "J. Smith and A. Jones coauthored conf/x/Y20 in 2020.",
++      "contentHash": "sha256:9f0f9e99b4c78b91fa75013f0dc6b4448e10fafd659a1bfc314e26bc5bd754ff",
++      "s3Pointer": "s3://${SCHOLARCHAIN_DATA_BUCKET}/evidence/conf-x-Y20.txt",
++      "window": {"startYear": 2020, "endYear": 2024},
++      "metricVersion": "metrics-v1",
++      "provenance": {
++        "sourceDataset": "dblp",
++        "snapshot": "dblp.xml.2026-11-01",
++        "sourceRecordId": "conf/x/Y20",
++        "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++        "policyVersion": "graph-policy-v1",
++        "schemaVersion": 1
++      }
++    }
++  ],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/EvidenceItem.json b/modules/core/src/test/resources/wire/EvidenceItem.json
+new file mode 100644
+index 0000000..eec8391
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/EvidenceItem.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "evidenceId": "sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e",
++  "evidenceType": "PUBLICATION",
++  "subjectIds": ["dblp:conf/x/Y20", "dblp:homepages/s/JSmith", "orcid:0000-0002-1825-0097"],
++  "text": "J. Smith and A. Jones coauthored conf/x/Y20 in 2020.",
++  "contentHash": "sha256:9f0f9e99b4c78b91fa75013f0dc6b4448e10fafd659a1bfc314e26bc5bd754ff",
++  "s3Pointer": "s3://${SCHOLARCHAIN_DATA_BUCKET}/evidence/conf-x-Y20.txt",
++  "window": {"startYear": 2020, "endYear": 2024},
++  "metricVersion": "metrics-v1",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/GraphEdge.json b/modules/core/src/test/resources/wire/GraphEdge.json
+new file mode 100644
+index 0000000..f88e4f4
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/GraphEdge.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "edgeId": "sc-gedge:v1:5fd4cade7a1406ed7c4bc9ac16cedec39d2495a13c64b205731157791c643015",
++  "edgeType": "COAUTHOR",
++  "source": "dblp:homepages/s/JSmith",
++  "target": "orcid:0000-0002-1825-0097",
++  "directed": false,
++  "window": {"startYear": 2020, "endYear": 2024},
++  "policyVersion": "graph-policy-v1",
++  "evidenceIds": ["sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/GraphNode.json b/modules/core/src/test/resources/wire/GraphNode.json
+new file mode 100644
+index 0000000..c6e768a
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/GraphNode.json
+@@ -0,0 +1,15 @@
++{
++  "schemaVersion": 1,
++  "nodeId": "dblp:homepages/s/JSmith",
++  "nodeType": "RESEARCHER",
++  "label": "J. Smith",
++  "properties": {"firstYear": "2020"},
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/Institution.json b/modules/core/src/test/resources/wire/Institution.json
+new file mode 100644
+index 0000000..caea71d
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/Institution.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "institutionId": "sc-institution:v1:5a6a3b924d3a2ee1bf2c6357ceeca24feeb9e999e06115ebbf3759e55c3ad960",
++  "name": "Example University",
++  "country": "XX",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "openalex:I1",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/MatchCandidate.json b/modules/core/src/test/resources/wire/MatchCandidate.json
+new file mode 100644
+index 0000000..8175f9d
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/MatchCandidate.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "candidateId": "sc-candidate:v1:f0a19538091c76105860768ec4ca355c612db3267e8e50b9a00a3a10bc7a9582",
++  "leftId": "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++  "rightId": "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b",
++  "blockingKey": "jsmith",
++  "features": {
++    "nameJaroWinkler": 0.93,
++    "sharedCoauthors": 2
++  },
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/MatchDecision.json b/modules/core/src/test/resources/wire/MatchDecision.json
+new file mode 100644
+index 0000000..ca57f76
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/MatchDecision.json
+@@ -0,0 +1,19 @@
++{
++  "schemaVersion": 1,
++  "decisionId": "sc-decision:v1:6358b867cd9e6f5af4af97cc14b30e568c024ef07c422f3460697a328be4d54e",
++  "leftId": "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++  "rightId": "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b",
++  "outcome": "ACCEPTED",
++  "confidence": 0.95,
++  "reasons": ["shared coauthors", "name similarity"],
++  "adjudicated": false,
++  "chosenId": "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/Provenance.json b/modules/core/src/test/resources/wire/Provenance.json
+new file mode 100644
+index 0000000..da14435
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/Provenance.json
+@@ -0,0 +1,8 @@
++{
++  "sourceDataset": "dblp",
++  "snapshot": "dblp.xml.2026-11-01",
++  "sourceRecordId": "conf/x/Y20",
++  "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++  "policyVersion": "graph-policy-v1",
++  "schemaVersion": 1
++}
+diff --git a/modules/core/src/test/resources/wire/PublicationTeam.json b/modules/core/src/test/resources/wire/PublicationTeam.json
+new file mode 100644
+index 0000000..5470500
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/PublicationTeam.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "year": 2020,
++  "researcherIds": ["dblp:homepages/s/JSmith", "orcid:0000-0002-1825-0097"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/QueryPlan.json b/modules/core/src/test/resources/wire/QueryPlan.json
+new file mode 100644
+index 0000000..71a16d7
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/QueryPlan.json
+@@ -0,0 +1,16 @@
++{
++  "schemaVersion": 1,
++  "planId": "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797",
++  "operation": "COAUTHOR_LOOKUP",
++  "templateId": "coauthor-lookup-v1",
++  "parameters": {"researcherId": "dblp:homepages/s/JSmith"},
++  "window": {"startYear": 2020, "endYear": 2024},
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "query",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/ResearcherMetrics.json b/modules/core/src/test/resources/wire/ResearcherMetrics.json
+new file mode 100644
+index 0000000..643b692
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/ResearcherMetrics.json
+@@ -0,0 +1,20 @@
++{
++  "schemaVersion": 1,
++  "researcherId": "dblp:homepages/s/JSmith",
++  "window": {"startYear": 2020, "endYear": 2024},
++  "metricVersion": "metrics-v1",
++  "pR": 3,
++  "cR": 2,
++  "tR": 0.5,
++  "aR": 0.25,
++  "mR": 0,
++  "wR": 1,
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/RunManifest.json b/modules/core/src/test/resources/wire/RunManifest.json
+new file mode 100644
+index 0000000..cfe6635
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/RunManifest.json
+@@ -0,0 +1,18 @@
++{
++  "schemaVersion": 1,
++  "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++  "commitSha": "0123456789abcdef0123456789abcdef01234567",
++  "configHash": "sha256:9b3002ceef661b196c908612edce8972fbff7126deb6e9ffc3d6f94ef557fb6c",
++  "stage": "hadoop-parse",
++  "attempt": 1,
++  "datasetSnapshots": [{"source": "dblp", "snapshot": "dblp.xml.2026-11-01"}],
++  "outputLocations": [{"name": "parsed", "uri": "s3://${SCHOLARCHAIN_DATA_BUCKET}/hadoop/parsed/"}],
++  "provenance": {
++    "sourceDataset": "scholarchain",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "run-manifest",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "run-manifest-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/Topic.json b/modules/core/src/test/resources/wire/Topic.json
+new file mode 100644
+index 0000000..33cc68e
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/Topic.json
+@@ -0,0 +1,13 @@
++{
++  "schemaVersion": 1,
++  "topicId": "sc-topic:v1:b0aa39dac666b07c1f559c22dde6abb1b448d3ef81ee948a89bcfea3939dc907",
++  "label": "Graph Mining",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "openalex:T1",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/Venue.json b/modules/core/src/test/resources/wire/Venue.json
+new file mode 100644
+index 0000000..153822f
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/Venue.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "venueId": "sc-venue:v1:a9b8f4951c2c6852922991c812ff2da7e916416fc48bf7fc1d295aee72a7a570",
++  "name": "Example Conference on X",
++  "venueType": "conference",
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/resources/wire/WorkRecord.json b/modules/core/src/test/resources/wire/WorkRecord.json
+new file mode 100644
+index 0000000..ec4fc95
+--- /dev/null
++++ b/modules/core/src/test/resources/wire/WorkRecord.json
+@@ -0,0 +1,17 @@
++{
++  "schemaVersion": 1,
++  "workId": "dblp:conf/x/Y20",
++  "title": "A Study of X",
++  "year": 2020,
++  "venueId": "sc-venue:v1:a9b8f4951c2c6852922991c812ff2da7e916416fc48bf7fc1d295aee72a7a570",
++  "workType": "inproceedings",
++  "externalIds": ["doi:10.1000/x.2020.1"],
++  "provenance": {
++    "sourceDataset": "dblp",
++    "snapshot": "dblp.xml.2026-11-01",
++    "sourceRecordId": "conf/x/Y20",
++    "runId": "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628",
++    "policyVersion": "graph-policy-v1",
++    "schemaVersion": 1
++  }
++}
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+new file mode 100644
+index 0000000..63a8a80
+--- /dev/null
++++ b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -0,0 +1,224 @@
++package org.scholarchain.core
++
++import com.typesafe.config.ConfigFactory
++
++/** Configuration loading. The process environment is never read: tests inject an env Map. */
++class ConfigSpec extends munit.FunSuite {
++
++  // Obviously fake values, supplied only through the injected map.
++  private val fullEnv: Map[String, String] = Map(
++    "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
++    "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
++    "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
++    "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
++    "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
++    "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
++    "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
++    "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "test-adjudication-model",
++    "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
++    "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
++    "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "8",
++    "SCHOLARCHAIN_VOYAGE_SECRET_ID" -> "test/voyage-secret-id"
++  )
++
++  private def load(env: Map[String, String]) = ConfigLoader.load(env)
++
++  private def loaded(env: Map[String, String]): ScholarChainConfig =
++    load(env) match {
++      case Right(c) => c
++      case Left(es) => fail("expected a valid configuration, got " + es)
++    }
++
++  test("the versioned files plus a full environment load") {
++    val c = loaded(fullEnv)
++    assertEquals(c.configVersion, SchemaVersions.Config)
++    assertEquals(c.storage.region, "test-region-1")
++    assertEquals(c.storage.dataBucket, "test-data-bucket")
++    assertEquals(c.storage.neptuneEndpoint, "neptune.test.invalid")
++    assertEquals(c.storage.neptunePort, 8182)
++    assertEquals(c.storage.prefixes.raw, "raw/")
++    assertEquals(c.llm.provider, LlmProvider.AnthropicLlm)
++    assertEquals(c.llm.anthropicSecretId, Some("test/anthropic-secret-id"))
++    assertEquals(c.embedding.provider, EmbeddingProvider.VoyageEmbedding)
++    assertEquals(c.embedding.dimension, 8)
++    assertEquals(c.graph.windows.keySet, Set("w2015_2019", "w2020_2024"))
++    assertEquals(c.graph.windows("w2020_2024"), TimeWindow(2020, 2024))
++  }
++
++  test("dataset caps default to the values in datasets/dataset-manifest.yaml") {
++    val caps = loaded(fullEnv).datasets.caps
++    assertEquals(caps(SourceType.Dblp), DatasetCap(400000L, 4294967296L))
++    assertEquals(caps(SourceType.OpenAlex), DatasetCap(100000L, 2147483648L))
++    assertEquals(caps(SourceType.Crossref), DatasetCap(100000L, 2147483648L))
++    assertEquals(caps(SourceType.Orcid), DatasetCap(50000L, 1073741824L))
++  }
++
++  test("precedence: the versioned file overrides the built-in defaults") {
++    val c = loaded(fullEnv)
++    // defaults say graph-policy-default / er-policy-default, the versioned file pins the v1 names
++    assertEquals(c.graph.policyVersion, "graph-policy-v1")
++    assertEquals(c.graph.metricVersion, "metrics-v1")
++    assertEquals(c.entityResolution.policyVersion, "er-policy-v1")
++    // values only in the defaults file are kept
++    assertEquals(c.entityResolution.acceptThreshold, 0.90)
++    assertEquals(c.algorithms.community.randomSeed, 441L)
++  }
++
++  test("precedence: environment variables override the versioned file and the defaults") {
++    val c = loaded(
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_GRAPH_POLICY_VERSION" -> "graph-policy-v9",
++        "SCHOLARCHAIN_ER_ACCEPT_THRESHOLD" -> "0.95",
++        "SCHOLARCHAIN_NEPTUNE_PORT" -> "9999",
++        "SCHOLARCHAIN_PREFIX_RAW" -> "bronze/",
++        "SCHOLARCHAIN_BRIDGE_TOP_K" -> "7",
++        "SCHOLARCHAIN_COMMUNITY_SEED" -> "13",
++        "SCHOLARCHAIN_LLM_MAX_CONCURRENCY" -> "5",
++        "SCHOLARCHAIN_DATASET_ORCID_MAX_RECORDS" -> "123"
++      )
++    )
++    assertEquals(c.graph.policyVersion, "graph-policy-v9")
++    assertEquals(c.entityResolution.acceptThreshold, 0.95)
++    assertEquals(c.storage.neptunePort, 9999)
++    assertEquals(c.storage.prefixes.raw, "bronze/")
++    assertEquals(c.algorithms.bridge.topK, 7)
++    assertEquals(c.algorithms.community.randomSeed, 13L)
++    assertEquals(c.llm.maxConcurrency, 5)
++    assertEquals(c.datasets.caps(SourceType.Orcid).maxRecords, 123L)
++    assertEquals(c.datasets.caps(SourceType.Orcid).maxBytes, 1073741824L)
++  }
++
++  test("precedence is defaults < versioned file < environment (three synthetic layers)") {
++    val defaults = ConfigFactory.parseString("x { a = 1, b = 1, c = 1 }")
++    val versioned = ConfigFactory.parseString("x { b = 2, c = 2, c = ${?SCHOLARCHAIN_VAR_C} }")
++    val env = Map("SCHOLARCHAIN_VAR_C" -> "3")
++    val r = ConfigLoader.resolve(defaults, versioned, env)
++    assertEquals(r.getInt("x.a"), 1)
++    assertEquals(r.getInt("x.b"), 2)
++    assertEquals(r.getInt("x.c"), 3)
++    assertEquals(ConfigLoader.resolve(defaults, versioned, Map.empty).getInt("x.c"), 2)
++  }
++
++  test("the process environment and system properties are not consulted") {
++    val before = load(fullEnv)
++    System.setProperty("scholarchain.storage.dataBucket", "from-system-property")
++    try {
++      assertEquals(load(fullEnv), before)
++      // the real environment lacks the required variables, so an empty injected map must fail
++      assert(load(Map.empty).isLeft)
++    } finally System.clearProperty("scholarchain.storage.dataBucket")
++  }
++
++  test("a missing required value fails and names the key") {
++    val missing = fullEnv - "SCHOLARCHAIN_DATA_BUCKET"
++    val result = load(missing)
++    assert(result.isLeft)
++    assert(result.left.getOrElse(Nil).exists(_.contains("dataBucket")), result.toString)
++    Map(
++      "SCHOLARCHAIN_AWS_REGION" -> "region",
++      "SCHOLARCHAIN_VECTOR_BUCKET" -> "vectorBucket",
++      "SCHOLARCHAIN_VECTOR_INDEX" -> "vectorIndex",
++      "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
++      "SCHOLARCHAIN_DYNAMODB_TABLE" -> "dynamoTable",
++      "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
++      "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "adjudicationModelId",
++      "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
++      "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
++    ).foreach { case (variable, key) =>
++      val r = load(fullEnv - variable)
++      assert(r.isLeft, variable + " must be required")
++      assert(r.left.getOrElse(Nil).exists(_.contains(key)), variable + " -> " + r)
++    }
++  }
++
++  test("a required secret ID is enforced for the selected provider only") {
++    assert(load(fullEnv - "SCHOLARCHAIN_ANTHROPIC_SECRET_ID").isLeft)
++    assert(load(fullEnv - "SCHOLARCHAIN_VOYAGE_SECRET_ID").isLeft)
++    // Bedrock for both: no external secret is needed
++    val bedrock =
++      fullEnv - "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" - "SCHOLARCHAIN_VOYAGE_SECRET_ID" ++ Map(
++        "SCHOLARCHAIN_LLM_PROVIDER" -> "bedrock",
++        "SCHOLARCHAIN_EMBEDDING_PROVIDER" -> "bedrock"
++      )
++    val c = loaded(bedrock)
++    assertEquals(c.llm.provider, LlmProvider.BedrockLlm)
++    assertEquals(c.embedding.provider, EmbeddingProvider.BedrockEmbedding)
++  }
++
++  test("an unknown provider is rejected") {
++    assert(load(fullEnv + ("SCHOLARCHAIN_LLM_PROVIDER" -> "openai")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_EMBEDDING_PROVIDER" -> "other")).isLeft)
++  }
++
++  test("invalid values are rejected") {
++    assert(load(fullEnv + ("SCHOLARCHAIN_ER_ACCEPT_THRESHOLD" -> "1.5")).isLeft)
++    assert(
++      load(fullEnv + ("SCHOLARCHAIN_ER_REJECT_THRESHOLD" -> "0.95")).isLeft
++    ) // reject >= accept
++    assert(load(fullEnv + ("SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "0")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "many")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_DATASET_DBLP_MAX_RECORDS" -> "0")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_LLM_MAX_OUTPUT_TOKENS" -> "-1")).isLeft)
++  }
++
++  test("a graph window whose start year exceeds its end year is rejected") {
++    val bad = ConfigFactory.parseString(
++      "scholarchain.graph.windows.bad { startYear = 2025, endYear = 2020 }"
++    )
++    val result = ConfigLoader.load(
++      ConfigLoader.classpathDefaults(),
++      bad.withFallback(ConfigLoader.classpathVersioned()),
++      fullEnv
++    )
++    assert(result.left.getOrElse(Nil).exists(_.contains("after end year")), result.toString)
++  }
++
++  test("an unsupported configuration version is rejected") {
++    val v2 = ConfigFactory.parseString("scholarchain.configVersion = 2")
++    assert(
++      ConfigLoader
++        .load(
++          v2.withFallback(ConfigLoader.classpathDefaults()),
++          ConfigLoader.classpathVersioned(),
++          fullEnv
++        )
++        .isLeft
++    )
++  }
++
++  test("variables outside the versioned file's references are ignored") {
++    val c = loaded(fullEnv ++ Map("PATH" -> "/x", "NOT_REFERENCED" -> "1", "bad.name" -> "v"))
++    assertEquals(c, loaded(fullEnv))
++  }
++
++  test("config hash is stable, content-addressed, and changes with the environment") {
++    def hash(env: Map[String, String]): String =
++      ConfigLoader.configHash(
++        ConfigLoader.resolve(
++          ConfigLoader.classpathDefaults(),
++          ConfigLoader.classpathVersioned(),
++          env
++        )
++      )
++    assertEquals(hash(fullEnv), hash(fullEnv))
++    assert(Ids.isContentHash(hash(fullEnv)))
++    assertNotEquals(hash(fullEnv), hash(fullEnv + ("SCHOLARCHAIN_DATA_BUCKET" -> "other-bucket")))
++  }
++
++  test("no secret value is configurable: only secret IDs are") {
++    val files = List(ConfigLoader.classpathDefaults(), ConfigLoader.classpathVersioned())
++    val text = files.map(_.root().render()).mkString("\n").toLowerCase
++    assert(!text.contains("secretkey"))
++    assert(!text.contains("password"))
++    assert(!text.contains("apikey"))
++    assert(!text.contains("sk-"))
++  }
++
++  test("dataset caps exist for every external source token") {
++    val c = loaded(fullEnv)
++    assertEquals(
++      c.datasets.caps.keySet.map(_.wire),
++      Set("dblp", "openalex", "crossref", "orcid")
++    )
++  }
++}
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/Samples.scala b/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+new file mode 100644
+index 0000000..d772919
+--- /dev/null
++++ b/modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+@@ -0,0 +1,247 @@
++package org.scholarchain.core
++
++/** Deterministic sample records. The frozen wire examples under src/test/resources/wire match them.
++  */
++object Samples {
++
++  val V: Int = SchemaVersions.Records
++  val Snapshot: String = "dblp.xml.2026-11-01"
++  val Commit: String = "0123456789abcdef0123456789abcdef01234567"
++  val ConfigHash: String = Hashing.contentHash("sample-config")
++  val Window: TimeWindow = TimeWindow(2020, 2024)
++  val PolicyVersion: String = "graph-policy-v1"
++  val MetricVersion: String = "metrics-v1"
++
++  val Snapshots: List[DatasetSnapshot] = List(DatasetSnapshot(SourceType.Dblp, Snapshot))
++  val RunId: String = StableIds.runId(Commit, ConfigHash, "hadoop-parse", 1, Snapshots)
++
++  def prov(recordId: String): Provenance =
++    Provenance(SourceType.Dblp, Snapshot, recordId, RunId, PolicyVersion, V)
++
++  val WorkId: String = StableIds.workIdFromSource("dblp", "conf/x/Y20")
++  val ResearcherA: String = StableIds.researcherIdFromExternal("dblp", "homepages/s/JSmith")
++  val ResearcherB: String = StableIds.researcherIdFromExternal("orcid", "0000-0002-1825-0097")
++  val VenueId: String = StableIds.venueId("Example Conference on X")
++  val InstitutionId: String = StableIds.institutionId("Example University")
++  val TopicId: String = StableIds.topicId("Graph Mining")
++
++  val MentionIds: List[String] =
++    List(0, 1).map(i => StableIds.mentionId(SourceType.Dblp, Snapshot, "conf/x/Y20", i))
++  private val mentionPair: (String, String) =
++    UndirectedPair.canonical(MentionIds.head, MentionIds(1))
++  val MentionLow: String = mentionPair._1
++  val MentionHigh: String = mentionPair._2
++
++  val EvidenceText: String = "J. Smith and A. Jones coauthored conf/x/Y20 in 2020."
++  val EvidenceHash: String = Hashing.contentHash(EvidenceText)
++  val EvidenceId: String =
++    StableIds.evidenceId(
++      EvidenceType.Publication,
++      EvidenceHash,
++      List(WorkId, ResearcherA, ResearcherB)
++    )
++  val EdgeId: String = StableIds.coauthorEdgeId(ResearcherA, ResearcherB, Window, PolicyVersion)
++
++  val PlanId: String = StableIds.queryPlanId(
++    QueryOperation.CoauthorLookup,
++    "coauthor-lookup-v1",
++    Some(Window),
++    Map("researcherId" -> ResearcherA)
++  )
++
++  val work: WorkRecord = WorkRecord(
++    V,
++    WorkId,
++    "A Study of X",
++    Some(2020),
++    Some(VenueId),
++    "inproceedings",
++    List("doi:10.1000/x.2020.1"),
++    prov("conf/x/Y20")
++  )
++
++  val mention: AuthorMention = AuthorMention(
++    V,
++    MentionLow,
++    WorkId,
++    0,
++    "J. Smith",
++    "j smith",
++    Nil,
++    Some("Example University"),
++    prov("conf/x/Y20")
++  )
++
++  val researcher: CanonicalResearcher = CanonicalResearcher(
++    V,
++    ResearcherB,
++    "A. Jones",
++    List(ResearcherB),
++    List("A. Jones", "Alex Jones"),
++    prov("orcid:0000-0002-1825-0097")
++  )
++
++  val authorship: AuthorshipRecord =
++    AuthorshipRecord(V, WorkId, ResearcherA, MentionLow, 0, 0.97, prov("conf/x/Y20"))
++
++  val team: PublicationTeam =
++    PublicationTeam(V, WorkId, Some(2020), List(ResearcherA, ResearcherB), prov("conf/x/Y20"))
++
++  val pair: CoauthorPairCandidate =
++    CoauthorPairCandidate(V, ResearcherA, ResearcherB, WorkId, Some(2020), prov("conf/x/Y20"))
++
++  val candidate: MatchCandidate = MatchCandidate(
++    V,
++    StableIds.matchCandidateId(MentionLow, MentionHigh, "jsmith"),
++    MentionLow,
++    MentionHigh,
++    "jsmith",
++    Map("nameJaroWinkler" -> 0.93, "sharedCoauthors" -> 2.0),
++    prov("conf/x/Y20")
++  )
++
++  val decision: MatchDecision = MatchDecision(
++    V,
++    StableIds.matchDecisionId(MentionLow, MentionHigh, "er-policy-v1"),
++    MentionLow,
++    MentionHigh,
++    MatchOutcome.Accepted,
++    0.95,
++    List("shared coauthors", "name similarity"),
++    false,
++    Some(MentionLow),
++    prov("conf/x/Y20")
++  )
++
++  val edge: CoauthorEdge = CoauthorEdge(
++    V,
++    EdgeId,
++    ResearcherA,
++    ResearcherB,
++    Window,
++    PolicyVersion,
++    1.5,
++    1,
++    List(EvidenceId),
++    prov("conf/x/Y20")
++  )
++
++  val metrics: ResearcherMetrics = ResearcherMetrics(
++    V,
++    ResearcherA,
++    Window,
++    MetricVersion,
++    3.0,
++    2.0,
++    0.5,
++    0.25,
++    0.0,
++    1.0,
++    prov("conf/x/Y20")
++  )
++
++  val venue: Venue = Venue(V, VenueId, "Example Conference on X", "conference", prov("conf/x"))
++  val institution: Institution =
++    Institution(V, InstitutionId, "Example University", Some("XX"), prov("openalex:I1"))
++  val topic: Topic = Topic(V, TopicId, "Graph Mining", prov("openalex:T1"))
++
++  val node: GraphNode = GraphNode(
++    V,
++    ResearcherA,
++    NodeType.ResearcherNode,
++    "J. Smith",
++    Map("firstYear" -> "2020"),
++    prov("conf/x/Y20")
++  )
++
++  val graphEdge: GraphEdge = GraphEdge(
++    V,
++    StableIds.graphEdgeId(
++      EdgeType.Coauthor,
++      false,
++      ResearcherA,
++      ResearcherB,
++      PolicyVersion,
++      List(EvidenceId)
++    ),
++    EdgeType.Coauthor,
++    ResearcherA,
++    ResearcherB,
++    false,
++    Some(Window),
++    PolicyVersion,
++    List(EvidenceId),
++    prov("conf/x/Y20")
++  )
++
++  val evidence: EvidenceItem = EvidenceItem(
++    V,
++    EvidenceId,
++    EvidenceType.Publication,
++    List(WorkId, ResearcherA, ResearcherB),
++    EvidenceText,
++    EvidenceHash,
++    Some("s3://${SCHOLARCHAIN_DATA_BUCKET}/evidence/conf-x-Y20.txt"),
++    Some(Window),
++    Some(MetricVersion),
++    prov("conf/x/Y20")
++  )
++
++  val BundleId: String = StableIds.bundleId(PlanId, List(EvidenceId))
++
++  val bundle: EvidenceBundle =
++    EvidenceBundle(
++      V,
++      BundleId,
++      PlanId,
++      Window,
++      MetricVersion,
++      RunId,
++      List(evidence),
++      prov("conf/x/Y20")
++    )
++
++  val plan: QueryPlan = QueryPlan(
++    V,
++    PlanId,
++    QueryOperation.CoauthorLookup,
++    "coauthor-lookup-v1",
++    Map("researcherId" -> ResearcherA),
++    Some(Window),
++    prov("query")
++  )
++
++  val ClaimText: String = "J. Smith and A. Jones coauthored one work between 2020 and 2024."
++  val claim: AnswerClaim = AnswerClaim(
++    V,
++    StableIds.claimId(ClaimText, List(EvidenceId)),
++    ClaimText,
++    List(EvidenceId),
++    VerificationStatus.Supported,
++    prov("query")
++  )
++
++  val response: AnswerResponse = AnswerResponse(
++    V,
++    StableIds.responseId(PlanId, BundleId, List(claim.claimId)),
++    PlanId,
++    BundleId,
++    Window,
++    MetricVersion,
++    RunId,
++    List(claim),
++    prov("query")
++  )
++
++  val manifest: RunManifest = RunManifest(
++    V,
++    RunId,
++    Commit,
++    ConfigHash,
++    "hadoop-parse",
++    1,
++    Snapshots,
++    List(OutputLocation("parsed", "s3://${SCHOLARCHAIN_DATA_BUCKET}/hadoop/parsed/")),
++    Provenance(SourceType.ScholarChain, Snapshot, "run-manifest", RunId, "run-manifest-v1", V)
++  )
++}
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala
+new file mode 100644
+index 0000000..10a1d51
+--- /dev/null
++++ b/modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala
+@@ -0,0 +1,289 @@
++package org.scholarchain.core
++
++import Samples._
++
++/** Frozen stable ID formulas: known inputs and pinned outputs. Pins 1 to 5 were also recomputed
++  * with sha256sum.
++  */
++class StableIdSpec extends munit.FunSuite {
++
++  test("coauthor edge ID is pinned (sc-edge)") {
++    assertEquals(
++      StableIds.coauthorEdgeId(
++        "dblp:homepages/s/JSmith",
++        "orcid:0000-0002-1825-0097",
++        TimeWindow(2020, 2024),
++        "graph-policy-v1"
++      ),
++      "sc-edge:v1:305b3a968464fbe1e6f7749f2d23ed77e7cd86b7aa500f7359cbad4e0037c29a"
++    )
++  }
++
++  test("content hash is pinned (sha256 over NFC UTF-8 text)") {
++    assertEquals(
++      Hashing.contentHash(EvidenceText),
++      "sha256:9f0f9e99b4c78b91fa75013f0dc6b4448e10fafd659a1bfc314e26bc5bd754ff"
++    )
++  }
++
++  test("chunk ID is pinned (sc-chunk)") {
++    assertEquals(
++      StableIds.chunkId(
++        "dblp:homepages/s/JSmith",
++        "dblp.xml.2026-11-01",
++        "profile",
++        Some(0),
++        EvidenceHash
++      ),
++      "sc-chunk:v1:6c49ae345ac09390a246c2d891d45bb4d133c1905a6a8107b0330b090c598f94"
++    )
++  }
++
++  test("fallback work ID is pinned (sc-work)") {
++    assertEquals(
++      StableIds.workIdFallback("  A Study  of X ", Some(2020), "J. Smith".replace(".", "")),
++      "sc-work:v1:ff8deeedbc1887b763ce08687c1d1814f7a21985676835f65cef26d83ffba3dc"
++    )
++  }
++
++  test("identity researcher ID is pinned and independent of member order (sc-researcher)") {
++    val expected =
++      "sc-researcher:v1:35a35e718e48aee805d60c9970573e6aed6ed0b099ecf8c460fad322e9f18eca"
++    assertEquals(
++      StableIds
++        .researcherIdFromIdentity("er-policy-v1", List("sc-mention:v1:bbb", "sc-mention:v1:aaa")),
++      expected
++    )
++    assertEquals(
++      StableIds
++        .researcherIdFromIdentity("er-policy-v1", List("sc-mention:v1:aaa", "sc-mention:v1:bbb")),
++      expected
++    )
++  }
++
++  test("venue ID is pinned (sc-venue)") {
++    assertEquals(
++      StableIds.venueId("Example Conference on X"),
++      "sc-venue:v1:a9b8f4951c2c6852922991c812ff2da7e916416fc48bf7fc1d295aee72a7a570"
++    )
++    assertEquals(
++      StableIds.venueId("  example   CONFERENCE on x "),
++      StableIds.venueId("Example Conference on X")
++    )
++  }
++
++  test("run ID, evidence ID, graph edge ID are pinned") {
++    assertEquals(
++      RunId,
++      "sc-run:v1:d5b310d533a43665a80a70292e903e0d8722d8e991a12e1d0649d9440fdbf628"
++    )
++    assertEquals(
++      EvidenceId,
++      "sc-evidence:v1:695dfd9f6bbd17b54fa2d4cb64a41a15cf7bc6c1d82731cd3a73655ddb4b738e"
++    )
++    assertEquals(
++      graphEdge.edgeId,
++      "sc-gedge:v1:5fd4cade7a1406ed7c4bc9ac16cedec39d2495a13c64b205731157791c643015"
++    )
++  }
++
++  test("plan, bundle, claim, response, candidate, decision, mention IDs are pinned") {
++    assertEquals(
++      PlanId,
++      "sc-plan:v1:ef2f776de8b9b238bfdd8baae69c10d143cfa2cfd05534c77afe87a4f3e6d797"
++    )
++    assertEquals(
++      BundleId,
++      "sc-bundle:v1:5d7f077e29c5a0fc32898602ac0dfa414d31fe5719ae7118e222d1b4a6510659"
++    )
++    assertEquals(
++      claim.claimId,
++      "sc-claim:v1:ed67f9ea15e372ce3d045203fe5a1fccd3c0008d36ead07be98b1f9742b4e15f"
++    )
++    assertEquals(
++      response.responseId,
++      "sc-response:v1:26f13f7ec833602d05d52e7240a8483b587bccca83526c780a162243184ea102"
++    )
++    assertEquals(
++      candidate.candidateId,
++      "sc-candidate:v1:f0a19538091c76105860768ec4ca355c612db3267e8e50b9a00a3a10bc7a9582"
++    )
++    assertEquals(
++      decision.decisionId,
++      "sc-decision:v1:6358b867cd9e6f5af4af97cc14b30e568c024ef07c422f3460697a328be4d54e"
++    )
++    assertEquals(
++      MentionIds.toSet,
++      Set(
++        "sc-mention:v1:7dfb653bd2ba85ac1a908c603e4261b5fa50b888c156144f07b54970d548d113",
++        "sc-mention:v1:fdf425aabdb358c67c0ef9a627cdb65ff1fd5fa102d49f11c02ba7fe1cbe767b"
++      )
++    )
++  }
++
++  test("external IDs are used as-is with their namespace") {
++    assertEquals(StableIds.workIdFromSource("dblp", "conf/x/Y20"), "dblp:conf/x/Y20")
++    assertEquals(
++      StableIds.workIdFromSource("doi", "https://doi.org/10.1000/ABC.1"),
++      "doi:10.1000/abc.1"
++    )
++    assertEquals(
++      StableIds.workIdFromSource("openalex", "https://openalex.org/W2741809807"),
++      "openalex:W2741809807"
++    )
++    assertEquals(
++      StableIds.researcherIdFromExternal("orcid", "https://orcid.org/0000-0002-1825-0097"),
++      "orcid:0000-0002-1825-0097"
++    )
++  }
++
++  test("external ID builders reject malformed input") {
++    intercept[IllegalArgumentException](StableIds.workIdFromSource("openalex", "A123"))
++    intercept[IllegalArgumentException](StableIds.workIdFromSource("isbn", "123"))
++    intercept[IllegalArgumentException](
++      StableIds.researcherIdFromExternal("orcid", "0000-0002-1825-0098")
++    )
++    intercept[IllegalArgumentException](StableIds.researcherIdFromExternal("doi", "10.1000/x"))
++  }
++
++  test("normalizeOrcid accepts https and http orcid.org forms and upper-cases the X") {
++    assertEquals(
++      StableIds.normalizeOrcid("http://orcid.org/0000-0002-1825-0097"),
++      "0000-0002-1825-0097"
++    )
++    assertEquals(
++      StableIds.normalizeOrcid("https://orcid.org/0000-0002-1694-233x"),
++      "0000-0002-1694-233X"
++    )
++    assertEquals(StableIds.normalizeOrcid("0000-0002-1694-233x"), "0000-0002-1694-233X")
++    assertEquals(
++      StableIds.researcherIdFromExternal("orcid", "http://orcid.org/0000-0002-1694-233x"),
++      "orcid:0000-0002-1694-233X"
++    )
++    intercept[IllegalArgumentException](
++      StableIds.researcherIdFromExternal("orcid", "http://orcid.org/0000-0002-1694-2330")
++    )
++    intercept[IllegalArgumentException](
++      StableIds.researcherIdFromExternal("orcid", "ftp://orcid.org/0000-0002-1825-0097")
++    )
++  }
++
++  test("normalizeDoi percent-decodes URL forms only, strictly") {
++    assertEquals(StableIds.normalizeDoi("https://doi.org/10.1000/ABC%3C1%3E"), "10.1000/abc<1>")
++    assertEquals(StableIds.normalizeDoi("HTTP://DX.DOI.ORG/10.1000/A%3c1%3E"), "10.1000/a<1>")
++    // plus stays plus
++    assertEquals(StableIds.normalizeDoi("https://doi.org/10.1000/A+B"), "10.1000/a+b")
++    // UTF-8 multi-byte
++    assertEquals(StableIds.normalizeDoi("https://doi.org/10.1000/%C3%89"), "10.1000/é")
++    // malformed, truncated, and invalid UTF-8 are rejected
++    intercept[IllegalArgumentException](StableIds.normalizeDoi("https://doi.org/10.1000/a%ZZ"))
++    intercept[IllegalArgumentException](StableIds.normalizeDoi("https://doi.org/10.1000/a%3"))
++    intercept[IllegalArgumentException](StableIds.normalizeDoi("https://doi.org/10.1000/a%"))
++    intercept[IllegalArgumentException](StableIds.normalizeDoi("https://doi.org/10.1000/a%FF"))
++    // bare and doi: forms are not decoded
++    assertEquals(StableIds.normalizeDoi("10.1000/A%3C1"), "10.1000/a%3c1")
++    assertEquals(StableIds.normalizeDoi("doi:10.1000/A%ZZ"), "10.1000/a%zz")
++  }
++
++  test("ORCID check character: digit and X cases") {
++    assert(Ids.isOrcid("orcid:0000-0002-1825-0097"))
++    assert(Ids.isOrcid("orcid:0000-0002-1694-233X"))
++    assert(!Ids.isOrcid("orcid:0000-0002-1694-2330"))
++    assert(!Ids.isOrcid("orcid:0000-0002-1825-009"))
++  }
++
++  test("NFC: composed and decomposed forms hash identically") {
++    val composed = "café"
++    val decomposed = "café"
++    assertNotEquals(composed, decomposed)
++    assertEquals(
++      StableIds.workIdFallback(composed, None, "x"),
++      StableIds.workIdFallback(decomposed, None, "x")
++    )
++    assertEquals(Hashing.contentHash(composed), Hashing.contentHash(decomposed))
++  }
++
++  test("a part containing the separator is rejected") {
++    intercept[IllegalArgumentException](Hashing.hashedId("sc-test", List("a\u001Fb")))
++  }
++
++  test("parts are not ambiguous: moving a character across the separator changes the ID") {
++    assertNotEquals(
++      Hashing.hashedId("sc-test", List("ab", "c")),
++      Hashing.hashedId("sc-test", List("a", "bc"))
++    )
++  }
++
++  test("evidence and bundle IDs ignore the order of subject and evidence lists") {
++    assertEquals(
++      StableIds
++        .evidenceId(EvidenceType.Publication, EvidenceHash, List(ResearcherB, WorkId, ResearcherA)),
++      EvidenceId
++    )
++    assertEquals(StableIds.bundleId(PlanId, List(EvidenceId, EvidenceId)), BundleId)
++  }
++
++  test(
++    "run ID is timestamp independent and changes with commit, config, stage, attempt and snapshots"
++  ) {
++    def run(
++        c: String = Commit,
++        h: String = ConfigHash,
++        s: String = "hadoop-parse",
++        a: Int = 1,
++        sn: List[DatasetSnapshot] = Snapshots
++    ) =
++      StableIds.runId(c, h, s, a, sn)
++    assertEquals(run(), RunId)
++    assertEquals(run(), run())
++    val others = List(
++      run(c = "f" * 40),
++      run(h = Hashing.contentHash("other")),
++      run(s = "spark-graph"),
++      run(a = 2),
++      run(sn = List(DatasetSnapshot(SourceType.Dblp, "dblp.xml.2026-12-01")))
++    )
++    assertEquals((RunId :: others).distinct.size, 6)
++  }
++
++  test("coauthor and undirected graph edge IDs reject a reversed pair") {
++    intercept[IllegalArgumentException](
++      StableIds.coauthorEdgeId(ResearcherB, ResearcherA, Window, PolicyVersion)
++    )
++    intercept[IllegalArgumentException](
++      StableIds.coauthorEdgeId(ResearcherA, ResearcherA, Window, PolicyVersion)
++    )
++    intercept[IllegalArgumentException](
++      StableIds.graphEdgeId(EdgeType.Coauthor, false, ResearcherB, ResearcherA, PolicyVersion, Nil)
++    )
++    // a directed edge may point from the larger to the smaller ID
++    StableIds.graphEdgeId(EdgeType.AuthoredBy, true, ResearcherB, ResearcherA, PolicyVersion, Nil)
++  }
++
++  test("byte order is unsigned UTF-8 order and differs from String.compareTo") {
++    val supplementary =
++      new String(Character.toChars(0x1f600)) // UTF-16 D83D DE00, UTF-8 F0 9F 98 80
++    val bmpHigh = "" // UTF-8 EE 80 80
++    assert(supplementary.compareTo(bmpHigh) < 0, "String.compareTo orders surrogates first")
++    assert(ByteOrder.compare(supplementary, bmpHigh) > 0, "UTF-8 unsigned bytes order U+E000 first")
++    assert(ByteOrder.compare("a", "b") < 0)
++    assert(ByteOrder.compare("a", "ab") < 0)
++    assertEquals(ByteOrder.compare("same", "same"), 0)
++    // bytes above 0x7F are unsigned: U+00E9 (C3 A9) sorts after "z" (7A)
++    assert(ByteOrder.compare("z", "é") < 0)
++  }
++
++  test("pair canonicalization: orders, rejects self-pairs, and drops them on request") {
++    assertEquals(UndirectedPair.canonical(ResearcherB, ResearcherA), (ResearcherA, ResearcherB))
++    assertEquals(UndirectedPair.canonical(ResearcherA, ResearcherB), (ResearcherA, ResearcherB))
++    intercept[IllegalArgumentException](UndirectedPair.canonical(ResearcherA, ResearcherA))
++    assertEquals(UndirectedPair.canonicalOrDrop(ResearcherA, ResearcherA), None)
++    assertEquals(
++      UndirectedPair.canonicalOrDrop(ResearcherB, ResearcherA),
++      Some((ResearcherA, ResearcherB))
++    )
++    assert(UndirectedPair.isCanonical(ResearcherA, ResearcherB))
++    assert(!UndirectedPair.isCanonical(ResearcherB, ResearcherA))
++    assert(!UndirectedPair.isCanonical(ResearcherA, ResearcherA))
++  }
++}
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+new file mode 100644
+index 0000000..b506547
+--- /dev/null
++++ b/modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+@@ -0,0 +1,287 @@
++package org.scholarchain.core
++
++import Samples._
++
++class ValidationSpec extends munit.FunSuite {
++
++  private def errs[T](t: T)(implicit v: Validator[T]): List[String] = v.validate(t)
++
++  private def assertRejected[T](t: T, fragment: String)(implicit v: Validator[T]): Unit = {
++    val es = v.validate(t)
++    assert(
++      es.exists(_.contains(fragment)),
++      "expected a violation containing '" + fragment + "', got " + es
++    )
++  }
++
++  private val badProv = prov("conf/x/Y20")
++
++  test("all sample records are valid") {
++    assertEquals(
++      errs(work) ++ errs(mention) ++ errs(researcher) ++ errs(authorship) ++ errs(team),
++      Nil
++    )
++    assertEquals(
++      errs(pair) ++ errs(candidate) ++ errs(decision) ++ errs(edge) ++ errs(metrics),
++      Nil
++    )
++    assertEquals(
++      errs(venue) ++ errs(institution) ++ errs(topic) ++ errs(node) ++ errs(graphEdge),
++      Nil
++    )
++    assertEquals(
++      errs(evidence) ++ errs(bundle) ++ errs(plan) ++ errs(claim) ++ errs(response) ++ errs(
++        manifest
++      ),
++      Nil
++    )
++  }
++
++  // ----- missing provenance -------------------------------------------------------------------
++
++  test("rejects JSON with a missing provenance field") {
++    val obj = ujson.read(Wire.write(work)).obj
++    obj.remove("provenance")
++    val result = Wire.read[WorkRecord](ujson.write(obj))
++    assert(result.isLeft, result.toString)
++  }
++
++  test("rejects blank provenance fields and a malformed provenance run ID") {
++    assertRejected(work.copy(provenance = badProv.copy(snapshot = " ")), "provenance.snapshot")
++    assertRejected(
++      work.copy(provenance = badProv.copy(sourceRecordId = "")),
++      "provenance.sourceRecordId"
++    )
++    assertRejected(
++      work.copy(provenance = badProv.copy(policyVersion = "")),
++      "provenance.policyVersion"
++    )
++    assertRejected(work.copy(provenance = badProv.copy(runId = "run-1")), "provenance.runId")
++  }
++
++  test("every record type validates its provenance") {
++    val bad = badProv.copy(runId = "")
++    assertRejected(mention.copy(provenance = bad), "provenance")
++    assertRejected(researcher.copy(provenance = bad), "provenance")
++    assertRejected(authorship.copy(provenance = bad), "provenance")
++    assertRejected(team.copy(provenance = bad), "provenance")
++    assertRejected(pair.copy(provenance = bad), "provenance")
++    assertRejected(candidate.copy(provenance = bad), "provenance")
++    assertRejected(decision.copy(provenance = bad), "provenance")
++    assertRejected(edge.copy(provenance = bad), "provenance")
++    assertRejected(metrics.copy(provenance = bad), "provenance")
++    assertRejected(venue.copy(provenance = bad), "provenance")
++    assertRejected(institution.copy(provenance = bad), "provenance")
++    assertRejected(topic.copy(provenance = bad), "provenance")
++    assertRejected(node.copy(provenance = bad), "provenance")
++    assertRejected(graphEdge.copy(provenance = bad), "provenance")
++    assertRejected(evidence.copy(provenance = bad), "provenance")
++    assertRejected(bundle.copy(provenance = bad), "provenance")
++    assertRejected(plan.copy(provenance = bad), "provenance")
++    assertRejected(claim.copy(provenance = bad), "provenance")
++    assertRejected(response.copy(provenance = bad), "provenance")
++    assertRejected(manifest.copy(provenance = bad), "provenance")
++  }
++
++  // ----- confidence ----------------------------------------------------------------------------
++
++  test("rejects confidence outside [0, 1]") {
++    assertRejected(authorship.copy(matchConfidence = 1.01), "matchConfidence")
++    assertRejected(authorship.copy(matchConfidence = -0.01), "matchConfidence")
++    assertRejected(authorship.copy(matchConfidence = Double.NaN), "matchConfidence")
++    assertRejected(decision.copy(confidence = 1.5), "confidence")
++    assertRejected(decision.copy(confidence = -1.0), "confidence")
++    assertEquals(errs(authorship.copy(matchConfidence = 0.0)), Nil)
++    assertEquals(errs(authorship.copy(matchConfidence = 1.0)), Nil)
++  }
++
++  // ----- schema version ------------------------------------------------------------------------
++
++  test("rejects unsupported schema versions on records and provenance") {
++    assertRejected(work.copy(schemaVersion = 2), "unsupported schemaVersion")
++    assertRejected(work.copy(schemaVersion = 0), "unsupported schemaVersion")
++    assertRejected(
++      work.copy(provenance = badProv.copy(schemaVersion = 2)),
++      "unsupported schemaVersion"
++    )
++    assertRejected(manifest.copy(schemaVersion = 99), "unsupported schemaVersion")
++  }
++
++  test("rejects an unsupported schema version when reading JSON") {
++    val obj = ujson.read(Wire.write(work)).obj
++    obj("schemaVersion") = ujson.Num(2)
++    assert(Wire.read[WorkRecord](ujson.write(obj)).isLeft)
++  }
++
++  // ----- stable IDs ----------------------------------------------------------------------------
++
++  test("rejects malformed stable IDs") {
++    assertRejected(work.copy(workId = "W123"), "workId")
++    assertRejected(work.copy(workId = "doi:10.1000/ABC"), "workId")
++    assertRejected(work.copy(workId = "openalex:A123"), "workId")
++    assertRejected(work.copy(venueId = Some("venue-1")), "venueId")
++    assertRejected(authorship.copy(researcherId = "orcid:0000-0002-1825-0098"), "researcherId")
++    assertRejected(authorship.copy(researcherId = "sc-researcher:v1:abc"), "researcherId")
++    assertRejected(authorship.copy(researcherId = "sc-researcher:v2:" + "a" * 64), "researcherId")
++    assertRejected(authorship.copy(researcherId = "sc-researcher:v1:" + "A" * 64), "researcherId")
++    assertRejected(authorship.copy(mentionId = "mention"), "mentionId")
++    assertRejected(evidence.copy(evidenceId = "ev-1"), "evidenceId")
++    assertRejected(claim.copy(evidenceIds = List("nope")), "evidenceIds")
++  }
++
++  test("rejects an edge ID that does not match the formula") {
++    assertRejected(edge.copy(edgeId = "sc-edge:v1:" + "0" * 64), "does not match")
++    assertRejected(edge.copy(policyVersion = "graph-policy-v2"), "does not match")
++    assertRejected(graphEdge.copy(edgeId = "sc-gedge:v1:" + "0" * 64), "does not match")
++    assertRejected(manifest.copy(attempt = 2), "does not match")
++  }
++
++  // ----- undirected pairs ----------------------------------------------------------------------
++
++  test("rejects a reversed undirected pair") {
++    assertRejected(
++      pair.copy(researcherA = ResearcherB, researcherB = ResearcherA),
++      "must sort before"
++    )
++    assertRejected(
++      edge.copy(researcherA = ResearcherB, researcherB = ResearcherA),
++      "must sort before"
++    )
++    assertRejected(candidate.copy(leftId = MentionHigh, rightId = MentionLow), "must sort before")
++    assertRejected(decision.copy(leftId = MentionHigh, rightId = MentionLow), "must sort before")
++    assertRejected(graphEdge.copy(source = ResearcherB, target = ResearcherA), "must sort before")
++  }
++
++  test("rejects a self-pair") {
++    assertRejected(pair.copy(researcherB = ResearcherA), "self-pair")
++    assertRejected(edge.copy(researcherB = ResearcherA), "self-pair")
++    assertRejected(candidate.copy(rightId = MentionLow), "self-pair")
++    assertRejected(graphEdge.copy(target = ResearcherA), "self-pair")
++  }
++
++  test("a directed graph edge may run from the larger to the smaller ID") {
++    val id =
++      StableIds.graphEdgeId(EdgeType.AuthoredBy, true, WorkId, ResearcherA, PolicyVersion, Nil)
++    val directed = graphEdge.copy(
++      edgeId = id,
++      edgeType = EdgeType.AuthoredBy,
++      directed = true,
++      source = WorkId,
++      target = ResearcherA,
++      evidenceIds = Nil
++    )
++    assertEquals(errs(directed), Nil)
++  }
++
++  test("publication team must be sorted and distinct") {
++    assertRejected(
++      team.copy(researcherIds = List(ResearcherB, ResearcherA)),
++      "sorted by byte order"
++    )
++    assertRejected(
++      team.copy(researcherIds = List(ResearcherA, ResearcherA)),
++      "sorted by byte order"
++    )
++  }
++
++  // ----- time windows --------------------------------------------------------------------------
++
++  test("rejects a time window whose start year is after its end year") {
++    assertRejected(TimeWindow(2025, 2020), "after end year")
++    assertEquals(errs(TimeWindow(2020, 2020)), Nil)
++    assertRejected(edge.copy(window = TimeWindow(2025, 2020)), "after end year")
++    assertRejected(metrics.copy(window = TimeWindow(2025, 2020)), "after end year")
++    assertRejected(bundle.copy(window = TimeWindow(2025, 2020)), "after end year")
++    assertRejected(response.copy(window = TimeWindow(2025, 2020)), "after end year")
++    assertRejected(plan.copy(window = Some(TimeWindow(2025, 2020))), "after end year")
++    assertRejected(graphEdge.copy(window = Some(TimeWindow(2025, 2020))), "after end year")
++  }
++
++  // ----- match outcome and decisions -----------------------------------------------------------
++
++  test("MatchOutcome is limited to ACCEPTED, REJECTED, UNRESOLVED and CONFLICT") {
++    val obj = ujson.read(Wire.write(decision)).obj
++    obj("outcome") = ujson.Str("MAYBE")
++    assert(Wire.read[MatchDecision](ujson.write(obj)).isLeft)
++    obj("outcome") = ujson.Str("accepted")
++    assert(Wire.read[MatchDecision](ujson.write(obj)).isLeft)
++    obj("outcome") = ujson.Str("CONFLICT")
++    assert(Wire.read[MatchDecision](ujson.write(obj)).isRight)
++  }
++
++  test("a decision never names an identifier outside its candidates") {
++    assertRejected(decision.copy(chosenId = Some(ResearcherA)), "not one of the candidates")
++    assertRejected(decision.copy(chosenId = None), "needs a chosenId")
++    assertEquals(errs(decision.copy(outcome = MatchOutcome.Unresolved, chosenId = None)), Nil)
++  }
++
++  // ----- evidence and answers ------------------------------------------------------------------
++
++  test("evidence content hash must match the text") {
++    assertRejected(evidence.copy(text = "tampered"), "does not match the text")
++    assertRejected(evidence.copy(contentHash = "md5:abc"), "contentHash")
++  }
++
++  test("a bundle must not repeat an evidence ID") {
++    assertRejected(bundle.copy(items = List(evidence, evidence)), "duplicates")
++  }
++
++  test("a supported claim must cite evidence") {
++    assertRejected(claim.copy(evidenceIds = Nil), "at least one evidence ID")
++    assertRejected(
++      claim.copy(status = VerificationStatus.Weakened, evidenceIds = Nil),
++      "at least one evidence ID"
++    )
++    assertEquals(errs(claim.copy(status = VerificationStatus.Unsupported, evidenceIds = Nil)), Nil)
++  }
++
++  test("citations resolve against the evidence bundle") {
++    assertEquals(AnswerResponse.citationsResolve(response, bundle), Nil)
++    val other =
++      StableIds.evidenceId(EvidenceType.Metric, Hashing.contentHash("x"), List(ResearcherA))
++    val bad = response.copy(claims = List(claim.copy(evidenceIds = List(other))))
++    assertEquals(AnswerResponse.citationsResolve(bad, bundle).size, 1)
++    assertEquals(
++      AnswerResponse
++        .citationsResolve(response.copy(bundleId = StableIds.bundleId(PlanId, Nil)), bundle)
++        .size,
++      1
++    )
++  }
++
++  test("run manifest validation") {
++    assertRejected(manifest.copy(commitSha = "abc"), "commitSha")
++    assertRejected(manifest.copy(configHash = "abc"), "configHash")
++    assertRejected(manifest.copy(datasetSnapshots = Nil), "datasetSnapshots must not be empty")
++    assertRejected(manifest.copy(attempt = 0), "attempt")
++    assertRejected(
++      manifest.copy(provenance =
++        manifest.provenance.copy(runId = StableIds.runId(Commit, ConfigHash, "other", 1, Snapshots))
++      ),
++      "runId must equal"
++    )
++  }
++
++  test("answers report window, metric version and run ID") {
++    assertRejected(response.copy(metricVersion = ""), "metricVersion")
++    assertRejected(
++      response.copy(runId = StableIds.runId(Commit, ConfigHash, "other", 1, Snapshots)),
++      "runId must equal"
++    )
++  }
++
++  test("metrics must be finite and non-negative") {
++    assertRejected(metrics.copy(pR = -1.0), "pR")
++    assertRejected(metrics.copy(wR = Double.PositiveInfinity), "wR")
++  }
++
++  test("graph nodes must have an ID of their node type") {
++    assertRejected(node.copy(nodeType = NodeType.VenueNode), "nodeId")
++  }
++
++  test("None options are omitted or null on the wire and read back as None") {
++    val noYear = work.copy(year = None, venueId = None)
++    val json = Wire.write(noYear)
++    assertEquals(Wire.read[WorkRecord](json), Right(noYear))
++  }
++}
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+new file mode 100644
+index 0000000..6213389
+--- /dev/null
++++ b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+@@ -0,0 +1,122 @@
++package org.scholarchain.core
++
++import upickle.default.ReadWriter
++
++/** Frozen wire examples (decision C7). Each example under src/test/resources/wire is read from the
++  * classpath, parsed, validated and re-written. The test fails when a field is renamed, a value
++  * changes, or the schema version changes.
++  */
++class WireContractSpec extends munit.FunSuite {
++
++  private def resource(name: String): Option[String] = {
++    val in = getClass.getClassLoader.getResourceAsStream("wire/" + name + ".json")
++    if (in == null) None
++    else
++      try Some(scala.io.Source.fromInputStream(in, "UTF-8").mkString)
++      finally in.close()
++  }
++
++  private def check[T](name: String, sample: T, hasSchemaVersion: Boolean = true)(implicit
++      rw: ReadWriter[T],
++      v: Validator[T]
++  ): Unit =
++    test("wire example " + name + " round-trips and is frozen") {
++      val written = ujson.read(Wire.write(sample))
++      val text = resource(name).getOrElse(
++        fail("missing wire/" + name + ".json. Current output:\n" + ujson.write(written, indent = 2))
++      )
++      val frozen = ujson.read(text)
++      assertEquals(frozen, written)
++      assertEquals(Wire.read[T](text), Right(sample))
++      assertEquals(v.validate(sample), Nil)
++      if (hasSchemaVersion) assertEquals(frozen("schemaVersion").num.toInt, SchemaVersions.Records)
++    }
++
++  check("WorkRecord", Samples.work)
++  check("AuthorMention", Samples.mention)
++  check("CanonicalResearcher", Samples.researcher)
++  check("AuthorshipRecord", Samples.authorship)
++  check("PublicationTeam", Samples.team)
++  check("CoauthorPairCandidate", Samples.pair)
++  check("MatchCandidate", Samples.candidate)
++  check("MatchDecision", Samples.decision)
++  check("CoauthorEdge", Samples.edge)
++  check("ResearcherMetrics", Samples.metrics)
++  check("Venue", Samples.venue)
++  check("Institution", Samples.institution)
++  check("Topic", Samples.topic)
++  check("GraphNode", Samples.node)
++  check("GraphEdge", Samples.graphEdge)
++  check("EvidenceItem", Samples.evidence)
++  check("EvidenceBundle", Samples.bundle)
++  check("QueryPlan", Samples.plan)
++  check("AnswerClaim", Samples.claim)
++  check("AnswerResponse", Samples.response)
++  check("RunManifest", Samples.manifest)
++  check("Provenance", Samples.prov("conf/x/Y20"), hasSchemaVersion = false)
++
++  test("schema version constants are frozen") {
++    assertEquals(SchemaVersions.Records, 1)
++    assertEquals(SchemaVersions.Config, 1)
++    assertEquals(SchemaVersions.SupportedRecords, Set(1))
++  }
++
++  test("enum wire strings are frozen") {
++    assertEquals(
++      SourceType.values.map(_.wire),
++      List("dblp", "openalex", "crossref", "orcid", "scholarchain")
++    )
++    assertEquals(
++      MatchOutcome.values.map(_.wire),
++      List("ACCEPTED", "REJECTED", "UNRESOLVED", "CONFLICT")
++    )
++    assertEquals(
++      EvidenceType.values.map(_.wire),
++      List("PUBLICATION", "COAUTHOR_EDGE", "METRIC", "PATH", "COMMUNITY", "BRIDGE", "PROFILE")
++    )
++    assertEquals(
++      CollaborationMetric.values.map(_.wire),
++      List("P_r", "C_r", "T_r", "A_r", "M_r", "W_r")
++    )
++    assertEquals(
++      QueryOperation.values.map(_.wire),
++      List(
++        "COAUTHOR_LOOKUP",
++        "TOP_COLLABORATORS",
++        "SHORTEST_PATH",
++        "COMMUNITY_OF",
++        "BRIDGE_RESEARCHERS",
++        "METRIC_LOOKUP",
++        "PROFILE_SUMMARY"
++      )
++    )
++    assertEquals(
++      VerificationStatus.values.map(_.wire),
++      List("SUPPORTED", "WEAKENED", "UNSUPPORTED", "REMOVED")
++    )
++    assertEquals(
++      NodeType.values.map(_.wire),
++      List("RESEARCHER", "WORK", "VENUE", "INSTITUTION", "TOPIC")
++    )
++    assertEquals(
++      EdgeType.values.map(_.wire),
++      List("COAUTHOR", "AUTHORED_BY", "PUBLISHED_IN", "AFFILIATED_WITH", "HAS_TOPIC")
++    )
++  }
++
++  test("every enum value round-trips through JSON") {
++    SourceType.values.foreach(s =>
++      assertEquals(upickle.default.read[SourceType](upickle.default.write(s)), s)
++    )
++    MatchOutcome.values.foreach(s =>
++      assertEquals(upickle.default.read[MatchOutcome](upickle.default.write(s)), s)
++    )
++    assertEquals(upickle.default.write[MatchOutcome](MatchOutcome.Conflict), "\"CONFLICT\"")
++  }
++
++  test("a renamed field is rejected on read") {
++    val text = resource("WorkRecord").getOrElse(fail("missing WorkRecord example"))
++    val renamed = text.replace("\"title\"", "\"name\"")
++    assert(Wire.read[WorkRecord](renamed).isLeft)
++  }
++}
