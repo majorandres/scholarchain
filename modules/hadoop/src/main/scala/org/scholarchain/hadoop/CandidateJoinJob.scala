@@ -31,6 +31,14 @@ object CandidateJoinConf {
     * (SAME_WORK_PAIRS_SKIPPED).
     */
   val SkipSameWorkPairs: String = "scholarchain.j06.skipSameWorkPairs"
+
+  /** When true (the default, `hadoop.skipSameSourcePairs`, E2), two members of one source dataset
+    * are not paired, before any feature is computed: within a source its own identifiers (dblp
+    * names, OpenAlex author IDs, DOIs) are authoritative, and Phase 5 matches across sources only.
+    * A member with no recorded source is never skipped. The skipped pairs are counted
+    * (SAME_SOURCE_PAIRS_SKIPPED).
+    */
+  val SkipSameSourcePairs: String = "scholarchain.j06.skipSameSourcePairs"
 }
 
 /** J06 map: all pairs inside one bounded block, with their features.
@@ -50,10 +58,13 @@ class CandidateJoinMapper extends BaseMapper {
   override protected def policyVersion: String = PolicyVersions.J06
 
   private var skipSameWork = true
+  private var skipSameSource = true
 
   override def setup(context: Ctx): Unit = {
     super.setup(context)
     skipSameWork = context.getConfiguration.getBoolean(CandidateJoinConf.SkipSameWorkPairs, true)
+    skipSameSource =
+      context.getConfiguration.getBoolean(CandidateJoinConf.SkipSameSourcePairs, true)
   }
 
   override def map(key: LongWritable, value: Text, context: Ctx): Unit = {
@@ -138,6 +149,8 @@ class CandidateJoinMapper extends BaseMapper {
         val c = members(j)
         if (skipSameWork && researcher && a.workId == c.workId)
           count(context, C.SameWorkPairsSkipped)
+        else if (skipSameSource && a.source.nonEmpty && a.source == c.source)
+          count(context, C.SameSourcePairsSkipped)
         else
           UndirectedPair.canonicalOrDrop(a.entityId, c.entityId) match {
             case None                => count(context, C.SelfPairsDropped)
@@ -235,11 +248,15 @@ object CandidateJoinJob {
       base: Configuration,
       params: JobParams,
       blocks: Seq[String],
-      skipSameWorkPairs: Option[Boolean] = None
+      skipSameWorkPairs: Option[Boolean] = None,
+      skipSameSourcePairs: Option[Boolean] = None
   ): (Job, String) = {
     val job = Jobs.newJob(base, JobNames.J06, params)
     skipSameWorkPairs.foreach(b =>
       job.getConfiguration.setBoolean(CandidateJoinConf.SkipSameWorkPairs, b)
+    )
+    skipSameSourcePairs.foreach(b =>
+      job.getConfiguration.setBoolean(CandidateJoinConf.SkipSameSourcePairs, b)
     )
     job.setJarByClass(classOf[CandidateJoinReducer])
     job.setInputFormatClass(classOf[TextInputFormat])
@@ -253,9 +270,10 @@ object CandidateJoinJob {
       base: Configuration,
       params: JobParams,
       blocks: Seq[String],
-      skipSameWorkPairs: Option[Boolean] = None
+      skipSameWorkPairs: Option[Boolean] = None,
+      skipSameSourcePairs: Option[Boolean] = None
   ): JobResult = {
-    val (job, out) = configure(base, params, blocks, skipSameWorkPairs)
+    val (job, out) = configure(base, params, blocks, skipSameWorkPairs, skipSameSourcePairs)
     Jobs.run(job, JobNames.J06, out)
   }
 
@@ -265,14 +283,16 @@ object CandidateJoinJob {
       j05 <- cli.required("j05-output")
       blocks = blockDirs(conf, j05)
       _ <- Either.cond(blocks.nonEmpty, (), "no round=*/blocks directory below " + j05)
-      skip <- cli.optional("skip-same-work-pairs") match {
-        case None    => Right(None)
-        case Some(v) =>
-          v.toBooleanOption
-            .map(b => Some(b))
-            .toRight("--skip-same-work-pairs must be true or false")
-      }
-    } yield run(conf, params, blocks, skip)
+      skip <- booleanOption(cli, "skip-same-work-pairs")
+      skipSource <- booleanOption(cli, "skip-same-source-pairs")
+    } yield run(conf, params, blocks, skip, skipSource)
+
+  private def booleanOption(cli: Cli, name: String): Either[String, Option[Boolean]] =
+    cli.optional(name) match {
+      case None    => Right(None)
+      case Some(v) =>
+        v.toBooleanOption.map(b => Some(b)).toRight("--" + name + " must be true or false")
+    }
 
   def main(args: Array[String]): Unit = Cli.exit(Cli.runTool(args)(drive))
 }

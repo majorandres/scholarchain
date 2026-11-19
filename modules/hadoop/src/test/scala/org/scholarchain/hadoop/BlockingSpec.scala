@@ -89,8 +89,15 @@ class BlockingSpec extends munit.FunSuite {
       Nil
     )
     assert(j05.success, j05.rounds.map(_.diagnostics).mkString("; "))
+    // these fixtures are DBLP only: the same-source skip (E2) is off here, so J06's pair mechanics
+    // are tested on them; the skip has its own tests (Phase5HadoopSpec)
     val j06 =
-      CandidateJoinJob.run(conf, params, j05.blockDirs.filter(d => new java.io.File(d).isDirectory))
+      CandidateJoinJob.run(
+        conf,
+        params,
+        j05.blockDirs.filter(d => new java.io.File(d).isDirectory),
+        skipSameSourcePairs = Some(false)
+      )
     assert(j06.success, j06.diagnostics)
     println("COUNTERS J05 " + fmt(j05.counters))
     println("COUNTERS J06 " + fmt(j06.counters))
@@ -383,7 +390,13 @@ class BlockingSpec extends munit.FunSuite {
     assertEquals(skipped.counter(C.SameWorkPairsSkipped), 3L)
     assertEquals(skipped.counter(C.CandidatesEmitted), 0L)
     val p2 = TestSupport.params(dir.resolve("out2"), "samework", 2)
-    val kept = CandidateJoinJob.run(conf, p2, j05.blockDirs, skipSameWorkPairs = Some(false))
+    val kept = CandidateJoinJob.run(
+      conf,
+      p2,
+      j05.blockDirs,
+      skipSameWorkPairs = Some(false),
+      skipSameSourcePairs = Some(false)
+    )
     assertEquals(kept.counter(C.SameWorkPairsSkipped), 0L)
     assertEquals(kept.counter(C.CandidatesEmitted), 3L)
   }

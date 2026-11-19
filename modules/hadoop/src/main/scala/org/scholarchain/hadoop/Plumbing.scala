@@ -55,6 +55,20 @@ object C {
   val InvalidIdentifiers = "INVALID_IDENTIFIERS"
   val InvalidYears = "INVALID_YEARS"
   val IndexEntries = "INDEX_ENTRIES"
+
+  // J03 dblpname and arxiv (E1, E5)
+  val DblpnameMentionKeys = "DBLPNAME_MENTION_KEYS"
+  val DblpnameHomepageKeys = "DBLPNAME_HOMEPAGE_KEYS"
+  val DblpnameExcludedMentionNames = "DBLPNAME_EXCLUDED_MENTION_NAMES"
+  val DblpnameExcludedHomepageNames = "DBLPNAME_EXCLUDED_HOMEPAGE_NAMES"
+  val ArxivKeysFromLinks = "ARXIV_KEYS_FROM_LINKS"
+  val ArxivKeysFromDois = "ARXIV_KEYS_FROM_DOIS"
+
+  /** Maxima (per task, maximum over tasks): the distinct non-person names and the works with an
+    * arXiv link that a J03 task loaded.
+    */
+  val NonPersonNamesLoaded = "NON_PERSON_NAMES_LOADED"
+  val ArxivLinkWorksLoaded = "ARXIV_LINK_WORKS_LOADED"
   val ExactMatchGroups = "EXACT_MATCH_GROUPS"
   val ExactConflictGroups = "EXACT_CONFLICT_GROUPS"
   val ExactTruncatedGroups = "EXACT_TRUNCATED_GROUPS"
@@ -115,6 +129,7 @@ object C {
   val CandidatesEmitted = "CANDIDATES_EMITTED"
   val DuplicateCandidates = "DUPLICATE_CANDIDATES"
   val SameWorkPairsSkipped = "SAME_WORK_PAIRS_SKIPPED"
+  val SameSourcePairsSkipped = "SAME_SOURCE_PAIRS_SKIPPED"
   val LargestBlockPairs = "LARGEST_BLOCK_PAIRS"
 
   // Export (J09)
@@ -429,7 +444,11 @@ object Jobs {
     */
   def run(job: Job, jobName: String, outputPath: String): JobResult = {
     // rows of an earlier run of this output are never folded into this run's maxima (P4-26 8a)
-    TaskStats.clear(job.getConfiguration, new Path(outputPath))
+    // Only when the output path is free: Hadoop's output check refuses an existing output, and the
+    // refused rerun must not delete the statistics and job summary of the completed run (P4-32).
+    val outPath = new Path(outputPath)
+    if (!outPath.getFileSystem(job.getConfiguration).exists(outPath))
+      TaskStats.clear(job.getConfiguration, outPath)
     val ok = job.waitForCompletion(true)
     val counters = scala.collection.mutable.TreeMap.empty[String, Long]
     val it = job.getCounters.getGroup(C.Group).iterator()

@@ -108,8 +108,9 @@ object DblpMapping {
   def isNonPerson(rec: DblpRecord): Boolean = rec.publtype.exists(_.trim.nonEmpty)
 
   /** The record of a non-person homepage: its [[SourceRecordDetails]] (which carries the
-    * `publtype`) and nothing else. No researcher, no affiliation link and no institution is made,
-    * so the record reaches no identifier index, no exact group and no blocking input (P4-24).
+    * `publtype`, and the page's author names in the field `author`) and nothing else. No
+    * researcher, no affiliation link and no institution is made, so the record reaches no
+    * identifier index, no exact group and no blocking input (P4-24).
     */
   private def mapNonPerson(
       rec: DblpRecord,
@@ -119,7 +120,17 @@ object DblpMapping {
   ): Either[MappingFailure, MappedRecord] = {
     // the details are built as for every other record (they are not validated: a blank value of a
     // `rel` field in a source record would otherwise reject the whole record)
-    val d = details(rec, prov(rec.key, snapshot, runId, policy))
+    val base = details(rec, prov(rec.key, snapshot, runId, policy))
+    // The names of the page are kept in the details field `author`, because J03 must leave exactly
+    // these names out of the dblpname index (E1). An ordinary record carries its authors as
+    // mentions; this record has none.
+    val names = rec.authors.map(_.text).filter(_.nonEmpty).distinct
+    val d =
+      if (names.isEmpty) base
+      else
+        base.copy(fields =
+          ListMap.from((base.fields + ("author" -> names)).toList.sortBy(_._1)(ByteOrder.ordering))
+        )
     Right(
       MappedRecord(
         ExtractBundle(

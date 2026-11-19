@@ -136,6 +136,25 @@ class DblpDefectJobSpec extends munit.FunSuite {
     assert(detail.contains("sha256:"), detail)
   }
 
+  test(
+    "P4-24: a homepage without publtype is a researcher only under homepages/; else invalid_key"
+  ) {
+    val doc = TestSupport.dblpDocument(
+      "<www mdate=\"2020-01-01\" key=\"homepages/1/2\"><author>Ann Able</author></www>",
+      "<www mdate=\"2020-01-01\" key=\"notahomepage/1/3\"><author>Bo Baker</author></www>",
+      "<person mdate=\"2020-01-01\" key=\"persons/1/4\"><author>Cy Cook</author></person>"
+    )
+    val (r, _, _) = run(List(doc))
+    val researchers = TestSupport.lines(r.outputPath, "researchers")
+    assertEquals(researchers.size, 1)
+    assert(researchers.head.contains("homepages/1/2"), researchers.head)
+    val bad = TestSupport.lines(r.outputPath, "rejects/invalid_key")
+    assertEquals(bad.size, 2)
+    assert(bad.exists(_.contains("notahomepage/1/3")))
+    assert(bad.exists(_.contains("persons/1/4")))
+    assertEquals(r.counter(C.RejectedRecords), 2L)
+  }
+
   test("two identical copies: the duplicate reject names the same version in every run") {
     val v = art("a/Dup", "Same", "", "2022-02-02")
     val (a, pa, _) = run(List(TestSupport.dblpDocument(v, v)), attempt = 1)

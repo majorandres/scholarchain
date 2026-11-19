@@ -175,7 +175,7 @@ class DblpExtractReducer extends BundleReducer {
   *
   * Outputs under `<base>/j01-dblp-extract/snapshot=<s>/run=<r>/`: `works/`, `author-mentions/`,
   * `researchers/` (DBLP person records), `venues/`, `institutions/`, `affiliation-links/`,
-  * `work-links/`, `source-record-details/` and `rejects/<reason>/`.
+  * `work-links/`, `source-record-details/`, `non-person-homepages/` and `rejects/<reason>/`.
   */
 object DblpExtractJob {
 
@@ -188,6 +188,23 @@ object DblpExtractJob {
     val matched = Option(fs.globStatus(p)).map(_.toList.map(_.getPath)).getOrElse(Nil)
     (if (matched.isEmpty) List(p) else matched).map(m => fs.makeQualified(m).toString)
   }
+
+  /** The data files that one input stands for: a glob is expanded, a directory is listed (hidden
+    * and `_` files are skipped, as Hadoop's input listing does), a file counts as itself.
+    */
+  private[hadoop] def filesOf(conf: Configuration, input: String): List[String] =
+    qualified(conf, input).flatMap { q =>
+      val p = new Path(q)
+      val fs = p.getFileSystem(conf)
+      if (fs.exists(p) && fs.getFileStatus(p).isDirectory)
+        fs.listStatus(p)
+          .toList
+          .filter(s =>
+            s.isFile && !s.getPath.getName.startsWith("_") && !s.getPath.getName.startsWith(".")
+          )
+          .map(_.getPath.toString)
+      else List(q)
+    }
 
   /** `inputLabels`: one snapshot label for each input (P4-3, P4-23). With a single input and none,
     * the `dblp` label in `params.sourceSnapshots` applies. With more than one input, one label for
@@ -205,6 +222,16 @@ object DblpExtractJob {
     val labels = SnapshotLabels.forDblpInputs(params, inputs, inputLabels) match {
       case Left(err) => throw new IllegalArgumentException(err)
       case Right(ls) => ls
+    }
+    // One label stands for one file: an input that expands to several files (a glob or a
+    // directory) would give them all the same label, which is the mislabel P4-3 forbids (P4-32).
+    inputs.foreach { in =>
+      val files = filesOf(base, in)
+      if (files.size > 1)
+        throw new IllegalArgumentException(
+          s"the input $in expands to ${files.size} files and has one snapshot label; " +
+            "give each DBLP file as its own --input with its own label in --input-snapshots"
+        )
     }
     val job = Jobs.newJob(base, JobNames.J01, params)
     val conf = job.getConfiguration

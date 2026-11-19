@@ -53,7 +53,9 @@ class ExactIdentifierSpec extends munit.FunSuite {
       params,
       List(j01.outputPath + "works", j02.outputPath + "works"),
       List(j01.outputPath + "author-mentions", j02.outputPath + "author-mentions"),
-      List(j01.outputPath + "researchers", j02.outputPath + "researchers")
+      List(j01.outputPath + "researchers", j02.outputPath + "researchers"),
+      List(j01.outputPath + "non-person-homepages"),
+      List(j01.outputPath + "work-links", j02.outputPath + "work-links")
     )
     assert(j03.success, j03.diagnostics)
     val j04 = ExactIdentifierJoinJob.run(conf, params, List(j03.outputPath + "identifier-index"))
@@ -88,7 +90,11 @@ class ExactIdentifierSpec extends munit.FunSuite {
     assertEquals(r.counter(C.InvalidIdentifiers), 0L)
     assertEquals(r.counter(C.SchemaFailures), 0L)
     assert(entries.forall(_.schemaVersion == 1))
-    assert(entries.forall(e => Set("doi", "orcid", "dblp", "openalex").contains(e.namespace)))
+    assert(
+      entries.forall(e =>
+        Set("doi", "orcid", "dblp", "openalex", "dblpname", "arxiv").contains(e.namespace)
+      )
+    )
     assert(entries.forall(e => e.identifierKey.startsWith(e.namespace + ":")))
     assert(entries.forall(_.provenance.runId == normal.params.runId))
     assert(entries.forall(_.provenance.policyVersion == PolicyVersions.J03))
@@ -146,7 +152,22 @@ class ExactIdentifierSpec extends munit.FunSuite {
       )
     )
     assertEquals(r.counter("UNMATCHED_KEYS") > 0, true)
-    assertEquals(matches.size, 12) // 5 DOIs + 6 ORCIDs + 1 OpenAlex author
+    // 5 DOIs + 6 ORCIDs + 1 OpenAlex author, and the dblpname groups (E1): "Aditya Grover" (a
+    // mention and the person homepage), "Geoffrey E. Hinton" (two mentions) and "Yoshua Bengio"
+    // (the two mentions of one work, which clustering later keeps apart as a same-work pair)
+    assertEquals(
+      matches.groupBy(_.namespace).view.mapValues(_.size).toMap,
+      Map("doi" -> 5, "orcid" -> 6, "openalex" -> 1, "dblpname" -> 3)
+    )
+    assertEquals(
+      matches.filter(_.namespace == "dblpname").map(_.identifierKey).sorted,
+      List(
+        "dblpname:Aditya Grover",
+        "dblpname:Geoffrey E. Hinton",
+        "dblpname:Yoshua Bengio"
+      )
+    )
+    assertEquals(matches.size, 15)
   }
 
   test("a repeated run gives logically equivalent J03 and J04 output") {

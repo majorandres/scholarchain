@@ -84,6 +84,40 @@ class SnapshotLabelsSpec extends munit.FunSuite {
     assertEquals(runSnapshot(text(TierChain)), RunSnapshot)
   }
 
+  test("phase 5: the tier-main chain gives each fetched source its E4 label, all in the manifest") {
+    val rel = "modules/hadoop/scripts/run-tier-main-chain.sh"
+    val script = text(rel)
+    val manifest = text("datasets/dataset-manifest.yaml")
+    val e4 = Set(
+      "openalex-api.tier-main.v1",
+      "crossref-api.tier-main.v1",
+      "orcid-public-api-v3.0.tier-main.v1"
+    )
+    val seen = commandLineLabels(script)
+    assertEquals(seen, e4 + RunSnapshot)
+    seen.foreach(l => assert(manifest.contains(l), "label not in the manifest: " + l))
+    assertEquals(runSnapshot(script), RunSnapshot)
+    // J02 labels every source on its own command line, J01 labels its input
+    val j02 = commandLines(script).filter(_.contains("SourceNormalizeJob"))
+    assertEquals(j02.size, 1)
+    List("openalex", "crossref", "orcid").foreach { s =>
+      assert(j02.head.contains("--snapshot-" + s + " "), s)
+    }
+    val j01 = commandLines(script).filter(_.contains("DblpExtractJob"))
+    assertEquals(j01.size, 1)
+    assert(j01.head.contains("--input-snapshots $SNAP"))
+    // J05 gets J04's output root, J03 gets the non-person list and the work links
+    assert(commandLines(script).filter(_.contains("BlockingKeyJob")).head.contains("--j04-output"))
+    val j03 = commandLines(script).filter(_.contains("ExactIdentifierIndexJob")).head
+    assert(j03.contains("--non-person-homepages") && j03.contains("--work-links"))
+    assert(text("modules/hadoop/README.md").contains("run-tier-main-chain.sh"))
+    // the same J03 options in the two other drivers
+    List(LocalChain, TierChain).foreach { r =>
+      val l = commandLines(text(r)).filter(_.contains("ExactIdentifierIndexJob")).head
+      assert(l.contains("--non-person-homepages") && l.contains("--work-links"), r)
+    }
+  }
+
   test("P4-23: the label test sees a wrong label on a command line, and not one in a comment") {
     val local = text(LocalChain)
     val good = commandLineLabels(local)
@@ -294,6 +328,32 @@ class SnapshotLabelsSpec extends munit.FunSuite {
       Right(List("dblp.xml.2026-11-01"))
     )
     assertEquals(SnapshotLabels.forDblpInputs(params, in, List("a", "b")), Right(List("a", "b")))
+  }
+
+  test("P4-32: one label for an input glob or directory with more than one file is refused") {
+    val dir = TestSupport.tempDir("labels-j01-glob")
+    val params = TestSupport.params(dir.resolve("out"), "labels-j01-glob") // has a dblp label
+    val doc = TestSupport.dblpDocument("<article key=\"a/A\"><title>T</title></article>")
+    val a = TestSupport.write(dir.resolve("in/a.xml"), doc)
+    TestSupport.write(dir.resolve("in/b.xml"), doc)
+    val conf = TestSupport.localConf(dir)
+    val glob = dir.resolve("in").toString + "/*.xml"
+    // the dblp source label (--snapshot-dblp) and an explicit single label are both refused
+    List(Nil, List("dblp-real-sample.2026-11-11")).foreach { labels =>
+      val e = intercept[IllegalArgumentException](
+        DblpExtractJob.configure(conf, params, List(glob), None, None, labels)
+      )
+      assert(e.getMessage.contains("expands to 2 files"), e.getMessage)
+    }
+    val d = intercept[IllegalArgumentException](
+      DblpExtractJob.configure(conf, params, List(dir.resolve("in").toString))
+    )
+    assert(d.getMessage.contains("expands to 2 files"), d.getMessage)
+    // one file, or a glob that matches one file, is accepted
+    assert(DblpExtractJob.configure(conf, params, List(a.toString))._1 != null)
+    assert(
+      DblpExtractJob.configure(conf, params, List(dir.resolve("in").toString + "/a.*"))._1 != null
+    )
   }
 
   test("P4-23: the J01 command line refuses one label or --snapshot-dblp for two inputs") {

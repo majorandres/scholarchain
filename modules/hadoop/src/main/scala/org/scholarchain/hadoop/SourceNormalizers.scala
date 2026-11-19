@@ -16,6 +16,7 @@ import org.scholarchain.core.{
   Topic,
   Validator,
   Venue,
+  WorkLink,
   WorkRecord,
   WorkTopicLink
 }
@@ -159,13 +160,15 @@ private[hadoop] object NormalizeSupport {
       researcher: Option[CanonicalResearcher],
       venue: Option[Venue],
       details: SourceRecordDetails,
-      enrichment: Enrichment = Enrichment.Empty
+      enrichment: Enrichment = Enrichment.Empty,
+      workLinks: List[WorkLink] = Nil
   ): ExtractBundle = {
     val parts = work.map(Json.write(_)).toList ++ mentions.map(Json.write(_)) ++
       researcher.map(Json.write(_)).toList ++ venue.map(Json.write(_)).toList ++
       enrichment.topics.map(Json.write(_)) ++ enrichment.institutions.map(Json.write(_)) ++
       enrichment.workTopicLinks.map(Json.write(_)) ++
-      enrichment.affiliationLinks.map(Json.write(_)) ++ List(Json.write(details))
+      enrichment.affiliationLinks.map(Json.write(_)) ++ workLinks.map(Json.write(_)) ++
+      List(Json.write(details))
     ExtractBundle(
       SchemaVersions.Records,
       kind,
@@ -179,7 +182,8 @@ private[hadoop] object NormalizeSupport {
       enrichment.topics,
       enrichment.institutions,
       enrichment.workTopicLinks,
-      enrichment.affiliationLinks
+      enrichment.affiliationLinks,
+      workLinks
     )
   }
 
@@ -410,6 +414,7 @@ object OpenAlexNormalizer extends SourceNormalizer {
         ),
         recordId
       )
+      links <- arxivLinks(o, workId, p)
     } yield {
       val d = SourceRecordDetails(
         SchemaVersions.Records,
@@ -421,12 +426,33 @@ object OpenAlexNormalizer extends SourceNormalizer {
         p
       )
       MappedRecord(
-        bundle("publication", recordId, runId, Some(w), ms, None, v, d, e),
+        bundle("publication", recordId, runId, Some(w), ms, None, v, d, e, links),
         notes.toList,
         0
       )
     }
   }
+
+  /** The arXiv ID of the OpenAlex `ids` object, when the record has one (E5), as a WorkLink of type
+    * `arxiv` that carries the value as printed; J03 normalizes it through core. The fetched
+    * tier-main records do not select `ids`, so there it is absent and no link is made. The
+    * 10.48550/arXiv.* DOI form needs no link: J03 reads it from the work's DOI.
+    */
+  private def arxivLinks(
+      o: ujson.Obj,
+      workId: String,
+      p: Provenance
+  ): Either[MappingFailure, List[WorkLink]] =
+    value(o, "ids").flatMap(string(_, "arxiv")).toList match {
+      case Nil => Right(Nil)
+      case vs  =>
+        val links = vs.map(v => WorkLink(SchemaVersions.Records, workId, "arxiv", v, p))
+        val checked = links.map(validated(_, "arXiv link of " + workId))
+        checked.collectFirst { case Left(f) => f } match {
+          case Some(f) => Left(f)
+          case None    => Right(links)
+        }
+    }
 }
 
 /** Crossref works to WorkRecord, AuthorMention, Venue and affiliations. The DOI is the work ID

@@ -46,7 +46,7 @@ step() {
 T0=$(date +%s)
 
 step J01 "hadoop/Test/runMain $M.DblpExtractJob $COMMON --input $TIER --input-snapshots $SNAP"
-step J03 "hadoop/Test/runMain $M.ExactIdentifierIndexJob $COMMON --works $(d j01-dblp-extract)/works --mentions $(d j01-dblp-extract)/author-mentions --researchers $(d j01-dblp-extract)/researchers"
+step J03 "hadoop/Test/runMain $M.ExactIdentifierIndexJob $COMMON --works $(d j01-dblp-extract)/works --mentions $(d j01-dblp-extract)/author-mentions --researchers $(d j01-dblp-extract)/researchers --non-person-homepages $(d j01-dblp-extract)/non-person-homepages --work-links $(d j01-dblp-extract)/work-links"
 step J04 "hadoop/Test/runMain $M.ExactIdentifierJoinJob $COMMON --index $(d j03-exact-identifier-index)/identifier-index"
 step J07 "hadoop/Test/runMain $M.PublicationTeamJob $COMMON --works $(d j01-dblp-extract)/works --mentions $(d j01-dblp-extract)/author-mentions"
 step J08 "hadoop/Test/runMain $M.CoauthorPairExpansionJob $COMMON --teams $(d j07-publication-team)/publication-teams"

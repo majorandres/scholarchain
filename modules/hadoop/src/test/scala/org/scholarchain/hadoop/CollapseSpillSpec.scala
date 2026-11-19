@@ -341,6 +341,37 @@ class CollapseSpillSpec extends munit.FunSuite {
     assertEquals(j04.taskStatsTasks, 2) // only this run's two reducers
   }
 
+  test(
+    "P4-32: a rerun that Hadoop refuses (output exists) keeps the completed run's _task-stats/"
+  ) {
+    val dir = TestSupport.tempDir("refused-rerun")
+    val run = TestSupport.runId("refused-rerun", 1)
+    val idx = TestSupport.write(
+      dir.resolve("index/part-0.jsonl"),
+      List('1', '2').map(c => entry(run, Orc1, c, List(Orc1))).mkString("\n") + "\n"
+    )
+    val p4 = TestSupport.params(dir.resolve("out"), "refused-rerun", 1)
+    val conf = TestSupport.localConf(dir)
+    val first = ExactIdentifierJoinJob.run(conf, p4, List(idx.toString))
+    assert(first.success, first.diagnostics)
+    val stats = TaskStats.dirFor(new Path(first.outputPath))
+    val fs = stats.getFileSystem(conf)
+    val summary = new Path(stats, TaskStats.SummaryFile)
+    val rows = fs.listStatus(stats).map(_.getPath.getName).sorted.toList
+    assert(fs.exists(summary), "the first run wrote no job summary")
+    def bytes(p: Path): String = {
+      val in = fs.open(p)
+      try new String(in.readAllBytes(), "UTF-8")
+      finally in.close()
+    }
+    val before = bytes(summary)
+    // same run ID, output exists: Hadoop refuses the rerun
+    intercept[java.io.IOException](ExactIdentifierJoinJob.run(conf, p4, List(idx.toString)))
+    assert(fs.exists(summary), "the refused rerun deleted the job summary")
+    assertEquals(bytes(summary), before)
+    assertEquals(fs.listStatus(stats).map(_.getPath.getName).sorted.toList, rows)
+  }
+
   test("SizeHistogram buckets: powers of two, bounded, with one overflow bucket") {
     import SizeHistogram.bucket
     assertEquals(

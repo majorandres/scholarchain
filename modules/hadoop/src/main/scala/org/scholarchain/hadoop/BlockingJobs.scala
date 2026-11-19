@@ -272,7 +272,8 @@ class MentionBlockMapper extends BlockMapperBase {
                 venueName(in.venueId, context),
                 in.coauthors,
                 in.affiliation,
-                in.externalIds
+                in.externalIds,
+                in.provenance.sourceDataset.wire
               ),
               in.provenance
             ),
@@ -312,7 +313,8 @@ class WorkBlockMapper extends BlockMapperBase {
                 venueName(in.venueId, context),
                 in.authors,
                 None,
-                in.externalIds
+                in.externalIds,
+                in.provenance.sourceDataset.wire
               ),
               in.provenance
             ),
@@ -350,17 +352,18 @@ class PendingBlockMapper extends BlockMapperBase {
   *
   *   - One member: nothing to compare (SINGLETON_BLOCKS).
   *   - 2 to `maxBlockSize` members: one [[BlockRecord]] in `blocks/`.
-  *   - More than `maxBlockSize` members (OVERSIZE_BLOCKS): the group is never held. The first
-  *     `maxBlockSize` + 1 members that were buffered, and every member after them, are re-keyed
-  *     with the next finer level that gives the member a key (`pending/`, REKEYED_MEMBERS) or, when
-  *     the member has none or the level was the finest, written to `oversize-blocks/`
-  *     (OVERSIZE_MEMBERS). A summary record per oversize group goes to `oversize-block-summaries/`.
+  *   - More than `maxBlockSize` members (OVERSIZE_BLOCKS): the group is never held. The members
+  *     buffered so far, and every member after them, are re-keyed with the next finer level that
+  *     gives the member a key (`pending/`, REKEYED_MEMBERS) or, when the member has none or the
+  *     level was the finest, written to `oversize-blocks/` (OVERSIZE_MEMBERS). A summary record per
+  *     oversize group goes to `oversize-block-summaries/`.
   *
-  * The reducer buffers at most `maxBlockSize` + 1 members, so a giant group cannot exhaust the
-  * heap. The members of a group arrive sorted by ID (secondary sort, see
-  * [[NaturalKeyGroupingComparator]]), so copies of one member are adjacent and are removed with
-  * DUPLICATE_MEMBERS, in a small group and in an oversize group alike. A member that was re-keyed
-  * from several oversize groups leaves one copy in each of them.
+  * The reducer buffers at most `maxBlockSize` blocked members and at most `maxBlockSize` collapsed
+  * ones (see the collapse paragraphs below), so a giant group cannot exhaust the heap. The members
+  * of a group arrive sorted by ID (secondary sort, see [[NaturalKeyGroupingComparator]]), so copies
+  * of one member are adjacent and are removed with DUPLICATE_MEMBERS, in a small group and in an
+  * oversize group alike. A member that was re-keyed from several oversize groups leaves one copy in
+  * each of them.
   *
   * Exact groups (P4-2, P4-21, P4-22). Members arrive in ID order, so in a block the first member of
   * a complete exact group (J04 `exact-matches/`) that the reducer sees is the smallest one. It is
@@ -718,8 +721,8 @@ object BlockingKeyJob {
     BlockingResult(rounds.toList, params.outputPath(JobNames.J05))
   }
 
-  /** `--j04-output` is J04's output root: J05 reads its `exact-matches/`, `exact-conflicts/` and
-    * `exact-truncated/` itself (P4-2).
+  /** `--j04-output` is J04's output root: J05 reads its `exact-matches/`, `exact-conflicts/`,
+    * `exact-truncated/` and `oversize-groups/` itself (P4-2).
     */
   def drive(conf: Configuration, cli: Cli): Either[String, JobResult] =
     cli.jobParams(sys.env).flatMap { params =>

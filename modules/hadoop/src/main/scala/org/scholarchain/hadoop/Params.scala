@@ -28,7 +28,8 @@ final case class JobParams(
     dblpMaxMarkupBytes: Option[Int] = None,
     dblpLookBehindBytes: Option[Long] = None,
     maxSideTableEntries: Option[Int] = None,
-    skipSameWorkPairs: Option[Boolean] = None
+    skipSameWorkPairs: Option[Boolean] = None,
+    skipSameSourcePairs: Option[Boolean] = None
 ) {
 
   /** Snapshot label of one source dataset; falls back to the run's snapshot. J01 and J02 never use
@@ -84,6 +85,9 @@ final case class JobParams(
     skipSameWorkPairs.filter(_ => unset(JobParams.KSkipSameWork)).foreach { v =>
       conf.setBoolean(JobParams.KSkipSameWork, v)
     }
+    skipSameSourcePairs.filter(_ => unset(JobParams.KSkipSameSource)).foreach { v =>
+      conf.setBoolean(JobParams.KSkipSameSource, v)
+    }
   }
 }
 
@@ -105,6 +109,7 @@ object JobParams {
   val KDblpLookBehind: String = org.scholarchain.hadoop.dblp.DblpInputKeys.LookBehindBytes
   val KMaxSideTable: String = BlockingKeysConf.MaxSideTableEntries
   val KSkipSameWork: String = CandidateJoinConf.SkipSameWorkPairs
+  val KSkipSameSource: String = CandidateJoinConf.SkipSameSourcePairs
 
   private def optInt(conf: Configuration, key: String): Option[Int] =
     Option(conf.get(key)).map(_ => conf.getInt(key, 0))
@@ -124,7 +129,8 @@ object JobParams {
       optInt(conf, KDblpMaxMarkup),
       Option(conf.get(KDblpLookBehind)).map(_ => conf.getLong(KDblpLookBehind, 0L)),
       optInt(conf, KMaxSideTable),
-      Option(conf.get(KSkipSameWork)).map(_ => conf.getBoolean(KSkipSameWork, true))
+      Option(conf.get(KSkipSameWork)).map(_ => conf.getBoolean(KSkipSameWork, true)),
+      Option(conf.get(KSkipSameSource)).map(_ => conf.getBoolean(KSkipSameSource, true))
     )
 
   /** Parameters whose caps, reducer count and limits are those of core's `HadoopConfig`. */
@@ -147,7 +153,8 @@ object JobParams {
       Some(h.dblpMaxMarkupBytes),
       Some(h.dblpLookBehindBytes),
       Some(h.maxSideTableEntries),
-      Some(h.skipSameWorkPairs)
+      Some(h.skipSameWorkPairs),
+      Some(h.skipSameSourcePairs)
     )
 }
 
@@ -177,6 +184,7 @@ object HadoopSettings {
       val lookBehind = c.getLong("hadoop.dblpLookBehindBytes")
       val sideTable = c.getInt("hadoop.maxSideTableEntries")
       val skipSame = c.getBoolean("hadoop.skipSameWorkPairs")
+      val skipSameSource = c.getBoolean("hadoop.skipSameSourcePairs")
       val problems = List(
         if (team >= 2) Nil else List("hadoop.maxTeamSize must be >= 2"),
         if (block >= 2) Nil else List("hadoop.maxBlockSize must be >= 2"),
@@ -206,7 +214,8 @@ object HadoopSettings {
             maxMarkup,
             lookBehind,
             sideTable,
-            skipSame
+            skipSame,
+            skipSameSource
           )
         )
       else Left(problems)

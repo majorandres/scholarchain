@@ -144,7 +144,9 @@ object WorkBlockingInput {
 /** One member of a blocking group, in the form the key and feature functions need. For a mention
   * `name` is the printed name and `people` the coauthors; for a work `name` is the title and
   * `people` the authors. `venue` is a venue name. `workId` is the mention's work, or the work
-  * itself.
+  * itself. `source` is the wire name of the member's source dataset (from its provenance); J06 uses
+  * it to skip same-source pairs (E2). An empty value (a record written before Phase 5) means
+  * unknown, and such a member is never skipped.
   */
 final case class BlockMember(
     entityId: String,
@@ -154,7 +156,8 @@ final case class BlockMember(
     venue: Option[String],
     people: List[String],
     affiliation: Option[String],
-    externalIds: List[String]
+    externalIds: List[String],
+    source: String = ""
 )
 
 object BlockMember {
