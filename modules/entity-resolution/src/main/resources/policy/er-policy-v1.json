@@ -1,0 +1,60 @@
+{
+  "policyVersion": "er-policy-v1",
+  "featureVersion": "f1",
+  "acceptThreshold": 0.90,
+  "rejectThreshold": 0.40,
+  "scoreFormula": "score = 1 / (1 + exp(-(bias + sum over terms of weight * x)))  where x is the feature value (linear) or min(feature value, cap) (capped); an absent feature contributes 0 (absence means unknown, not zero)",
+  "weightsOrigin": "Hand-set from domain reasoning before any label exists (E6). Not fitted. Never fitted on the gold set. The identifier features (f1.id_*) are not terms of the score, so the score is independent of the exact-identifier paths.",
+  "bands": "score >= acceptThreshold: ACCEPTED (probabilistic). score <= rejectThreshold: REJECTED. Otherwise UNRESOLVED, which is the only band that may go to LLM adjudication (E9).",
+  "researcher": {
+    "bias": -4.0,
+    "terms": [
+      {"feature": "f1.name_exact", "kind": "linear", "weight": 1.8, "why": "family and given key equal: the base evidence, but weak alone because blocking already requires equal family key and first initial"},
+      {"feature": "f1.given_initials_compatible", "kind": "linear", "weight": 0.6, "why": "initial sequences agree over the shorter name"},
+      {"feature": "f1.name_given_jw", "kind": "linear", "weight": 0.8, "why": "graded similarity of the given names, catches spelling variants"},
+      {"feature": "f1.given_full_conflict", "kind": "linear", "weight": -4.0, "why": "both first given names are spelled out and differ: almost always two people"},
+      {"feature": "f1.name_single_token", "kind": "linear", "weight": -1.5, "why": "one side has no given name: little evidence"},
+      {"feature": "f1.coauthor_overlap_count", "kind": "capped", "weight": 1.4, "cap": 3.0, "why": "shared coauthors across different works are the strongest cross-source evidence"},
+      {"feature": "f1.coauthor_jaccard", "kind": "linear", "weight": 2.0, "why": "share of coauthors in common"},
+      {"feature": "f1.venue_equal", "kind": "linear", "weight": 0.7, "why": "same normalized venue name"},
+      {"feature": "f1.year_distance", "kind": "capped", "weight": -0.04, "cap": 30.0, "why": "careers are long, so the penalty per year is small"},
+      {"feature": "f1.affiliation_equal", "kind": "linear", "weight": 1.5, "why": "same normalized affiliation"},
+      {"feature": "f1.affiliation_token_jaccard", "kind": "linear", "weight": 0.8, "why": "graded affiliation overlap"}
+    ]
+  },
+  "work": {
+    "bias": -7.0,
+    "terms": [
+      {"feature": "f1.title_exact", "kind": "linear", "weight": 3.5, "why": "normalized titles equal"},
+      {"feature": "f1.title_token_jaccard", "kind": "linear", "weight": 3.0, "why": "graded title overlap"},
+      {"feature": "f1.title_trigram_dice", "kind": "linear", "weight": 2.0, "why": "graded character overlap, tolerates typos"},
+      {"feature": "f1.year_distance", "kind": "capped", "weight": -0.9, "cap": 5.0, "why": "a preprint and its publication differ by a year or two; more is unlikely"},
+      {"feature": "f1.venue_equal", "kind": "linear", "weight": 0.5, "why": "venue names are written differently across sources, so only agreement counts"},
+      {"feature": "f1.first_author_key_equal", "kind": "linear", "weight": 1.2, "why": "same first author (family key and first initial)"},
+      {"feature": "f1.author_key_jaccard", "kind": "linear", "weight": 2.0, "why": "share of author keys in common"},
+      {"feature": "f1.author_count_equal", "kind": "linear", "weight": 0.3, "why": "same number of parsed authors"}
+    ]
+  },
+  "adjudication": {
+    "pricingUsdPerMillionTokens": {
+      "claude-haiku-5-5": {"input": 0.10, "output": 0.50}
+    }
+  },
+  "reviewQueue": {
+    "seed": "er-queue-v1/seed-1",
+    "note": "Frozen before labeling (E12). Sampling is by the SHA-256 of seed|stratum|candidateId, smallest first. About 160 researcher pairs and 100 work pairs across paths 2 and 3 (path 3 split into accept, reject and unresolved bands, the unresolved band oversampled), plus 30 negatives from blocking and 20 exact-path pairs as a check: 310 pairs in all. A stratum with fewer pairs than its quota gives all it has.",
+    "quotas": {
+      "researcher.path2": 20,
+      "researcher.path3_accept": 35,
+      "researcher.path3_reject": 35,
+      "researcher.path3_unresolved": 70,
+      "work.path3_accept": 25,
+      "work.path3_reject": 25,
+      "work.path3_unresolved": 50,
+      "negatives.researcher": 20,
+      "negatives.work": 10,
+      "exact.researcher": 10,
+      "exact.work": 10
+    }
+  }
+}

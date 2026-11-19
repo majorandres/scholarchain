@@ -19,6 +19,7 @@ rule changes its version, so a policy change is visible in the data.
 | `Text.normalizeTitle(s)`, `titleTokens(s)`, `significantTitleTokens(s)` | markup stripped; stopword-free tokens (never empty for a non-empty title) |
 | `Text.clip(s, n)`, `firstCodePoint(t)` | surrogate-safe helpers |
 | `Names.parse(raw, detectDblpSuffix = true): ParsedName` | "Family, Given" and "Given Family" give the same parse; dblp 4-digit suffix stripped from `family`/`givenNames` and kept in `dblpSuffix`; particles (lower-case van, de, dos...) join the family; Jr/Sr/II dropped; single token = family only |
+| `Names.initialsCompatible(a, b)`, `Names.compatible(a, b)` | Phase 5 path 2: `initialsCompatible` is true when both names have a given part and their initial sequences agree over the shorter one (the definition behind `f1.given_initials_compatible`); `compatible` also needs the same non-empty family-name key. Symmetric; the dblp suffix is ignored. |
 | `ParsedName` | `family`, `givenNames`, `dblpSuffix`, `familyKey`, `givenKey`, `initials`, `firstInitial`, `canonical`, `canonicalWithSuffix`, `familyInitialKey`, `isEmpty` |
 | `ExactIds.canonical(raw): Option[String]` | `doi:`, `orcid:`, `openalex:`, `dblp:` IDs, normalized by core `StableIds`; URL forms accepted; malformed gives None |
 | `ExactIds.byNamespace(ids)` | canonical IDs grouped by namespace |

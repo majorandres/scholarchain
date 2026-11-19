@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "decision": {
+      "type": "string",
+      "enum": ["accept", "reject", "abstain"]
+    },
+    "citedFields": {
+      "type": "array",
+      "items": {"type": "string"},
+      "minItems": 1
+    },
+    "confidence": {
+      "type": "number"
+    },
+    "reasonCodes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "NAME_COMPATIBLE",
+          "NAME_CONFLICT",
+          "COAUTHOR_OVERLAP",
+          "NO_COAUTHOR_OVERLAP",
+          "VENUE_MATCH",
+          "VENUE_MISMATCH",
+          "YEAR_CONSISTENT",
+          "YEAR_INCONSISTENT",
+          "AFFILIATION_MATCH",
+          "AFFILIATION_MISMATCH",
+          "TITLE_MATCH",
+          "TITLE_MISMATCH",
+          "AUTHOR_LIST_MATCH",
+          "AUTHOR_LIST_MISMATCH",
+          "COMMON_NAME_RISK",
+          "INSUFFICIENT_EVIDENCE"
+        ]
+      }
+    }
+  },
+  "required": ["decision", "citedFields", "confidence", "reasonCodes"],
+  "additionalProperties": false
+}

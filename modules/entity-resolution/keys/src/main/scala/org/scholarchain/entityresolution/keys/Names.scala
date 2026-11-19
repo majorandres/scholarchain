@@ -47,6 +47,26 @@ object Names {
   /** Placeholder initial in keys of single-token names. */
   val NoInitial: String = "_"
 
+  /** True when the two given-name initial sequences agree over the shorter one. False when either
+    * name has no given part (nothing to compare). This is the definition behind the feature
+    * `f1.given_initials_compatible`.
+    */
+  def initialsCompatible(a: ParsedName, b: ParsedName): Boolean =
+    a.givenNames.nonEmpty && b.givenNames.nonEmpty && {
+      val ia = a.initials
+      val ib = b.initials
+      val k = math.min(ia.size, ib.size)
+      ia.take(k) == ib.take(k)
+    }
+
+  /** Compatible names for the deterministic bibliographic path (Phase 5, E6 path 2): the same
+    * non-empty family-name key and compatible given-name initials. Both names must have a given
+    * part, so a bare surname is never compatible. The dblp suffix is ignored, as in matching.
+    * Symmetric.
+    */
+  def compatible(a: ParsedName, b: ParsedName): Boolean =
+    a.family.nonEmpty && a.familyKey == b.familyKey && initialsCompatible(a, b)
+
   private val DblpSuffix = "(?s)^(.*\\S)\\s+([0-9]{4})$".r
 
   private val Particles: Set[String] = Set(
