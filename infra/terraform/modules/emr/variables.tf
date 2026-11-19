@@ -1,0 +1,113 @@
+variable "name_prefix" {
+  description = "Resource name prefix."
+  type        = string
+}
+
+variable "subnet_id" {
+  description = "Private application subnet ID for the cluster."
+  type        = string
+}
+
+variable "master_security_group_id" {
+  description = "EMR managed security group of the primary node."
+  type        = string
+}
+
+variable "core_security_group_id" {
+  description = "EMR managed security group of the core and task nodes."
+  type        = string
+}
+
+variable "service_security_group_id" {
+  description = "EMR service-access security group (needed for private subnets)."
+  type        = string
+}
+
+variable "service_role_arn" {
+  description = "EMR service role ARN."
+  type        = string
+}
+
+variable "instance_profile_arn" {
+  description = "EMR instance profile ARN."
+  type        = string
+}
+
+variable "log_bucket_name" {
+  description = "Log bucket name for cluster logs."
+  type        = string
+}
+
+variable "log_prefix" {
+  description = "Prefix in the log bucket for cluster logs. Must match the instance role's write scope."
+  type        = string
+  default     = "emr"
+}
+
+variable "release_label" {
+  description = "EMR release. Fixed by CLAUDE.md (EMR 7.14.0: Hadoop 3.4.2, Spark 3.5.8, Java 17). Changing it is a constitutional change."
+  type        = string
+  default     = "emr-7.14.0"
+}
+
+variable "master_instance_type" {
+  description = "Instance type of the single primary node (on demand)."
+  type        = string
+  default     = "m5.large"
+}
+
+variable "core_instance_type" {
+  description = "Instance type of the core nodes (on demand)."
+  type        = string
+  default     = "m5.large"
+}
+
+variable "core_instance_count" {
+  description = "Number of core nodes."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.core_instance_count >= 1 && var.core_instance_count <= 2
+    error_message = "core_instance_count above 2 is an expensive scale change that needs human approval and a change to this guard."
+  }
+}
+
+variable "managed_scaling_min_units" {
+  description = "Managed scaling minimum (instances)."
+  type        = number
+  default     = 2
+}
+
+variable "managed_scaling_max_units" {
+  description = "Managed scaling maximum (instances). The cost cap."
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.managed_scaling_max_units <= 4
+    error_message = "managed_scaling_max_units above 4 needs human approval (expensive scale change); edit this guard together with that approval."
+  }
+}
+
+variable "idle_timeout_seconds" {
+  description = "The cluster terminates itself after this many idle seconds (30 minutes)."
+  type        = number
+  default     = 1800
+}
+
+variable "bootstrap_actions" {
+  description = "Bootstrap actions (script path in the artifacts bucket and arguments). None by default."
+  type = list(object({
+    name = string
+    path = string
+    args = optional(list(string), [])
+  }))
+  default = []
+}
+
+variable "configurations_json" {
+  description = "EMR configuration classifications as a JSON string (spark-defaults and similar). Null uses the EMR defaults."
+  type        = string
+  default     = null
+}

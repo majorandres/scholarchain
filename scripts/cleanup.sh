@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# cleanup.sh: explicit teardown of the course environment. HUMAN USE ONLY, with the admin profile,
+# from a plain shell. It never prompts. It lists what it will delete and what it keeps before it
+# changes anything, and it refuses to destroy unless --yes-destroy-course is on the command line.
+#
+# Usage:
+#   scripts/cleanup.sh --list-only [--delete-evidence-buckets] [--out-dir DIR]
+#   scripts/cleanup.sh --yes-destroy-course [--out-dir DIR]
+#   scripts/cleanup.sh --yes-destroy-course --delete-evidence-buckets \
+#       --archive-location TEXT --archive-manifest FILE [--out-dir DIR]
+#
+# Required environment (names only; values are never printed except the bucket names the listing shows):
+#   SCHOLARCHAIN_STATE_BUCKET   name of the state bucket (output of infra/terraform/bootstrap)
+#   TF_VAR_budget_email         the configuration needs it, even to destroy
+#   AWS_PROFILE                 --list-only: scholarchain-ro.  --yes-destroy-course: the admin
+#                               profile (the human's own; this script refuses any other value)
+#
+# Default cleanup (--yes-destroy-course alone) DELETES every hourly and costly resource and the
+# regenerable buckets (raw, curated, graph, rag, artifacts, with their contents), and KEEPS the
+# evidence: the reports and logs buckets with all their objects, and the state bucket.
+#
+# How the evidence is kept without a Terraform state command: the root configuration creates the
+# reports and logs buckets in their own module instance, module.data_lake_evidence. Every Terraform
+# step of this script is targeted at the resource addresses in the course state minus that module
+# (the addresses come from the read-only `terraform state list`), so the evidence module is never in a
+# plan. Its buckets also lack force_destroy unless the archive-gated flag is given, so even an
+# untargeted destroy would fail on them (BucketNotEmpty) instead of deleting objects. The kept
+# buckets stay in the course state. A later `terraform apply` of envs/course recreates everything
+# else and finds the evidence buckets already there (no change, the CloudTrail trail is recreated and
+# writes into the same logs bucket). No `terraform state rm`, `mv` or `import` is used anywhere.
+#
+# Deleting the evidence buckets too (--delete-evidence-buckets) is separate and explicit. It
+# refuses unless BOTH are given and pass:
+#   --archive-location TEXT   where the evidence was archived (an instructor-approved place; free
+#                             text, recorded in the output, not contacted by this script)
+#   --archive-manifest FILE   a checksum listing of the archive, in `sha256sum` format
+#                             (64 hex digits, two spaces, relative path). The script checks that the
+#                             file is non-empty, every line has that format, no path is absolute or
+#                             contains "..", at least one path is under reports/ and one under logs/,
+#                             and that `sha256sum --check` passes for every line, run from the
+#                             manifest's own directory. So the archived copy must still exist there.
+# The human produces the manifest after the default cleanup has run (the CloudTrail trail is then
+# gone and logs no longer grow):
+#   mkdir -p ARCHIVE/reports ARCHIVE/logs
+#   aws s3 sync s3://REPORTS_BUCKET ARCHIVE/reports      (bucket names: terraform output bucket_names)
+#   aws s3 sync s3://LOGS_BUCKET ARCHIVE/logs
+#   (cd ARCHIVE && find reports logs -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256)
+# sync copies current object versions only. The script cannot check that the archive is complete or
+# that the location is the approved one: those stay the human's responsibility.
+#
+# Order of work (cleanup mode): preflight (flags, archive check), init, inventory, listing of what is
+# deleted and what is kept, the pre-destroy change plan, destroy plan, destroy.
+#  - Any change before the destroy (cleanup_mode on, deletion protection off) is a saved plan that is
+#    printed in full. The script refuses a plan that adds, destroys or replaces anything (only
+#    in-place updates are allowed), then applies that exact saved plan file. No unlisted apply runs.
+#  - The destroy is a saved destroy plan, printed in full, that is applied as that file. The script
+#    refuses it if it would destroy anything in the evidence module (default mode).
+#
+# Greppable markers: lines starting with STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK, RESULT.
+
+set -euo pipefail
+
+readonly READ_ONLY_PROFILE="scholarchain-ro"
+readonly ADMIN_PROFILE="scholarchain"
+readonly EVIDENCE_MODULE="module.data_lake_evidence"
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "${script_dir}/.." && pwd)"
+env_dir="${repo_root}/infra/terraform/envs/course"
+
+mode=""
+delete_evidence="no"
+archive_location=""
+archive_manifest=""
+out_dir="/tmp/scholarchain-cleanup"
+
+step() { printf 'STEP %s: %s\n' "$1" "$2"; }
+fail() {
+  printf 'RESULT: FAIL %s\n' "$1" >&2
+  exit 1
+}
+refuse() {
+  printf 'RESULT: REFUSED %s\n' "$1" >&2
+  exit 2
+}
+
+usage() {
+  sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --list-only)
+      mode="list"
+      shift
+      ;;
+    --yes-destroy-course)
+      mode="destroy"
+      shift
+      ;;
+    --delete-evidence-buckets)
+      delete_evidence="yes"
+      shift
+      ;;
+    --archive-location)
+      [[ $# -ge 2 ]] || fail "--archive-location needs a value"
+      archive_location="$2"
+      shift 2
+      ;;
+    --archive-manifest)
+      [[ $# -ge 2 ]] || fail "--archive-manifest needs a value"
+      archive_manifest="$2"
+      shift 2
+      ;;
+    --out-dir)
+      [[ $# -ge 2 ]] || fail "--out-dir needs a value"
+      out_dir="$2"
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      fail "unknown argument: $1"
+      ;;
+  esac
+done
+
+if [[ -z "${mode}" ]]; then
+  usage >&2
+  refuse "no mode given: pass --list-only or --yes-destroy-course"
+fi
+
+if [[ "${delete_evidence}" == "no" && ( -n "${archive_location}" || -n "${archive_manifest}" ) ]]; then
+  fail "--archive-location and --archive-manifest only make sense with --delete-evidence-buckets"
+fi
+
+# check_archive: the gate in front of deleting the evidence buckets.
+check_archive() {
+  [[ -n "${archive_location//[[:space:]]/}" ]] || refuse "--delete-evidence-buckets needs --archive-location (where the evidence was archived)"
+  [[ -n "${archive_manifest}" ]] || refuse "--delete-evidence-buckets needs --archive-manifest (a sha256sum listing of the archive)"
+  [[ -f "${archive_manifest}" ]] || refuse "archive manifest is not a file: ${archive_manifest}"
+  [[ -s "${archive_manifest}" ]] || refuse "archive manifest is empty: ${archive_manifest}"
+  command -v sha256sum > /dev/null || fail "sha256sum not found"
+
+  # sha256sum output: 64 hex digits, a space, then a space (text mode) or * (binary mode), then the path.
+  local line_re='^[0-9a-f]{64} [ *][^[:space:]].*$'
+  local line path lines=0 reports=0 logs=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    [[ "${line}" =~ ${line_re} ]] || refuse "archive manifest has a line that is not in sha256sum format"
+    path="${line:66}"
+    [[ "${path}" != /* && "${path}" != *..* ]] || refuse "archive manifest has an absolute path or a path with '..'"
+    path="${path#./}"
+    lines=$((lines + 1))
+    case "${path}" in
+      reports/*) reports=$((reports + 1)) ;;
+      logs/*) logs=$((logs + 1)) ;;
+      *) ;;
+    esac
+  done < "${archive_manifest}"
+  [[ "${lines}" -gt 0 ]] || refuse "archive manifest has no checksum lines"
+  [[ "${reports}" -gt 0 ]] || refuse "archive manifest lists nothing under reports/"
+  [[ "${logs}" -gt 0 ]] || refuse "archive manifest lists nothing under logs/"
+
+  local manifest_dir manifest_name
+  manifest_dir="$(cd "$(dirname "${archive_manifest}")" && pwd)"
+  manifest_name="$(basename "${archive_manifest}")"
+  (cd "${manifest_dir}" && sha256sum --check --quiet -- "${manifest_name}") || refuse "sha256sum --check failed: the archived files are missing or differ from the manifest"
+  printf 'PRECHECK archive OK: location=%s manifest=%s lines=%s (reports=%s logs=%s), sha256sum --check passed\n' \
+    "${archive_location}" "${archive_manifest}" "${lines}" "${reports}" "${logs}"
+}
+
+step "1/9 preflight" "mode=${mode} delete_evidence_buckets=${delete_evidence}"
+command -v terraform > /dev/null || fail "terraform not found"
+[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || fail "SCHOLARCHAIN_STATE_BUCKET is not set"
+[[ -n "${TF_VAR_budget_email:-}" ]] || fail "TF_VAR_budget_email is not set"
+[[ -d "${env_dir}" ]] || fail "missing ${env_dir}"
+
+if [[ "${mode}" == "destroy" ]]; then
+  # An agent session sets CLAUDECODE. Cleanup is a human act.
+  [[ -z "${CLAUDECODE:-}" ]] || refuse "cleanup must be run by the human in a plain shell, not inside an agent session"
+  [[ "${AWS_PROFILE:-}" == "${ADMIN_PROFILE}" ]] || refuse "destroy needs AWS_PROFILE=${ADMIN_PROFILE} (the human's admin profile)"
+  if [[ "${delete_evidence}" == "yes" ]]; then
+    check_archive
+  fi
+else
+  [[ "${AWS_PROFILE:-}" == "${READ_ONLY_PROFILE}" || "${AWS_PROFILE:-}" == "${ADMIN_PROFILE}" ]] || fail "AWS_PROFILE must be ${READ_ONLY_PROFILE} or ${ADMIN_PROFILE}"
+  if [[ "${delete_evidence}" == "yes" && -n "${archive_manifest}${archive_location}" ]]; then
+    check_archive
+  fi
+fi
+
+lock_arg=()
+if [[ "${mode}" == "list" ]]; then
+  lock_arg=(-lock=false)
+fi
+
+umask 077
+mkdir -p "${out_dir}"
+before_file="${out_dir}/inventory-before.txt"
+after_file="${out_dir}/inventory-after.txt"
+delete_file="${out_dir}/will-delete.txt"
+keep_file="${out_dir}/will-keep.txt"
+change_plan_file="${out_dir}/pre-destroy-change.tfplan"
+change_text_file="${out_dir}/pre-destroy-change.txt"
+destroy_plan_file="${out_dir}/destroy.tfplan"
+destroy_text_file="${out_dir}/destroy-plan.txt"
+
+step "2/9 init" "terraform init against the S3 backend"
+terraform -chdir="${env_dir}" init -input=false -reconfigure \
+  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}"
+
+step "3/9 inventory-before" "every resource in the course state"
+terraform -chdir="${env_dir}" state list > "${before_file}"
+cat "${before_file}"
+printf 'INVENTORY before: %s entries, saved to %s\n' "$(wc -l < "${before_file}")" "${before_file}"
+[[ -s "${before_file}" ]] || fail "the course state is empty: nothing to clean up"
+
+step "4/9 listing" "what will be deleted and what is kept (nothing has been changed yet)"
+# Managed resources only: data sources are read, never destroyed.
+{ grep -v -E '(^|\.)data\.' "${before_file}" || true; } > "${out_dir}/managed.txt"
+if [[ "${delete_evidence}" == "yes" ]]; then
+  cp "${out_dir}/managed.txt" "${delete_file}"
+  : > "${keep_file}"
+else
+  { grep -v -F "${EVIDENCE_MODULE}." "${out_dir}/managed.txt" || true; } > "${delete_file}"
+  { grep -F "${EVIDENCE_MODULE}." "${out_dir}/managed.txt" || true; } > "${keep_file}"
+fi
+[[ -s "${delete_file}" ]] || fail "nothing to delete in the course state"
+
+while IFS= read -r addr; do
+  printf 'DELETE %s\n' "${addr}"
+done < "${delete_file}"
+while IFS= read -r addr; do
+  printf 'KEEP %s\n' "${addr}"
+done < "${keep_file}"
+printf 'DELETE total: %s resources (listing saved to %s)\n' "$(wc -l < "${delete_file}")" "${delete_file}"
+printf 'KEEP total: %s resources (listing saved to %s)\n' "$(wc -l < "${keep_file}")" "${keep_file}"
+echo "RETAINED: the state bucket (infra/terraform/bootstrap) is not part of this state and is always kept"
+if [[ "${delete_evidence}" == "yes" ]]; then
+  echo "DELETE evidence buckets (reports and logs) with all their objects and versions: archive checked above"
+else
+  echo "KEEP evidence buckets (reports and logs) and every object in them"
+fi
+echo "Bucket names (from the state outputs):"
+terraform -chdir="${env_dir}" output -json bucket_names || echo "  (outputs not available)"
+
+# Toggle values currently in the state, so the change plan never adds or removes hourly resources.
+analytics_tf="false"
+runtime_tf="false"
+if grep -q '^module\.emr\[' "${before_file}"; then analytics_tf="true"; fi
+if grep -q -E '^module\.(neptune|runtime_compute)\[' "${before_file}"; then runtime_tf="true"; fi
+
+evidence_tf="false"
+if [[ "${delete_evidence}" == "yes" ]]; then evidence_tf="true"; fi
+
+# Every plan is targeted at the resources the listing shows, so config that was never applied is
+# not planned (and cannot be added), and the evidence module is never in a default-mode plan.
+targets=()
+while IFS= read -r addr; do
+  targets+=("-target=${addr}")
+done < "${delete_file}"
+
+tf_vars=(
+  -var "cleanup_mode=true"
+  -var "cleanup_delete_evidence_buckets=${evidence_tf}"
+  -var "deletion_protection=false"
+  -var "analytics_enabled=${analytics_tf}"
+  -var "runtime_enabled=${runtime_tf}"
+)
+
+# plan_counts FILE: prints "ADD CHANGE DESTROY" from a plan text, or "0 0 0" for no changes.
+plan_counts() {
+  local re='Plan: ([0-9]+) to add, ([0-9]+) to change, ([0-9]+) to destroy'
+  local summary
+  summary="$(grep -E '^Plan: ' "$1" | tail -n 1 || true)"
+  if [[ "${summary}" =~ ${re} ]]; then
+    printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+  elif grep -q -E '^No changes\.' "$1"; then
+    echo "0 0 0"
+  else
+    return 1
+  fi
+}
+
+step "5/9 change-plan" "saved plan of the changes before the destroy (full output follows)"
+terraform -chdir="${env_dir}" plan -input=false -no-color ${lock_arg[@]+"${lock_arg[@]}"} \
+  "${tf_vars[@]}" "${targets[@]}" -out="${change_plan_file}" | tee "${change_text_file}"
+counts="$(plan_counts "${change_text_file}")" || fail "could not read the plan summary of ${change_text_file}"
+read -r n_add n_change n_destroy <<< "${counts}"
+printf 'PRECHECK change plan: %s to add, %s to change, %s to destroy\n' "${n_add}" "${n_change}" "${n_destroy}"
+change_ok="yes"
+if [[ "${n_add}" != "0" || "${n_destroy}" != "0" ]] || grep -q -E 'must be replaced|will be replaced' "${change_text_file}"; then
+  change_ok="no"
+  printf 'PRECHECK the change plan adds, destroys or replaces something: only in-place updates are allowed\n'
+fi
+
+if [[ "${mode}" == "list" ]]; then
+  step "6/9 destroy-plan" "what a destroy would remove (full output follows, nothing is applied)"
+  terraform -chdir="${env_dir}" plan -destroy -input=false -no-color -lock=false \
+    "${tf_vars[@]}" "${targets[@]}" | tee "${destroy_text_file}"
+  if [[ "${change_ok}" == "no" ]]; then
+    printf 'RESULT: OK list only, nothing was changed. A real run would REFUSE at the change plan (see PRECHECK above). Inventory in %s\n' "${before_file}"
+  else
+    printf 'RESULT: OK list only, nothing was changed (inventory in %s, listing in %s and %s)\n' "${before_file}" "${delete_file}" "${keep_file}"
+  fi
+  exit 0
+fi
+
+[[ "${change_ok}" == "yes" ]] || refuse "the change plan adds, destroys or replaces resources; read ${change_text_file}, fix the cause, and run again"
+
+if [[ "${n_change}" != "0" ]]; then
+  step "6/9 apply-change-plan" "applying exactly the saved plan ${change_plan_file} (in-place updates only)"
+  terraform -chdir="${env_dir}" apply -input=false "${change_plan_file}"
+else
+  step "6/9 apply-change-plan" "skipped: the change plan has no changes"
+fi
+
+step "7/9 destroy-plan" "saved destroy plan (full output follows)"
+terraform -chdir="${env_dir}" plan -destroy -input=false -no-color \
+  "${tf_vars[@]}" "${targets[@]}" -out="${destroy_plan_file}" | tee "${destroy_text_file}"
+if [[ "${delete_evidence}" == "no" ]] && grep -q -E '^ *# module\.data_lake_evidence\..* (will be destroyed|must be replaced|will be replaced)' "${destroy_text_file}"; then
+  refuse "the destroy plan would destroy or replace something in ${EVIDENCE_MODULE}; the evidence would not be kept. Nothing was destroyed. Read ${destroy_text_file}"
+fi
+if grep -q -E 'must be replaced|will be replaced' "${destroy_text_file}"; then
+  refuse "the destroy plan replaces a resource; nothing was destroyed. Read ${destroy_text_file}"
+fi
+
+step "8/9 destroy" "applying exactly the saved destroy plan ${destroy_plan_file}"
+terraform -chdir="${env_dir}" apply -input=false "${destroy_plan_file}"
+
+step "9/9 inventory-after" "what remains in the course state"
+terraform -chdir="${env_dir}" state list > "${after_file}" || true
+cat "${after_file}"
+printf 'INVENTORY after: %s entries, saved to %s\n' "$(wc -l < "${after_file}")" "${after_file}"
+echo "RETAINED: the state bucket (infra/terraform/bootstrap)"
+if [[ "${delete_evidence}" == "no" ]]; then
+  echo "RETAINED: the reports and logs buckets with all their objects (${EVIDENCE_MODULE} stays in the course state)"
+fi
+printf 'RESULT: OK cleanup finished, inventories in %s\n' "${out_dir}"
