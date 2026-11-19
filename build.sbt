@@ -107,7 +107,7 @@ lazy val entityResolution = (project in file("modules/entity-resolution"))
   .settings(commonSettings, scala3Only)
   .settings(
     name := "scholarchain-entity-resolution",
-    libraryDependencies += slf4jApi
+    libraryDependencies ++= Seq(slf4jApi, anthropicJava)
   )
 
 // Scala 2.12.18 to match the EMR Spark binary. Spark is Provided. A Spark test run on Java 17
