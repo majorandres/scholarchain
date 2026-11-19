@@ -35,6 +35,14 @@ No key needed. Documented: 10 requests/second with no key, 30 with a free key (h
 2026-11-11, orchestrator fetch). The scripts use 1 request/second. An optional key is read from
 `SCHOLARCHAIN_OPENALEX_API_KEY` (name only) and sent as a bearer header; it is never logged.
 
+## tier-main enrichment (phase 5)
+
+`scripts/fetch_enrichment.py` writes `raw/openalex/openalex-api.tier-main.v1/works.jsonl.gz` in the shape above plus
+`topics[]` (`id`, `display_name`, `score`), which J02 maps. The API request selects only `id, doi, title,
+publication_year, type, cited_by_count, referenced_works_count, primary_location, authorships, topics`. A DOI OpenAlex
+does not know (HTTP 404) is a `miss` in `index.jsonl`, not a line in the data file. License CC0 (manifest, P3-10
+VERIFIED). With `OPENALEX_API_KEY` set in the human's shell the script uses batched `filter=doi:a|b|...` calls instead.
+
 ## Privacy
 
 Personal data kept: author display name, OpenAlex author ID, ORCID iD, institution names. Nothing else.

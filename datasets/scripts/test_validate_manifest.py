@@ -136,6 +136,30 @@ def main():
         p = root / "samples" / "dblp" / "dblp_real_sample.xml"
         p.write_bytes(p.read_bytes().replace(b"</dblp>\n", b""))
         cases.append(("real DBLP sample without the closing </dblp>", root, "does not end with </dblp>"))
+        root, m = scratch(tmp, "tm_label")
+        m["datasets"]["crossref"]["tier_main_snapshot"]["label"] = "crossref-api.tier-main.v2"
+        save(root, m)
+        cases.append(("tier-main label differs from the E4 label", root,
+                      "crossref.tier_main_snapshot.label must be 'crossref-api.tier-main.v1'"))
+        root, m = scratch(tmp, "tm_missing")
+        del m["datasets"]["orcid"]["tier_main_snapshot"]
+        save(root, m)
+        cases.append(("tier_main_snapshot block missing", root, "orcid.tier_main_snapshot must be a mapping"))
+        root, m = scratch(tmp, "tm_badsha")
+        m["datasets"]["openalex"]["tier_main_snapshot"]["sha256"] = "abc"
+        save(root, m)
+        cases.append(("tier-main sha256 neither PENDING nor a digest", root,
+                      "openalex.tier_main_snapshot.sha256 must be PENDING or a valid value"))
+        root, m = scratch(tmp, "tm_filled")  # a filled-in block is accepted (checked below, not in `cases`)
+        t = m["datasets"]["openalex"]["tier_main_snapshot"]
+        t.update(retrieval_date="2026-11-13", record_count=70000, miss_count=5938, sha256="a" * 64)
+        save(root, m)
+        rc, out = run(root)
+        check("tier-main block filled from a receipt passes", rc == 0 and out.startswith("OK:"), "rc=%d %s" % (rc, out[:80]))
+        root, m = scratch(tmp, "tm_pending")
+        save(root, m)
+        rc, out = run(root)
+        check("tier-main PENDING fields pass", rc == 0 and out.startswith("OK:"), "rc=%d %s" % (rc, out[:80]))
         for label, root, expected in cases:
             rc, out = run(root)
             check("broken: %s" % label, rc == 1 and expected in out,

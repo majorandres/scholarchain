@@ -26,6 +26,7 @@ sample_mode:
   default_run_fetches: "only the repository samples; no full corpus; zero requests when the cache is complete"
   env_vars_names_only:
     SCHOLARCHAIN_CONTACT_EMAIL: "optional; adds the Crossref mailto parameter; never printed or logged"
+    OPENALEX_API_KEY: "optional secret, read only by fetch_enrichment.py (tier-main fetch, phase 5); only checked for set or not set; never printed, logged or written"
     SCHOLARCHAIN_OPENALEX_API_KEY: "optional secret (CLAUDE.md Security invariants); sent as a bearer header; never printed or logged"
     SCHOLARCHAIN_DATA_BUCKET: "name only; core's bucket variable (modules/core scholarchain.conf, key scholarchain.storage.dataBucket); used only in printed `aws s3 cp` commands; never run, its value is never printed when unset"
     SCHOLARCHAIN_PREFIX_RAW: "name only; core's raw prefix variable (key scholarchain.storage.prefixes.raw), default `raw/`; used in printed `aws s3 cp` commands"
@@ -34,6 +35,7 @@ s3_layout:
   raw: "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
   status: PROJECT-CHOSEN
   sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), dblp-real-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
+  tier_main_snapshot_labels: "openalex-api.tier-main.v1, crossref-api.tier-main.v1, orcid-public-api-v3.0.tier-main.v1 (decision E4 of phase 5; verbatim labels for provenance.snapshot, P4-3). Each dataset's tier_main_snapshot block holds the retrieval date, counts and sha256, PENDING until the human's fetch writes datasets/raw/fetch-receipt.json."
   core_config_mirror: "Core's config keys scholarchain.datasets.<source>.{maxRecords,maxBytes} (env SCHOLARCHAIN_DATASET_<SOURCE>_MAX_RECORDS and _MAX_BYTES) mirror each dataset's caps below. This manifest is the authority; core's defaults follow it (repair R-1)."
 
 namespaces:
@@ -161,11 +163,13 @@ datasets:
       measured_by: "datasets/scripts/fetch_samples.py run of 2026-11-11; HTTP 200 for 5 of 5 DOIs at works/doi:<doi>, logged in datasets/raw/logs/requests.jsonl"
       note: "R-5 repair: was CITED to the authentication page (rates and key handling), which does not document the base URL or the works/doi:<doi> endpoint. The endpoint is observed, not documented."
     license:
-      value: "CC0 (the statement comes from the page description field of https://openalex.org/about: 'Our data is CC0, our code is open source, and our governance is transparent.')"
-      status: UNVERIFIED
-      note: "The fetch could not confirm the page's exact URL path and no data-license page was read, so this stays UNVERIFIED."
+      value: "CC0 ('Our data is CC0', openalex.org/about)"
+      status: CITED
+      cite:
+        - "https://openalex.org/about (checked 2026-11-12 by the human, as quoted in decision E3 of docs/agent-runs/phase-05/prompt.md: 'Our data is CC0'; this closes P3-10)"
+      note: "P3-10 status: VERIFIED (phase 5, decision E3). Earlier phase-3 text rested only on the page description field and stayed UNVERIFIED; the human's 2026-11-12 check of the about page replaces it. dataset-engineer did not fetch the page."
     snapshot:
-      value: "No pinned snapshot: live API. Sample label openalex-api.2026-11-11 (retrieval date). A full run label is chosen at run time."
+      value: "No pinned snapshot: live API. Sample label openalex-api.2026-11-11 (retrieval date). The tier-main enrichment label is openalex-api.tier-main.v1 (decision E4; see tier_main_snapshot below)."
       status: PROJECT-CHOSEN
     format:
       value: "JSON (one work object per request); stored as JSON Lines"
@@ -179,6 +183,7 @@ datasets:
     s3_prefixes:
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/<snapshot-label>/"
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/openalex-api.2026-11-11/   (committed sample)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/openalex-api.tier-main.v1/   (tier-main enrichment, works.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
     checksums:
       value:
         full_pull: "no upstream checksum exists for API responses (UNVERIFIED); record the sha256 of each stored batch file in the run manifest"
@@ -205,8 +210,38 @@ datasets:
       max_records: 100000
       max_bytes: 2147483648
       basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is roughly 100k responses at the ~20 KB observed (arithmetic on 5 measured responses, not a forecast)."
+    tier_main_snapshot:
+      # Decision E4. Filled from datasets/raw/fetch-receipt.json after the human's A1 fetch (fetch_enrichment.py).
+      # Filled in phase 5 A3 (see below); validate_manifest.py checks the formats.
+      label: "openalex-api.tier-main.v1"
+      status: PROJECT-CHOSEN
+      script: "datasets/scripts/fetch_enrichment.py (fetch-enrichment-v2; run by the human, receipts in datasets/raw/)"
+      data_file: "datasets/raw/openalex/openalex-api.tier-main.v1/works.jsonl.gz   (gitignored; gzip JSONL, trimmed to the Phase 3 sample shape plus topics)"
+      request_mode: "keyless single-entity GET /works/doi:<doi> with select, at most 8 requests/second; with OPENALEX_API_KEY set in the human's shell, batched filter=doi:a|b|... calls of 50 at most 25 calls/second (the keyed request form is UNVERIFIED against the OpenAlex docs)"
+      source_facts:
+        - "Single-entity GET by DOI is free and unlimited. Keyless list and filter calls have a budget of $0.10/day (1,000 calls); a free key gives $1/day. Rate: 10 requests/second without a key, 30 with one. Cited: help.openalex.org and openalex.org/about, checked 2026-11-12 by the human (decision E3); dataset-engineer did not fetch them."
+      # Filled 2026-11-13 from datasets/raw/fetch-receipt.json (fetch-enrichment-v2, receipt_version 2, finished 2026-11-13T14:48:45Z).
+      retrieval_date: "2026-11-13"   # the receipt's retrieval_date (last run); the retrieval spans 2026-11-12 to 2026-11-13, see retrieval_runs
+      retrieval_runs: "Three runs, per the receipts: fetch-receipt.20261113T011943Z.json (20-DOI smoke run, finished 2026-11-13T01:19:43Z), fetch-receipt.20261113T134326Z.json (first full run, started 2026-11-13T01:33:36Z, finished 2026-11-13T13:43:20Z), fetch-receipt.json (P5-1 rerun, started 2026-11-13T13:58:20Z, finished 2026-11-13T14:48:45Z). Per the human's P5-2 account, two concurrent processes ran on 2026-11-12; the receipt UTC stamps are all 2026-11-13."
+      record_count: 76113   # receipt sources.openalex.data_records; includes 200 byte-identical duplicate lines, see notes
+      ok_keys: 75913        # receipt sources.openalex.ok
+      miss_count: 25        # receipt sources.openalex.miss
+      failed_count: 0       # receipt sources.openalex.failed
+      keys_in_index: 75938  # receipt; equals tier_main_input.distinct_dois
+      sha256: "7a12e2be2e4001b655a5ca577bc15566fba2147d8c6500abea7a894ff6869875"   # data file, receipt sources.openalex.data_file
+      data_bytes: 23309717
+      index_file: "datasets/raw/openalex/openalex-api.tier-main.v1/index.jsonl"
+      index_sha256: "19089e1faccc18fe53af1167a0d10319acdc5af771e391821b4b6fc75dbafc2f"
+      index_bytes: 7499266
+      tier_main_input_sha256: "778929998703d95f52df20b63075fe9e432130ad27d48b55be2f9e8a8ff862ad"   # receipt tier_main_input (dblp-tier-main.xml.bz2, 11477676 bytes, 75938 distinct DOIs)
+      checks_on_disk: "2026-11-13: sha256sum and stat of the data and index files match the receipt (read-only)."
+      notes:
+        - "NOTE (P5-2, not a defect): data_records 76,113 exceeds ok keys 75,913 by 200. The 200 extra lines are byte-identical duplicate records written by two concurrent fetch processes on 2026-11-12. J02 dedupes them. Source: the human's P5-2 account; the receipt shows the 76,113 and 75,913 figures."
+        - "NOTE: the first full run (fetch-receipt.20261113T134326Z.json) recorded 15 OpenAlex failures (HTTP 0 URLError, keys 10.1016/j.patcog.2024.110549 onward). The P5-1 rerun (fetch-receipt.json, this_run: 15 requests, 15 ok) retried them; the final receipt shows failed 0."
+        - "NOTE: the human's host slept during the retrieval, which interrupted the runs. Source: the human's P5-2 account. The causal link to the HTTP 0 failures is an inference, not stated in the receipts."
+        - "NOTE: the 25 OpenAlex misses are HTTP 404 (first full run receipt, openalex:404 = 25)."
     limitations:
-      - "Whether single-record DOI lookups are free is UNVERIFIED. https://openalex.org/pricing says every account gets $1 a day free (2026-11-11, orchestrator fetch). UNVERIFIED: that https://help.openalex.org/pricing returned 404 (not re-checked, no citation)."
+      - "Free single-record DOI lookups: CITED to help.openalex.org, checked 2026-11-12 by the human (decision E3): a single-entity GET by DOI is free and unlimited. Keyless list/filter calls have a $0.10/day budget (1,000 calls). UNVERIFIED: the earlier note that https://help.openalex.org/pricing returned 404 (not re-checked)."
       - "At 1 request/second, 100k lookups take about 28 hours (arithmetic). UNVERIFIED: that a daily budget, reported in an X-RateLimit-Limit response header, could stop the run earlier; the header name and the budget behaviour are not cited. Batch filter requests were not evaluated."
       - "A live API is not a reproducible snapshot; store raw responses and their checksums."
       - "UNVERIFIED (no citation): the claim that an HTTP 429 has three triggers (daily budget, per-second pace, new-account pacing) and that a per-second 429 costs nothing. The script treats any 429 as a stop for that source."
@@ -243,6 +278,7 @@ datasets:
     s3_prefixes:
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/<snapshot-label>/"
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/crossref-api.2026-11-11/   (committed sample)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/crossref-api.tier-main.v1/   (tier-main enrichment, works.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
     checksums:
       value:
         full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
@@ -269,7 +305,46 @@ datasets:
       max_records: 100000
       max_bytes: 2147483648
       basis: "PROJECT-CHOSEN ceilings: one lookup per DOI of the 100k tier; 2 GiB is an upper bound for 100k responses at up to ~41 KB observed on 5 works, not a forecast."
+    tier_main_snapshot:
+      # Decision E4; fields filled from datasets/raw/fetch-receipt.json (phase 5 A3).
+      label: "crossref-api.tier-main.v1"
+      status: PROJECT-CHOSEN
+      script: "datasets/scripts/fetch_enrichment.py (fetch-enrichment-v2; run by the human, receipts in datasets/raw/)"
+      data_file: "datasets/raw/crossref/crossref-api.tier-main.v1/works.jsonl.gz   (gitignored; gzip JSONL, the trimmed message, Phase 3 sample shape)"
+      request_mode: "single-DOI GET /works/<doi> at 1 request/second; mailto from SCHOLARCHAIN_CONTACT_EMAIL (or the variable named by --contact-env) when set"
+      sampling_rule: "Decision P5-1 (human, 2026-11-13; amends E3): the selection is the OpenAlex misses (ascending) followed by the first N tier-main DOIs in sha256 byte order, N = --crossref-sample, default 3000, N >= 0, minus the DOIs already listed as misses; the first 3000 entries are kept (cap 3000, never raised), 1 request/second. The hashed string is the normalized DOI (lower-case, no https://doi.org/ prefix) encoded as UTF-8; digests are compared as raw bytes, ascending. The sample depends only on the tier-main DOI set and N, not on OpenAlex results. --crossref-sample 0 reproduces the E3 rule. Cached keys inside the kept list are not requested again. Crossref is an independent second view of the sampled works, not only a gap filler. Basis: the first full fetch (receipt of 2026-11-13) gave OpenAlex 75,898 ok, 25 miss, 15 failed, so the E3 rule sent Crossref 25 requests, all 404."
+      sampling_dry_run_check: "Offline dry run of fetch_enrichment.py on 2026-11-13 against the recorded indexes: 25 misses + 3000 sample - 2 overlap = 3023, kept after the cap 3000 (23 dropped), 25 cached, 2975 requests (about 50 minutes at 1 request/second). A plan figure, not a fetch result."
+      trimmed_fields: "DOI, type, title, container-title, publisher, ISSN, issued, reference-count, is-referenced-by-count, author (given, family, sequence, ORCID, affiliation names). These cover what J02's CrossrefNormalizer reads; the abstract is dropped (P3-3)."
+      source_facts:
+        - "Rate limits and license as cited above under limits and license; nothing new is claimed for the tier-main run."
+      # Filled 2026-11-13 from datasets/raw/fetch-receipt.json (fetch-enrichment-v2, receipt_version 2, finished 2026-11-13T14:48:45Z).
+      retrieval_date: "2026-11-13"   # the receipt's retrieval_date; the Crossref records were fetched in the P5-1 rerun (this_run requests 2976, retries 1)
+      record_count: 2970    # receipt sources.crossref.data_records (= ok)
+      ok_keys: 2970
+      miss_count: 30        # receipt sources.crossref.miss
+      failed_count: 0
+      keys_in_index: 3000
+      sha256: "57d000cd0cdc69fbf508bd3aba0994e9dcdcd3f27035d9e6bea4a13e3d3b4e54"   # data file, receipt sources.crossref.data_file
+      data_bytes: 531398
+      index_file: "datasets/raw/crossref/crossref-api.tier-main.v1/index.jsonl"
+      index_sha256: "fc7dbcb5cd6f996c649c90821ab587540fb93581486e5a3fa58eb550f1010291"
+      index_bytes: 295409
+      crossref_selection:   # receipt crossref_selection, verbatim
+        sample_rule: "first N tier-main DOIs by sha256(normalized DOI, UTF-8) bytes"
+        sample_n: 3000
+        sample: 3000
+        misses: 25
+        overlap: 2
+        union: 3023
+        cap: 3000
+        after_cap: 3000
+        dropped_by_cap: 23
+      checks_on_disk: "2026-11-13: sha256sum and stat of the data and index files match the receipt (read-only)."
+      notes:
+        - "NOTE: outcome 2,970 ok and 30 miss over a 3,000-DOI selection. The 3,023-DOI union (25 OpenAlex misses + 3,000 sample - 2 overlap) was cut to the cap of 3,000, so 23 sample DOIs were dropped by the cap (receipt dropped_by_cap 23). The final run's http_status_counts: crossref:200 2970, crossref:404 5, crossref:0 1 (one retried request)."
+        - "NOTE: the 25 earlier 404s came from the first full run (fetch-receipt.20261113T134326Z.json, crossref:404 25); the final run added 5 more 404s, giving miss 30."
     limitations:
+      - "tier-main run (decisions E3, amended by P5-1): at most 3000 Crossref DOIs in the selection (OpenAlex misses plus the sha256 sample), so at 1 request/second the run takes at most 50 minutes. The Crossref records are a 3000-DOI sample of the 75,938 tier-main DOIs, not full coverage."
       - "At 1 request/second, 100k lookups take about 28 hours."
       - "Crossref author ORCID was null for every author in the 5 sampled works, so ORCID links in the samples come from OpenAlex."
       - "Affiliations are free text."
@@ -308,6 +383,7 @@ datasets:
     s3_prefixes:
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/<snapshot-label>/"
       - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/orcid-public-api-v3.0.2026-11-11/   (committed sample)"
+      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/orcid-public-api-v3.0.tier-main.v1/   (tier-main enrichment, records.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
     checksums:
       value:
         full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
@@ -332,6 +408,31 @@ datasets:
       max_records: 50000
       max_bytes: 1073741824
       basis: "PROJECT-CHOSEN ceilings: below the documented 25,000 reads/day per IP only if spread over at least two days; 1 GiB because one observed record was 626 KB (a heavy outlier). Not forecasts."
+    tier_main_snapshot:
+      # Decision E4; fields filled from datasets/raw/fetch-receipt.json (phase 5 A3).
+      label: "orcid-public-api-v3.0.tier-main.v1"
+      status: PROJECT-CHOSEN
+      script: "datasets/scripts/fetch_enrichment.py (fetch-enrichment-v2; run by the human, receipts in datasets/raw/)"
+      data_file: "datasets/raw/orcid/orcid-public-api-v3.0.tier-main.v1/records.jsonl.gz   (gitignored; gzip JSONL trimmed under P3-9 to iD, names and affiliation names)"
+      request_mode: "anonymous GET v3.0/<iD>/record at most 5 requests/second, at most 2000 iDs, each once. Order: iDs found on both a tier-main homepage and an OpenAlex authorship, then OpenAlex-only, then homepage-only, each ascending. The 5/s pace is below the documented 12/s (cited above)."
+      source_facts:
+        - "Terms and limits as cited above; the trimming rule is P3-9. Only data marked public is returned; a not found, locked or deprecated iD (HTTP 404, 409, 410) is recorded as a miss."
+      # Filled 2026-11-13 from datasets/raw/fetch-receipt.json (fetch-enrichment-v2, receipt_version 2, finished 2026-11-13T14:48:45Z).
+      retrieval_date: "2026-11-13"   # the receipt's retrieval_date (last run); iDs were fetched across the three runs, see the OpenAlex retrieval_runs and the receipts
+      record_count: 2446    # receipt sources.orcid.data_records (= ok)
+      ok_keys: 2446
+      miss_count: 3         # receipt sources.orcid.miss
+      failed_count: 0
+      keys_in_index: 2449
+      sha256: "7a79e437c472f101c0b0a31758c6b67c97334ed9ff56f0758a174c7aa8846600"   # data file, receipt sources.orcid.data_file
+      data_bytes: 89131
+      index_file: "datasets/raw/orcid/orcid-public-api-v3.0.tier-main.v1/index.jsonl"
+      index_sha256: "652c1e90f01cc790b448dc402ce3847b1fafc8e42ee57931e7058900d930b7db"
+      index_bytes: 220416
+      checks_on_disk: "2026-11-13: sha256sum and stat of the data and index files match the receipt (read-only)."
+      notes:
+        - "NOTE (P5-2, not a defect): 2,449 keys in the index against the 2,000-iD per-run cap. The cap applies per run; the cache is a cumulative union across runs (smoke run 2026-11-13T01:19:43Z: orcid:200 1997 and 409 3; first full run: orcid:200 448; final run: orcid:200 1), so no single run exceeded 2,000 requests. Now 2,446 ok and 3 miss (the 3 are the 409 responses of the smoke run)."
+        - "NOTE: the final run's this_run for ORCID is 1 request, 1 ok."
     limitations:
       - "Some records are very large (one observed /record response was 626009 bytes), so the 2 MiB response cap can reject a prolific author."
       - "Only data marked public is returned; many iDs expose little."
@@ -421,7 +522,8 @@ unresolved_questions:
   - "Subset parameters: Option D with tiers 2024, 2023-2024 and 2010-2024 was chosen by decision P4-5; measured pool sizes for the candidate sets are in datasets/subsets/venue-proposal.md. The 25k : 100k : 400k numbers of Phase 3 were only an example (P4-5). The tier files are cut under the gitignored datasets/raw/dblp/2026-11-01/subsets/ (P4-15); their counts and sha256 are in the repair-01 dataset-engineer report."
   - "The pinned dump has no multiline title, no person record and no non-ASCII byte (MEASURED over all 13,073,341 records); the real sample therefore cannot cover them. The synthetic sample keeps the multiline title and numeric character references."
   - "datasets/raw/dblp/2026-11-01/venue-counts/ is superseded output of a first line-based scan that lost records; venue-counts-v2/ is the valid one. Only the human may delete the old folder."
-  - "OpenAlex license (CC0) is UNVERIFIED beyond a page description; OpenAlex free DOI lookups are UNVERIFIED."
+  - "RESOLVED in phase 5 (E3, P3-10 VERIFIED): OpenAlex license CC0 and free single-entity DOI lookups, cited to openalex.org/about and help.openalex.org as checked by the human on 2026-11-12. Still open: the keyed request form (the api_key query parameter used by fetch_enrichment.py in keyed mode) is not checked against the OpenAlex docs; the keyless mode does not use it."
+  - "RESOLVED in phase 5 A3: the tier_main_snapshot blocks are filled from datasets/raw/fetch-receipt.json (receipt_version 2, finished 2026-11-13T14:48:45Z) and the earlier receipts. The retrieval spans three runs; the single retrieval_date field holds the final receipt's date, and retrieval_runs names the receipts."
   - "ORCID: whether the committed sample may be redistributed beyond the private repository under the Public Client Terms is a human or legal call. Version v3.0 is observed, not documented. The Public Data File CC0 page was cited by the human (P3-9) and not fetched by dataset-engineer."
   - "Details labelled UNVERIFIED by repair-02 (finding 17): the ODC-BY version and the attribution wording for dblp, OpenAlex 429 triggers, the help.openalex.org/pricing 404, and the OpenAlex rate-limit header name."
   - "Throughput: 100k Crossref lookups at 1/s take about 28 hours; OpenAlex budget per day and batch filtering are unevaluated. Full-scale enrichment fetchers are not built in this phase."

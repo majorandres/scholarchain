@@ -78,6 +78,35 @@ def check_dataset(name, d):
             err("%s.%s must be a list" % (name, f))
 
 
+TIER_MAIN_LABELS = {"openalex": "openalex-api.tier-main.v1", "crossref": "crossref-api.tier-main.v1",
+                    "orcid": "orcid-public-api-v3.0.tier-main.v1"}
+
+
+def check_tier_main(ds):
+    """Phase 5 (E4): each enrichment dataset has a tier_main_snapshot block with the fixed label. The retrieval date,
+    counts and sha256 are the string PENDING until the human's fetch has written the receipt, then must be valid."""
+    for name, label in TIER_MAIN_LABELS.items():
+        b = (ds.get(name) or {}).get("tier_main_snapshot")
+        if not isinstance(b, dict):
+            err("%s.tier_main_snapshot must be a mapping" % name)
+            continue
+        if b.get("label") != label:
+            err("%s.tier_main_snapshot.label must be %r, got %r" % (name, label, b.get("label")))
+        if b.get("status") != "PROJECT-CHOSEN":
+            err("%s.tier_main_snapshot.status must be PROJECT-CHOSEN" % name)
+        for f in ("script", "data_file", "request_mode", "source_facts"):
+            if not nonempty(b.get(f)):
+                err("%s.tier_main_snapshot.%s is missing" % (name, f))
+        checks = {"retrieval_date": lambda v: isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v),
+                  "record_count": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
+                  "miss_count": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
+                  "sha256": lambda v: isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)}
+        for f, ok in checks.items():
+            v = b.get(f)
+            if v != "PENDING" and not ok(v):
+                err("%s.tier_main_snapshot.%s must be PENDING or a valid value, got %r" % (name, f, v))
+
+
 def count_records(path, text):
     if path.suffix == ".jsonl":
         n = 0
@@ -227,6 +256,7 @@ def main():
                 if not p or not (root / p).is_file():
                     err("%s.schema.note %r does not exist under %s" % (name, p, root))
     check_dblp_checksums(ds)
+    check_tier_main(ds)
     if a.verify_raw:
         verify_raw(ds, root)
     listed = set()

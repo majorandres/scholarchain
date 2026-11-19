@@ -24,5 +24,15 @@ Commands (none needs a secret, none uses the network):
 - `python3 -B datasets/scripts/count_dblp_venues.py` and `analyze_venue_options.py` produced `subsets/venue-proposal.md`.
 - `python3 -B datasets/scripts/fetch_samples.py` bounded sample mode: at most 50 requests per source per run,
   1 request/second, cached, so a second run makes no request. Never downloads a corpus.
+- `python3 -B datasets/scripts/fetch_enrichment.py --dry-run` (phase 5, decisions E3 and E4) reads the tier-main bz2
+  locally and prints the request counts and a time estimate; no network call. The real fetch needs
+  `--i-approve-network`, is run by the human, takes hours, resumes after an interruption, and writes gzip JSONL under
+  `raw/<source>/<label>/` (`openalex-api.tier-main.v1`, `crossref-api.tier-main.v1`,
+  `orcid-public-api-v3.0.tier-main.v1`) and `raw/fetch-receipt.json`. `OPENALEX_API_KEY` (name only) switches OpenAlex to
+  batched calls. Crossref (decision P5-1, amending E3) fetches the OpenAlex misses plus the first N tier-main DOIs in
+  sha256(normalized DOI, UTF-8) byte order (`--crossref-sample N`, default 3000, N >= 0, 0 = misses only), misses
+  first, then the sample; the cap of 3,000 keeps the first 3,000 of that list and is never raised; 1 request/second.
+  Plan output and `fetch-receipt.json` (`receipt_version` 2, `crossref_selection`) show misses, sample, overlap and
+  the count kept after the cap. `python3 -B datasets/scripts/test_fetch_enrichment.py` tests it offline with a fake HTTP layer.
 - `bash datasets/scripts/download_dblp.sh` prints the plan and the `aws s3 cp` commands. A full download needs
   `--full`, human approval, human-supplied URLs, checksums and a byte cap. Uploads are done by the human.
