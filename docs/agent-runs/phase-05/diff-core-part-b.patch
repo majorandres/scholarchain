@@ -1,0 +1,83 @@
+diff --git a/pre-b/modules/core/src/main/resources/scholarchain.conf b/final-b/modules/core/src/main/resources/scholarchain.conf
+index 679b3aa..ddd28c7 100644
+--- a/pre-b/modules/core/src/main/resources/scholarchain.conf
++++ b/final-b/modules/core/src/main/resources/scholarchain.conf
+@@ -57,7 +57,6 @@ scholarchain {
+   llm {
+     provider = ${?SCHOLARCHAIN_LLM_PROVIDER}
+     synthesisModelId = ${?SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID}
+-    adjudicationModelId = ${?SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID}
+     adjudicationModel = ${?SCHOLARCHAIN_LLM_ADJUDICATION_MODEL}
+     adjudicationEffort = ${?SCHOLARCHAIN_LLM_ADJUDICATION_EFFORT}
+     maxOutputTokens = ${?SCHOLARCHAIN_LLM_MAX_OUTPUT_TOKENS}
+diff --git a/pre-b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/final-b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index 0568d4d..a21fd19 100644
+--- a/pre-b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/final-b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -71,7 +71,6 @@ final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfi
+ final case class LlmConfig(
+     provider: LlmProvider,
+     synthesisModelId: String,
+-    adjudicationModelId: String,
+     adjudicationModel: String,
+     adjudicationEffort: String,
+     maxOutputTokens: Int,
+@@ -363,7 +362,6 @@ object ConfigLoader {
+         llm = LlmConfig(
+           provider(LlmProvider, c, "llm.provider"),
+           c.getString("llm.synthesisModelId"),
+-          c.getString("llm.adjudicationModelId"),
+           c.getString("llm.adjudicationModel"),
+           c.getString("llm.adjudicationEffort"),
+           c.getInt("llm.maxOutputTokens"),
+@@ -439,7 +437,6 @@ object ConfigLoader {
+       Checks.positive("algorithms.bridge.maxPathLength", c.algorithms.bridge.maxPathLength),
+       Checks.positive("algorithms.community.maxIterations", c.algorithms.community.maxIterations),
+       Checks.nonEmpty("llm.synthesisModelId", c.llm.synthesisModelId),
+-      Checks.nonEmpty("llm.adjudicationModelId", c.llm.adjudicationModelId),
+       Checks.nonEmpty("llm.adjudicationModel", c.llm.adjudicationModel),
+       if (LlmConfig.AllowedEfforts.contains(c.llm.adjudicationEffort)) Nil
+       else
+diff --git a/pre-b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/final-b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index 06afdef..16d28bf 100644
+--- a/pre-b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/final-b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -14,7 +14,6 @@ class ConfigSpec extends munit.FunSuite {
+     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
+     "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
+     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
+-    "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "test-adjudication-model",
+     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
+     "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
+     "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "8",
+@@ -131,7 +130,6 @@ class ConfigSpec extends munit.FunSuite {
+       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
+       "SCHOLARCHAIN_DYNAMODB_TABLE" -> "dynamoTable",
+       "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
+-      "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "adjudicationModelId",
+       "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
+       "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
+     ).foreach { case (variable, key) =>
+@@ -303,6 +301,22 @@ class ConfigSpec extends munit.FunSuite {
+     assert(msg.contains("maxFamilyNameKeysPerIdGroup"), msg)
+   }
+ 
++  test("P5-9: llm.adjudicationModelId is removed: not required, not in the resolved config") {
++    // fullEnv no longer supplies SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID and still loads
++    assert(!fullEnv.contains("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID"))
++    assert(load(fullEnv).isRight, load(fullEnv).toString)
++    val resolved = ConfigLoader.resolve(
++      ConfigLoader.classpathDefaults(),
++      ConfigLoader.classpathVersioned(),
++      fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "ignored")
++    )
++    assert(!resolved.hasPath("scholarchain.llm.adjudicationModelId"), resolved.toString)
++    assert(resolved.hasPath("scholarchain.llm.adjudicationModel"))
++    // a stray value for the removed variable is ignored, not an error
++    val c = loaded(fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "ignored"))
++    assertEquals(c.llm.adjudicationModel, "claude-haiku-5-5")
++  }
++
+   test("E9: llm.adjudicationModel,llm.adjudicationEffort and entityResolution.promptVersion") {
+     val c = loaded(fullEnv)
+     assertEquals(c.llm.adjudicationModel, "claude-haiku-5-5")

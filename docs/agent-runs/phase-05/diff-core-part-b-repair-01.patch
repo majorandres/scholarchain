@@ -1,0 +1,28 @@
+diff --git a/pre-r1/modules/core/src/main/resources/scholarchain-defaults.conf b/post-r1/modules/core/src/main/resources/scholarchain-defaults.conf
+index f97bcb7..ecf9606 100644
+--- a/pre-r1/modules/core/src/main/resources/scholarchain-defaults.conf
++++ b/post-r1/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -36,7 +36,7 @@ scholarchain {
+     # may go to bounded LLM adjudication.
+     acceptThreshold = 0.90
+     rejectThreshold = 0.40
+-    maxAdjudicationsPerRun = 1000
++    maxAdjudicationsPerRun = 300
+     # Version of the adjudication system prompt file (E9); the file lives in the entity-resolution
+     # module resources.
+     promptVersion = "prompt-v1"
+diff --git a/pre-r1/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/post-r1/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index 16d28bf..cb0c869 100644
+--- a/pre-r1/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/post-r1/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -322,8 +322,8 @@ class ConfigSpec extends munit.FunSuite {
+     assertEquals(c.llm.adjudicationModel, "claude-haiku-5-5")
+     assertEquals(c.llm.adjudicationEffort, "low")
+     assertEquals(c.entityResolution.promptVersion, "prompt-v1")
+-    // maxAdjudicationsPerRun keeps its default; the E9 run value is passed at run time
+-    assertEquals(c.entityResolution.maxAdjudicationsPerRun, 1000)
++    // maxAdjudicationsPerRun defaults to the E9 run value (P5-21); the env override still applies
++    assertEquals(c.entityResolution.maxAdjudicationsPerRun, 300)
+     val o = loaded(
+       fullEnv ++ Map(
+         "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL" -> "test-model",

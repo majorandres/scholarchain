@@ -1,0 +1,36 @@
+diff --git a/baseline/build.sbt b/current/build.sbt
+index 49626fe..a87548f 100644
+--- a/baseline/build.sbt
++++ b/current/build.sbt
+@@ -107,7 +107,7 @@ lazy val entityResolution = (project in file("modules/entity-resolution"))
+   .settings(commonSettings, scala3Only)
+   .settings(
+     name := "scholarchain-entity-resolution",
+-    libraryDependencies += slf4jApi
++    libraryDependencies ++= Seq(slf4jApi, anthropicJava)
+   )
+ 
+ // Scala 2.12.18 to match the EMR Spark binary. Spark is Provided. A Spark test run on Java 17
+diff --git a/baseline/project/Dependencies.scala b/current/project/Dependencies.scala
+index 38573fb..36f3626 100644
+--- a/baseline/project/Dependencies.scala
++++ b/current/project/Dependencies.scala
+@@ -22,6 +22,9 @@ object Versions {
+   // Typesafe Config (HOCON), a pure Java library that both Scala versions use (decision P2-11).
+   val typesafeConfig = "1.4.10"
+ 
++  // Official Anthropic Java SDK, used by entityResolution only (phase-05 decision E9).
++  val anthropicJava = "3.8.0"
++
+   // Runtime supplied by EMR 7.14.0: Hadoop 3.4.2-amzn-2 and Spark 3.5.8-amzn-0. The -amzn builds
+   // are not on Maven Central, so the matching Apache releases are used. Both are Provided.
+   val hadoop = "3.4.2"
+@@ -37,6 +40,8 @@ object Dependencies {
+   val munit = "org.scalameta" %% "munit" % Versions.munit % Test
+   val typesafeConfig = "com.typesafe" % "config" % Versions.typesafeConfig
+ 
++  val anthropicJava = "com.anthropic" % "anthropic-java" % Versions.anthropicJava
++
+   val slf4jApi = "org.slf4j" % "slf4j-api" % Versions.slf4j
+   val slf4jApiProvided = slf4jApi % Provided
+   val logbackClassic = "ch.qos.logback" % "logback-classic" % Versions.logback % Runtime

@@ -1,0 +1,58 @@
+$ sbt "entityResolution/testOnly org.scholarchain.entityresolution.OpenAlexOnlyConflictSpec"   # RED, against the A4 code
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m started
+[91m==> X [0m[91morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m.[91mv2: an ORCID group that clashes only on openalex is complete, and gives ACCEPTED pairs[0m [90m0.295s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/OpenAlexOnlyConflictSpec.scala:110
+109:    val d = decisions(out)(cSplit.candidateId)
+[7m110:    assertEquals(d.outcome, MatchOutcome.Accepted)[0m
+111:    assert(d.reasons.contains("path:exact_id"))
+values are not the same
+[1m=> Obtained[0m
+Conflict()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Accepted()[0m
+[92m+Conflict()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec.$init$$$anonfun$5[0m[1m([0m[1mOpenAlexOnlyConflictSpec.scala[0m:[1m110[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m.[91mv2: the members of such a group go through the suspect-identifier guard[0m [90m0.048s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/OpenAlexOnlyConflictSpec.scala:126
+125:    val d = decisions(out)(cMixed.candidateId)
+[7m126:    assertEquals(d.outcome, MatchOutcome.Unresolved)[0m
+127:    assert(d.reasons.contains("suspect_identifier:" + OrcMixed))
+values are not the same
+[1m=> Obtained[0m
+Conflict()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Unresolved()[0m
+[92m+Conflict()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec.$init$$$anonfun$6[0m[1m([0m[1mOpenAlexOnlyConflictSpec.scala[0m:[1m126[0m[1m)[0m
+[32morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m: finished [90m0.487s[0m
+Test run [36morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m finished: [91m2 failed[0m, 0 ignored, 4 total [90m0.509s[0m
+[error] Failed: Total 4, Failed 2, Errors 0, Passed 2
+[error] Failed tests:
+[error] 	org.scholarchain.entityresolution.OpenAlexOnlyConflictSpec
+[error] (entityResolution / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 9 s, completed Nov 13, 2026, 2:20:09 PM
+
+$ sbt "entityResolution/testOnly org.scholarchain.entityresolution.OpenAlexOnlyConflictSpec"   # GREEN, after the P5-10 change
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 4 Scala sources to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 6 Scala sources to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m started
+[32morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m: finished [90m0.519s[0m
+Test run [36morg.scholarchain.entityresolution.OpenAlexOnlyConflictSpec[0m finished: 0 failed, 0 ignored, 5 total [90m0.546s[0m
+[info] Passed: Total 5, Failed 0, Errors 0, Passed 5
+[success] Total time: 27 s, completed Nov 13, 2026, 2:21:14 PM

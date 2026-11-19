@@ -1,0 +1,1614 @@
+diff --git a/final-b/tests/adversarial/ErLabelLeakageSpec.scala b/final-b/tests/adversarial/ErLabelLeakageSpec.scala
+new file mode 100644
+index 0000000..ae01ce3
+--- /dev/null
++++ b/final-b/tests/adversarial/ErLabelLeakageSpec.scala
+@@ -0,0 +1,193 @@
++package org.scholarchain.tests
++
++import java.nio.file.{Files, Path, Paths, StandardCopyOption}
++
++import scala.jdk.CollectionConverters.*
++import scala.util.Using
++
++/** Requirement E13 (no label leakage into matching), phase 05 Part B1 item 5.
++  *
++  * The module's own scanner (`LeakageCheck` in `LeakageSpec`) lives in the module's test tree,
++  * which the integration tests cannot reach and may not edit. This suite therefore holds an
++  * independent scanner with the same rule and a wider pattern list (every labels file version, not
++  * only `labels-v1`), runs it over the real module sources, and proves it is not blind by planting
++  * a reference in a copy of those sources under a temporary directory. The module's sources are
++  * only read, never written.
++  *
++  * Rule: only the packages `evaluation`, `queue` and `cli` may name the gold directory, a labels
++  * file or the evaluation package. Everything else (policy, scoring, clustering, resolve,
++  * adjudication, exact, load, io, model, config) may not.
++  */
++class ErLabelLeakageSpec extends munit.FunSuite {
++
++  private val Allowed = Set("evaluation", "queue", "cli")
++
++  private val Forbidden: List[(String, scala.util.matching.Regex)] = List(
++    "the gold path" -> "(?i)\\bgold\\b".r,
++    "a labels file" -> "labels-v[0-9]+".r,
++    "the evaluation package" -> "entityresolution\\.evaluation".r,
++    "an import of an evaluation package" -> "(?m)^\\s*import\\s+.*\\bevaluation\\b".r,
++    "a use of Evaluation.run" -> "\\bEvaluation\\s*\\.\\s*run\\b".r
++  )
++
++  private def scalaFiles(root: Path): List[Path] =
++    if (!Files.isDirectory(root)) Nil
++    else
++      Using.resource(Files.walk(root))(
++        _.iterator().asScala.filter(_.toString.endsWith(".scala")).toList.sortBy(_.toString)
++      )
++
++  /** Violations in every file of `root` outside the allowed first-level packages. */
++  private def violations(root: Path): List[String] =
++    scalaFiles(root)
++      .filterNot(f => Allowed.contains(root.relativize(f).getName(0).toString))
++      .flatMap { f =>
++        val text = Files.readString(f)
++        Forbidden.collect {
++          case (what, re) if re.findFirstIn(text).isDefined =>
++            root.relativize(f).toString + " references " + what
++        }
++      }
++
++  private def findUp(rel: Path): Path = {
++    var cur = Paths.get("").toAbsolutePath
++    while (cur != null) {
++      val cand = cur.resolve(rel)
++      if (Files.exists(cand)) return cand
++      cur = cur.getParent
++    }
++    throw new IllegalStateException(
++      "not found from " + Paths.get("").toAbsolutePath + ": " + rel
++    )
++  }
++
++  private val pkg: Path = findUp(
++    Paths.get(
++      "modules",
++      "entity-resolution",
++      "src",
++      "main",
++      "scala",
++      "org",
++      "scholarchain",
++      "entityresolution"
++    )
++  )
++
++  /** A copy of the module's main package under a temp directory, so a plant never touches modules/.
++    */
++  private def copyOfModule(): Path = {
++    val dst = Files.createTempDirectory("er-leak-copy")
++    scalaFiles(pkg).foreach { f =>
++      val to = dst.resolve(pkg.relativize(f).toString)
++      Files.createDirectories(to.getParent)
++      Files.copy(f, to, StandardCopyOption.REPLACE_EXISTING)
++    }
++    dst
++  }
++
++  test("E13: the module sources have the packages the rule is about (the scan is not empty)") {
++    val dirs = Using.resource(Files.list(pkg))(
++      _.iterator().asScala.filter(Files.isDirectory(_)).map(_.getFileName.toString).toSet
++    )
++    List("policy", "scoring", "clustering", "resolve", "adjudication", "exact", "load").foreach(p =>
++      assert(dirs.contains(p), p)
++    )
++    Allowed.foreach(p => assert(dirs.contains(p), p))
++    assert(scalaFiles(pkg).size > 20)
++  }
++
++  test(
++    "E13: no matching, scoring, clustering or adjudication source names the gold path, a labels file or evaluation"
++  ) {
++    assertEquals(violations(pkg), Nil)
++  }
++
++  test("E13: the scanner is not blind: the allowed packages do carry such references") {
++    val inAllowed =
++      scalaFiles(pkg).filter(f => Allowed.contains(pkg.relativize(f).getName(0).toString))
++    val hits = inAllowed.flatMap(f =>
++      Forbidden.filter { case (_, re) => re.findFirstIn(Files.readString(f)).isDefined }.map(_._1)
++    )
++    assert(hits.contains("a labels file"), hits.toString)
++    assert(
++      hits.contains("the gold path") || hits.contains("an import of an evaluation package"),
++      hits.toString
++    )
++  }
++
++  test("E13: a copy of the real sources is clean, and each planted reference makes the scan fail") {
++    val clean = copyOfModule()
++    assertEquals(violations(clean), Nil)
++    val plants = List(
++      (
++        "scoring/Scorer.scala",
++        "object Plant { val p = \"modules/entity-resolution/gold/labels-v2.csv\" }",
++        "the gold path"
++      ),
++      ("scoring/Scorer.scala", "object Plant { val f = \"labels-v2\" }", "a labels file"),
++      ("policy/Policy.scala", "object Plant { val f = \"labels-v1.csv\" }", "a labels file"),
++      (
++        "clustering/Clusterer.scala",
++        "import org.scholarchain.entityresolution.evaluation.Evaluation",
++        "the evaluation package"
++      ),
++      ("resolve/Decider.scala", "object Plant { val gold = 1 }", "the gold path"),
++      ("resolve/Resolver.scala", "import evaluation._", "an import of an evaluation package"),
++      (
++        "adjudication/Adjudicator.scala",
++        "object Plant { def x = Evaluation.run() }",
++        "a use of Evaluation.run"
++      ),
++      ("exact/ExactLinks.scala", "object Plant { val f = \"gold/labels-v2.csv\" }", "a labels file")
++    )
++    plants.foreach { case (file, code, what) =>
++      val dir = copyOfModule()
++      val target = dir.resolve(file)
++      Files.writeString(target, Files.readString(target) + "\n" + code + "\n")
++      val found = violations(dir)
++      assert(
++        found.exists(v => v.startsWith(file) && v.contains(what)),
++        file + " / " + what + " -> " + found
++      )
++    }
++    // a plant in a new file of a checked package is found too
++    val newFile = copyOfModule()
++    Files.writeString(
++      newFile.resolve("scoring").resolve("Planted.scala"),
++      "package x\nobject P { val gold = 1 }\n"
++    )
++    assert(violations(newFile).exists(_.startsWith("scoring/Planted.scala")))
++    // a plant in an allowed package is, by the rule, not a violation
++    val allowed = copyOfModule()
++    val q = allowed.resolve("queue").resolve("ReviewQueue.scala")
++    Files.writeString(q, Files.readString(q) + "\nobject Plant { val f = \"labels-v2\" }\n")
++    assertEquals(violations(allowed), Nil)
++    // a clean file with look-alike words is not flagged
++    val lookalike = copyOfModule()
++    Files.writeString(
++      lookalike.resolve("scoring").resolve("Ok.scala"),
++      "package x\nobject Ok { val goldfish = 1; val evaluate = 2; val labels = 3 }\n"
++    )
++    assertEquals(violations(lookalike), Nil)
++  }
++
++  test("E13: the module keeps its own leakage test, and that test plants references (read only)") {
++    val spec = findUp(
++      Paths.get(
++        "modules",
++        "entity-resolution",
++        "src",
++        "test",
++        "scala",
++        "org",
++        "scholarchain",
++        "entityresolution",
++        "LeakageSpec.scala"
++      )
++    )
++    val text = Files.readString(spec)
++    assert(text.contains("a planted reference is found"), "the module leakage test has no plant")
++    assert(text.contains("checkedDirs"), "the module leakage test does not scan the packages")
++  }
++}
+diff --git a/final-b/tests/contracts/ErLabelerQueueSpec.scala b/final-b/tests/contracts/ErLabelerQueueSpec.scala
+new file mode 100644
+index 0000000..da04164
+--- /dev/null
++++ b/final-b/tests/contracts/ErLabelerQueueSpec.scala
+@@ -0,0 +1,231 @@
++package org.scholarchain.tests
++
++import java.nio.file.{Files, Path, Paths}
++
++import org.scholarchain.core.*
++import org.scholarchain.entityresolution.queue.{Csv, ReviewQueue}
++import org.scholarchain.tests.ErFx.*
++
++/** Requirement P5-8 (the labeler does not see features), phase 05 Part B1 item 6.
++  *
++  * The labeler-facing queue CSV holds raw fields only. It has no `f1.*` column, no score, path,
++  * outcome, band or stratum column, and no feature value in any cell. The features are only in the
++  * separate `-features.csv`. Checked on a queue generated from a fixture chain, and on the header
++  * of the committed `modules/entity-resolution/gold/review-queue-v2.csv` (read only). The labels
++  * file is never read.
++  */
++class ErLabelerQueueSpec extends munit.FunSuite {
++
++  /** Column-name fragments that a labeler file must never contain. */
++  private val Banned =
++    List(
++      "f1.",
++      "feature",
++      "score",
++      "path",
++      "outcome",
++      "stratum",
++      "band",
++      "decision",
++      "conflict",
++      "label"
++    )
++
++  private def badColumns(header: List[String]): List[String] =
++    header.filter(c => Banned.exists(b => c.toLowerCase.contains(b)))
++
++  // ----- a generated queue ---------------------------------------------------------------------
++
++  private val a1 = mention("q-a1", "Ann Lee", List("openalex:A1"))
++  private val a2 = mention(
++    "W7001",
++    "Ann Lee",
++    List("openalex:A2"),
++    src = SourceType.OpenAlex,
++    snap = OpenAlex,
++    work = Some("openalex:W7001")
++  )
++  private val b1 = mention("q-b1", "Bob Cho", List(orcid("000600000000041")))
++  private val b2 = mention(
++    "W7002",
++    "Bob Cho",
++    List(orcid("000600000000042")),
++    src = SourceType.OpenAlex,
++    snap = OpenAlex,
++    work = Some("openalex:W7002")
++  )
++  private val w1 = work(
++    "dblp:conf/q/A",
++    "Fast joins",
++    2020,
++    List("dblp:conf/q/A", "doi:10.1000/qa"),
++    SourceType.Dblp,
++    Dblp,
++    "conf/q/A"
++  )
++  private val w2 = work(
++    "openalex:W7",
++    "Fast joins",
++    2020,
++    List("openalex:W7", "doi:10.1000/qb"),
++    SourceType.OpenAlex,
++    OpenAlex,
++    "W7"
++  )
++  private val w3 = work(
++    "dblp:conf/q/B",
++    "Slow joins",
++    2021,
++    List("dblp:conf/q/B", "doi:10.1000/qc"),
++    SourceType.Dblp,
++    Dblp,
++    "conf/q/B"
++  )
++  private val w4 = work(
++    "openalex:W8",
++    "Slow joins",
++    2021,
++    List("openalex:W8"),
++    SourceType.OpenAlex,
++    OpenAlex,
++    "W8"
++  )
++
++  private val cScored = candidate(a1.id, a2.id, "rk1|0|lee", bandResearcher())
++  private val cDiffers = candidate(
++    b1.id,
++    b2.id,
++    "rk1|0|cho",
++    strongResearcher("f1.id_orcid_conflict" -> 1.0, "f1.id_any_conflict" -> 1.0)
++  )
++  private val cWork = candidate(
++    w1.workId,
++    w2.workId,
++    "wk1|0|fast",
++    strongWork("f1.id_doi_conflict" -> 1.0, "f1.id_any_conflict" -> 1.0)
++  )
++  private val cWork2 = candidate(w3.workId, w4.workId, "wk1|0|slow", strongWork())
++
++  private val chain = writeChain(
++    tempDir("er-int-queue"),
++    List(a1, a2, b1, b2),
++    List(w1, w2, w3, w4),
++    candidates = List(cScored, cDiffers, cWork, cWork2)
++  )
++
++  private lazy val dir: Path = tempDir("er-int-queue-out")
++  private lazy val res = ReviewQueue
++    .generate(chain, s2, v2, dir.resolve("review-queue-v2.csv"))
++    .fold(e => throw new AssertionError(e.mkString("; ")), identity)
++
++  private def rows(p: Path): List[List[String]] = Csv.parse(Files.readString(p))
++
++  test(
++    "P5-8: the generated labeler CSV has no f1.*, score, path, outcome, band or stratum column"
++  ) {
++    val header = rows(res.csv).head
++    assertEquals(badColumns(header), Nil, "banned columns in " + header)
++    assert(header.contains("entity_kind"))
++    // the raw fields the labeler needs are there
++    List(
++      "candidateId",
++      "left_name",
++      "right_name",
++      "left_identifiers",
++      "right_identifiers",
++      "left_links"
++    ).foreach(c => assert(header.contains(c), c))
++    assert(res.rows >= 4, "every fixture pair is in the queue: " + res.rows)
++  }
++
++  test(
++    "P5-8: no cell of the labeler CSV or the readable file carries an f1.* value or an id_* flag"
++  ) {
++    val csv = Files.readString(res.csv)
++    val md = Files.readString(res.md)
++    List(
++      "f1.",
++      "id_orcid",
++      "id_doi",
++      "id_any",
++      "id_openalex",
++      "Features:",
++      "title_trigram_dice",
++      "name_exact"
++    ).foreach { w =>
++      assert(!csv.contains(w), "csv carries " + w)
++      assert(!md.contains(w), "md carries " + w)
++    }
++    // the outcome of the pair is not given away by a word either
++    List("id_differs", "exact_id", "ACCEPTED", "REJECTED", "UNRESOLVED", "CONFLICT").foreach(w =>
++      assert(!csv.contains(w), "csv carries " + w)
++    )
++  }
++
++  test("P5-8: the features are only in the separate features file, keyed by candidate ID") {
++    val feats = res.features.getOrElse(fail("no features file"))
++    assertNotEquals(feats, res.csv)
++    assertEquals(feats.getFileName.toString, "review-queue-v2-features.csv")
++    val fr = rows(feats)
++    assertEquals(fr.head, ReviewQueue.FeatureColumns)
++    val ids = rows(res.csv).tail.map(_.head).toSet
++    assertEquals(fr.tail.map(_.head).toSet, ids)
++    fr.tail.foreach { r =>
++      val o = ujson.read(r(2)).obj
++      assert(o.nonEmpty && o.keys.forall(_.startsWith("f1.")), r.head)
++      assert(
++        o.keys.exists(_.startsWith("f1.id_")),
++        "the id_* flags are in the features file: " + r.head
++      )
++    }
++    // the planted conflict flags are really in the features file and nowhere in the labeler file
++    val byId = fr.tail.map(r => r.head -> ujson.read(r(2)).obj).toMap
++    assertEquals(byId(cDiffers.candidateId)("f1.id_orcid_conflict").num.toInt, 1)
++    assertEquals(byId(cWork.candidateId)("f1.id_doi_conflict").num.toInt, 1)
++  }
++
++  test("P5-8: the banned-column check can fail (it flags a feature, score or stratum column)") {
++    assertEquals(badColumns(List("candidateId", "f1.id_orcid_agree")), List("f1.id_orcid_agree"))
++    assertEquals(badColumns(List("candidateId", "score", "stratum", "path")).size, 3)
++    assertEquals(badColumns(List("features")), List("features"))
++    assertEquals(
++      badColumns(ReviewQueue.Columns).nonEmpty,
++      true,
++      "the v1 layout has a features column"
++    )
++  }
++
++  // ----- the committed queue, header only ------------------------------------------------------------
++
++  private def goldFile(name: String): Path = {
++    var cur = Paths.get("").toAbsolutePath
++    while (cur != null) {
++      val c = cur.resolve("modules").resolve("entity-resolution").resolve("gold").resolve(name)
++      if (Files.exists(c)) return c
++      cur = cur.getParent
++    }
++    throw new IllegalStateException(name + " not found from " + Paths.get("").toAbsolutePath)
++  }
++
++  test(
++    "P5-8: the committed review-queue-v2.csv has no f1.*, score, path, outcome or stratum column"
++  ) {
++    val text = Files.readString(goldFile("review-queue-v2.csv"))
++    val header = Csv.parse(text).head
++    assertEquals(badColumns(header), Nil, "banned columns in " + header)
++    assert(header.contains("entity_kind"))
++    assert(!text.contains("f1."), "the committed labeler CSV carries an f1.* value")
++    assert(!header.exists(_.toLowerCase.startsWith("id_")), "no id_* flag column")
++  }
++
++  test("P5-8: the committed readable queue carries no feature text either") {
++    val md = Files.readString(goldFile("review-queue-v2.md"))
++    assert(!md.contains("f1.") && !md.contains("Features:"), "feature text in review-queue-v2.md")
++  }
++
++  test("P5-8: the committed features file is separate and holds the f1.* features") {
++    val header = Csv.parse(Files.readString(goldFile("review-queue-v2-features.csv"))).head
++    assertEquals(header, List("candidateId", "entity_kind", "features"))
++    assertEquals(header, ReviewQueue.FeatureColumns)
++  }
++}
+diff --git a/final-b/tests/integration/ErAdjudicationSpec.scala b/final-b/tests/integration/ErAdjudicationSpec.scala
+new file mode 100644
+index 0000000..7d4e426
+--- /dev/null
++++ b/final-b/tests/integration/ErAdjudicationSpec.scala
+@@ -0,0 +1,316 @@
++package org.scholarchain.tests
++
++import java.nio.file.Files
++
++import org.scholarchain.core.*
++import org.scholarchain.entityresolution.adjudication.*
++import org.scholarchain.tests.ErFx.*
++
++/** Requirements E9 (the LLM answer is validated, an abstention or an invalid answer stays
++  * UNRESOLVED, no field may be fabricated) and E10 (the cache key has four parts and a hit makes no
++  * call), phase 05 Part B1 items 2 to 4. The client is a scripted fake: no network, no key.
++  *
++  * The path under test is the real one: Adjudicator writes the cache file, then `Resolver.run`
++  * reads that file and applies it, so the outcome is checked on the resolver's decisions and
++  * assignments.
++  */
++class ErAdjudicationSpec extends munit.FunSuite {
++
++  private val l = mention("adj-l", "Eve Kim", List("openalex:A1"))
++  private val r = mention(
++    "W9001",
++    "Eve Kim",
++    List("openalex:A2"),
++    src = SourceType.OpenAlex,
++    snap = OpenAlex,
++    work = Some("openalex:W9001")
++  )
++  private val cand = candidate(l.id, r.id, "rk1|0|kim|e", bandResearcher())
++  private val chain = writeChain(tempDir("er-int-adj"), List(l, r), candidates = List(cand))
++  private val item = prepared(chain, cand)
++
++  /** Adjudicates the pair with one scripted reply and returns the report, the cache path and the
++    * resolver's view of the pair.
++    */
++  private def adjudicateAndResolve(text: String, stop: String = "end_turn") = {
++    val path = tempDir("er-int-adj-cache").resolve("adjudications-v2.jsonl")
++    val cache = new AdjudicationCache(path)
++    val client = new CountingClient(List(reply(text, stop)))
++    val rep = new Adjudicator(client, cache, adjConfig(s2), prompt).run(List(item))
++    val res = resolve(chain, v2, s2, Some(path))
++    (rep, cache, client, res)
++  }
++
++  // ----- E9: abstention and valid answers --------------------------------------------------------
++
++  test("the pair is in the unresolved band without a cache (control for the tests below)") {
++    val d = resolve(chain, v2, s2).of(cand)
++    assertEquals(d.outcome, MatchOutcome.Unresolved)
++    assert(d.reasons.contains("in_unresolved_band"), d.reasons.toString)
++  }
++
++  test("E9: an LLM abstention stays UNRESOLVED and nothing is merged") {
++    val (rep, cache, _, res) = adjudicateAndResolve(GoodAccept.replace("accept", "abstain"))
++    assertEquals((rep.calls, rep.abstain, rep.accept, rep.reject), (1, 1, 0, 0))
++    assertEquals(cache.entries.head.decision, "abstain")
++    assertEquals(cache.entries.head.status, CacheEntry.Ok)
++    val d = res.of(cand)
++    assertEquals(d.outcome, MatchOutcome.Unresolved)
++    assert(d.reasons.contains("llm:abstain"), d.reasons.toString)
++    assertEquals(d.chosenId, None)
++    val a = res.assignments
++    assertNotEquals(a(l.id).canonicalId, a(r.id).canonicalId)
++    assertEquals(a(l.id).matchPath, MatchPath.Singleton)
++    assertEquals(a(l.id).clusterSize, 1)
++    assert(res.unresolved.exists(_.decisionId == d.decisionId))
++  }
++
++  test("E9 control: a valid accept is ACCEPTED on the LLM path with one of the two endpoints") {
++    val (_, _, _, res) = adjudicateAndResolve(GoodAccept)
++    val d = res.of(cand)
++    assertEquals(d.outcome, MatchOutcome.Accepted)
++    assert(d.adjudicated)
++    assert(d.reasons.contains("path:" + MatchPath.LlmAdjudicated.wire), d.reasons.toString)
++    assert(d.chosenId.exists(c => c == cand.leftId || c == cand.rightId))
++    val a = res.assignments
++    assertEquals(a(l.id).canonicalId, a(r.id).canonicalId)
++    assertEquals(a(l.id).matchPath, MatchPath.LlmAdjudicated)
++  }
++
++  test("E9 control: a valid reject is REJECTED and the mentions stay apart") {
++    val (_, _, _, res) = adjudicateAndResolve(GoodAccept.replace("accept", "reject"))
++    val d = res.of(cand)
++    assertEquals(d.outcome, MatchOutcome.Rejected)
++    val a = res.assignments
++    assertNotEquals(a(l.id).canonicalId, a(r.id).canonicalId)
++  }
++
++  // ----- E9: invalid responses -------------------------------------------------------------------
++
++  private final case class Bad(name: String, text: String, stop: String, code: String)
++
++  private val fakeMentionId = "sc-mention:v1:" + ("9" * 64)
++
++  // every one of these says "accept": a validator that let it through would merge the pair
++  private val bad = List(
++    Bad("not JSON, prose", "I think they are the same person: accept", "end_turn", "not_json"),
++    Bad(
++      "a fabricated cited field",
++      GoodAccept.replace("left.name", "left.ssn"),
++      "end_turn",
++      "cited_field_not_in_input"
++    ),
++    Bad(
++      "an uncited field: the identifier feature is hidden from the input",
++      GoodAccept.replace("left.name", "features.id_orcid_agree"),
++      "end_turn",
++      "cited_field_not_in_input"
++    ),
++    Bad(
++      "empty citedFields (nothing cited)",
++      GoodAccept.replace(""""left.name","right.name","features.coauthor_jaccard"""", ""),
++      "end_turn",
++      "schema"
++    ),
++    Bad(
++      "no citedFields key",
++      """{"decision":"accept","confidence":0.8,"reasonCodes":["NAME_COMPATIBLE"]}""",
++      "end_turn",
++      "schema"
++    ),
++    Bad(
++      "a fabricated reason code",
++      GoodAccept.replace("NAME_COMPATIBLE", "TRUST_ME"),
++      "end_turn",
++      "schema"
++    ),
++    Bad("confidence outside [0, 1]", GoodAccept.replace("0.8", "7"), "end_turn", "schema"),
++    Bad("a decision outside the enum", GoodAccept.replace("accept", "merge"), "end_turn", "schema"),
++    Bad(
++      "a fabricated ID field naming an entity",
++      GoodAccept.dropRight(1) + s""","chosenId":"$fakeMentionId"}""",
++      "end_turn",
++      "id_like_value"
++    ),
++    Bad(
++      "a fabricated extra field, no ID",
++      GoodAccept.dropRight(1) + ""","rationale":"trust me"}""",
++      "end_turn",
++      "schema"
++    ),
++    Bad(
++      "an ID-like ORCID inside a cited field",
++      GoodAccept.replace("left.name", "orcid:0000-0002-1825-0097"),
++      "end_turn",
++      "id_like_value"
++    ),
++    Bad("a refusal, with parseable text", GoodAccept, "refusal", "refusal"),
++    Bad("a max_tokens stop, with parseable text", GoodAccept, "max_tokens", "max_tokens")
++  )
++
++  bad.foreach { b =>
++    test(
++      "E9: invalid response is recorded as ABSTAIN invalid_response and stays UNRESOLVED: " + b.name
++    ) {
++      val (rep, cache, _, res) = adjudicateAndResolve(b.text, b.stop)
++      val e = cache.entries.head
++      assertEquals(e.status, CacheEntry.InvalidResponse)
++      assertEquals(e.decision, "abstain")
++      assert(e.detail.startsWith(b.code), "detail was: " + e.detail)
++      assertEquals((rep.accept, rep.reject, rep.abstain), (0, 0, 1))
++      assertEquals(rep.invalid.get(b.code), Some(1))
++      val d = res.of(cand)
++      assertEquals(d.outcome, MatchOutcome.Unresolved)
++      assert(d.reasons.contains("llm:invalid_response"), d.reasons.toString)
++      assertEquals(d.chosenId, None)
++      assertEquals(res.counter("adjudication.applied.invalid_response"), 1L)
++      val a = res.assignments
++      assertNotEquals(a(l.id).canonicalId, a(r.id).canonicalId)
++      assertNotEquals(a(l.id).matchPath, MatchPath.LlmAdjudicated)
++    }
++  }
++
++  test("E9: an invalid cache entry is never cited as evidence: the cached input holds no ID") {
++    val (_, cache, client, _) = adjudicateAndResolve(GoodAccept)
++    val e = cache.entries.head
++    assert(!DecisionSchema.idLike(e.input), "the model input must carry no identifier: " + e.input)
++    assertEquals(client.requests.head.user, e.input)
++    assert(
++      !client.requests.head.user.contains("openalex:A"),
++      "the OpenAlex author IDs are not sent"
++    )
++  }
++
++  test("E9: a cache entry whose key does not match the pair's current input is not applied") {
++    // The cache file is data. The resolver recomputes the key from the current input, so an entry
++    // for this candidate ID that was made for another input cannot decide the pair.
++    val (_, cache, _, _) = adjudicateAndResolve(GoodAccept)
++    val e = cache.entries.head
++    val wrong = e.copy(key = CacheKey.of("other input", e.promptVersion, e.model, e.policyVersion))
++    val path = tempDir("er-int-forged").resolve("c.jsonl")
++    Files.writeString(path, upickle.default.write(wrong) + "\n")
++    val res = resolve(chain, v2, s2, Some(path))
++    assertEquals(res.of(cand).outcome, MatchOutcome.Unresolved)
++    assertEquals(res.counter("adjudication.stale_cache_entry"), 1L)
++  }
++
++  // ----- E10: the cache key and cache hits -------------------------------------------------------
++
++  test("E10: the key changes when any one of its four parts changes") {
++    val base = CacheKey.of(item.input.canonical, "prompt-v1", "claude-haiku-5-5", "er-policy-v2")
++    assertEquals(
++      base,
++      CacheKey.of(item.input.canonical, "prompt-v1", "claude-haiku-5-5", "er-policy-v2")
++    )
++    val variants = List(
++      "input" -> CacheKey
++        .of(item.input.canonical + " ", "prompt-v1", "claude-haiku-5-5", "er-policy-v2"),
++      "prompt version" -> CacheKey
++        .of(item.input.canonical, "prompt-v2", "claude-haiku-5-5", "er-policy-v2"),
++      "model ID" -> CacheKey
++        .of(item.input.canonical, "prompt-v1", "claude-sonnet-5-5", "er-policy-v2"),
++      "policy version" -> CacheKey.of(
++        item.input.canonical,
++        "prompt-v1",
++        "claude-haiku-5-5",
++        "er-policy-v3"
++      )
++    )
++    variants.foreach { case (part, k) => assertNotEquals(k, base, part) }
++    assertEquals(variants.map(_._2).distinct.size, 4, "the four changes give four different keys")
++    // a part cannot be moved across a separator
++    assertNotEquals(CacheKey.of("a", "bc", "m", "p"), CacheKey.of("ab", "c", "m", "p"))
++    assertNotEquals(CacheKey.of("a", "b", "mc", "p"), CacheKey.of("a", "b", "m", "cp"))
++  }
++
++  test("E10: a cache hit makes no client call; one changed part makes exactly one new call") {
++    val path = tempDir("er-int-key").resolve("adjudications-v2.jsonl")
++    val cache = new AdjudicationCache(path)
++    val client = new CountingClient(List(reply(GoodAccept)))
++    val base = adjConfig(s2)
++    def run(cfg: AdjConfig, it: Prepared = item) =
++      new Adjudicator(client, cache, cfg, prompt).run(List(it))
++
++    run(base)
++    assertEquals(client.calls, 1)
++
++    // identical run: a hit
++    val hit = run(base)
++    assertEquals((hit.cacheHits, hit.calls, client.calls), (1, 0, 1))
++
++    // a fresh process reading the same file also hits
++    val reloaded = new AdjudicationCache(path)
++    val client2 = new CountingClient(List(reply(GoodAccept)))
++    val hit2 = new Adjudicator(client2, reloaded, base, prompt).run(List(item))
++    assertEquals((hit2.cacheHits, client2.calls), (1, 0))
++
++    // each of the four parts, changed alone, misses and calls once
++    var expected = 1
++    def expectOneMore(name: String)(rep: AdjReport): Unit = {
++      expected += 1
++      assertEquals((rep.cacheHits, rep.calls), (0, 1), name)
++      assertEquals(client.calls, expected, name)
++    }
++    expectOneMore("model ID")(run(base.copy(model = "claude-other-model")))
++    expectOneMore("prompt version")(run(base.copy(promptVersion = "prompt-v9")))
++    expectOneMore("policy version")(run(base.copy(policyVersion = "er-policy-v9")))
++    val changedInput = prepared(
++      chain,
++      candidate(l.id, r.id, "rk1|0|kim|e", bandResearcher() ++ Map("f1.coauthor_jaccard" -> 0.2))
++    )
++    assertNotEquals(changedInput.input.canonical, item.input.canonical)
++    expectOneMore("canonical input")(run(base, changedInput))
++    assertEquals(cache.size, 5)
++
++    // and each of those is now itself a hit
++    val before = client.calls
++    run(base.copy(model = "claude-other-model"))
++    run(base.copy(promptVersion = "prompt-v9"))
++    run(base.copy(policyVersion = "er-policy-v9"))
++    run(base, changedInput)
++    assertEquals(client.calls, before)
++  }
++
++  test("E10: the resolver applies a cached answer only when all four key parts still match") {
++    val path = tempDir("er-int-stale").resolve("adjudications-v2.jsonl")
++    new Adjudicator(
++      new CountingClient(List(reply(GoodAccept))),
++      new AdjudicationCache(path),
++      adjConfig(s2),
++      prompt
++    )
++      .run(List(item))
++
++    // matching: applied
++    val ok = resolve(chain, v2, s2, Some(path))
++    assertEquals(ok.of(cand).outcome, MatchOutcome.Accepted)
++    assertEquals(ok.counter("adjudication.stale_cache_entry"), 0L)
++
++    def stale(name: String, res: Resolved): Unit = {
++      assertEquals(res.of(cand).outcome, MatchOutcome.Unresolved, name)
++      assert(!res.of(cand).adjudicated, name)
++      assertEquals(res.counter("adjudication.stale_cache_entry"), 1L, name)
++    }
++    stale(
++      "model ID",
++      resolve(chain, v2, s2.copy(adjudicationModel = "claude-other-model"), Some(path))
++    )
++    stale("prompt version", resolve(chain, v2, s2.copy(promptVersion = "prompt-v9"), Some(path)))
++    stale(
++      "policy version",
++      resolve(
++        chain,
++        v2.copy(policyVersion = "er-policy-v2b"),
++        s2.copy(policyVersion = "er-policy-v2b"),
++        Some(path)
++      )
++    )
++    // input: the same candidate ID carries different feature values now
++    val changedCand =
++      candidate(l.id, r.id, "rk1|0|kim|e", bandResearcher() ++ Map("f1.coauthor_jaccard" -> 0.2))
++    assertEquals(changedCand.candidateId, cand.candidateId)
++    val chain2 =
++      writeChain(tempDir("er-int-stale-chain"), List(l, r), candidates = List(changedCand))
++    stale("canonical input", resolve(chain2, v2, s2, Some(path)))
++  }
++}
+diff --git a/final-b/tests/integration/ErConflictNeverMergesSpec.scala b/final-b/tests/integration/ErConflictNeverMergesSpec.scala
+new file mode 100644
+index 0000000..348dce4
+--- /dev/null
++++ b/final-b/tests/integration/ErConflictNeverMergesSpec.scala
+@@ -0,0 +1,225 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.*
++import org.scholarchain.tests.ErFx.*
++
++/** Requirements E6 path 1 and E7 (cannot-links), phase 05 Part B1 item 1: conflicting authoritative
++  * evidence is never merged. Every pair below has features that score far above the accept
++  * threshold, so a merge could come only from the scorer: the tests fail if a conflict group, a
++  * cannot-link or an identifier clash were ignored. A control pair with the same strong evidence
++  * and no conflict is ACCEPTED, which shows that the strong score does merge when nothing
++  * conflicts.
++  *
++  * Both policies are run: the rule holds in v1 and in v2.
++  */
++class ErConflictNeverMergesSpec extends munit.FunSuite {
++
++  private val oConflict = orcid("000300000000011")
++  private val oA = orcid("000300000000012")
++  private val oB = orcid("000300000000013")
++
++  // a J04 conflict group on an ORCID key: two mentions that the group says are in conflict
++  private val cg1 = mention("cg1", "Dee Fox", List(oConflict))
++  private val cg2 = mention("cg2", "Dee Fox", List(oConflict))
++  // a J04 conflict group on a dblpname key
++  private val dg1 = mention("dg1", "Gus Ito")
++  private val dg2 = mention("dg2", "Gus Ito")
++  // two different dblp homepages, joined only by a strong score
++  private val hp1 = mention("hp1", "Jane Smith")
++  private val hp2 = mention("hp2", "Jane Smith 0002")
++  private val homeA = "dblp:homepages/s/JaneSmith"
++  private val homeB = "dblp:homepages/s/JaneSmith2"
++  // two different ORCIDs on the mentions, bridged by a mention without any ID
++  private val ob1 = mention("ob1", "Ann Lee", List(oA))
++  private val ob2 = mention("ob2", "Ann Lee")
++  private val ob3 = mention("ob3", "Ann Lee", List(oB))
++  // control: nothing conflicts
++  private val k1 = mention("k1", "Ken Ono")
++  private val k2 = mention("k2", "Ken Ono")
++
++  private val mentions = List(cg1, cg2, dg1, dg2, hp1, hp2, ob1, ob2, ob3, k1, k2)
++
++  private val cConflictGroup = candidate(cg1.id, cg2.id, "rk1|0|fox", strongResearcher())
++  private val cDblpNameGroup = candidate(dg1.id, dg2.id, "rk1|0|ito", strongResearcher())
++  private val cHomepages = candidate(hp1.id, hp2.id, "rk1|0|smith", strongResearcher())
++  private val cOrcidBridge1 = candidate(ob1.id, ob2.id, "rk1|0|lee|1", strongResearcher())
++  private val cOrcidBridge2 = candidate(ob2.id, ob3.id, "rk1|0|lee|2", strongResearcher())
++  private val cControl = candidate(k1.id, k2.id, "rk1|0|ono", strongResearcher())
++
++  // works: two DOIs bridged by a work that has none
++  private val wA = work(
++    "dblp:conf/a/One",
++    "Streaming graph analytics",
++    2020,
++    List("dblp:conf/a/One", "doi:10.1000/wa"),
++    SourceType.Dblp,
++    Dblp,
++    "conf/a/One"
++  )
++  private val wB = work(
++    "doi:10.1000/wb",
++    "Streaming graph analytics",
++    2020,
++    List("doi:10.1000/wb"),
++    SourceType.Crossref,
++    Crossref,
++    "10.1000/wb"
++  )
++  private val wX = work(
++    "openalex:W900",
++    "Streaming graph analytics",
++    2020,
++    List("openalex:W900"),
++    SourceType.OpenAlex,
++    OpenAlex,
++    "W900"
++  )
++  private val cWork1 = candidate(wA.workId, wX.workId, "wk1|0|stream|1", strongWork())
++  private val cWork2 = candidate(wB.workId, wX.workId, "wk1|0|stream|2", strongWork())
++
++  private val chain = writeChain(
++    tempDir("er-int-conflict"),
++    mentions,
++    List(wA, wB, wX),
++    matches = List(
++      group(
++        "dblpname:Jane Smith",
++        List(EntityKind.MentionEntity -> hp1.id, EntityKind.ResearcherEntity -> homeA)
++      ),
++      group(
++        "dblpname:Jane Smith 0002",
++        List(EntityKind.MentionEntity -> hp2.id, EntityKind.ResearcherEntity -> homeB)
++      )
++    ),
++    conflicts = List(
++      mentionGroup(oConflict, List(cg1, cg2), List("dblpname")),
++      mentionGroup("dblpname:Gus Ito", List(dg1, dg2), List("orcid"))
++    ),
++    candidates = List(
++      cConflictGroup,
++      cDblpNameGroup,
++      cHomepages,
++      cOrcidBridge1,
++      cOrcidBridge2,
++      cControl,
++      cWork1,
++      cWork2
++    )
++  )
++
++  private def each(name: String)(body: Resolved => Unit): Unit = {
++    test("policy v1: " + name)(body(resolve(chain, v1, s1)))
++    test("policy v2: " + name)(body(resolve(chain, v2, s2)))
++  }
++
++  each(
++    "control: a strong pair with no conflict is ACCEPTED and clustered (the score would merge)"
++  ) { r =>
++    val d = r.of(cControl)
++    assertEquals(d.outcome, MatchOutcome.Accepted)
++    val a = r.assignments
++    assertEquals(a(k1.id).canonicalId, a(k2.id).canonicalId)
++    assertEquals(a(k1.id).clusterSize, 2)
++  }
++
++  each("members of a J04 conflict group end as CONFLICT, in separate clusters") { r =>
++    List(cConflictGroup, cDblpNameGroup).foreach { c =>
++      val d = r.of(c)
++      assertEquals(d.outcome, MatchOutcome.Conflict, c.candidateId)
++      assert(d.reasons.exists(_.startsWith("exact_group_conflict:")), d.reasons.toString)
++      assertEquals(d.chosenId, None)
++      assert(d.reasons.contains("path:" + MatchPath.ExactId.wire))
++    }
++    val a = r.assignments
++    // each member is its own cluster of one. (Two singletons that carry the same ORCID share the
++    // ORCID as canonical ID by the E7 rule, so cluster size, not canonical ID, shows the split.)
++    List(cg1, cg2, dg1, dg2).foreach { x =>
++      assertEquals(a(x.id).clusterSize, 1, x.id)
++      assertEquals(a(x.id).matchPath, MatchPath.Singleton, x.id)
++    }
++    assertNotEquals(a(dg1.id).canonicalId, a(dg2.id).canonicalId)
++    assert(!r.accepted.exists(d => Set(d.leftId, d.rightId) == Set(cg1.id, cg2.id)))
++  }
++
++  each("E7: a strong-score edge between two dblp homepages is demoted to CONFLICT") { r =>
++    val d = r.of(cHomepages)
++    assertEquals(d.outcome, MatchOutcome.Conflict)
++    assert(d.reasons.contains("cluster_cannot_link:two_dblp_homepages"), d.reasons.toString)
++    val a = r.assignments
++    assertEquals(a(hp1.id).canonicalId, homeA)
++    assertEquals(a(hp2.id).canonicalId, homeB)
++    assertEquals(r.counter("cluster.demoted.two_dblp_homepages"), 1L)
++  }
++
++  each("E7: two different ORCIDs are never in one cluster, even through a third mention") { r =>
++    val a = r.assignments
++    assertNotEquals(a(ob1.id).canonicalId, a(ob3.id).canonicalId)
++    assertEquals(r.counter("cluster.demoted.two_orcids"), 1L)
++    val demoted =
++      List(cOrcidBridge1, cOrcidBridge2).map(r.of).filter(_.outcome == MatchOutcome.Conflict)
++    assertEquals(demoted.size, 1)
++    assert(
++      demoted.head.reasons.contains("cluster_cannot_link:two_orcids"),
++      demoted.head.reasons.toString
++    )
++    // the other edge merged, so the bridge mention sits with exactly one of the two ORCIDs
++    assertEquals(
++      Set(a(ob1.id).canonicalId, a(ob3.id).canonicalId).contains(a(ob2.id).canonicalId),
++      true
++    )
++    assertEquals(Set(oA, oB), Set(a(ob1.id).canonicalId, a(ob3.id).canonicalId))
++  }
++
++  each("E7: two works with different DOIs are never in one cluster") { r =>
++    val a = r.assignments
++    assertNotEquals(a(wA.workId).canonicalId, a(wB.workId).canonicalId)
++    assertEquals(r.counter("cluster.demoted.two_dois"), 1L)
++    val states = List(cWork1, cWork2).map(r.of(_).outcome).toSet
++    assertEquals(states, Set(MatchOutcome.Accepted, MatchOutcome.Conflict))
++  }
++
++  each("invariants: ACCEPTED endpoints share a canonical ID; CONFLICT never leaves them merged") {
++    r =>
++      val a = r.assignments
++      val cands = List(
++        cConflictGroup,
++        cDblpNameGroup,
++        cHomepages,
++        cOrcidBridge1,
++        cOrcidBridge2,
++        cControl,
++        cWork1,
++        cWork2
++      )
++      cands.foreach { c =>
++        val d = r.of(c)
++        val same = a(c.leftId).canonicalId == a(c.rightId).canonicalId
++        d.outcome match {
++          case MatchOutcome.Accepted =>
++            assert(same, "ACCEPTED must be one cluster: " + c.candidateId)
++          case MatchOutcome.Conflict =>
++            // the two group pairs are singletons; the homepage pair has two canonical IDs
++            if (c == cConflictGroup || c == cDblpNameGroup)
++              assertEquals((a(c.leftId).clusterSize, a(c.rightId).clusterSize), (1, 1))
++            if (c == cHomepages) assert(!same, "CONFLICT must stay apart: " + c.candidateId)
++          case _ => ()
++        }
++      }
++  }
++
++  test("v1 only: different authoritative IDs on a candidate are a CONFLICT (path 1), not scored") {
++    val m1 = mention("id1", "Ann Lee", List(oA))
++    val m2 = mention("id2", "Ann Lee", List(oB))
++    val c = candidate(
++      m1.id,
++      m2.id,
++      "rk1|0|lee|ids",
++      strongResearcher("f1.id_orcid_conflict" -> 1.0, "f1.id_any_conflict" -> 1.0)
++    )
++    val ch = writeChain(tempDir("er-int-v1id"), List(m1, m2), candidates = List(c))
++    val d = resolve(ch, v1, s1).of(c)
++    assertEquals(d.outcome, MatchOutcome.Conflict)
++    assert(d.reasons.exists(_.startsWith("id_conflict:orcid")), d.reasons.toString)
++    assert(!d.reasons.exists(_.startsWith("score:")), "never scored")
++  }
++}
+diff --git a/final-b/tests/integration/ErFx.scala b/final-b/tests/integration/ErFx.scala
+new file mode 100644
+index 0000000..8d27fb9
+--- /dev/null
++++ b/final-b/tests/integration/ErFx.scala
+@@ -0,0 +1,353 @@
++package org.scholarchain.tests
++
++import java.io.OutputStreamWriter
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import java.util.zip.GZIPOutputStream
++
++import org.scholarchain.core.*
++import org.scholarchain.entityresolution.adjudication.*
++import org.scholarchain.entityresolution.config.ErSettings
++import org.scholarchain.entityresolution.io.{Chain, JsonLines}
++import org.scholarchain.entityresolution.keys.{MatchFeatures, ResearcherProfile}
++import org.scholarchain.entityresolution.load.{Details, Tables}
++import org.scholarchain.entityresolution.model.{Counters, PairKind}
++import org.scholarchain.entityresolution.policy.{Policy, PolicyFile}
++import org.scholarchain.entityresolution.resolve.{ResolveOptions, ResolveResult, Resolver}
++
++/** Shared fixtures for the phase-05 cross-module entity-resolution tests. Everything here is small
++  * and synthetic: a Hadoop output chain written the way the jobs write it, built only with core's
++  * constructors, and read back through the module's public entry points. No real label, no real
++  * tier output and no network call is used.
++  */
++object ErFx {
++
++  val RunId: String = "sc-run:v1:" + ("a" * 64)
++  val Dblp = "dblp-test.2026"
++  val OpenAlex = "openalex-test.2026"
++  val Crossref = "crossref-test.2026"
++
++  lazy val v1: PolicyFile = Policy.loadResource(Policy.ResourceV1)
++  lazy val v2: PolicyFile = Policy.loadResource(Policy.ResourceV2)
++
++  private def settingsFor(version: String): ErSettings =
++    ErSettings
++      .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> version))
++      .fold(e => throw new AssertionError(e.mkString), identity)
++
++  lazy val s1: ErSettings = settingsFor("er-policy-v1")
++  lazy val s2: ErSettings = settingsFor("er-policy-v2")
++
++  // ----- identifiers ---------------------------------------------------------------------------
++
++  /** A well-formed ORCID (valid check digit) from a 15 digit base. */
++  def orcid(base: String): String = {
++    var total = 0
++    base.foreach(ch => total = (total + (ch - '0')) * 2)
++    val r = (12 - total % 11) % 11
++    val check = if (r == 10) "X" else r.toString
++    val d = base + check
++    val id = "orcid:" + d.grouped(4).mkString("-")
++    assert(Ids.isOrcid(id), id)
++    id
++  }
++
++  // ----- records -------------------------------------------------------------------------------
++
++  def prov(src: SourceType, snap: String, rec: String, policy: String = "test-v1"): Provenance =
++    Provenance(src, snap, rec, RunId, policy, 1)
++
++  final case class Mn(
++      id: String,
++      work: String,
++      pos: Int,
++      name: String,
++      src: SourceType,
++      snap: String,
++      rec: String,
++      ext: List[String]
++  ) {
++    def record: AuthorMention =
++      AuthorMention(1, id, work, pos, name, name.toLowerCase, ext, None, prov(src, snap, rec))
++  }
++
++  def mention(
++      rec: String,
++      name: String,
++      ext: List[String] = Nil,
++      src: SourceType = SourceType.Dblp,
++      snap: String = Dblp,
++      work: Option[String] = None,
++      pos: Int = 0
++  ): Mn =
++    Mn(
++      StableIds.mentionId(src, snap, rec, pos),
++      work.getOrElse(src.wire + ":work/" + rec),
++      pos,
++      name,
++      src,
++      snap,
++      rec,
++      ext
++    )
++
++  def work(
++      id: String,
++      title: String,
++      year: Int,
++      ext: List[String],
++      src: SourceType,
++      snap: String,
++      rec: String
++  ): WorkRecord =
++    WorkRecord(1, id, title, Some(year), None, "article", ext, prov(src, snap, rec))
++
++  def candidate(a: String, b: String, key: String, f: Map[String, Double]): MatchCandidate = {
++    val (l, r) = if (ByteOrder.compare(a, b) < 0) (a, b) else (b, a)
++    MatchCandidate(
++      1,
++      StableIds.matchCandidateId(l, r, key),
++      l,
++      r,
++      key,
++      f,
++      prov(SourceType.ScholarChain, Dblp, key)
++    )
++  }
++
++  /** Researcher features of a name-only pair, with overrides. The score of the base is in the
++    * unresolved band of both policies (about 0.69).
++    */
++  def feats(over: (String, Double)*): Map[String, Double] =
++    MatchFeatures.researcherFeatures(
++      ResearcherProfile("Jane Smith", None, None, Nil, None, Nil),
++      ResearcherProfile("Jane Smith", None, None, Nil, None, Nil)
++    ) ++ over
++
++  /** Researcher features whose score is far above the accept threshold (about 0.99). */
++  def strongResearcher(over: (String, Double)*): Map[String, Double] =
++    feats(
++      List(
++        "f1.coauthor_overlap_count" -> 3.0,
++        "f1.coauthor_jaccard" -> 0.9,
++        "f1.venue_equal" -> 1.0
++      ) ++ over*
++    )
++
++  /** Work features whose score is far above the accept threshold (about 0.99). */
++  def strongWork(over: (String, Double)*): Map[String, Double] =
++    Map(
++      "f1.title_exact" -> 1.0,
++      "f1.title_token_jaccard" -> 1.0,
++      "f1.title_trigram_dice" -> 1.0,
++      "f1.year_distance" -> 0.0,
++      "f1.first_author_key_equal" -> 1.0,
++      "f1.author_key_jaccard" -> 1.0,
++      "f1.author_count_equal" -> 1.0,
++      "f1.id_any_conflict" -> 0.0,
++      "f1.id_doi_conflict" -> 0.0
++    ) ++ over
++
++  /** A band pair: coauthor evidence that puts the score between the two thresholds. */
++  def bandResearcher(): Map[String, Double] =
++    feats("f1.coauthor_overlap_count" -> 1.0, "f1.coauthor_jaccard" -> 0.1)
++
++  def group(
++      key: String,
++      members: List[(EntityKind, String)],
++      conflict: List[String] = Nil,
++      memberCount: Option[Int] = None
++  ): ExactIdentifierGroup = {
++    val sorted = members
++      .sortBy { case (k, id) => k.wire + "\u0000" + id }(using ByteOrder.ordering)
++      .map { case (k, id) => GroupMember(k, id) }
++    ExactIdentifierGroup(
++      1,
++      key,
++      key.takeWhile(_ != ':'),
++      sorted,
++      memberCount.getOrElse(sorted.size),
++      memberCount.exists(_ > sorted.size),
++      List(SourceType.Dblp),
++      conflict,
++      prov(SourceType.ScholarChain, Dblp, key, "hadoop-j04-exact-identifier-join-v1")
++    )
++  }
++
++  def mentionGroup(key: String, ms: List[Mn], conflict: List[String] = Nil): ExactIdentifierGroup =
++    group(key, ms.map(x => EntityKind.MentionEntity -> x.id), conflict)
++
++  // ----- the chain on disk ---------------------------------------------------------------------
++
++  def writeGz(dir: Path, lines: Seq[String]): Path = {
++    Files.createDirectories(dir)
++    val f = dir.resolve("part-r-00000.gz")
++    val w = new OutputStreamWriter(
++      new GZIPOutputStream(Files.newOutputStream(f)),
++      StandardCharsets.UTF_8
++    )
++    try lines.foreach { l => w.write(l); w.write('\n') }
++    finally w.close()
++    dir
++  }
++
++  private def json[T](xs: Seq[T])(using w: upickle.default.Writer[T]): Seq[String] =
++    xs.map(x => upickle.default.write(x))
++
++  def mentionInput(mm: Mn, year: Int, coauthors: List[String]): String =
++    ujson.write(
++      ujson.Obj(
++        "schemaVersion" -> 1,
++        "mentionId" -> mm.id,
++        "workId" -> mm.work,
++        "name" -> mm.name,
++        "year" -> year,
++        "venueId" -> ujson.Null,
++        "coauthors" -> ujson.Arr.from(coauthors),
++        "affiliation" -> ujson.Null,
++        "externalIds" -> ujson.Arr.from(mm.ext),
++        "provenance" -> ujson.read(upickle.default.write(prov(mm.src, mm.snap, mm.rec)))
++      )
++    )
++
++  def workInput(w: WorkRecord, authors: List[String]): String =
++    ujson.write(
++      ujson.Obj(
++        "schemaVersion" -> 1,
++        "workId" -> w.workId,
++        "title" -> w.title,
++        "year" -> w.year.map(ujson.Num(_): ujson.Value).getOrElse(ujson.Null),
++        "venueId" -> ujson.Null,
++        "authors" -> ujson.Arr.from(authors),
++        "externalIds" -> ujson.Arr.from(w.externalIds),
++        "provenance" -> ujson.read(upickle.default.write(w.provenance))
++      )
++    )
++
++  def tempDir(prefix: String): Path = Files.createTempDirectory(prefix)
++
++  /** Writes `root/j01...j07` (the outputs the resolver reads) and discovers the chain. */
++  def writeChain(
++      root: Path,
++      mentions: Seq[Mn],
++      works: Seq[WorkRecord] = Nil,
++      matches: Seq[ExactIdentifierGroup] = Nil,
++      conflicts: Seq[ExactIdentifierGroup] = Nil,
++      candidates: Seq[MatchCandidate] = Nil
++  ): Chain = {
++    val j01 = root.resolve("j01-dblp-extract").resolve("snapshot=s").resolve("run=r")
++    val j04 = root.resolve("j04-exact-identifier-join").resolve("snapshot=s").resolve("run=r")
++    val j05 = root.resolve("j05-blocking-key").resolve("snapshot=s").resolve("run=r")
++    val j06 = root.resolve("j06-candidate-join").resolve("snapshot=s").resolve("run=r")
++    val j07 = root.resolve("j07-publication-team").resolve("snapshot=s").resolve("run=r")
++    writeGz(j01.resolve("author-mentions"), json(mentions.map(_.record)))
++    writeGz(j01.resolve("works"), json(works))
++    writeGz(j01.resolve("venues"), Nil)
++    writeGz(j04.resolve("exact-matches"), json(matches))
++    writeGz(j04.resolve("exact-conflicts"), json(conflicts))
++    writeGz(j04.resolve("exact-truncated"), Nil)
++    writeGz(j04.resolve("oversize-groups"), Nil)
++    writeGz(j05.resolve("round=00").resolve("oversize-blocks"), Nil)
++    writeGz(j05.resolve("round=00").resolve("rejects").resolve("missing_blocking_key"), Nil)
++    writeGz(j06.resolve("candidates"), json(candidates))
++    writeGz(j07.resolve("publication-teams"), Nil)
++    writeGz(
++      j07.resolve("mention-blocking-inputs"),
++      mentions.map(mm => mentionInput(mm, 2020, List("A. Coauthor", "B. Coauthor")))
++    )
++    writeGz(
++      j07.resolve("work-blocking-inputs"),
++      works.map(w => workInput(w, List("Jane Smith", "Bob Lee")))
++    )
++    Chain.discover(root).fold(e => throw new IllegalStateException(e), identity)
++  }
++
++  // ----- running the resolver ------------------------------------------------------------------
++
++  final case class Resolved(out: Path, result: ResolveResult) {
++
++    private def read[T: upickle.default.Reader: Validator](dir: String): List[T] =
++      JsonLines
++        .readAll(out.resolve(dir))
++        .map(l => Wire.read[T](l).fold(e => throw new AssertionError(e.mkString), identity))
++
++    def accepted: List[MatchDecision] = read[MatchDecision]("accepted")
++    def rejected: List[MatchDecision] = read[MatchDecision]("rejected")
++    def unresolved: List[MatchDecision] = read[MatchDecision]("unresolved")
++    def conflict: List[MatchDecision] = read[MatchDecision]("conflict")
++    def all: List[MatchDecision] = accepted ++ rejected ++ unresolved ++ conflict
++
++    /** The decision of a candidate, by the `candidate:` reason every decision carries. */
++    def of(c: MatchCandidate): MatchDecision =
++      all
++        .find(_.reasons.contains("candidate:" + c.candidateId))
++        .getOrElse(throw new AssertionError("no decision for " + c.candidateId))
++
++    def assignments: Map[String, EntityAssignment] =
++      read[EntityAssignment]("assignments").map(a => a.entityId -> a).toMap
++
++    def counter(name: String): Long = result.counters.get(name)
++
++    def summary: ujson.Value = ujson.read(Files.readString(out.resolve("summary.json")))
++  }
++
++  def resolve(
++      chain: Chain,
++      policy: PolicyFile,
++      settings: ErSettings,
++      adjudications: Option[Path] = None
++  ): Resolved = {
++    val out = tempDir("er-int-out").resolve("run")
++    val r = Resolver
++      .run(ResolveOptions(chain, out, None, adjudications), settings, policy)
++      .fold(e => throw new AssertionError(e.mkString("; ")), identity)
++    // a fixture record that fails its core validator is dropped into invalid-input: a fixture bug
++    val bad = r.counters.withPrefix("invalid.").filter(_._2 > 0)
++    if (bad.nonEmpty) throw new AssertionError("fixture has invalid input records: " + bad)
++    Resolved(out, r)
++  }
++
++  // ----- adjudication ----------------------------------------------------------------------------
++
++  /** A scripted client with no network. It answers every call with the next scripted reply (the
++    * last one repeats) and counts and records the calls.
++    */
++  final class CountingClient(replies: List[ClientReply]) extends AdjudicationClient {
++    var requests: List[ClientRequest] = Nil
++    def calls: Int = requests.size
++    def complete(request: ClientRequest): ClientReply = {
++      requests = requests :+ request
++      replies.lift(requests.size - 1).getOrElse(replies.last)
++    }
++  }
++
++  def reply(text: String, stop: String = "end_turn"): ClientReply = ClientReply(text, stop, 800, 60)
++
++  /** A valid accept that cites fields which exist in a researcher pair input. */
++  val GoodAccept: String =
++    """{"decision":"accept","citedFields":["left.name","right.name","features.coauthor_jaccard"],"confidence":0.8,"reasonCodes":["NAME_COMPATIBLE","COAUTHOR_OVERLAP"]}"""
++
++  def prepared(chain: Chain, c: MatchCandidate): Prepared = {
++    val mentions = Tables.loadMentions(chain.mentionDirs, new Counters)
++    val details = Details.load(chain, Set(c.leftId, c.rightId), mentions)
++    Prepared(
++      c,
++      PairKind.Researcher,
++      AdjInput.build(PairKind.Researcher, details(c.leftId), details(c.rightId), c.features)
++    )
++  }
++
++  def adjConfig(s: ErSettings, maxCalls: Int = 10): AdjConfig =
++    AdjConfig(
++      s.adjudicationModel,
++      s.adjudicationEffort,
++      s.promptVersion,
++      s.policyVersion,
++      maxCalls,
++      1000000L,
++      s.maxOutputTokens,
++      None
++    )
++
++  lazy val prompt: String = PromptFile.load("prompt-v1")
++}
+diff --git a/final-b/tests/integration/ErPolicyV2RulesSpec.scala b/final-b/tests/integration/ErPolicyV2RulesSpec.scala
+new file mode 100644
+index 0000000..a295ecf
+--- /dev/null
++++ b/final-b/tests/integration/ErPolicyV2RulesSpec.scala
+@@ -0,0 +1,260 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.*
++import org.scholarchain.tests.ErFx.*
++
++/** Requirements P5-4 (different authoritative IDs on a candidate are REJECTED on the exact path,
++  * never scored) and P5-10 (an ORCID group that clashes only on OpenAlex author IDs is a complete
++  * exact group; a group that clashes on orcid or dblpname stays CONFLICT), phase 05 Part B1 items 7
++  * and 8, with P5-6 (suspect-identifier guard) where the work order says it applies.
++  *
++  * Each group has a "failing variant": the same input under a policy with the rule switched off (or
++  * under v1), which must give the other answer. That shows the assertion can fail.
++  */
++class ErPolicyV2RulesSpec extends munit.FunSuite {
++
++  // ----- P5-4 -----------------------------------------------------------------------------------
++
++  private val oP = orcid("000400000000021")
++  private val oQ = orcid("000400000000022")
++
++  private val r1 = mention("p54a", "Ann Lee", List(oP))
++  private val r2 = mention("p54b", "Ann Lee", List(oQ))
++  // different OpenAlex author IDs only: not decided by the exact rule, so it is scored (P5-4)
++  private val r3 = mention("p54c", "Bea Cho", List("openalex:A100"))
++  private val r4 = mention("p54d", "Bea Cho", List("openalex:A200"))
++
++  private val cOrcid = candidate(
++    r1.id,
++    r2.id,
++    "rk1|0|lee|orcid",
++    strongResearcher("f1.id_orcid_conflict" -> 1.0, "f1.id_any_conflict" -> 1.0)
++  )
++  private val cOpenAlex = candidate(
++    r3.id,
++    r4.id,
++    "rk1|0|cho|oa",
++    strongResearcher("f1.id_openalex_conflict" -> 1.0, "f1.id_any_conflict" -> 1.0)
++  )
++
++  private val wD1 = work(
++    "dblp:conf/q/One",
++    "Adaptive indexing",
++    2019,
++    List("dblp:conf/q/One", "doi:10.1000/one"),
++    SourceType.Dblp,
++    Dblp,
++    "conf/q/One"
++  )
++  private val wO1 = work(
++    "openalex:W501",
++    "Adaptive indexing",
++    2019,
++    List("openalex:W501", "doi:10.1000/two"),
++    SourceType.OpenAlex,
++    OpenAlex,
++    "W501"
++  )
++  private val cDoi = candidate(
++    wD1.workId,
++    wO1.workId,
++    "wk1|0|adaptive",
++    strongWork("f1.id_doi_conflict" -> 1.0, "f1.id_any_conflict" -> 1.0)
++  )
++
++  private val chain54 = writeChain(
++    tempDir("er-int-p54"),
++    List(r1, r2, r3, r4),
++    List(wD1, wO1),
++    candidates = List(cOrcid, cOpenAlex, cDoi)
++  )
++
++  test(
++    "P5-4 v2: different ORCIDs are REJECTED on the exact path, with id_differs:orcid, unscored"
++  ) {
++    val r = resolve(chain54, v2, s2)
++    val d = r.of(cOrcid)
++    assertEquals(d.outcome, MatchOutcome.Rejected)
++    assert(d.reasons.contains("path:" + MatchPath.ExactId.wire), d.reasons.toString)
++    assert(d.reasons.contains("id_differs:orcid"), d.reasons.toString)
++    assert(
++      !d.reasons.exists(_.startsWith("score:")),
++      "a pair with different ORCIDs is never scored"
++    )
++    assertEquals(d.chosenId, None)
++    // it is a REJECTED decision, not a CONFLICT and not an acceptance
++    assert(r.rejected.exists(_.decisionId == d.decisionId))
++    assert(!r.conflict.exists(_.decisionId == d.decisionId))
++    assert(!r.accepted.exists(_.decisionId == d.decisionId))
++    val a = r.assignments
++    assertNotEquals(a(r1.id).canonicalId, a(r2.id).canonicalId)
++  }
++
++  test("P5-4 v2: different DOIs are REJECTED on the exact path, with id_differs:doi, unscored") {
++    val r = resolve(chain54, v2, s2)
++    val d = r.of(cDoi)
++    assertEquals(d.outcome, MatchOutcome.Rejected)
++    assert(d.reasons.contains("path:" + MatchPath.ExactId.wire), d.reasons.toString)
++    assert(d.reasons.contains("id_differs:doi"), d.reasons.toString)
++    assert(!d.reasons.exists(_.startsWith("score:")), "a pair with different DOIs is never scored")
++    val a = r.assignments
++    assertNotEquals(a(wD1.workId).canonicalId, a(wO1.workId).canonicalId)
++  }
++
++  test("P5-4 v2: no probabilistic score is produced for the id_differs pairs (summary counts)") {
++    val s = resolve(chain54, v2, s2).summary("decisionsByKindPathOutcome")
++    assertEquals(s("researcher")("exact_id")("REJECTED").num.toInt, 1)
++    assertEquals(s("work")("exact_id")("REJECTED").num.toInt, 1)
++    // the only scored researcher pair is the OpenAlex one, and it merged on its score
++    assertEquals(s("researcher")("probabilistic")("ACCEPTED").num.toInt, 1)
++    assert(!s("work").obj.contains("probabilistic"), s("work").toString)
++  }
++
++  test("P5-4 v2: other namespaces are not decided by the exact rule: OpenAlex IDs are scored") {
++    val d = resolve(chain54, v2, s2).of(cOpenAlex)
++    assertEquals(d.outcome, MatchOutcome.Accepted)
++    assert(d.reasons.contains("path:probabilistic"), d.reasons.toString)
++    assert(d.reasons.exists(_.startsWith("score:")), d.reasons.toString)
++    assert(!d.reasons.exists(_.startsWith("id_differs")), d.reasons.toString)
++  }
++
++  test("P5-4 failing variant: under v1 the same pairs are CONFLICT, not REJECTED") {
++    val r = resolve(chain54, v1, s1)
++    assertEquals(r.of(cOrcid).outcome, MatchOutcome.Conflict)
++    assert(r.of(cOrcid).reasons.exists(_.startsWith("id_conflict:orcid")))
++    assertEquals(r.of(cDoi).outcome, MatchOutcome.Conflict)
++  }
++
++  test("P5-4 failing variant: v2 with rules.idDiffersRejects off gives CONFLICT, not REJECTED") {
++    val off = v2.copy(rules = v2.rules.copy(idDiffersRejects = false))
++    val r = resolve(chain54, off, s2)
++    assertEquals(r.of(cOrcid).outcome, MatchOutcome.Conflict)
++    assertEquals(r.of(cDoi).outcome, MatchOutcome.Conflict)
++  }
++
++  // ----- P5-10 ----------------------------------------------------------------------------------
++
++  private val oSplit = orcid("000500000000031") // OpenAlex split one person: one family name
++  private val oMixed = orcid("000500000000032") // openalex-only clash, but three family names
++  private val oBoth = orcid("000500000000033") // clashes on openalex and on orcid
++  private val oOnly = orcid("000500000000034") // clashes on orcid alone
++  private val oDbl = orcid("000500000000035") // clashes on dblpname
++  private val oTrunc = orcid("000500000000036") // openalex-only but truncated
++
++  private def oa(rec: String, name: String, orc: String, n: Int) =
++    mention(rec, name, List(orc, "openalex:A" + n))
++
++  private val a1 = oa("a1", "Wei Wang", oSplit, 1)
++  private val a2 = oa("a2", "W. Wang", oSplit, 2)
++  private val b1 = oa("b1", "Ann Lee", oMixed, 3)
++  private val b2 = oa("b2", "Bob Chen", oMixed, 4)
++  private val b3 = oa("b3", "Cy Park", oMixed, 5)
++  private val c1 = oa("c1", "Dee Fox", oBoth, 6)
++  private val c2 = oa("c2", "D. Fox", oBoth, 7)
++  private val d1 = oa("d1", "Eli Gray", oOnly, 8)
++  private val d2 = oa("d2", "E. Gray", oOnly, 9)
++  private val e1 = oa("e1", "Fay Hill", oDbl, 10)
++  private val e2 = oa("e2", "F. Hill", oDbl, 11)
++  private val t1 = oa("t1", "Hal Moss", oTrunc, 12)
++  private val t2 = oa("t2", "H. Moss", oTrunc, 13)
++  private val ms = List(a1, a2, b1, b2, b3, c1, c2, d1, d2, e1, e2, t1, t2)
++
++  // The pair features are the name-only base: the score is about 0.69, in the unresolved band, so an
++  // ACCEPTED outcome can come only from the exact group, never from the score.
++  private def band(x: Mn, y: Mn, k: String) = candidate(x.id, y.id, "rk1|0|" + k, feats())
++
++  private val cSplit = band(a1, a2, "split")
++  private val cMixed = band(b1, b2, "mixed")
++  private val cBoth = band(c1, c2, "both")
++  private val cOnly = band(d1, d2, "only")
++  private val cDbl = band(e1, e2, "dbl")
++  private val cTrunc = band(t1, t2, "trunc")
++
++  private val conflicts = List(
++    mentionGroup(oSplit, List(a1, a2), List("openalex")),
++    mentionGroup(oMixed, List(b1, b2, b3), List("openalex")),
++    mentionGroup(oBoth, List(c1, c2), List("openalex", "orcid")),
++    mentionGroup(oOnly, List(d1, d2), List("orcid")),
++    mentionGroup(oDbl, List(e1, e2), List("dblpname")),
++    group(
++      oTrunc,
++      List(t1, t2).map(x => EntityKind.MentionEntity -> x.id),
++      List("openalex"),
++      Some(40)
++    )
++  )
++
++  private val chain510 = writeChain(
++    tempDir("er-int-p510"),
++    ms,
++    conflicts = conflicts,
++    candidates = List(cSplit, cMixed, cBoth, cOnly, cDbl, cTrunc)
++  )
++
++  test(
++    "P5-10 v2: an ORCID group that clashes only on openalex gives a must-link: ACCEPTED, one cluster"
++  ) {
++    val r = resolve(chain510, v2, s2)
++    val d = r.of(cSplit)
++    assertEquals(d.outcome, MatchOutcome.Accepted)
++    assert(d.reasons.contains("path:" + MatchPath.ExactId.wire), d.reasons.toString)
++    val a = r.assignments
++    assertEquals(a(a1.id).canonicalId, a(a2.id).canonicalId)
++    assertEquals(a(a1.id).clusterSize, 2)
++    assertEquals(a(a1.id).matchPath, MatchPath.ExactId)
++    assertEquals(r.counter("exact.openalex_only_conflict.groups"), 2L) // split and mixed
++  }
++
++  test(
++    "P5-10 + P5-6 v2: such a group that spans too many family names is UNRESOLVED, no must-link"
++  ) {
++    val r = resolve(chain510, v2, s2)
++    val d = r.of(cMixed)
++    assertEquals(d.outcome, MatchOutcome.Unresolved)
++    assert(d.reasons.contains("suspect_identifier:" + oMixed), d.reasons.toString)
++    val a = r.assignments
++    assertEquals(List(b1, b2, b3).map(x => a(x.id).clusterSize), List(1, 1, 1))
++    assertEquals(r.counter("exact.suspect.groups.orcid"), 1L)
++    // P5-6 failing variant: with a higher family-name limit the same group is trusted
++    val lenient = resolve(chain510, v2, s2.copy(maxFamilyNameKeysPerIdGroup = 5))
++    assertEquals(lenient.of(cMixed).outcome, MatchOutcome.Accepted)
++  }
++
++  test(
++    "P5-10 v2: a group that clashes on orcid, or on dblpname, gives no must-link and stays CONFLICT"
++  ) {
++    val r = resolve(chain510, v2, s2)
++    List(cBoth, cOnly, cDbl).foreach { c =>
++      val d = r.of(c)
++      assertEquals(d.outcome, MatchOutcome.Conflict, c.candidateId)
++      assert(d.reasons.exists(_.startsWith("exact_group_conflict:")), d.reasons.toString)
++    }
++    val a = r.assignments
++    // no cluster of two: the members stay singletons (they share an ORCID, so a shared canonical ID
++    // is by the E7 canonical order, not a merge)
++    List(c1, c2, d1, d2, e1, e2).foreach(x => assertEquals(a(x.id).clusterSize, 1, x.id))
++  }
++
++  test("P5-10 v2: a truncated openalex-only group is never read as complete") {
++    val r = resolve(chain510, v2, s2)
++    val d = r.of(cTrunc)
++    assertNotEquals(d.outcome, MatchOutcome.Accepted)
++    val a = r.assignments
++    assertEquals((a(t1.id).clusterSize, a(t2.id).clusterSize), (1, 1))
++  }
++
++  test("P5-10 failing variant: under v1 the openalex-only group is a CONFLICT") {
++    val r = resolve(chain510, v1, s1)
++    assertEquals(r.of(cSplit).outcome, MatchOutcome.Conflict)
++    assertEquals(r.counter("exact.openalex_only_conflict.groups"), 0L)
++    val a = r.assignments
++    assertEquals((a(a1.id).clusterSize, a(a2.id).clusterSize), (1, 1))
++  }
++
++  test("P5-10 failing variant: v2 with openAlexOnlyConflictIsComplete off gives CONFLICT") {
++    val off = v2.copy(rules = v2.rules.copy(openAlexOnlyConflictIsComplete = false))
++    val r = resolve(chain510, off, s2)
++    assertEquals(r.of(cSplit).outcome, MatchOutcome.Conflict)
++    assertEquals(r.counter("exact.openalex_only_conflict.groups"), 0L)
++  }
++}

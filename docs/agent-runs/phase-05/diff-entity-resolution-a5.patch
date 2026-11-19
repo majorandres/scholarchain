@@ -1,0 +1,1451 @@
+diff --git a/pre-a5/modules/entity-resolution/README.md b/post-a5/modules/entity-resolution/README.md
+index 5dcd897..70843c4 100644
+--- a/pre-a5/modules/entity-resolution/README.md
++++ b/post-a5/modules/entity-resolution/README.md
+@@ -35,6 +35,19 @@ default.
+   `exact_id`), a candidate between two members is UNRESOLVED and not scored, a candidate between a member and an
+   outsider is decided on its own evidence, and different ORCIDs (P5-4) win over the guard. `summary.json` has a
+   `suspectIdentifier` block (checked groups, suspect groups and members, rate, `above1Percent`).
++- **P5-10 OpenAlex-only conflict groups.** Rule flag `rules.openAlexOnlyConflictIsComplete` (true in v2, absent and
++  false in v1; it changed the pinned sha256 of `er-policy-v2.json`, the name and version are unchanged). A J04
++  `exact-conflicts/` group that is not truncated and whose `conflictNamespaces` are all `openalex` (OpenAlex split
++  one ORCID's author into several IDs; 739 such groups on run-a3) is read as a complete exact group: must-links, and
++  its members go through the P5-6 guard like any complete group (a suspect one is UNRESOLVED). Counters
++  `exact.openalex_only_conflict.groups` and `.members`; the group is then counted under `exact.complete.*` and not
++  under `exact.conflict.*`. A truncated group is never read as complete. Every other conflict group stays CONFLICT,
++  including any that clashes on `orcid` or `dblpname` (alone or together with openalex). v1 is unchanged. J04 itself
++  is unchanged.
++- **P5-11 known limit of the guard.** The family-name key depends on name order, so names such as "Van Linh Ngo" or
++  "P M Prathap" give 3 keys in one ID group and the group's members stay UNRESOLVED. This is the safe side (no merge).
++  The threshold stays 2 and the key derivation is unchanged. About 5 of the 8 A4 suspect groups are of this kind, which
++  is 0.005% of complete groups.
+ - **P5-7, P5-8 queue v2.** Seed `er-queue-v2/seed-1`. Researcher 170: `path2` 20, `path3_accept` 30, `path3_reject`
+   30, `path3_unresolved` 60, `negatives.researcher` 10, `id_differs.researcher` 10, `exact.researcher` 10. Work 124:
+   `work.scored` 74 (every scored pair), `exact_doi.work` 25 (a DBLP work against its OpenAlex or Crossref copy),
+@@ -43,6 +56,9 @@ default.
+   the `id_*` flags included). Only `evaluate` reads the features file (`--features`, default next to the queue).
+   `LeakageSpec` fails if a labeler-facing queue file (v2 and later) has a feature column or an `f1.*` value.
+ 
++Regenerating queue v2 needs the A4 queue files (`gold/review-queue-v2.*`) moved aside first: the CLI never overwrites
++an existing queue file, and it refuses a name that looks like a labels file.
++
+ Under v2 the CLI defaults follow the policy: `queue` writes `gold/review-queue-v2.csv`, `evaluate` reads
+ `gold/labels-v2.csv` and `gold/review-queue-v2.csv`. The sections below describe v1 unless they say v2.
+ 
+diff --git a/pre-a5/modules/entity-resolution/gold/review-queue-v2-features.csv b/post-a5/modules/entity-resolution/gold/review-queue-v2-features.csv
+index e9791d8..81c9a98 100644
+--- a/pre-a5/modules/entity-resolution/gold/review-queue-v2-features.csv
++++ b/post-a5/modules/entity-resolution/gold/review-queue-v2-features.csv
+@@ -30,6 +30,7 @@ sc-candidate:v1:34696ad96e7349eb0d519ea0da2dfdbc57387de0bd586d77803d1e62837d7c1b
+ sc-candidate:v1:c46bce9f9b024b43ae26ba49b8253084b5e9a87d4693fa081654efa25ab6332c,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:9a45a53e26c63c8e40a0c3eaab01f94b199b4ddb5d2dd252c34451cf8b7f8e6c,researcher,"{""f1.coauthor_jaccard"":0.019231,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":1}"
+ sc-candidate:v1:2d42c4f603a2df2436d9f37fec8a5c05bca55750a29e08785daecd38a904799b,work,"{""f1.author_count_equal"":1,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.year_distance"":0}"
++sc-candidate:v1:4b2e6ec74c1752d95e64f3a85c156bfd233f256ce010abdaf431a28e597a958f,researcher,"{""f1.coauthor_jaccard"":0.125,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:e88366767172a2b46abd2799bee87a91092bd5450464a5ba9ee67a6688ff9066,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:7a081ea2495b10095e19fd8f2546fe0b69dd90f4c902cb20098f7c3c7622f3a2,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:78c9af6a062e30d3f010456622941f57e6458777780f1978559185b0312e0169,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+@@ -48,7 +49,6 @@ sc-candidate:v1:13c0bb723689e3cb7efce11ffb8452d0ec040fb6139d28746730506eb27a5c41
+ sc-candidate:v1:a5d50d339ce24e9fc652aad1277a777b6e6e66875426d45aa4a2dc9fd2d9eadb,researcher,"{""f1.affiliation_equal"":0,""f1.affiliation_token_jaccard"":0,""f1.coauthor_jaccard"":0,""f1.coauthor_overlap_count"":0,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":1,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":1,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":1,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:62c579d4436ae60c61c9e8bd18ca708cab8e8bbdd300cb2c7d42efc1b8a9b301,work,"{""f1.author_count_equal"":1,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.year_distance"":0}"
+ sc-candidate:v1:6ebdf8f30134cb491f67749e06b0c42c274f6fb736615bafc60796c9b319da9f,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+-sc-candidate:v1:3db636eca74893363e7679147bca54c3d20a70f9170f952ab0bfd27e2ec292cf,researcher,"{""f1.coauthor_jaccard"":0.058824,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":1,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:5cf063aba84f338ca134a95ef7c9b09a24a85832347228e86aba2b726859e8d0,researcher,"{""f1.coauthor_jaccard"":1,""f1.coauthor_overlap_count"":4,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:c5f4b013f8acfd3f821831f61bed3249764aa980d1363c29a8c10df564c4c0f7,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":1,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":1,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":0,""f1.title_length_ratio"":0.856115,""f1.title_token_jaccard"":0.269231,""f1.title_trigram_dice"":0.470588,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:e56af2ddf7728bff3ac61a1ad88798f6310c437d262eecb7e53a59d44451415a,researcher,"{""f1.coauthor_jaccard"":0.111111,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":1,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+@@ -71,7 +71,6 @@ sc-candidate:v1:574ddb72b036be6b8a45bd053e4be2afc6ef8d05e3568a7b75a68b5596e4d26a
+ sc-candidate:v1:79e9ccb14d886185d117f34646188ab76439b3b7389c4d6d272a21aeaab997e5,researcher,"{""f1.coauthor_jaccard"":0.2,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":1,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":1}"
+ sc-candidate:v1:0f8ca29f4b1bec35237607f5390ac8c96176a8ea5a39f9965999059287e8d3c8,researcher,"{""f1.coauthor_jaccard"":0,""f1.coauthor_overlap_count"":0,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":1,""f1.given_full_conflict"":1,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":1,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":1,""f1.name_exact"":0,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":0.805,""f1.name_single_token"":0,""f1.name_trigram_dice"":0.631579,""f1.venue_equal"":0,""f1.year_distance"":1}"
+ sc-candidate:v1:11c62a002d66bf2e3c211032af0b5c8b7f43582266d9746d117a49853961485e,researcher,"{""f1.coauthor_jaccard"":0.090909,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":1}"
+-sc-candidate:v1:fa25f19242622c1bd139f53460c2bf8d4a5db6d82b34c92a9d3174c54f4ab07a,researcher,"{""f1.coauthor_jaccard"":0.2,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:4693e113efa1a90b68cc03f726c0ef5d93ac8337e6310cd57591e0282cb7c5cb,researcher,"{""f1.coauthor_jaccard"":0.125,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:fec6c045ce762ba822454532b3e1ecfa0bb93489eed07744a2c54db0255bd85d,work,"{""f1.author_count_equal"":1,""f1.author_key_jaccard"":1,""f1.first_author_key_equal"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:9fb562558b8aeb9395831f7db770235495effec2e4aff3dcc81cf436810761b4,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":0,""f1.title_length_ratio"":0.7,""f1.title_token_jaccard"":0.333333,""f1.title_trigram_dice"":0.528571,""f1.venue_equal"":0,""f1.year_distance"":0}"
+@@ -146,6 +145,7 @@ sc-candidate:v1:8072727f442e13651b50a7bb489cc9b8c7079227f56cc6929a1510172fdd6f46
+ sc-candidate:v1:4472bd5cf798c12e3c584baa0226c93f6b9bb282c0d16d479289dd77e02dd897,work,"{""f1.author_count_equal"":1,""f1.author_key_jaccard"":1,""f1.first_author_key_equal"":1,""f1.id_any_agree"":1,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":1,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:7dcbd6576c19f56009f7ff7c5c56d70ddeacd649c13e284a64774ce1cba00bf8,researcher,"{""f1.coauthor_jaccard"":0,""f1.coauthor_overlap_count"":0,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":1,""f1.given_full_conflict"":1,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":0,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":0.577778,""f1.name_single_token"":0,""f1.name_trigram_dice"":0.421053,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:b2993c6c1ed17699555e4bbdd68302e723bd47ecf2dd45219df9a7c3d3bb2f41,work,"{""f1.author_count_equal"":1,""f1.author_key_jaccard"":1,""f1.first_author_key_equal"":1,""f1.id_any_agree"":1,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":1,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
++sc-candidate:v1:3e72c85b48b7b2aa0c8a9dbbf7f7e012174bda3e6c0e61d37790a534b71b28c3,researcher,"{""f1.coauthor_jaccard"":0.166667,""f1.coauthor_overlap_count"":1,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:903f20e5653d66bdb04059f6134f652eccf824f05e93129a2aab2b1ce5c6a8ae,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:147daa03a14b08832b88ecf2c511068f11626c9e98351a2afe8990d77ed2cf88,researcher,"{""f1.coauthor_jaccard"":1,""f1.coauthor_overlap_count"":4,""f1.dblp_suffix_conflict"":0,""f1.dblp_suffix_equal"":0,""f1.dblp_suffix_one_sided"":0,""f1.given_full_conflict"":0,""f1.given_initial_match"":1,""f1.given_initials_compatible"":1,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.name_exact"":1,""f1.name_family_exact"":1,""f1.name_family_jw"":1,""f1.name_given_jw"":1,""f1.name_single_token"":0,""f1.name_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+ sc-candidate:v1:e07f3b37894ed4e103cad07f403beb794f042a5fa91f57f2dd797793aad8657b,work,"{""f1.author_count_equal"":0,""f1.author_key_jaccard"":0,""f1.first_author_key_equal"":0,""f1.id_any_agree"":0,""f1.id_any_conflict"":0,""f1.id_dblp_agree"":0,""f1.id_dblp_conflict"":0,""f1.id_doi_agree"":0,""f1.id_doi_conflict"":0,""f1.id_openalex_agree"":0,""f1.id_openalex_conflict"":0,""f1.id_orcid_agree"":0,""f1.id_orcid_conflict"":0,""f1.title_exact"":1,""f1.title_length_ratio"":1,""f1.title_token_jaccard"":1,""f1.title_trigram_dice"":1,""f1.venue_equal"":0,""f1.year_distance"":0}"
+diff --git a/pre-a5/modules/entity-resolution/gold/review-queue-v2.csv b/post-a5/modules/entity-resolution/gold/review-queue-v2.csv
+index 6547dd6..2c37d27 100644
+--- a/pre-a5/modules/entity-resolution/gold/review-queue-v2.csv
++++ b/post-a5/modules/entity-resolution/gold/review-queue-v2.csv
+@@ -30,6 +30,7 @@ sc-candidate:v1:34696ad96e7349eb0d519ea0da2dfdbc57387de0bd586d77803d1e62837d7c1b
+ sc-candidate:v1:c46bce9f9b024b43ae26ba49b8253084b5e9a87d4693fa081654efa25ab6332c,work,dblp:journals/pvldb/PalpanasT24a,openalex:W4404782887,dblp,openalex,journals/pvldb/PalpanasT24a,W4404782887,https://dblp.org/rec/journals/pvldb/PalpanasT24a,https://openalex.org/W4404782887 https://doi.org/10.18653/v1/2024.emnlp-main.0,Front Matter.,Front Matter,,,Themis Palpanas; Nesime Tatbul,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Conference on Empirical Methods in Natural Language Processing (EMNLP),2024,2024,dblp:journals/pvldb/PalpanasT24a,doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887
+ sc-candidate:v1:9a45a53e26c63c8e40a0c3eaab01f94b199b4ddb5d2dd252c34451cf8b7f8e6c,researcher,sc-mention:v1:8e267fe20e4a0884700e6d64a692395223bd17686fb0ff6ce3a15e3fa3aa5dff,sc-mention:v1:d3f19962c67fbe51a3d0a4206ff8267c2cd2626814365ea55742dfbdc6dfaae2,openalex,dblp,W4385571352,conf/cvpr/VasluianuSZWCTD22,https://openalex.org/W4385571352,https://dblp.org/rec/conf/cvpr/VasluianuSZWCTD22,Bo Wang,Bo Wang,2,20,Jinfeng Zhou; Chujie Zheng; Zheng Zhang; Minlie Huang,Florin-Alexandru Vasluianu; Tim Seizinger; Zhuyun Zhou; Zongwei Wu; Cailian Chen; Radu Timofte; Wei Dong 0011; Han Zhou 0003,Tianjin University,,CASE: Aligning Coarse-to-Fine Cognition and Affection for Empathetic Response Generation,NTIRE 2024 Image Shadow Removal Challenge Report.,Proceedings of the conference - Association for Computational Linguistics. Meeting,CVPR Workshops,2023,2024,,
+ sc-candidate:v1:2d42c4f603a2df2436d9f37fec8a5c05bca55750a29e08785daecd38a904799b,work,dblp:journals/pvldb/ZhangS24b,openalex:W4404782204,dblp,openalex,journals/pvldb/ZhangS24b,W4404782204,https://dblp.org/rec/journals/pvldb/ZhangS24b,https://openalex.org/W4404782204 https://doi.org/10.18653/v1/2024.emnlp-tutorials.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Jessy Li; Fei Liu,,,Front Matter.,Front Matter,Proc. VLDB Endow.,,2024,2024,dblp:journals/pvldb/ZhangS24b,doi:10.18653/v1/2024.emnlp-tutorials.0 openalex:W4404782204
++sc-candidate:v1:4b2e6ec74c1752d95e64f3a85c156bfd233f256ce010abdaf431a28e597a958f,researcher,sc-mention:v1:0091f8ac5864923be7dd369bf3e05e57a0e58525560ae67c45da91944c1a89e5,sc-mention:v1:b78c9c0fb82968859bd93197aa458511623a83c15b40db3687daa90a49bef458,dblp,openalex,conf/acl/ZhouYD0S24,W4404783032,https://dblp.org/rec/conf/acl/ZhouYD0S24,https://openalex.org/W4404783032,Feng Yao,Feng Yao,1,0,Shang Zhou; Chengyu Dong; Zihan Wang 0001; Jingbo Shang,Yufan Zhuang; Zihao Sun; Sunan Xu; Animesh Kumar; Jingbo Shang,,University of California San Diego,Evaluating the Smooth Control of Attribute Intensity in Text Generation with LLMs.,Data Contamination Can Cross Language Barriers,ACL (Findings),Conference on Empirical Methods in Natural Language Processing (EMNLP),2024,2024,,openalex:A5101058766
+ sc-candidate:v1:e88366767172a2b46abd2799bee87a91092bd5450464a5ba9ee67a6688ff9066,work,dblp:journals/pvldb/ZhangS24d,openalex:W4404782136,dblp,openalex,journals/pvldb/ZhangS24d,W4404782136,https://dblp.org/rec/journals/pvldb/ZhangS24d,https://openalex.org/W4404782136 https://doi.org/10.18653/v1/2024.findings-emnlp.0,Front Matter.,Front Matter,,,Meihui Zhang; Cyrus Shahabi,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP),2024,2024,dblp:journals/pvldb/ZhangS24d,doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136
+ sc-candidate:v1:7a081ea2495b10095e19fd8f2546fe0b69dd90f4c902cb20098f7c3c7622f3a2,work,dblp:journals/pvldb/ZhangS24,openalex:W4404782136,dblp,openalex,journals/pvldb/ZhangS24,W4404782136,https://dblp.org/rec/journals/pvldb/ZhangS24,https://openalex.org/W4404782136 https://doi.org/10.18653/v1/2024.findings-emnlp.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP),2024,2024,dblp:journals/pvldb/ZhangS24,doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136
+ sc-candidate:v1:78c9af6a062e30d3f010456622941f57e6458777780f1978559185b0312e0169,work,dblp:journals/pvldb/ZhangS24c,openalex:W4404782887,dblp,openalex,journals/pvldb/ZhangS24c,W4404782887,https://dblp.org/rec/journals/pvldb/ZhangS24c,https://openalex.org/W4404782887 https://doi.org/10.18653/v1/2024.emnlp-main.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Conference on Empirical Methods in Natural Language Processing (EMNLP),2024,2024,dblp:journals/pvldb/ZhangS24c,doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887
+@@ -48,7 +49,6 @@ sc-candidate:v1:13c0bb723689e3cb7efce11ffb8452d0ec040fb6139d28746730506eb27a5c41
+ sc-candidate:v1:a5d50d339ce24e9fc652aad1277a777b6e6e66875426d45aa4a2dc9fd2d9eadb,researcher,sc-mention:v1:09775f63519cbffd58205dcd4f32876d6de9eef7c61cb1212c14ddebea6c8615,sc-mention:v1:12a302646e125058d5c9c6f18853e3ba0aa0dee09ac3cc141ed7c0eb775827d6,openalex,openalex,W4400105980,W4404783276,https://openalex.org/W4400105980 https://orcid.org/0000-0002-7554-3638,https://openalex.org/W4404783276 https://orcid.org/0000-0002-7554-3638,Keqing He,Keqing He,7,1,Dehua Liu; Selasi Kwashie; Yidi Zhang; Guang-Tong Zhou; Michael Bewong; Xiaoying Wu; Xi Guo; Zaiwen Feng,Yejie Wang; Dayuan Fu; Zhuoma Gongque; Heyang Xu; Yanxu Chen; Zhexu Wang; Yujia Fu; Guanting Dong,Wuhan University,Meituan (China),An efficient approach for discovering Graph Entity Dependencies (GEDs),How Do Your Code LLMs perform? Empowering Code Instruction Tuning with Really Good Data,Information Systems,Conference on Empirical Methods in Natural Language Processing (EMNLP),2024,2024,openalex:A5101887051 orcid:0000-0002-7554-3638,openalex:A5101887051 orcid:0000-0002-7554-3638
+ sc-candidate:v1:62c579d4436ae60c61c9e8bd18ca708cab8e8bbdd300cb2c7d42efc1b8a9b301,work,dblp:journals/pvldb/ZhangS24c,openalex:W4404782204,dblp,openalex,journals/pvldb/ZhangS24c,W4404782204,https://dblp.org/rec/journals/pvldb/ZhangS24c,https://openalex.org/W4404782204 https://doi.org/10.18653/v1/2024.emnlp-tutorials.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Jessy Li; Fei Liu,,,Front Matter.,Front Matter,Proc. VLDB Endow.,,2024,2024,dblp:journals/pvldb/ZhangS24c,doi:10.18653/v1/2024.emnlp-tutorials.0 openalex:W4404782204
+ sc-candidate:v1:6ebdf8f30134cb491f67749e06b0c42c274f6fb736615bafc60796c9b319da9f,work,dblp:journals/pvldb/ZhangS24b,openalex:W4404782887,dblp,openalex,journals/pvldb/ZhangS24b,W4404782887,https://dblp.org/rec/journals/pvldb/ZhangS24b,https://openalex.org/W4404782887 https://doi.org/10.18653/v1/2024.emnlp-main.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Conference on Empirical Methods in Natural Language Processing (EMNLP),2024,2024,dblp:journals/pvldb/ZhangS24b,doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887
+-sc-candidate:v1:3db636eca74893363e7679147bca54c3d20a70f9170f952ab0bfd27e2ec292cf,researcher,sc-mention:v1:006e121e3b4e00eeeb341950362f1bada888cd4e8fe32578b9294610a4a1c703,sc-mention:v1:0b72cb7e8c38f98683e59fd6cb7d77e2b5214b44bd470f6153862566c1cc735f,dblp,openalex,journals/pvldb/AiYLWZFCGY24,W4391969710,https://dblp.org/rec/journals/pvldb/AiYLWZFCGY24,https://openalex.org/W4391969710 https://orcid.org/0000-0002-3171-8889,Ge Yu 0001,Ge Yu,8,9,Xin Ai 0006; Hao Yuan; Zeyu Ling; Qiange Wang; Yanfeng Zhang 0001; Zhenbo Fu; Chaoyi Chen; Yu Gu 0002,Shufeng Gong; Chao Tian; Qiang Yin; Zhengdong Wang; Song Yu; Yanfeng Zhang; Wenyuan Yu; Liang Geng,,Northeastern University,NeutronTP: Load-Balanced Distributed Full-Graph GNN Training with Tensor Parallelism.,Ingress: an automated incremental graph processing system,Proc. VLDB Endow.,The VLDB Journal,2024,2024,,openalex:A5072406974 orcid:0000-0002-3171-8889
+ sc-candidate:v1:5cf063aba84f338ca134a95ef7c9b09a24a85832347228e86aba2b726859e8d0,researcher,sc-mention:v1:1833f9cffefeb74d57d0daa5835d8d7ab72d6558543f9ec7642321b7c6a35f96,sc-mention:v1:a661e20fe377335fab69dbdf090ec46468154869bddf5392acb3502fcb93db52,dblp,openalex,conf/ijcnn/TalasilaKAMP23,W4385488962,https://dblp.org/rec/conf/ijcnn/TalasilaKAMP23,https://openalex.org/W4385488962 https://orcid.org/0000-0001-5398-1154,Shanmukh Alle,Shanmukh Alle,2,2,Abhiroop Talasila; Akshaya Karthikeyan; Maitreya Maity; U. Deva Priyakumar,Abhiroop Talasila; Akshaya Karthikeyan; Maitreya Maity; U. Deva Priyakumar,,"International Institute of Information Technology, Hyderabad",Self-Supervision and Weak Supervision for Accurate and Interpretable Chest X-Ray Classification Models.,Self-Supervision and Weak Supervision for Accurate and Interpretable Chest X-Ray Classification Models,IJCNN,International Joint Conference on Neural Networks (IJCNN),2023,2023,,openalex:A5077709944 orcid:0000-0001-5398-1154
+ sc-candidate:v1:c5f4b013f8acfd3f821831f61bed3249764aa980d1363c29a8c10df564c4c0f7,work,doi:10.1145/3687998.3717046,openalex:W4408916830,crossref,openalex,10.1145/3687998.3717046,W4408916830,https://doi.org/10.1145/3687998.3717046,https://openalex.org/W4408916830 https://doi.org/10.1145/3687998.3717036,Reproducibility Report for ACM SIGMOD 2023 Paper: 'MorphStream: Adaptive Scheduling for Scalable Transactional Stream Processing on Multicores',Reproducibility Report for ACM SIGMOD 2024 Paper: 'Proximity Queries on Point Clouds using Rapid Construction Path Oracle',,,Ayushi Singh; Sven Helmer; Yancan Mao; Jianjun Zhao; Shuhao Zhang,Yinzhao Yan; Raymond Chi-Wing Wong; G. X. Sun,,,Reproducibility Report for ACM SIGMOD 2023 Paper: 'MorphStream: Adaptive Scheduling for Scalable Transactional Stream Processing on Multicores',Reproducibility Report for ACM SIGMOD 2024 Paper: 'Proximity Queries on Point Clouds using Rapid Construction Path Oracle',Reproducibility Reports of the 2024 International Conference on Management of Data,ACM SIGMOD International Conference on Management of Data (SIGMOD),2025,2025,doi:10.1145/3687998.3717046,doi:10.1145/3687998.3717036 openalex:W4408916830
+ sc-candidate:v1:e56af2ddf7728bff3ac61a1ad88798f6310c437d262eecb7e53a59d44451415a,researcher,sc-mention:v1:746177d76363d9f5a93f2e866cf7614ae7ef0739b174cd20853b1075e5b7bc72,sc-mention:v1:e267de6b65869b3dec8e0d60b7c590bbac8c40c8c16fd186adbcf965c3c3f428,openalex,dblp,W4387211679,conf/aaai/WangSSH23,https://openalex.org/W4387211679 https://orcid.org/0000-0003-0864-7872,https://dblp.org/rec/conf/aaai/WangSSH23,Chen Shen,Chen Shen 0006,0,2,Jun Zhang; Xinggong Liang; Zeyi Hao; Kehan Li; Fan Wang; Zhenyuan Wang; Chunfeng Lian,Zhen Wang 0004; Zhao Song 0008; Shuyue Hu,Xi'an Jiaotong University,,Forensic Histopathological Recognition via a Context-Aware MIL Network Powered by Self-supervised Contrastive Learning,Emergence of Punishment in Social Dilemma with Environmental Feedback.,Lecture notes in computer science,AAAI,2023,2023,openalex:A5101554024 orcid:0000-0003-0864-7872,
+@@ -71,7 +71,6 @@ sc-candidate:v1:574ddb72b036be6b8a45bd053e4be2afc6ef8d05e3568a7b75a68b5596e4d26a
+ sc-candidate:v1:79e9ccb14d886185d117f34646188ab76439b3b7389c4d6d272a21aeaab997e5,researcher,sc-mention:v1:0f5df93c0b537524f63f9f11f3c3351643562ddc0c954f7cde540e1d64f109d3,sc-mention:v1:b7d937b9c6899c8bd70b4b104b4c56b85249ece1e57e47592f6e365f812841fc,dblp,openalex,conf/miccai/RapisardaGCG24,W4372259816,https://dblp.org/rec/conf/miccai/RapisardaGCG24,https://openalex.org/W4372259816 https://orcid.org/0000-0001-7128-9663,Salvatore Calcagno 0002,Salvatore Calcagno,2,0,Emanuele Rapisarda; Alessandro Giuseppe Gravagno; Daniela Giordano,Raffaele Mineo; Daniela Giordano; Concetto Spampinato,,University of Catania,Assessing the Efficacy of Foundation Models in Pancreas Segmentation.,Ensemble and Personalized Transformer Models for Subject Identification and Relapse Detection in E-Prevention Challenge,AIPAD/PILM@MICCAI,IEEE International Conference on Acoustics Speech and Signal Processing,2024,2023,,openalex:A5083644845 orcid:0000-0001-7128-9663
+ sc-candidate:v1:0f8ca29f4b1bec35237607f5390ac8c96176a8ea5a39f9965999059287e8d3c8,researcher,sc-mention:v1:3ef58be948d5eaf60bcfeca68840a6c9652d4233b5b1d550960ecb12396c9c73,sc-mention:v1:81d1b0f89202e4f7ae0c6944383b0639e646cc4106ad5d5fb69cfea96f4f45f1,dblp,openalex,journals/tnn/LiuTZ24,W4391828771,https://dblp.org/rec/journals/tnn/LiuTZ24 https://orcid.org/0000-0003-1004-590X,https://openalex.org/W4391828771 https://orcid.org/0000-0002-3034-4504,Chang Liu 0039,Cong Liu,0,14,Lixin Tang 0002; Chenche Zhao,Hang Chen; Shilong Wu; Yusheng Dai; Zhe Wang; Jun Du; Chin‐Hui Lee; Jingdong Chen; Shinji Watanabe,,IFlyTek (China),A Novel Dynamic Operation Optimization Method Based on Multiobjective Deep Reinforcement Learning for Steelmaking Process.,Summary on the Multimodal Information Based Speech Processing (MISP) 2022 Challenge,IEEE Trans. Neural Networks Learn. Syst.,IEEE International Conference on Acoustics Speech and Signal Processing,2024,2023,orcid:0000-0003-1004-590X,openalex:A5100331585 orcid:0000-0002-3034-4504
+ sc-candidate:v1:11c62a002d66bf2e3c211032af0b5c8b7f43582266d9746d117a49853961485e,researcher,sc-mention:v1:000191b2f989865f7e3a35a414c1a9c2f9abd172670ee34cee42542418630ec5,sc-mention:v1:3340dbdf01788b09e6c6744d862a8d21dc734a05eaf956d43100eac712b9cb5e,dblp,openalex,conf/cvpr/GuoMJLLHP24,W4382450230,https://dblp.org/rec/conf/cvpr/GuoMJLLHP24,https://openalex.org/W4382450230,Zhenwei Miao,Zhenwei Miao,1,3,Ke Guo; Wei Jing; Weiwei Liu; Weizi Li; Dayang Hao; Jia Pan 0001,Shihao Su; Jianyun Xu; Huanyu Wang; Xin Zhan; Dayang Hao; Xi Li,,Alibaba Group (Cayman Islands); Alibaba DAMO Academy (China); Alibaba Group (China),LASIL: Learner-Aware Supervised Imitation Learning For Long-Term Microscopic Traffic Simulation.,PUPS: Point Cloud Unified Panoptic Segmentation,CVPR,Proceedings of the AAAI Conference on Artificial Intelligence,2024,2023,,openalex:A5025330751
+-sc-candidate:v1:fa25f19242622c1bd139f53460c2bf8d4a5db6d82b34c92a9d3174c54f4ab07a,researcher,sc-mention:v1:00ed8a9c20279ccd5320f7f3bb4501638851ff521864a9f3903eb074425b1bfa,sc-mention:v1:7631543fbe492e16057501bb37d5b09346d5d7a925027490748ad777ed3465be,dblp,openalex,conf/acl/Li0CS23,W4389520507,https://dblp.org/rec/conf/acl/Li0CS23,https://openalex.org/W4389520507 https://orcid.org/0000-0003-0764-4258,Aixin Sun,Aixin Sun,3,1,Xinze Li 0001; Yixin Cao 0002; Muhao Chen 0001,Kuicai Dong; Jung‐Jae Kim; Xiaoli Li,,Nanyang Technological University,Take a Break in the Middle: Investigating Subgoals towards Hierarchical Script Generation.,From Speculation Detection to Trustworthy Relational Tuples in Information Extraction,ACL (Findings),Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP),2023,2023,,openalex:A5100618738 orcid:0000-0003-0764-4258
+ sc-candidate:v1:4693e113efa1a90b68cc03f726c0ef5d93ac8337e6310cd57591e0282cb7c5cb,researcher,sc-mention:v1:9f51abab5fd71aba184e27ce641e318083428ee56a9fc0d9a9fc1caecc425777,sc-mention:v1:fd0f8d1360b51608d07fdf41d190543f9344d50199e2fa2570ee2173f43a0921,dblp,openalex,conf/icassp/ZhuWWNX23,W4381893278,https://dblp.org/rec/conf/icassp/ZhuWWNX23,https://openalex.org/W4381893278 https://orcid.org/0000-0001-5359-8796,Peng Wang,Peng Wang,1,2,Wei Zhu 0016; Xiaoling Wang 0004; Yuan Ni; Guotong Xie,Wenjun Zhu; Yanghong Liu; Mengyi Zhang; Tian Wang; Yang Yi,,Chinese Academy of Sciences; Institute of Automation; Beihang University,ACF: Aligned Contrastive Finetuning For Language and Vision Tasks.,Tri-HGNN: Learning triple policies fused hierarchical graph neural networks for pedestrian trajectory prediction,ICASSP,Pattern Recognition,2023,2023,,openalex:A5100395893 orcid:0000-0001-5359-8796
+ sc-candidate:v1:fec6c045ce762ba822454532b3e1ecfa0bb93489eed07744a2c54db0255bd85d,work,dblp:conf/atal/MaiMZNPL23,openalex:W4389074848,dblp,openalex,conf/atal/MaiMZNPL23,W4389074848,https://dblp.org/rec/conf/atal/MaiMZNPL23,https://openalex.org/W4389074848 https://doi.org/10.1007/s10994-023-06460-4,Multi-Agent Reinforcement Learning for Fast-Timescale Demand Response of Residential Loads.,Multi-agent reinforcement learning for fast-timescale demand response of residential loads,,,Vincent Mai; Philippe Maisonneuve; Tianyu Zhang; Hadi Nekoei; Liam Paull; Antoine Lesage-Landry,Vincent Mai; Philippe Maisonneuve; Tianyu Zhang; Hadi Nekoei; Liam Paull; Antoine Lesage‐Landry,,,Multi-Agent Reinforcement Learning for Fast-Timescale Demand Response of Residential Loads.,Multi-agent reinforcement learning for fast-timescale demand response of residential loads,AAMAS,Machine Learning,2023,2023,dblp:conf/atal/MaiMZNPL23,doi:10.1007/s10994-023-06460-4 openalex:W4389074848
+ sc-candidate:v1:9fb562558b8aeb9395831f7db770235495effec2e4aff3dcc81cf436810761b4,work,dblp:conf/atal/YangMDPKPFA23,openalex:W4389074848,dblp,openalex,conf/atal/YangMDPKPFA23,W4389074848,https://dblp.org/rec/conf/atal/YangMDPKPFA23,https://openalex.org/W4389074848 https://doi.org/10.1007/s10994-023-06460-4,Multi-Agent Reinforcement Learning for Adaptive Mesh Refinement.,Multi-agent reinforcement learning for fast-timescale demand response of residential loads,,,Jiachen Yang; Ketan Mittal; Tarik Dzanic; Socratis Petrides; Brendan Keith; Brenden K. Petersen; Daniel M. Faissol; Robert W. Anderson,Vincent Mai; Philippe Maisonneuve; Tianyu Zhang; Hadi Nekoei; Liam Paull; Antoine Lesage‐Landry,,,Multi-Agent Reinforcement Learning for Adaptive Mesh Refinement.,Multi-agent reinforcement learning for fast-timescale demand response of residential loads,AAMAS,Machine Learning,2023,2023,dblp:conf/atal/YangMDPKPFA23,doi:10.1007/s10994-023-06460-4 openalex:W4389074848
+@@ -146,6 +145,7 @@ sc-candidate:v1:8072727f442e13651b50a7bb489cc9b8c7079227f56cc6929a1510172fdd6f46
+ sc-candidate:v1:4472bd5cf798c12e3c584baa0226c93f6b9bb282c0d16d479289dd77e02dd897,work,dblp:conf/emnlp/MaimonA23,openalex:W4389524060,dblp,openalex,conf/emnlp/MaimonA23,W4389524060,https://dblp.org/rec/conf/emnlp/MaimonA23 https://doi.org/10.18653/v1/2023.findings-emnlp.541,https://openalex.org/W4389524060 https://doi.org/10.18653/v1/2023.findings-emnlp.541,Speaking Style Conversion in the Waveform Domain Using Discrete Self-Supervised Units.,Speaking Style Conversion in the Waveform Domain Using Discrete Self-Supervised Units,,,Gallil Maimon; Yossi Adi,Gallil Maimon; Yossi Adi,,,Speaking Style Conversion in the Waveform Domain Using Discrete Self-Supervised Units.,Speaking Style Conversion in the Waveform Domain Using Discrete Self-Supervised Units,EMNLP (Findings),Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP),2023,2023,dblp:conf/emnlp/MaimonA23 doi:10.18653/v1/2023.findings-emnlp.541,doi:10.18653/v1/2023.findings-emnlp.541 openalex:W4389524060
+ sc-candidate:v1:7dcbd6576c19f56009f7ff7c5c56d70ddeacd649c13e284a64774ce1cba00bf8,researcher,sc-mention:v1:3113b297433d9c27f4c81eb0c787d35b5edcc3c316d7641931e5faa0bf2344c1,sc-mention:v1:902c47a48d55253efc6a8714d807753acf398920c686f5f55aff957624ade8e8,openalex,dblp,W4390872578,journals/tnn/XuCDTL23,https://openalex.org/W4390872578,https://dblp.org/rec/journals/tnn/XuCDTL23 https://orcid.org/0000-0003-3011-700X,Yajun Xu,Yiming Xu 0006,4,0,Fangzhou Lin; Yun Yue; Songlin Hou; Xuechu Yu; Kazunori D Yamada; Ziming Zhang,Lin Chen 0021; Lixin Duan; Ivor W. Tsang; Jiebo Luo 0001,Hokkaido University,,Hyperbolic Chamfer Distance for Point Cloud Completion,Open Set Domain Adaptation With Soft Unknown-Class Rejection.,IEEE/CVF International Conference on Computer Vision (ICCV),IEEE Trans. Neural Networks Learn. Syst.,2023,2023,openalex:A5102177453,orcid:0000-0003-3011-700X
+ sc-candidate:v1:b2993c6c1ed17699555e4bbdd68302e723bd47ecf2dd45219df9a7c3d3bb2f41,work,dblp:conf/icde/00010SC24,openalex:W4400909771,dblp,openalex,conf/icde/00010SC24,W4400909771,https://dblp.org/rec/conf/icde/00010SC24 https://doi.org/10.1109/icde60146.2024.00327,https://openalex.org/W4400909771 https://doi.org/10.1109/icde60146.2024.00327,Dynamic Data Layout Optimization with Worst-Case Guarantees.,Dynamic Data Layout Optimization with Worst-Case Guarantees,,,Kexin Rong 0001; Paul Liu 0001; Sarah Ashok Sonje; Moses Charikar,Kexin Rong; Paul Liu; Sarah Ashok Sonje; Moses Charikar,,,Dynamic Data Layout Optimization with Worst-Case Guarantees.,Dynamic Data Layout Optimization with Worst-Case Guarantees,ICDE,IEEE International Conference on Data Engineering (ICDE),2024,2024,dblp:conf/icde/00010SC24 doi:10.1109/icde60146.2024.00327,doi:10.1109/icde60146.2024.00327 openalex:W4400909771
++sc-candidate:v1:3e72c85b48b7b2aa0c8a9dbbf7f7e012174bda3e6c0e61d37790a534b71b28c3,researcher,sc-mention:v1:0cdcfed8f5f108e5f489981fff3a380b95a6d8f7fd2275ef87caf8320b1c9a0b,sc-mention:v1:614df5ab89bdd0985051ee4c60200c6d5ceb978997f74ab85c63badeac8e375a,dblp,crossref,conf/aaai/ShinYLW24,10.18653/v1/2024.findings-acl.200,https://dblp.org/rec/conf/aaai/ShinYLW24,https://doi.org/10.18653/v1/2024.findings-acl.200,Honguk Woo,Honguk Woo,3,4,Sangwoo Shin; Minjong Yoo; Jeongwoo Lee,Sangwoo Shin; SeungHyun Kim; Youngsoo Jang; Moontae Lee,,,SemTra: A Semantic Skill Translator for Cross-Domain Zero-Shot Policy Adaptation.,Semantic Skill Grounding for Embodied Instruction-Following in Cross-Domain Environments,AAAI,Findings of the Association for Computational Linguistics ACL 2024,2024,2024,,
+ sc-candidate:v1:903f20e5653d66bdb04059f6134f652eccf824f05e93129a2aab2b1ce5c6a8ae,work,dblp:journals/pvldb/ZhangS24c,openalex:W4404782136,dblp,openalex,journals/pvldb/ZhangS24c,W4404782136,https://dblp.org/rec/journals/pvldb/ZhangS24c,https://openalex.org/W4404782136 https://doi.org/10.18653/v1/2024.findings-emnlp.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP),2024,2024,dblp:journals/pvldb/ZhangS24c,doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136
+ sc-candidate:v1:147daa03a14b08832b88ecf2c511068f11626c9e98351a2afe8990d77ed2cf88,researcher,sc-mention:v1:254c83c740b3d3d61f5ab06e019235acafd3736ebd85642fa3ed7fa7f28cae36,sc-mention:v1:4a342eaced1e495660173ddc5809668e5116618c6f43ef540e1281046c199478,openalex,dblp,W4403487305,conf/ecai/BonhommeGLDG24,https://openalex.org/W4403487305 https://orcid.org/0000-0002-2310-8757,https://dblp.org/rec/conf/ecai/BonhommeGLDG24,Christophe Grand,Christophe Grand,1,1,Caroline Bonhomme; Charles Lesire; Jean-Louis Dufour; Christophe Guettier,Caroline Bonhomme; Charles Lesire; Jean-Louis Dufour; Christophe Guettier,Office National d'Études et de Recherches Aérospatiales; Université de Toulouse; Département Traitement de l’Information et Systèmes,,Multi-Agent Path Finding with Task Assignment and Supporting Constraints,Multi-Agent Path Finding with Task Assignment and Supporting Constraints.,Frontiers in artificial intelligence and applications,ECAI,2024,2024,openalex:A5081060788 orcid:0000-0002-2310-8757,
+ sc-candidate:v1:e07f3b37894ed4e103cad07f403beb794f042a5fa91f57f2dd797793aad8657b,work,dblp:journals/pvldb/ZhangS24,openalex:W4404782887,dblp,openalex,journals/pvldb/ZhangS24,W4404782887,https://dblp.org/rec/journals/pvldb/ZhangS24,https://openalex.org/W4404782887 https://doi.org/10.18653/v1/2024.emnlp-main.0,Front Matter.,Front Matter,,,Meihui Zhang 0001; Cyrus Shahabi,Yaser Al-Onaizan; Mohit Bansal; Yun-Nung Chen,,,Front Matter.,Front Matter,Proc. VLDB Endow.,Conference on Empirical Methods in Natural Language Processing (EMNLP),2024,2024,dblp:journals/pvldb/ZhangS24,doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887
+diff --git a/pre-a5/modules/entity-resolution/gold/review-queue-v2.md b/post-a5/modules/entity-resolution/gold/review-queue-v2.md
+index 7a07f72..6685589 100644
+--- a/pre-a5/modules/entity-resolution/gold/review-queue-v2.md
++++ b/post-a5/modules/entity-resolution/gold/review-queue-v2.md
+@@ -498,7 +498,23 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24b | doi:10.18653/v1/2024.emnlp-tutorials.0 openalex:W4404782204 |
+ 
+-## 32. work pair `sc-candidate:v1:e88366767172a2b46abd2799bee87a91092bd5450464a5ba9ee67a6688ff9066`
++## 32. researcher pair `sc-candidate:v1:4b2e6ec74c1752d95e64f3a85c156bfd233f256ce010abdaf431a28e597a958f`
++
++| field | left | right |
++|---|---|---|
++| source | dblp | openalex |
++| source record | conf/acl/ZhouYD0S24 | W4404783032 |
++| links | https://dblp.org/rec/conf/acl/ZhouYD0S24 | https://openalex.org/W4404783032 |
++| name | Feng Yao | Feng Yao |
++| position | 1 | 0 |
++| coauthors (first 8) | Shang Zhou; Chengyu Dong; Zihan Wang 0001; Jingbo Shang | Yufan Zhuang; Zihao Sun; Sunan Xu; Animesh Kumar; Jingbo Shang |
++| affiliation |  | University of California San Diego |
++| title | Evaluating the Smooth Control of Attribute Intensity in Text Generation with LLMs. | Data Contamination Can Cross Language Barriers |
++| venue | ACL (Findings) | Conference on Empirical Methods in Natural Language Processing (EMNLP) |
++| year | 2024 | 2024 |
++| identifiers |  | openalex:A5101058766 |
++
++## 33. work pair `sc-candidate:v1:e88366767172a2b46abd2799bee87a91092bd5450464a5ba9ee67a6688ff9066`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -514,7 +530,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24d | doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136 |
+ 
+-## 33. work pair `sc-candidate:v1:7a081ea2495b10095e19fd8f2546fe0b69dd90f4c902cb20098f7c3c7622f3a2`
++## 34. work pair `sc-candidate:v1:7a081ea2495b10095e19fd8f2546fe0b69dd90f4c902cb20098f7c3c7622f3a2`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -530,7 +546,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24 | doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136 |
+ 
+-## 34. work pair `sc-candidate:v1:78c9af6a062e30d3f010456622941f57e6458777780f1978559185b0312e0169`
++## 35. work pair `sc-candidate:v1:78c9af6a062e30d3f010456622941f57e6458777780f1978559185b0312e0169`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -546,7 +562,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24c | doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887 |
+ 
+-## 35. researcher pair `sc-candidate:v1:27597a26d214dee72a9e485ae4533304c6887e3ac861736f2478b1911246bc57`
++## 36. researcher pair `sc-candidate:v1:27597a26d214dee72a9e485ae4533304c6887e3ac861736f2478b1911246bc57`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -562,7 +578,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | orcid:0000-0002-0127-2281 | openalex:A5100383963 orcid:0009-0007-5363-3425 |
+ 
+-## 36. work pair `sc-candidate:v1:dad78dbb0f96b617182e5399b50f891ce971cc752418f0cd82ce18e51c43dcfe`
++## 37. work pair `sc-candidate:v1:dad78dbb0f96b617182e5399b50f891ce971cc752418f0cd82ce18e51c43dcfe`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -578,7 +594,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24 | doi:10.18653/v1/2024.emnlp-industry.0 openalex:W4404784121 |
+ 
+-## 37. researcher pair `sc-candidate:v1:37f3fafd7e965b6523023c5a08d742c286582fc0b13c1de427c4a3ecd7f75b2c`
++## 38. researcher pair `sc-candidate:v1:37f3fafd7e965b6523023c5a08d742c286582fc0b13c1de427c4a3ecd7f75b2c`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -594,7 +610,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  |  |
+ 
+-## 38. work pair `sc-candidate:v1:74651e3793c9d32c089b0728736f3a21fafc431e67799809d682926c3dafe3ac`
++## 39. work pair `sc-candidate:v1:74651e3793c9d32c089b0728736f3a21fafc431e67799809d682926c3dafe3ac`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -610,7 +626,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2025 | 2025 |
+ | identifiers | doi:10.1145/3687998.3717046 | doi:10.1145/3687998.3717037 openalex:W4408786105 |
+ 
+-## 39. researcher pair `sc-candidate:v1:27b1ce2e776e445767a792dc6ebfca19ed8f21f32682dfdbd1ea339019fc022b`
++## 40. researcher pair `sc-candidate:v1:27b1ce2e776e445767a792dc6ebfca19ed8f21f32682dfdbd1ea339019fc022b`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -626,7 +642,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  |  |
+ 
+-## 40. researcher pair `sc-candidate:v1:ba37dbd3aac9ff48e76af1ca46f654aaf1cfa5eb0d8f3336f773d365cd5dce1f`
++## 41. researcher pair `sc-candidate:v1:ba37dbd3aac9ff48e76af1ca46f654aaf1cfa5eb0d8f3336f773d365cd5dce1f`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -642,7 +658,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  | openalex:A5115590339 orcid:0000-0002-5312-5814 |
+ 
+-## 41. researcher pair `sc-candidate:v1:4495f3e0236aaeeb704248304579337ff0436142586fd870b0674faa77c5d55f`
++## 42. researcher pair `sc-candidate:v1:4495f3e0236aaeeb704248304579337ff0436142586fd870b0674faa77c5d55f`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -658,7 +674,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  |  |
+ 
+-## 42. work pair `sc-candidate:v1:054e3bf9898fb5095b0e066b3982e2ec7d3bedfdc6892231317c5083747f8d6d`
++## 43. work pair `sc-candidate:v1:054e3bf9898fb5095b0e066b3982e2ec7d3bedfdc6892231317c5083747f8d6d`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -674,7 +690,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/PalpanasT24 | doi:10.18653/v1/2024.acl-long.0 openalex:W4404644510 |
+ 
+-## 43. researcher pair `sc-candidate:v1:84dbb682149720114697b886f25ba6282d339ac34eff524c36a864cded2343d2`
++## 44. researcher pair `sc-candidate:v1:84dbb682149720114697b886f25ba6282d339ac34eff524c36a864cded2343d2`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -690,7 +706,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  | openalex:A5114189702 |
+ 
+-## 44. researcher pair `sc-candidate:v1:7a14cba1315bf59649ffb6f14b56d3ddf7d963dd93209ce4966deb8ecea51c23`
++## 45. researcher pair `sc-candidate:v1:7a14cba1315bf59649ffb6f14b56d3ddf7d963dd93209ce4966deb8ecea51c23`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -706,7 +722,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  | openalex:A5062462205 orcid:0000-0002-4987-1961 |
+ 
+-## 45. work pair `sc-candidate:v1:2257ddda3fdaba5476cca89f978444e9bea6d11f773773206359361cf800abb6`
++## 46. work pair `sc-candidate:v1:2257ddda3fdaba5476cca89f978444e9bea6d11f773773206359361cf800abb6`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -722,7 +738,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:conf/cvpr/0003ZMC24 doi:10.1109/cvpr52733.2024.01851 | doi:10.1109/cvpr52733.2024.01851 |
+ 
+-## 46. work pair `sc-candidate:v1:13c0bb723689e3cb7efce11ffb8452d0ec040fb6139d28746730506eb27a5c41`
++## 47. work pair `sc-candidate:v1:13c0bb723689e3cb7efce11ffb8452d0ec040fb6139d28746730506eb27a5c41`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -738,7 +754,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangSFCDSTATWXGPBWHSOZ24 | doi:10.18653/v1/2024.emnlp-industry.0 openalex:W4404784121 |
+ 
+-## 47. researcher pair `sc-candidate:v1:a5d50d339ce24e9fc652aad1277a777b6e6e66875426d45aa4a2dc9fd2d9eadb`
++## 48. researcher pair `sc-candidate:v1:a5d50d339ce24e9fc652aad1277a777b6e6e66875426d45aa4a2dc9fd2d9eadb`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -754,7 +770,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5101887051 orcid:0000-0002-7554-3638 | openalex:A5101887051 orcid:0000-0002-7554-3638 |
+ 
+-## 48. work pair `sc-candidate:v1:62c579d4436ae60c61c9e8bd18ca708cab8e8bbdd300cb2c7d42efc1b8a9b301`
++## 49. work pair `sc-candidate:v1:62c579d4436ae60c61c9e8bd18ca708cab8e8bbdd300cb2c7d42efc1b8a9b301`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -770,7 +786,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24c | doi:10.18653/v1/2024.emnlp-tutorials.0 openalex:W4404782204 |
+ 
+-## 49. work pair `sc-candidate:v1:6ebdf8f30134cb491f67749e06b0c42c274f6fb736615bafc60796c9b319da9f`
++## 50. work pair `sc-candidate:v1:6ebdf8f30134cb491f67749e06b0c42c274f6fb736615bafc60796c9b319da9f`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -786,22 +802,6 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24b | doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887 |
+ 
+-## 50. researcher pair `sc-candidate:v1:3db636eca74893363e7679147bca54c3d20a70f9170f952ab0bfd27e2ec292cf`
+-
+-| field | left | right |
+-|---|---|---|
+-| source | dblp | openalex |
+-| source record | journals/pvldb/AiYLWZFCGY24 | W4391969710 |
+-| links | https://dblp.org/rec/journals/pvldb/AiYLWZFCGY24 | https://openalex.org/W4391969710 https://orcid.org/0000-0002-3171-8889 |
+-| name | Ge Yu 0001 | Ge Yu |
+-| position | 8 | 9 |
+-| coauthors (first 8) | Xin Ai 0006; Hao Yuan; Zeyu Ling; Qiange Wang; Yanfeng Zhang 0001; Zhenbo Fu; Chaoyi Chen; Yu Gu 0002 | Shufeng Gong; Chao Tian; Qiang Yin; Zhengdong Wang; Song Yu; Yanfeng Zhang; Wenyuan Yu; Liang Geng |
+-| affiliation |  | Northeastern University |
+-| title | NeutronTP: Load-Balanced Distributed Full-Graph GNN Training with Tensor Parallelism. | Ingress: an automated incremental graph processing system |
+-| venue | Proc. VLDB Endow. | The VLDB Journal |
+-| year | 2024 | 2024 |
+-| identifiers |  | openalex:A5072406974 orcid:0000-0002-3171-8889 |
+-
+ ## 51. researcher pair `sc-candidate:v1:5cf063aba84f338ca134a95ef7c9b09a24a85832347228e86aba2b726859e8d0`
+ 
+ | field | left | right |
+@@ -1154,23 +1154,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers |  | openalex:A5025330751 |
+ 
+-## 73. researcher pair `sc-candidate:v1:fa25f19242622c1bd139f53460c2bf8d4a5db6d82b34c92a9d3174c54f4ab07a`
+-
+-| field | left | right |
+-|---|---|---|
+-| source | dblp | openalex |
+-| source record | conf/acl/Li0CS23 | W4389520507 |
+-| links | https://dblp.org/rec/conf/acl/Li0CS23 | https://openalex.org/W4389520507 https://orcid.org/0000-0003-0764-4258 |
+-| name | Aixin Sun | Aixin Sun |
+-| position | 3 | 1 |
+-| coauthors (first 8) | Xinze Li 0001; Yixin Cao 0002; Muhao Chen 0001 | Kuicai Dong; Jung‐Jae Kim; Xiaoli Li |
+-| affiliation |  | Nanyang Technological University |
+-| title | Take a Break in the Middle: Investigating Subgoals towards Hierarchical Script Generation. | From Speculation Detection to Trustworthy Relational Tuples in Information Extraction |
+-| venue | ACL (Findings) | Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP) |
+-| year | 2023 | 2023 |
+-| identifiers |  | openalex:A5100618738 orcid:0000-0003-0764-4258 |
+-
+-## 74. researcher pair `sc-candidate:v1:4693e113efa1a90b68cc03f726c0ef5d93ac8337e6310cd57591e0282cb7c5cb`
++## 73. researcher pair `sc-candidate:v1:4693e113efa1a90b68cc03f726c0ef5d93ac8337e6310cd57591e0282cb7c5cb`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1186,7 +1170,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers |  | openalex:A5100395893 orcid:0000-0001-5359-8796 |
+ 
+-## 75. work pair `sc-candidate:v1:fec6c045ce762ba822454532b3e1ecfa0bb93489eed07744a2c54db0255bd85d`
++## 74. work pair `sc-candidate:v1:fec6c045ce762ba822454532b3e1ecfa0bb93489eed07744a2c54db0255bd85d`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1202,7 +1186,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/atal/MaiMZNPL23 | doi:10.1007/s10994-023-06460-4 openalex:W4389074848 |
+ 
+-## 76. work pair `sc-candidate:v1:9fb562558b8aeb9395831f7db770235495effec2e4aff3dcc81cf436810761b4`
++## 75. work pair `sc-candidate:v1:9fb562558b8aeb9395831f7db770235495effec2e4aff3dcc81cf436810761b4`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1218,7 +1202,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/atal/YangMDPKPFA23 | doi:10.1007/s10994-023-06460-4 openalex:W4389074848 |
+ 
+-## 77. researcher pair `sc-candidate:v1:c8b44ccc16ee981c26ef7495c76f5a29ce10ee1f52336fa8cf045dddaa68d3ef`
++## 76. researcher pair `sc-candidate:v1:c8b44ccc16ee981c26ef7495c76f5a29ce10ee1f52336fa8cf045dddaa68d3ef`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1234,7 +1218,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  |  |
+ 
+-## 78. work pair `sc-candidate:v1:8d3659bc97ab558c316edf1f5d6a565e569d102e46fd197c5cc8d7ee5c9ebd9e`
++## 77. work pair `sc-candidate:v1:8d3659bc97ab558c316edf1f5d6a565e569d102e46fd197c5cc8d7ee5c9ebd9e`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1250,7 +1234,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24 | doi:10.18653/v1/2024.emnlp-tutorials.0 openalex:W4404782204 |
+ 
+-## 79. researcher pair `sc-candidate:v1:4a25ee4000c5a8c0eab35ad7de918d02941e547f6ee61eebfed49bc878c719d1`
++## 78. researcher pair `sc-candidate:v1:4a25ee4000c5a8c0eab35ad7de918d02941e547f6ee61eebfed49bc878c719d1`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1266,7 +1250,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5077830473 orcid:0000-0003-3682-4290 |  |
+ 
+-## 80. researcher pair `sc-candidate:v1:0863ecf1d5e48009c542869e384eb524ab054df9e4ea609c3e0aa2b29b9871ef`
++## 79. researcher pair `sc-candidate:v1:0863ecf1d5e48009c542869e384eb524ab054df9e4ea609c3e0aa2b29b9871ef`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1282,7 +1266,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  | openalex:A5057169061 orcid:0009-0000-7406-0258 |
+ 
+-## 81. researcher pair `sc-candidate:v1:1b00440c37202ca5fe5ae3e38b85ca4b5938cdbc4d0fe177b06a85c9b1675054`
++## 80. researcher pair `sc-candidate:v1:1b00440c37202ca5fe5ae3e38b85ca4b5938cdbc4d0fe177b06a85c9b1675054`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1298,7 +1282,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers | openalex:A5100648981 orcid:0000-0003-1856-9564 |  |
+ 
+-## 82. researcher pair `sc-candidate:v1:eec0ae538a4916a29c02dccf4d1c5c64fb1ef1778d536973e9506dcd55bb8a95`
++## 81. researcher pair `sc-candidate:v1:eec0ae538a4916a29c02dccf4d1c5c64fb1ef1778d536973e9506dcd55bb8a95`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1314,7 +1298,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  | openalex:A5047946492 orcid:0000-0002-4709-8469 |
+ 
+-## 83. work pair `sc-candidate:v1:7f235fb48bd04ea5bbb91aee142e6e954ea94b6218e9d1aeb5e223f58ee6fb32`
++## 82. work pair `sc-candidate:v1:7f235fb48bd04ea5bbb91aee142e6e954ea94b6218e9d1aeb5e223f58ee6fb32`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1330,7 +1314,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/icml/ParmasSA23 | doi:10.1109/tpami.2023.3335263 openalex:W4388966807 |
+ 
+-## 84. researcher pair `sc-candidate:v1:e8011d840b17efae24610990696d4d21d50b53cb3f8d939068aa5fdc47076585`
++## 83. researcher pair `sc-candidate:v1:e8011d840b17efae24610990696d4d21d50b53cb3f8d939068aa5fdc47076585`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1346,7 +1330,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  | openalex:A5101656020 orcid:0000-0002-0163-5089 |
+ 
+-## 85. researcher pair `sc-candidate:v1:702c9ac7768fbd4262d32ef2ebfb7fca84a58c65d0203f2e9539dc52571da349`
++## 84. researcher pair `sc-candidate:v1:702c9ac7768fbd4262d32ef2ebfb7fca84a58c65d0203f2e9539dc52571da349`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1362,7 +1346,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2022 | 2023 |
+ | identifiers |  | orcid:0000-0002-4805-0926 |
+ 
+-## 86. researcher pair `sc-candidate:v1:ebc90f10e872ee7cd7db7483573c4ee1efcae7cec44e616b570aeeb5a5ad52df`
++## 85. researcher pair `sc-candidate:v1:ebc90f10e872ee7cd7db7483573c4ee1efcae7cec44e616b570aeeb5a5ad52df`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1378,7 +1362,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers |  |  |
+ 
+-## 87. work pair `sc-candidate:v1:9cf691f5b56a593c4422a4468d05a4b679399fc687e8af846164f1f283fa237f`
++## 86. work pair `sc-candidate:v1:9cf691f5b56a593c4422a4468d05a4b679399fc687e8af846164f1f283fa237f`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1394,7 +1378,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/PalpanasT24c | doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887 |
+ 
+-## 88. work pair `sc-candidate:v1:19770ead783fb1ab7fd50951598b78fe09654ce2b16f77706129f553c48b0118`
++## 87. work pair `sc-candidate:v1:19770ead783fb1ab7fd50951598b78fe09654ce2b16f77706129f553c48b0118`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1410,7 +1394,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/aaai/0002LGZL23 doi:10.1609/aaai.v37i9.26319 | doi:10.1609/aaai.v37i9.26319 openalex:W4382317733 |
+ 
+-## 89. researcher pair `sc-candidate:v1:b9f63a34ffed173dc228ffdc34dc7145de9eb18b67cb0fbb74f2d8ea778820cc`
++## 88. researcher pair `sc-candidate:v1:b9f63a34ffed173dc228ffdc34dc7145de9eb18b67cb0fbb74f2d8ea778820cc`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1426,7 +1410,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  |  |
+ 
+-## 90. work pair `sc-candidate:v1:a3b57e398d261ae5646aebeb70379b26b44c667350be38f74318a49e74e7aa39`
++## 89. work pair `sc-candidate:v1:a3b57e398d261ae5646aebeb70379b26b44c667350be38f74318a49e74e7aa39`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1442,7 +1426,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24a | doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887 |
+ 
+-## 91. researcher pair `sc-candidate:v1:03820d6f0bcdc7e6876b37910f87e2a16e92fe9893d91e0770f9b3b692fdbefa`
++## 90. researcher pair `sc-candidate:v1:03820d6f0bcdc7e6876b37910f87e2a16e92fe9893d91e0770f9b3b692fdbefa`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1458,7 +1442,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | openalex:A5002678441 orcid:0000-0002-5832-1056 |  |
+ 
+-## 92. researcher pair `sc-candidate:v1:c7195abcc4595fcf3660248016900fe80f5d28a5ce0b5b8cbe1dc24227845802`
++## 91. researcher pair `sc-candidate:v1:c7195abcc4595fcf3660248016900fe80f5d28a5ce0b5b8cbe1dc24227845802`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1474,7 +1458,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers |  | openalex:A5018507239 |
+ 
+-## 93. work pair `sc-candidate:v1:53f2b14d8db55b24911055ee149a00c481a64bc218e1fa6cf381113f42f36d33`
++## 92. work pair `sc-candidate:v1:53f2b14d8db55b24911055ee149a00c481a64bc218e1fa6cf381113f42f36d33`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1490,7 +1474,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/kdd/0002E0FLC23 doi:10.1145/3580305.3599507 | doi:10.1007/s11263-023-01892-w openalex:W4387341203 |
+ 
+-## 94. researcher pair `sc-candidate:v1:2688d8bb7d1f259a60ed68cdd3f8238890640c9c47a74e8dd87fb7d7567d63a9`
++## 93. researcher pair `sc-candidate:v1:2688d8bb7d1f259a60ed68cdd3f8238890640c9c47a74e8dd87fb7d7567d63a9`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1506,7 +1490,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers | openalex:A5104107845 orcid:0000-0003-2067-5403 |  |
+ 
+-## 95. researcher pair `sc-candidate:v1:637d9d3de0b3ef62f72093b44414828131f44f7fb252f8b1fb10cd19ad21d419`
++## 94. researcher pair `sc-candidate:v1:637d9d3de0b3ef62f72093b44414828131f44f7fb252f8b1fb10cd19ad21d419`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1522,7 +1506,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5054254179 orcid:0009-0008-3845-0388 | openalex:A5054254179 orcid:0009-0008-3845-0388 |
+ 
+-## 96. work pair `sc-candidate:v1:c8838b9eef630b82451321d4665628d5f94108c749893bf706aa1c88faca0e95`
++## 95. work pair `sc-candidate:v1:c8838b9eef630b82451321d4665628d5f94108c749893bf706aa1c88faca0e95`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1538,7 +1522,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24d | doi:10.18653/v1/2024.emnlp-industry.0 openalex:W4404784121 |
+ 
+-## 97. researcher pair `sc-candidate:v1:c1a95006fc8508df47b15227bfe937bb5044db23eb156956fef3fd6b4b815fef`
++## 96. researcher pair `sc-candidate:v1:c1a95006fc8508df47b15227bfe937bb5044db23eb156956fef3fd6b4b815fef`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1554,7 +1538,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  | openalex:A5049155414 orcid:0000-0002-9750-8358 |
+ 
+-## 98. work pair `sc-candidate:v1:65fc2698ea5331bd2750f00f9fdfd0e3bd3dc0e9262aac681e7791aa8b77d04d`
++## 97. work pair `sc-candidate:v1:65fc2698ea5331bd2750f00f9fdfd0e3bd3dc0e9262aac681e7791aa8b77d04d`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1570,7 +1554,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24 | doi:10.18653/v1/2024.emnlp-demo.0 openalex:W4404783278 |
+ 
+-## 99. work pair `sc-candidate:v1:c4032b069cc76e17208579981c278a1dbaa3ecf2c0f0c6d4f9d5e7d7270fe2c5`
++## 98. work pair `sc-candidate:v1:c4032b069cc76e17208579981c278a1dbaa3ecf2c0f0c6d4f9d5e7d7270fe2c5`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1586,7 +1570,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/PalpanasT24 | doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136 |
+ 
+-## 100. researcher pair `sc-candidate:v1:eaa1cf3cf992a7202f5540f6b963ffd8cb9b9bcc4eef09b01723fc37ed487b9f`
++## 99. researcher pair `sc-candidate:v1:eaa1cf3cf992a7202f5540f6b963ffd8cb9b9bcc4eef09b01723fc37ed487b9f`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1602,7 +1586,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  |  |
+ 
+-## 101. work pair `sc-candidate:v1:d32d7a9b1822eef4fde4e28741a256e53319de3e6147863da8ed8598561c414c`
++## 100. work pair `sc-candidate:v1:d32d7a9b1822eef4fde4e28741a256e53319de3e6147863da8ed8598561c414c`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1618,7 +1602,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangSFCDSTATWXGPBWHSOZ24 | doi:10.18653/v1/2024.findings-emnlp.0 openalex:W4404782136 |
+ 
+-## 102. researcher pair `sc-candidate:v1:bef514c981b83c0475248350bafb2a760936821d7f9dc948bab69856cb5657bf`
++## 101. researcher pair `sc-candidate:v1:bef514c981b83c0475248350bafb2a760936821d7f9dc948bab69856cb5657bf`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1634,7 +1618,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers | openalex:A5100938995 orcid:0000-0002-2672-2461 |  |
+ 
+-## 103. researcher pair `sc-candidate:v1:2b23b7fbed197f498f9873504ee956bb657b02afd39c948003d4bbb064fbdfa9`
++## 102. researcher pair `sc-candidate:v1:2b23b7fbed197f498f9873504ee956bb657b02afd39c948003d4bbb064fbdfa9`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1650,7 +1634,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers |  | openalex:A5100770109 orcid:0000-0001-8052-782X |
+ 
+-## 104. researcher pair `sc-candidate:v1:350e3294ce7da663b2a700c31913d9141c4ddf0512ed281c2171f4d0842eeb66`
++## 103. researcher pair `sc-candidate:v1:350e3294ce7da663b2a700c31913d9141c4ddf0512ed281c2171f4d0842eeb66`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1666,7 +1650,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5101750094 orcid:0009-0001-2401-7435 |  |
+ 
+-## 105. work pair `sc-candidate:v1:cdaa3203e909a09e66ba86aa371e6e31b069243060817a6125af36bb5d55b7a2`
++## 104. work pair `sc-candidate:v1:cdaa3203e909a09e66ba86aa371e6e31b069243060817a6125af36bb5d55b7a2`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1682,7 +1666,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24c | doi:10.18653/v1/2024.emnlp-demo.0 openalex:W4404783278 |
+ 
+-## 106. researcher pair `sc-candidate:v1:14ee5e7106df651caeb76e8f9fb23c671063c10216527a1adc61161d204f7b22`
++## 105. researcher pair `sc-candidate:v1:14ee5e7106df651caeb76e8f9fb23c671063c10216527a1adc61161d204f7b22`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1698,7 +1682,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2021 | 2023 |
+ | identifiers |  |  |
+ 
+-## 107. work pair `sc-candidate:v1:b3fd8cf177a94b604ad1c4dd8757fb092783d43f0b95676e9e624ea0c023f3be`
++## 106. work pair `sc-candidate:v1:b3fd8cf177a94b604ad1c4dd8757fb092783d43f0b95676e9e624ea0c023f3be`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1714,7 +1698,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangS24d | doi:10.18653/v1/2024.acl-long.0 openalex:W4404644510 |
+ 
+-## 108. researcher pair `sc-candidate:v1:dcedcf26abf870ac893e97529060dbb05810c4fad16abd546d0325d0754230d1`
++## 107. researcher pair `sc-candidate:v1:dcedcf26abf870ac893e97529060dbb05810c4fad16abd546d0325d0754230d1`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1730,7 +1714,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  | orcid:0009-0001-1101-2686 |
+ 
+-## 109. researcher pair `sc-candidate:v1:6638e565b2dc4b68d1b7c1879a0b178a6d38f9616f25911e05ffcf381803b3c5`
++## 108. researcher pair `sc-candidate:v1:6638e565b2dc4b68d1b7c1879a0b178a6d38f9616f25911e05ffcf381803b3c5`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1746,7 +1730,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers |  | openalex:A5021386482 orcid:0000-0003-1371-3619 |
+ 
+-## 110. researcher pair `sc-candidate:v1:f729032be3b5a14bddde596bb88a301f37943df0b75a14f41589459c2d8210cb`
++## 109. researcher pair `sc-candidate:v1:f729032be3b5a14bddde596bb88a301f37943df0b75a14f41589459c2d8210cb`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1762,7 +1746,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2020 |
+ | identifiers |  | openalex:A5042965510 orcid:0000-0002-4805-0926 |
+ 
+-## 111. researcher pair `sc-candidate:v1:1ec7da6c968a5087773ba7d6b3e18ee6f0e8e3a56406ed123adf8c68f9712ce0`
++## 110. researcher pair `sc-candidate:v1:1ec7da6c968a5087773ba7d6b3e18ee6f0e8e3a56406ed123adf8c68f9712ce0`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1778,7 +1762,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers |  | openalex:A5102611300 |
+ 
+-## 112. researcher pair `sc-candidate:v1:3fee33a414681c9c1554bda3045752aa3ffb9d866109ce75c325aba6aa307485`
++## 111. researcher pair `sc-candidate:v1:3fee33a414681c9c1554bda3045752aa3ffb9d866109ce75c325aba6aa307485`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1794,7 +1778,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | openalex:A5048791384 orcid:0000-0002-2583-7064 |  |
+ 
+-## 113. researcher pair `sc-candidate:v1:ba632cc92a663eff2bdbb755af7e0429d5a459bfac2ab422b062e3d229428baa`
++## 112. researcher pair `sc-candidate:v1:ba632cc92a663eff2bdbb755af7e0429d5a459bfac2ab422b062e3d229428baa`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1810,7 +1794,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5034200234 orcid:0000-0002-9236-5394 |  |
+ 
+-## 114. work pair `sc-candidate:v1:0124fad92988e3626bd2f555b32d094de53c8caa65bf198419899982a2c945dd`
++## 113. work pair `sc-candidate:v1:0124fad92988e3626bd2f555b32d094de53c8caa65bf198419899982a2c945dd`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1826,7 +1810,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:conf/cikm/FrewNW24 doi:10.1145/3627673.3679988 | doi:10.1145/3627673.3679988 openalex:W4403582483 |
+ 
+-## 115. work pair `sc-candidate:v1:f5c7811b78a5df40a8af163c36e8213b786494712c20f26f54300525ca5fcdfe`
++## 114. work pair `sc-candidate:v1:f5c7811b78a5df40a8af163c36e8213b786494712c20f26f54300525ca5fcdfe`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1842,7 +1826,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/atal/ShiFWZL23 | doi:10.1007/s10994-023-06460-4 openalex:W4389074848 |
+ 
+-## 116. work pair `sc-candidate:v1:f15ba70be9bfca9cff6b2240f80a280c7ca354a8dba431cd9b7c07f65e3fb9d5`
++## 115. work pair `sc-candidate:v1:f15ba70be9bfca9cff6b2240f80a280c7ca354a8dba431cd9b7c07f65e3fb9d5`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1858,7 +1842,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/ZhangSFCDSTATWXGPBWHSOZ24 | doi:10.18653/v1/2024.emnlp-demo.0 openalex:W4404783278 |
+ 
+-## 117. researcher pair `sc-candidate:v1:6619a4e1207dd5de0cf89266af9c411be48c975c0e940a9c6c1fa96de12bf512`
++## 116. researcher pair `sc-candidate:v1:6619a4e1207dd5de0cf89266af9c411be48c975c0e940a9c6c1fa96de12bf512`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1874,7 +1858,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2021 |
+ | identifiers | openalex:A5060335069 orcid:0000-0003-1625-2168 | openalex:A5060335069 orcid:0000-0003-1625-2168 |
+ 
+-## 118. researcher pair `sc-candidate:v1:f4899bd40091fea408beaf4205b5ceca0970e33a190bc750d8898b8b5072ebcf`
++## 117. researcher pair `sc-candidate:v1:f4899bd40091fea408beaf4205b5ceca0970e33a190bc750d8898b8b5072ebcf`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1890,7 +1874,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  | openalex:A5101516082 orcid:0000-0002-1460-4409 |
+ 
+-## 119. work pair `sc-candidate:v1:b67840a2c8bc561fd25b0ab31dd82ddff9e57762a02f47382643fc7a6d27cf21`
++## 118. work pair `sc-candidate:v1:b67840a2c8bc561fd25b0ab31dd82ddff9e57762a02f47382643fc7a6d27cf21`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1906,7 +1890,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/ijcai/MaiGAS23 doi:10.24963/ijcai.2023/682 | doi:10.24963/ijcai.2023/682 openalex:W4385764091 |
+ 
+-## 120. researcher pair `sc-candidate:v1:298f13f0a3f622cbe9f46056fb6e75a963cf5d9885a5bc5058354c76c0c76a90`
++## 119. researcher pair `sc-candidate:v1:298f13f0a3f622cbe9f46056fb6e75a963cf5d9885a5bc5058354c76c0c76a90`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1922,7 +1906,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers | openalex:A5062486535 orcid:0000-0003-3989-4075 |  |
+ 
+-## 121. researcher pair `sc-candidate:v1:5580f365058035ee31342afb4cd012e4a3a5a068b91801454fd03544805bdb54`
++## 120. researcher pair `sc-candidate:v1:5580f365058035ee31342afb4cd012e4a3a5a068b91801454fd03544805bdb54`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1938,7 +1922,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2022 | 2023 |
+ | identifiers |  | orcid:0000-0001-6255-8366 |
+ 
+-## 122. work pair `sc-candidate:v1:321778467a302c2d117f75d585dd749c8f57951d0071e66d4760c4f75803f183`
++## 121. work pair `sc-candidate:v1:321778467a302c2d117f75d585dd749c8f57951d0071e66d4760c4f75803f183`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1954,7 +1938,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/aaai/BentertKN23 doi:10.1609/aaai.v37i10.26455 | doi:10.1016/j.tcs.2026.116201 openalex:W4382203006 |
+ 
+-## 123. researcher pair `sc-candidate:v1:04d2edc841d7256b6cf96c3263112b2b12d350e07c174ce47da46bf39f7587c9`
++## 122. researcher pair `sc-candidate:v1:04d2edc841d7256b6cf96c3263112b2b12d350e07c174ce47da46bf39f7587c9`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1970,7 +1954,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers | openalex:A5111161597 |  |
+ 
+-## 124. researcher pair `sc-candidate:v1:296ad0aecf5757004a03dcfe0085657a406e5913c3a968df6b6e55c79444c539`
++## 123. researcher pair `sc-candidate:v1:296ad0aecf5757004a03dcfe0085657a406e5913c3a968df6b6e55c79444c539`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -1986,7 +1970,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers |  |  |
+ 
+-## 125. work pair `sc-candidate:v1:0c805de0d96ac7e79f51070d5960d36cafed7dee012c1fa315e15068684ae451`
++## 124. work pair `sc-candidate:v1:0c805de0d96ac7e79f51070d5960d36cafed7dee012c1fa315e15068684ae451`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2002,7 +1986,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2025 | 2025 |
+ | identifiers | doi:10.1145/3687998.3717040 | doi:10.1145/3687998.3717045 openalex:W4408896964 |
+ 
+-## 126. work pair `sc-candidate:v1:18ecb95eb79c82947f34547aa998a9c36cb9bae1a0d282179d5d41a380c5ca77`
++## 125. work pair `sc-candidate:v1:18ecb95eb79c82947f34547aa998a9c36cb9bae1a0d282179d5d41a380c5ca77`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2018,7 +2002,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/ijcai/SantosCS0S23 doi:10.24963/ijcai.2023/13 | doi:10.24963/ijcai.2023/13 openalex:W4385767337 |
+ 
+-## 127. researcher pair `sc-candidate:v1:14bbbef3462aa6c8c0a44126b81ada5196a769e65dffafd77a3b2a0f23345c8f`
++## 126. researcher pair `sc-candidate:v1:14bbbef3462aa6c8c0a44126b81ada5196a769e65dffafd77a3b2a0f23345c8f`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2034,7 +2018,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2024 |
+ | identifiers |  | openalex:A5100858468 orcid:0000-0002-6115-8237 |
+ 
+-## 128. work pair `sc-candidate:v1:57c74115f8d41412177f4df269deb4be2dd962cd273f6d147e4b96d7e7b6dccf`
++## 127. work pair `sc-candidate:v1:57c74115f8d41412177f4df269deb4be2dd962cd273f6d147e4b96d7e7b6dccf`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2050,7 +2034,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2025 |
+ | identifiers | dblp:conf/eccv/DongWSGN24 doi:10.1007/978-3-031-91581-9_29 | doi:10.1007/978-3-031-91581-9_29 openalex:W4410773928 |
+ 
+-## 129. researcher pair `sc-candidate:v1:d7b89de14e540f8e425666fd2811ad914c35a88263f86138ffd9c08967732d04`
++## 128. researcher pair `sc-candidate:v1:d7b89de14e540f8e425666fd2811ad914c35a88263f86138ffd9c08967732d04`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2066,7 +2050,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2022 | 2024 |
+ | identifiers | openalex:A5100453156 orcid:0000-0001-6956-5550 |  |
+ 
+-## 130. work pair `sc-candidate:v1:1d0c9ed05a8eb28fc55775ea2acf7ab8cf5e085fbea2c4813dbc569a121890c6`
++## 129. work pair `sc-candidate:v1:1d0c9ed05a8eb28fc55775ea2acf7ab8cf5e085fbea2c4813dbc569a121890c6`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2082,7 +2066,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:journals/pvldb/PalpanasT24b | doi:10.18653/v1/2024.emnlp-main.0 openalex:W4404782887 |
+ 
+-## 131. work pair `sc-candidate:v1:d7b56f955410affa7a53109aa0745326bb809aeaa641d01b1d60414f5026ad76`
++## 130. work pair `sc-candidate:v1:d7b56f955410affa7a53109aa0745326bb809aeaa641d01b1d60414f5026ad76`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2098,7 +2082,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/cvpr/TripathiMHTBT23 doi:10.1109/cvpr52729.2023.00457 | doi:10.1016/j.patcog.2023.110175 openalex:W4389817726 |
+ 
+-## 132. work pair `sc-candidate:v1:8aa1638aa69147834761a6c913322a96e97ca61ab2ec529b77922c8385d43fa4`
++## 131. work pair `sc-candidate:v1:8aa1638aa69147834761a6c913322a96e97ca61ab2ec529b77922c8385d43fa4`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2114,7 +2098,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/cvpr/HuangLDB23 doi:10.1109/cvpr52729.2023.00793 | doi:10.1109/cvpr52729.2023.00793 openalex:W4386066141 |
+ 
+-## 133. researcher pair `sc-candidate:v1:81609f354d9daeb01b4a8f1900d4a5aac66bec2f210a253556945ecee6e69c59`
++## 132. researcher pair `sc-candidate:v1:81609f354d9daeb01b4a8f1900d4a5aac66bec2f210a253556945ecee6e69c59`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2130,7 +2114,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5100453152 orcid:0000-0001-6242-7307 |  |
+ 
+-## 134. researcher pair `sc-candidate:v1:d3f58bdcafd1558176b819a92262b55f903dd4338e44b01be1a6c239e442aabe`
++## 133. researcher pair `sc-candidate:v1:d3f58bdcafd1558176b819a92262b55f903dd4338e44b01be1a6c239e442aabe`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2146,7 +2130,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  | openalex:A5062567302 orcid:0009-0005-8167-4799 |
+ 
+-## 135. researcher pair `sc-candidate:v1:a919d9a4354a84f45a133d439652305a6345d88b5e9ca5910cff4c3e6932c692`
++## 134. researcher pair `sc-candidate:v1:a919d9a4354a84f45a133d439652305a6345d88b5e9ca5910cff4c3e6932c692`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2162,7 +2146,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers |  |  |
+ 
+-## 136. researcher pair `sc-candidate:v1:070badfdbf96aef7ebabd97e6da43632027f775dff3bc7f06d791d79b5b194f3`
++## 135. researcher pair `sc-candidate:v1:070badfdbf96aef7ebabd97e6da43632027f775dff3bc7f06d791d79b5b194f3`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2178,7 +2162,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers |  |  |
+ 
+-## 137. researcher pair `sc-candidate:v1:129f13a62b1e3fc115594c5f841e9be0baf8e6bc2801d3702eb5a82b581fefa1`
++## 136. researcher pair `sc-candidate:v1:129f13a62b1e3fc115594c5f841e9be0baf8e6bc2801d3702eb5a82b581fefa1`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2194,7 +2178,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers | openalex:A5076935808 orcid:0000-0002-0825-6444 |  |
+ 
+-## 138. researcher pair `sc-candidate:v1:ed1e3229bf97580abdadda60c2f73ed050560fb5e032c0203fdc30b8770f687a`
++## 137. researcher pair `sc-candidate:v1:ed1e3229bf97580abdadda60c2f73ed050560fb5e032c0203fdc30b8770f687a`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2210,7 +2194,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers | openalex:A5100736640 orcid:0000-0002-2403-0461 | orcid:0009-0009-2766-6164 |
+ 
+-## 139. researcher pair `sc-candidate:v1:edfaf7e6c3153d3d1abb93678fb992d2e3ba6f96b7c7ac4956c352769fa0734d`
++## 138. researcher pair `sc-candidate:v1:edfaf7e6c3153d3d1abb93678fb992d2e3ba6f96b7c7ac4956c352769fa0734d`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2226,7 +2210,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2023 |
+ | identifiers |  | openalex:A5100697050 orcid:0000-0002-6943-7919 |
+ 
+-## 140. work pair `sc-candidate:v1:72622a730dcfc9479a80e1234f8277ddbe95744af69a448d349841922187256a`
++## 139. work pair `sc-candidate:v1:72622a730dcfc9479a80e1234f8277ddbe95744af69a448d349841922187256a`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2242,7 +2226,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/aaai/Zhang023 doi:10.1609/aaai.v37i3.25456 | doi:10.1109/tpami.2023.3334515 openalex:W4388820233 |
+ 
+-## 141. work pair `sc-candidate:v1:5971a21b5e53b979ad8c48dbdc3a3ec02ed032fe581270dc6d02bbff62901e65`
++## 140. work pair `sc-candidate:v1:5971a21b5e53b979ad8c48dbdc3a3ec02ed032fe581270dc6d02bbff62901e65`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2258,7 +2242,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/aaai/HanRDYX23 doi:10.1609/aaai.v37i1.25153 | doi:10.1109/tnnls.2022.3204597 openalex:W4379117118 |
+ 
+-## 142. researcher pair `sc-candidate:v1:b86537160568c13c83e2dc534ceddab5c3b92cc27500659cfc724e8b7d59c381`
++## 141. researcher pair `sc-candidate:v1:b86537160568c13c83e2dc534ceddab5c3b92cc27500659cfc724e8b7d59c381`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2274,7 +2258,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  |  |
+ 
+-## 143. researcher pair `sc-candidate:v1:6b246665184873c2901a57c0ed211f4c3515a479b4a3bc8dfdc7d1a4de9fdfb6`
++## 142. researcher pair `sc-candidate:v1:6b246665184873c2901a57c0ed211f4c3515a479b4a3bc8dfdc7d1a4de9fdfb6`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2290,7 +2274,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers |  |  |
+ 
+-## 144. researcher pair `sc-candidate:v1:8072727f442e13651b50a7bb489cc9b8c7079227f56cc6929a1510172fdd6f46`
++## 143. researcher pair `sc-candidate:v1:8072727f442e13651b50a7bb489cc9b8c7079227f56cc6929a1510172fdd6f46`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2306,7 +2290,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | openalex:A5100702947 orcid:0000-0002-7386-2694 |  |
+ 
+-## 145. work pair `sc-candidate:v1:4472bd5cf798c12e3c584baa0226c93f6b9bb282c0d16d479289dd77e02dd897`
++## 144. work pair `sc-candidate:v1:4472bd5cf798c12e3c584baa0226c93f6b9bb282c0d16d479289dd77e02dd897`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2322,7 +2306,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | dblp:conf/emnlp/MaimonA23 doi:10.18653/v1/2023.findings-emnlp.541 | doi:10.18653/v1/2023.findings-emnlp.541 openalex:W4389524060 |
+ 
+-## 146. researcher pair `sc-candidate:v1:7dcbd6576c19f56009f7ff7c5c56d70ddeacd649c13e284a64774ce1cba00bf8`
++## 145. researcher pair `sc-candidate:v1:7dcbd6576c19f56009f7ff7c5c56d70ddeacd649c13e284a64774ce1cba00bf8`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2338,7 +2322,7 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2023 | 2023 |
+ | identifiers | openalex:A5102177453 | orcid:0000-0003-3011-700X |
+ 
+-## 147. work pair `sc-candidate:v1:b2993c6c1ed17699555e4bbdd68302e723bd47ecf2dd45219df9a7c3d3bb2f41`
++## 146. work pair `sc-candidate:v1:b2993c6c1ed17699555e4bbdd68302e723bd47ecf2dd45219df9a7c3d3bb2f41`
+ 
+ | field | left | right |
+ |---|---|---|
+@@ -2354,6 +2338,22 @@ Label each pair `match`, `non-match` or `unsure` in `labels-v2.csv` (`candidateI
+ | year | 2024 | 2024 |
+ | identifiers | dblp:conf/icde/00010SC24 doi:10.1109/icde60146.2024.00327 | doi:10.1109/icde60146.2024.00327 openalex:W4400909771 |
+ 
++## 147. researcher pair `sc-candidate:v1:3e72c85b48b7b2aa0c8a9dbbf7f7e012174bda3e6c0e61d37790a534b71b28c3`
++
++| field | left | right |
++|---|---|---|
++| source | dblp | crossref |
++| source record | conf/aaai/ShinYLW24 | 10.18653/v1/2024.findings-acl.200 |
++| links | https://dblp.org/rec/conf/aaai/ShinYLW24 | https://doi.org/10.18653/v1/2024.findings-acl.200 |
++| name | Honguk Woo | Honguk Woo |
++| position | 3 | 4 |
++| coauthors (first 8) | Sangwoo Shin; Minjong Yoo; Jeongwoo Lee | Sangwoo Shin; SeungHyun Kim; Youngsoo Jang; Moontae Lee |
++| affiliation |  |  |
++| title | SemTra: A Semantic Skill Translator for Cross-Domain Zero-Shot Policy Adaptation. | Semantic Skill Grounding for Embodied Instruction-Following in Cross-Domain Environments |
++| venue | AAAI | Findings of the Association for Computational Linguistics ACL 2024 |
++| year | 2024 | 2024 |
++| identifiers |  |  |
++
+ ## 148. work pair `sc-candidate:v1:903f20e5653d66bdb04059f6134f652eccf824f05e93129a2aab2b1ce5c6a8ae`
+ 
+ | field | left | right |
+diff --git a/pre-a5/modules/entity-resolution/gold/review-queue-v2.strata.json b/post-a5/modules/entity-resolution/gold/review-queue-v2.strata.json
+index 3959f4b..168e38d 100644
+--- a/pre-a5/modules/entity-resolution/gold/review-queue-v2.strata.json
++++ b/post-a5/modules/entity-resolution/gold/review-queue-v2.strata.json
+@@ -6,22 +6,22 @@
+     "researcher.path2": {
+       "quota": 20,
+       "selected": 20,
+-      "available": 72371
++      "available": 72155
+     },
+     "researcher.path3_accept": {
+       "quota": 30,
+       "selected": 30,
+-      "available": 34621
++      "available": 34117
+     },
+     "researcher.path3_reject": {
+       "quota": 30,
+       "selected": 30,
+-      "available": 9357172
++      "available": 9354748
+     },
+     "researcher.path3_unresolved": {
+       "quota": 60,
+       "selected": 60,
+-      "available": 48559
++      "available": 47755
+     },
+     "work.scored": {
+       "quota": 74,
+@@ -31,7 +31,7 @@
+     "id_differs.researcher": {
+       "quota": 10,
+       "selected": 10,
+-      "available": 2303248
++      "available": 2301896
+     },
+     "id_differs.work": {
+       "quota": 25,
+@@ -41,7 +41,7 @@
+     "negatives.researcher": {
+       "quota": 10,
+       "selected": 10,
+-      "available": 9469999
++      "available": 9354748
+     },
+     "exact.researcher": {
+       "quota": 10,
+diff --git a/pre-a5/modules/entity-resolution/src/main/resources/policy/er-policy-v2.json b/post-a5/modules/entity-resolution/src/main/resources/policy/er-policy-v2.json
+index 1841a7b..4946f21 100644
+--- a/pre-a5/modules/entity-resolution/src/main/resources/policy/er-policy-v2.json
++++ b/post-a5/modules/entity-resolution/src/main/resources/policy/er-policy-v2.json
+@@ -61,6 +61,7 @@
+   "rules": {
+     "idDiffersRejects": true,
+     "openAlexCannotLinkWithinWorkOnly": true,
+-    "suspectIdentifierGuard": true
++    "suspectIdentifierGuard": true,
++    "openAlexOnlyConflictIsComplete": true
+   }
+ }
+diff --git a/pre-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/exact/ExactLinks.scala b/post-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/exact/ExactLinks.scala
+index f719366..9fe30ac 100644
+--- a/pre-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/exact/ExactLinks.scala
++++ b/post-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/exact/ExactLinks.scala
+@@ -171,20 +171,23 @@ final class ExactLinks {
+       truncated: Iterable[Path],
+       oversize: Iterable[Path],
+       counters: Counters,
+-      guard: Option[SuspectGuard] = None
++      guard: Option[SuspectGuard] = None,
++      openAlexOnlyConflictIsComplete: Boolean = false
+   ): Unit = {
++    def completeGroup(g: ExactIdentifierGroup): Unit = {
++      counters.inc("exact.complete.groups." + g.namespace)
++      counters.inc("exact.complete.members." + g.namespace, g.members.size.toLong)
++      if (guard.exists(_.covers(g))) counters.inc("exact.guard.checked_groups")
++      if (guard.exists(_.isSuspect(g))) {
++        counters.inc("exact.suspect.groups." + g.namespace)
++        counters.inc("exact.suspect.members." + g.namespace, g.members.size.toLong)
++        addSuspect(g)
++      } else addComplete(g)
++    }
+     JsonLines.foreachLine(matches) { line =>
+       Wire.read[ExactIdentifierGroup](line) match {
+-        case Right(g) if !g.isConflict && !g.truncated =>
+-          counters.inc("exact.complete.groups." + g.namespace)
+-          counters.inc("exact.complete.members." + g.namespace, g.members.size.toLong)
+-          if (guard.exists(_.covers(g))) counters.inc("exact.guard.checked_groups")
+-          if (guard.exists(_.isSuspect(g))) {
+-            counters.inc("exact.suspect.groups." + g.namespace)
+-            counters.inc("exact.suspect.members." + g.namespace, g.members.size.toLong)
+-            addSuspect(g)
+-          } else addComplete(g)
+-        case Right(g) =>
++        case Right(g) if !g.isConflict && !g.truncated => completeGroup(g)
++        case Right(g)                                  =>
+           // an exact-matches line that is a conflict or truncated is a Hadoop contract breach
+           counters.inc("exact.misplaced.groups")
+           addIncomplete(g, conflict = g.isConflict)
+@@ -193,6 +196,11 @@ final class ExactLinks {
+     }
+     JsonLines.foreachLine(conflicts) { line =>
+       Wire.read[ExactIdentifierGroup](line) match {
++        case Right(g) if openAlexOnlyConflictIsComplete && ExactLinks.isOpenAlexOnlyConflict(g) =>
++          // P5-10: OpenAlex split one author; the group is complete evidence, not a conflict
++          counters.inc("exact.openalex_only_conflict.groups")
++          counters.inc("exact.openalex_only_conflict.members", g.members.size.toLong)
++          completeGroup(g)
+         case Right(g) =>
+           counters.inc("exact.conflict.groups." + g.namespace)
+           counters.inc("exact.conflict.members." + g.namespace, g.memberCount.toLong)
+@@ -343,11 +351,17 @@ object ExactLinks {
+       chain.exactTruncated,
+       chain.oversizeGroups,
+       counters,
+-      if (policy.rules.suspectIdentifierGuard) Some(guardFor(mentions, maxFamilyNameKeys)) else None
++      if (policy.rules.suspectIdentifierGuard) Some(guardFor(mentions, maxFamilyNameKeys))
++      else None,
++      policy.rules.openAlexOnlyConflictIsComplete
+     )
+     exact
+   }
+ 
++  /** P5-10: a conflict group that is not truncated and clashes only on OpenAlex author IDs. */
++  def isOpenAlexOnlyConflict(g: ExactIdentifierGroup): Boolean =
++    !g.truncated && g.conflictNamespaces.nonEmpty && g.conflictNamespaces.forall(_ == "openalex")
++
+   /** The pseudo blocking key of a pair that an exact group links, used for its candidate ID. */
+   def exactBlockingKey(identifierKey: String): String = "exact|" + identifierKey
+ }
+diff --git a/pre-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/policy/Policy.scala b/post-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/policy/Policy.scala
+index bc1fa6e..f96ac34 100644
+--- a/pre-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/policy/Policy.scala
++++ b/post-a5/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/policy/Policy.scala
+@@ -64,11 +64,16 @@ object QueuePolicy {
+   * @param suspectIdentifierGuard
+   *   P5-6: a complete ORCID or OpenAlex-author exact group that spans more than the configured
+   *   number of family-name keys is not trusted
++  * @param openAlexOnlyConflictIsComplete
++  *   P5-10: a non-truncated J04 conflict group whose `conflictNamespaces` are all `openalex` is
++  *   read as a complete exact group (must-links, and the P5-6 guard applies). Any other conflict
++  *   group stays CONFLICT.
+   */
+ final case class Rules(
+     idDiffersRejects: Boolean = false,
+     openAlexCannotLinkWithinWorkOnly: Boolean = false,
+-    suspectIdentifierGuard: Boolean = false
++    suspectIdentifierGuard: Boolean = false,
++    openAlexOnlyConflictIsComplete: Boolean = false
+ )
+ 
+ object Rules {
+diff --git a/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/OpenAlexOnlyConflictSpec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/OpenAlexOnlyConflictSpec.scala
+new file mode 100644
+index 0000000..e356872
+--- /dev/null
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/OpenAlexOnlyConflictSpec.scala
+@@ -0,0 +1,158 @@
++package org.scholarchain.entityresolution
++
++import java.nio.file.Path
++
++import org.scholarchain.core._
++import org.scholarchain.entityresolution.config.ErSettings
++import org.scholarchain.entityresolution.io.{Chain, JsonLines}
++import org.scholarchain.entityresolution.model._
++import org.scholarchain.entityresolution.policy.{Policy, PolicyFile}
++import org.scholarchain.entityresolution.resolve.{ResolveOptions, ResolveResult, Resolver}
++
++import TestData.{candidate, feats, m, Dblp}
++
++/** P5-10: under policy v2 a J04 conflict group whose `conflictNamespaces` are all `openalex` is a
++  * complete exact group (must-links, and the P5-6 guard applies to its members). Every other
++  * conflict group stays CONFLICT. Policy v1 keeps its behavior.
++  */
++class OpenAlexOnlyConflictSpec extends munit.FunSuite {
++
++  private val v1 = Policy.loadResource()
++  private val v2 = Policy.loadResource(Policy.ResourceV2)
++  private val v1Settings = ErSettings
++    .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++    .fold(e => fail(e.mkString), identity)
++  private val v2Settings = ErSettings
++    .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v2"))
++    .fold(e => fail(e.mkString), identity)
++
++  private def orcid(base: String): String = {
++    var total = 0
++    base.foreach(ch => total = (total + (ch - '0')) * 2)
++    val r = (12 - total % 11) % 11
++    val check = if (r == 10) "X" else r.toString
++    val d = base + check
++    val id = "orcid:" + d.grouped(4).mkString("-")
++    assert(Ids.isOrcid(id), id)
++    id
++  }
++
++  private val OrcSplit = orcid("000300000000001") // OpenAlex split one person: same family name
++  private val OrcMixed = orcid("000300000000002") // openalex-only clash, but three families
++  private val OrcBoth = orcid("000300000000003") // clashes on openalex and orcid
++  private val OrcOnlyOrcid = orcid("000300000000004") // clashes on orcid alone
++
++  private def mm(rec: String, name: String, ext: List[String]) =
++    m(SourceType.Dblp, Dblp, rec, 0, name, "dblp:conf/s/" + rec, ext)
++
++  private val a1 = mm("a1", "Wei Wang", List(OrcSplit))
++  private val a2 = mm("a2", "W. Wang", List(OrcSplit))
++  private val b1 = mm("b1", "Ann Lee", List(OrcMixed))
++  private val b2 = mm("b2", "Bob Chen", List(OrcMixed))
++  private val b3 = mm("b3", "Cy Park", List(OrcMixed))
++  private val c1 = mm("c1", "Dee Fox", List(OrcBoth))
++  private val c2 = mm("c2", "D. Fox", List(OrcBoth))
++  private val d1 = mm("d1", "Eli Gray", Nil)
++  private val d2 = mm("d2", "E. Gray", Nil)
++  private val e1 = mm("e1", "Fay Hill", Nil)
++  private val e2 = mm("e2", "F. Hill", Nil)
++  private val f1 = mm("f1", "Gus Ito", Nil)
++  private val f2 = mm("f2", "G. Ito", Nil)
++  private val all = List(a1, a2, b1, b2, b3, c1, c2, d1, d2, e1, e2, f1, f2)
++
++  private def grp(key: String, ms: List[TestData.M], conflict: List[String]) =
++    TestData.group(key, ms.map(x => EntityKind.MentionEntity -> x.id), conflict)
++
++  private val conflicts = List(
++    grp(OrcSplit, List(a1, a2), List("openalex")),
++    grp(OrcMixed, List(b1, b2, b3), List("openalex")),
++    grp(OrcBoth, List(c1, c2), List("openalex", "orcid")),
++    grp(OrcOnlyOrcid, List(d1, d2), List("orcid")),
++    grp("dblpname:Fay Hill", List(e1, e2), List("orcid")),
++    grp("dblpname:Gus Ito", List(f1, f2), List("dblpname"))
++  )
++
++  private val cSplit = candidate(a1.id, a2.id, "rk1|0|split", feats())
++  private val cMixed = candidate(b1.id, b2.id, "rk1|0|mixed", feats())
++  private val cBoth = candidate(c1.id, c2.id, "rk1|0|both", feats())
++  private val cOrcid = candidate(d1.id, d2.id, "rk1|0|orcid", feats())
++  private val cDblpOrcid = candidate(e1.id, e2.id, "rk1|0|dblporcid", feats())
++  private val cDblpName = candidate(f1.id, f2.id, "rk1|0|dblpname", feats())
++
++  private val chain: Chain = TestData.writeChain(
++    TestData.tempDir("er-oaconf"),
++    all.map(_.record),
++    Nil,
++    conflicts = conflicts,
++    candidates = List(cSplit, cMixed, cBoth, cOrcid, cDblpOrcid, cDblpName)
++  )
++
++  private def run(policy: PolicyFile, settings: ErSettings): (Path, ResolveResult) = {
++    val out = TestData.tempDir("er-oaconf-out").resolve("run")
++    val r = Resolver
++      .run(ResolveOptions(chain, out, None, None), settings, policy)
++      .fold(e => fail(e.mkString), identity)
++    (out, r)
++  }
++
++  private def decisions(out: Path): Map[String, MatchDecision] =
++    List("accepted", "rejected", "unresolved", "conflict")
++      .flatMap(dir => JsonLines.readAll(out.resolve(dir)))
++      .map(l => Wire.read[MatchDecision](l).toOption.get)
++      .flatMap(d =>
++        d.reasons.find(_.startsWith("candidate:")).map(_.stripPrefix("candidate:") -> d)
++      )
++      .toMap
++
++  test("v2: an ORCID group that clashes only on openalex is complete, and gives ACCEPTED pairs") {
++    val (out, r) = run(v2, v2Settings)
++    val d = decisions(out)(cSplit.candidateId)
++    assertEquals(d.outcome, MatchOutcome.Accepted)
++    assert(d.reasons.contains("path:exact_id"))
++    val a = JsonLines
++      .readAll(out.resolve("assignments"))
++      .map(l => Wire.read[EntityAssignment](l).toOption.get)
++      .map(x => x.entityId -> x)
++      .toMap
++    assertEquals(a(a1.id).canonicalId, a(a2.id).canonicalId)
++    assertEquals(a(a1.id).clusterSize, 2)
++    assertEquals(a(a1.id).matchPath, MatchPath.ExactId)
++    assertEquals(r.counters.get("exact.openalex_only_conflict.groups"), 2L)
++  }
++
++  test("v2: the members of such a group go through the suspect-identifier guard") {
++    val (out, r) = run(v2, v2Settings) // limit 2: three family-name keys are suspect
++    val d = decisions(out)(cMixed.candidateId)
++    assertEquals(d.outcome, MatchOutcome.Unresolved)
++    assert(d.reasons.contains("suspect_identifier:" + OrcMixed))
++    assertEquals(r.counters.get("exact.suspect.groups.orcid"), 1L)
++  }
++
++  test(
++    "v2: a group that clashes on orcid, alone or with openalex, or on dblpname, stays CONFLICT"
++  ) {
++    val (out, _) = run(v2, v2Settings)
++    val ds = decisions(out)
++    List(cBoth, cOrcid, cDblpOrcid, cDblpName).foreach { c =>
++      assertEquals(ds(c.candidateId).outcome, MatchOutcome.Conflict, c.candidateId)
++      assert(ds(c.candidateId).reasons.exists(_.startsWith("exact_group_conflict:")))
++    }
++  }
++
++  test("a truncated group is never read as complete, whatever it clashes on") {
++    import org.scholarchain.entityresolution.exact.ExactLinks.isOpenAlexOnlyConflict
++    val ids = List(a1, a2).map(x => EntityKind.MentionEntity -> x.id)
++    assert(isOpenAlexOnlyConflict(TestData.group(OrcSplit, ids, List("openalex"))))
++    assert(!isOpenAlexOnlyConflict(TestData.group(OrcSplit, ids, List("openalex"), Some(50))))
++    assert(!isOpenAlexOnlyConflict(TestData.group(OrcSplit, ids, List("openalex", "orcid"))))
++    assert(!isOpenAlexOnlyConflict(TestData.group(OrcSplit, ids, Nil)))
++  }
++
++  test("v1: the openalex-only group is still a CONFLICT") {
++    val (out, r) = run(v1, v1Settings)
++    val ds = decisions(out)
++    assertEquals(ds(cSplit.candidateId).outcome, MatchOutcome.Conflict)
++    assertEquals(ds(cMixed.candidateId).outcome, MatchOutcome.Conflict)
++    assertEquals(r.counters.get("exact.openalex_only_conflict.groups"), 0L)
++  }
++}
+diff --git a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicySpec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicySpec.scala
+index 33c37ce..6b323f0 100644
+--- a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicySpec.scala
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicySpec.scala
+@@ -11,7 +11,9 @@ import org.scholarchain.entityresolution.scoring.{Band, Scorer}
+ class PolicySpec extends munit.FunSuite {
+ 
+   private val policy = Policy.loadResource()
+-  private val settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++  private val settings = ErSettings
++    .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++    .fold(e => fail(e.mkString), identity)
+ 
+   test("policy v1 loads, validates and states its version, formula and thresholds") {
+     assertEquals(policy.policyVersion, "er-policy-v1")
+diff --git a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicyV2Spec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicyV2Spec.scala
+index 6b9e7f8..bbb7dd3 100644
+--- a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicyV2Spec.scala
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/PolicyV2Spec.scala
+@@ -61,7 +61,7 @@ class PolicyV2Spec extends munit.FunSuite {
+     assertNotEquals(v2.reviewQueue.seed, v1.reviewQueue.seed)
+     assertEquals(v2.reviewQueue.name, "review-queue-v2")
+     assert(v2.reviewQueue.featuresSeparate)
+-    assertEquals(v2.rules, Rules(true, true, true))
++    assertEquals(v2.rules, Rules(true, true, true, true))
+   }
+ 
+   test("policy v1 keeps its rules off and its queue layout, so its behavior is reproducible") {
+@@ -102,7 +102,9 @@ class PolicyV2Spec extends munit.FunSuite {
+   }
+ 
+   test("a v2 resolve fails closed against a v1 configuration, and the other way round") {
+-    val v1Settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++    val v1Settings = ErSettings
++      .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++      .fold(e => fail(e.mkString), identity)
+     assert(Policy.verify(v2, v1Settings).isLeft)
+     assert(Policy.verify(v1, v2Settings).isLeft)
+     assert(Policy.verify(v2, v2Settings).isRight)
+@@ -443,7 +445,9 @@ class PolicyV2Spec extends munit.FunSuite {
+         .map(l => ujson.read(l).obj)
+         .map(o => o("entityId").str -> o("canonicalId").str)
+         .toMap
+-    val v1Settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++    val v1Settings = ErSettings
++      .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++      .fold(e => fail(e.mkString), identity)
+     val old = run(v1, v1Settings)
+     assertNotEquals(assignments(old)(m1.id), assignments(old)(m2.id))
+     assertEquals(JsonLines.readAll(old.resolve("conflict")).size, 1)
+@@ -458,5 +462,5 @@ object PolicyV2Spec {
+ 
+   /** SHA-256 of `policy/er-policy-v2.json`. Update only together with a new policy version. */
+   val FrozenPolicyV2Sha256: String =
+-    "d9b2a5584d5cd71cdff73d2afc1ca0dcde956915d2df8c7c0b0eec514e910561"
++    "f11ef1e93a73d020a20429fbe30c00b3156e6da2151b651c3b5c737ef2b0edd4"
+ }
+diff --git a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueSpec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueSpec.scala
+index 99d58d5..dcdc23a 100644
+--- a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueSpec.scala
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueSpec.scala
+@@ -15,7 +15,9 @@ class QueueSpec extends munit.FunSuite {
+     base.copy(reviewQueue = base.reviewQueue.copy(quotas = base.reviewQueue.quotas.map {
+       case (k, _) => k -> 2
+     }))
+-  private val settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++  private val settings = ErSettings
++    .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++    .fold(e => fail(e.mkString), identity)
+   private val chain = World.build(TestData.tempDir("er-queue-chain"))
+ 
+   private def gen(dir: Path, name: String = "q.csv") =
+diff --git a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueV2Spec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueV2Spec.scala
+index 9081ab1..f7b9f19 100644
+--- a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueV2Spec.scala
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/QueueV2Spec.scala
+@@ -184,7 +184,9 @@ class QueueV2Spec extends munit.FunSuite {
+ 
+   test("policy v1 still writes the v1 layout: a features column, a kind column, no features file") {
+     val v1 = Policy.loadResource()
+-    val v1Settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++    val v1Settings = ErSettings
++      .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++      .fold(e => fail(e.mkString), identity)
+     val r = ReviewQueue
+       .generate(chain, v1Settings, v1, TestData.tempDir("er-queue-v1-compat").resolve("q.csv"))
+       .fold(e => fail(e.mkString), identity)
+diff --git a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/ResolveSpec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/ResolveSpec.scala
+index 33a8a0b..cd14fde 100644
+--- a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/ResolveSpec.scala
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/ResolveSpec.scala
+@@ -16,7 +16,9 @@ import TestData.World
+ class ResolveSpec extends munit.FunSuite {
+ 
+   private val policy = Policy.loadResource()
+-  private val settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++  private val settings = ErSettings
++    .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++    .fold(e => fail(e.mkString), identity)
+   private val chain = World.build(TestData.tempDir("er-resolve-chain"))
+ 
+   private def runTo(dir: Path, adj: Option[Path] = None): ResolveResult =
+diff --git a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/SuspectIdentifierSpec.scala b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/SuspectIdentifierSpec.scala
+index 9cf2e03..400d9ff 100644
+--- a/pre-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/SuspectIdentifierSpec.scala
++++ b/post-a5/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/SuspectIdentifierSpec.scala
+@@ -20,7 +20,9 @@ class SuspectIdentifierSpec extends munit.FunSuite {
+ 
+   private val v1 = Policy.loadResource()
+   private val v2 = Policy.loadResource(Policy.ResourceV2)
+-  private val v1Settings = ErSettings.fromEnv(Map.empty).fold(e => fail(e.mkString), identity)
++  private val v1Settings = ErSettings
++    .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++    .fold(e => fail(e.mkString), identity)
+   private val v2Settings = ErSettings
+     .fromEnv(Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v2"))
+     .fold(e => fail(e.mkString), identity)

@@ -1,0 +1,275 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+Test run [36morg.scholarchain.entityresolution.R1ReportNotesSpec[0m started
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ReportNotesSpec[0m.[91mllm-path.json counts the answers applied by a shared key beside the cache entries[0m [90m0.415s[0m java.util.NoSuchElementException: key not found: appliedBySharedKey
+[90m    at [0m[90mscala.collection.MapOps.default[0m[90m([0m[90mMap.scala[0m:[90m289[0m[90m)[0m
+[90m    at [0m[90mscala.collection.MapOps.default$[0m[90m([0m[90mMap.scala[0m:[90m288[0m[90m)[0m
+[90m    at [0m[90mupickle.core.LinkedHashMap.default[0m[90m([0m[90mLinkedHashMap.scala[0m:[90m12[0m[90m)[0m
+[90m    at [0m[90mscala.collection.MapOps.apply[0m[90m([0m[90mMap.scala[0m:[90m176[0m[90m)[0m
+[90m    at [0m[90mscala.collection.MapOps.apply$[0m[90m([0m[90mMap.scala[0m:[90m175[0m[90m)[0m
+[90m    at [0m[90mupickle.core.LinkedHashMap.apply[0m[90m([0m[90mLinkedHashMap.scala[0m:[90m12[0m[90m)[0m
+[90m    at [0m[90mujson.Value$Selector$StringSelector.apply[0m[90m([0m[90mValue.scala[0m:[90m138[0m[90m)[0m
+[90m    at [0m[90mujson.Value.apply[0m[90m([0m[90mValue.scala[0m:[90m98[0m[90m)[0m
+[90m    at [0m[90mujson.Value.apply$[0m[90m([0m[90mValue.scala[0m:[90m9[0m[90m)[0m
+[90m    at [0m[90mujson.Obj.apply[0m[90m([0m[90mValue.scala[0m:[90m207[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ReportNotesSpec.$init$$$anonfun$1[0m[1m([0m[1mR1ReportNotesSpec.scala[0m:[1m109[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ReportNotesSpec[0m.[91mllm-path.json says answers applied >= calls[0m [90m0.012s[0m munit.FailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ReportNotesSpec.scala:117 abstention rate = (abstain + invalid_response) / answers. 'appliedInResolveRun' counts the decisions of the resolve output that carry an LLM answer; 'cacheEntries' counts the entries of the adjudication cache, applied or not.
+116:  test("llm-path.json says answers applied >= calls") {
+[7m117:    assert(llm("definition").str.contains("answers applied ≥ calls"), llm("definition").str)[0m
+118:    assert(llm("definition").str.contains("applied_by_shared_key"), llm("definition").str)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ReportNotesSpec.$init$$$anonfun$2[0m[1m([0m[1mR1ReportNotesSpec.scala[0m:[1m117[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ReportNotesSpec[0m.[91mevaluation.md shows the shared-key answers next to the cache entries and the rule[0m [90m0.003s[0m munit.FailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ReportNotesSpec.scala:122
+121:  test("evaluation.md shows the shared-key answers next to the cache entries and the rule") {
+[7m122:    assert(md.contains("1 by shared key"), md)[0m
+123:    assert(md.contains("answers applied ≥ calls"), md)
+# Entity-resolution evaluation
+
+Labeled pairs used: 0, unsure (left out): 0
+
+## researcher resolution
+
+Unsure labels left out of every metric: 0
+
+REJECTED on the exact-ID path (different identifiers, not scored): 0 pairs, of which labeled non-match 0, match 0. REJECTED by score: 0 pairs, of which labeled non-match 0, match 0.
+
+| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |
+|---|---|---|---|---|---|
+| all | 0 | n/a | n/a | n/a | n/a |
+| exact_id | 0 | n/a | n/a | n/a | n/a |
+| deterministic_bibliographic | 0 | n/a | n/a | n/a | n/a |
+| probabilistic | 0 | n/a | n/a | n/a | n/a |
+| llm_adjudicated | 0 | n/a | n/a | n/a | n/a |
+
+## work resolution
+
+Unsure labels left out of every metric: 0
+
+REJECTED on the exact-ID path (different identifiers, not scored): 0 pairs, of which labeled non-match 0, match 0. REJECTED by score: 0 pairs, of which labeled non-match 0, match 0.
+
+| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |
+|---|---|---|---|---|---|
+| all | 0 | n/a | n/a | n/a | n/a |
+| exact_id | 0 | n/a | n/a | n/a | n/a |
+| deterministic_bibliographic | 0 | n/a | n/a | n/a | n/a |
+| probabilistic | 0 | n/a | n/a | n/a | n/a |
+| llm_adjudicated | 0 | n/a | n/a | n/a | n/a |
+
+
+## Label corrections (P5-17)
+
+Corrections applied: 0 (no corrections file). The labels after corrections equal the frozen labels, so every `after` value below equals its `before` value.
+
+Corrected labels are written to `labels-corrected.csv` in this directory. Nothing is written next to the human labels.
+
+## Before and after, with 95% Wilson intervals
+
+Intervals are Wilson score intervals at 95%. `n` is the denominator: accepted pairs for precision, labeled matches for recall. Below n=30 the interval is marked `small n`. An interval with n=0 is undefined and is shown as such.
+
+### researcher
+
+| scope | metric | before (frozen labels) | after (corrected labels) |
+|---|---|---|---|
+| all | labeled pairs | 0 | 0 |
+| all | precision | undefined (n=0) | undefined (n=0) |
+| all | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| all | F1 | n/a | n/a |
+| all | coverage | n/a | n/a |
+| exact_id | labeled pairs | 0 | 0 |
+| exact_id | precision | undefined (n=0) | undefined (n=0) |
+| exact_id | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| exact_id | F1 | n/a | n/a |
+| exact_id | coverage | n/a | n/a |
+| deterministic_bibliographic | labeled pairs | 0 | 0 |
+| deterministic_bibliographic | precision | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | F1 | n/a | n/a |
+| deterministic_bibliographic | coverage | n/a | n/a |
+| probabilistic | labeled pairs | 0 | 0 |
+| probabilistic | precision | undefined (n=0) | undefined (n=0) |
+| probabilistic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| probabilistic | F1 | n/a | n/a |
+| probabilistic | coverage | n/a | n/a |
+| llm_adjudicated | labeled pairs | 0 | 0 |
+| llm_adjudicated | precision | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | F1 | n/a | n/a |
+| llm_adjudicated | coverage | n/a | n/a |
+
+### work
+
+| scope | metric | before (frozen labels) | after (corrected labels) |
+|---|---|---|---|
+| all | labeled pairs | 0 | 0 |
+| all | precision | undefined (n=0) | undefined (n=0) |
+| all | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| all | F1 | n/a | n/a |
+| all | coverage | n/a | n/a |
+| exact_id | labeled pairs | 0 | 0 |
+| exact_id | precision | undefined (n=0) | undefined (n=0) |
+| exact_id | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| exact_id | F1 | n/a | n/a |
+| exact_id | coverage | n/a | n/a |
+| deterministic_bibliographic | labeled pairs | 0 | 0 |
+| deterministic_bibliographic | precision | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | F1 | n/a | n/a |
+| deterministic_bibliographic | coverage | n/a | n/a |
+| probabilistic | labeled pairs | 0 | 0 |
+| probabilistic | precision | undefined (n=0) | undefined (n=0) |
+| probabilistic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| probabilistic | F1 | n/a | n/a |
+| probabilistic | coverage | n/a | n/a |
+| llm_adjudicated | labeled pairs | 0 | 0 |
+| llm_adjudicated | precision | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | F1 | n/a | n/a |
+| llm_adjudicated | coverage | n/a | n/a |
+
+## Held-out rule (P5-17)
+
+All labels are held-out. The policy, thresholds, weights and prompt were frozen before labeling. This evaluation tunes nothing. The threshold tables are descriptive only. A threshold read from them would be chosen with gold labels and would need a new policy version, reported as such.
+
+## LLM path (P5-19)
+
+- researcher: applied in the resolve run 2 answers, abstention rate 0.500; cache entries 1, abstention rate 0.000. Abstain reason codes (cache): {}. Invalid reasons (cache): {}
+- work: applied in the resolve run 1 answers, abstention rate 0.000; cache entries 1, abstention rate 0.000. Abstain reason codes (cache): {}. Invalid reasons (cache): {}
+
+Details in `llm-path.json`.
+
+False positives: 0 (see false-positives.csv). False negatives: 0 (see false-negatives.csv).
+
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ReportNotesSpec.$init$$$anonfun$3[0m[1m([0m[1mR1ReportNotesSpec.scala[0m:[1m122[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ReportNotesSpec[0m.[91mevaluation.md and evaluation.json say blocking recall on silver pairs is not informative[0m [90m0.003s[0m munit.FailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ReportNotesSpec.scala:128
+127:    val line = "blocking recall on silver pairs is not informative by construction"
+[7m128:    assert(md.contains(line), md)[0m
+129:    assert(md.contains("J05 collapses complete groups before J06"), md)
+# Entity-resolution evaluation
+
+Labeled pairs used: 0, unsure (left out): 0
+
+## researcher resolution
+
+Unsure labels left out of every metric: 0
+
+REJECTED on the exact-ID path (different identifiers, not scored): 0 pairs, of which labeled non-match 0, match 0. REJECTED by score: 0 pairs, of which labeled non-match 0, match 0.
+
+| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |
+|---|---|---|---|---|---|
+| all | 0 | n/a | n/a | n/a | n/a |
+| exact_id | 0 | n/a | n/a | n/a | n/a |
+| deterministic_bibliographic | 0 | n/a | n/a | n/a | n/a |
+| probabilistic | 0 | n/a | n/a | n/a | n/a |
+| llm_adjudicated | 0 | n/a | n/a | n/a | n/a |
+
+## work resolution
+
+Unsure labels left out of every metric: 0
+
+REJECTED on the exact-ID path (different identifiers, not scored): 0 pairs, of which labeled non-match 0, match 0. REJECTED by score: 0 pairs, of which labeled non-match 0, match 0.
+
+| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |
+|---|---|---|---|---|---|
+| all | 0 | n/a | n/a | n/a | n/a |
+| exact_id | 0 | n/a | n/a | n/a | n/a |
+| deterministic_bibliographic | 0 | n/a | n/a | n/a | n/a |
+| probabilistic | 0 | n/a | n/a | n/a | n/a |
+| llm_adjudicated | 0 | n/a | n/a | n/a | n/a |
+
+
+## Label corrections (P5-17)
+
+Corrections applied: 0 (no corrections file). The labels after corrections equal the frozen labels, so every `after` value below equals its `before` value.
+
+Corrected labels are written to `labels-corrected.csv` in this directory. Nothing is written next to the human labels.
+
+## Before and after, with 95% Wilson intervals
+
+Intervals are Wilson score intervals at 95%. `n` is the denominator: accepted pairs for precision, labeled matches for recall. Below n=30 the interval is marked `small n`. An interval with n=0 is undefined and is shown as such.
+
+### researcher
+
+| scope | metric | before (frozen labels) | after (corrected labels) |
+|---|---|---|---|
+| all | labeled pairs | 0 | 0 |
+| all | precision | undefined (n=0) | undefined (n=0) |
+| all | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| all | F1 | n/a | n/a |
+| all | coverage | n/a | n/a |
+| exact_id | labeled pairs | 0 | 0 |
+| exact_id | precision | undefined (n=0) | undefined (n=0) |
+| exact_id | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| exact_id | F1 | n/a | n/a |
+| exact_id | coverage | n/a | n/a |
+| deterministic_bibliographic | labeled pairs | 0 | 0 |
+| deterministic_bibliographic | precision | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | F1 | n/a | n/a |
+| deterministic_bibliographic | coverage | n/a | n/a |
+| probabilistic | labeled pairs | 0 | 0 |
+| probabilistic | precision | undefined (n=0) | undefined (n=0) |
+| probabilistic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| probabilistic | F1 | n/a | n/a |
+| probabilistic | coverage | n/a | n/a |
+| llm_adjudicated | labeled pairs | 0 | 0 |
+| llm_adjudicated | precision | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | F1 | n/a | n/a |
+| llm_adjudicated | coverage | n/a | n/a |
+
+### work
+
+| scope | metric | before (frozen labels) | after (corrected labels) |
+|---|---|---|---|
+| all | labeled pairs | 0 | 0 |
+| all | precision | undefined (n=0) | undefined (n=0) |
+| all | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| all | F1 | n/a | n/a |
+| all | coverage | n/a | n/a |
+| exact_id | labeled pairs | 0 | 0 |
+| exact_id | precision | undefined (n=0) | undefined (n=0) |
+| exact_id | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| exact_id | F1 | n/a | n/a |
+| exact_id | coverage | n/a | n/a |
+| deterministic_bibliographic | labeled pairs | 0 | 0 |
+| deterministic_bibliographic | precision | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | F1 | n/a | n/a |
+| deterministic_bibliographic | coverage | n/a | n/a |
+| probabilistic | labeled pairs | 0 | 0 |
+| probabilistic | precision | undefined (n=0) | undefined (n=0) |
+| probabilistic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| probabilistic | F1 | n/a | n/a |
+| probabilistic | coverage | n/a | n/a |
+| llm_adjudicated | labeled pairs | 0 | 0 |
+| llm_adjudicated | precision | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | F1 | n/a | n/a |
+| llm_adjudicated | coverage | n/a | n/a |
+
+## Held-out rule (P5-17)
+
+All labels are held-out. The policy, thresholds, weights and prompt were frozen before labeling. This evaluation tunes nothing. The threshold tables are descriptive only. A threshold read from them would be chosen with gold labels and would need a new policy version, reported as such.
+
+## LLM path (P5-19)
+
+- researcher: applied in the resolve run 2 answers, abstention rate 0.500; cache entries 1, abstention rate 0.000. Abstain reason codes (cache): {}. Invalid reasons (cache): {}
+- work: applied in the resolve run 1 answers, abstention rate 0.000; cache entries 1, abstention rate 0.000. Abstain reason codes (cache): {}. Invalid reasons (cache): {}
+
+Details in `llm-path.json`.
+
+False positives: 0 (see false-positives.csv). False negatives: 0 (see false-negatives.csv).
+
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ReportNotesSpec.$init$$$anonfun$4[0m[1m([0m[1mR1ReportNotesSpec.scala[0m:[1m128[0m[1m)[0m
+[32morg.scholarchain.entityresolution.R1ReportNotesSpec[0m: finished [90m0.491s[0m
+Test run [36morg.scholarchain.entityresolution.R1ReportNotesSpec[0m finished: [91m4 failed[0m, 0 ignored, 4 total [90m0.52s[0m
+[error] Failed: Total 4, Failed 4, Errors 0, Passed 0
+[error] Failed tests:
+[error] 	org.scholarchain.entityresolution.R1ReportNotesSpec
+[error] (entityResolution / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 2 s, completed Nov 18, 2026, 2:52:14 PM

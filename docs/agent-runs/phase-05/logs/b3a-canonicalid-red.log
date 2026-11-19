@@ -1,0 +1,95 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.entityresolution.CanonicalIdSpec[0m started
+[91m==> X [0m[91morg.scholarchain.entityresolution.CanonicalIdSpec[0m.[91mno two clusters that clustering keeps apart share a canonicalId[0m [90m0.306s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/CanonicalIdSpec.scala:151
+150:    val byCanon = a.values.groupBy(_.canonicalId).filter(_._2.size > 1)
+[7m151:    assertEquals(byCanon.map { case (c, xs) => c -> xs.map(_.entityId).toList.sorted }, Map.empty)[0m
+152:  }
+values are not the same
+[1m=> Obtained[0m
+HashMap(
+  "dblp:conf/c/Key" -> List(
+    "openalex:W901",
+    "openalex:W902"
+  ),
+  "doi:10.1000/shared" -> List(
+    "dblp:conf/c/WA",
+    "openalex:W900"
+  ),
+  "dblp:homepages/p/HannaPoe" -> List(
+    "sc-mention:v1:a580f5b2df5227df05118d8a0703fe3af12a8aec01def3d67dc9679be062a38e",
+    "sc-mention:v1:c697e44907efa0d7f433ecc3c64304a3abf656b8a712c0e1c584825c4e8d1944"
+  ),
+  "openalex:A77" -> List(
+    "sc-mention:v1:0687ff4954a402dceac59b22a94510e041a17945beb71ae35770c200f7a2df4a",
+    "sc-mention:v1:b2f88f2e6447259bf21cd6b98c0893006f71660dbb40ebbfd01c7379f3300cc8"
+  ),
+  "orcid:0000-0002-1825-0097" -> List(
+    "sc-mention:v1:23a67c0f53e6a122b20b15c28c7a60afddb331cf779eeba8976bf637045c4744",
+    "sc-mention:v1:23cca17a25d591e49083f24ba472828864c90ad5b6516a8158651452c44a54bd",
+    "sc-mention:v1:a09070cc5502cd1e9e86059a1bfc246d8bdef87ac16fb36982fb1b84fc0f12f1"
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Map()[0m
+[92m+HashMap([0m
+[92m+  "dblp:conf/c/Key" -> List([0m
+[92m+    "openalex:W901",[0m
+[92m+    "openalex:W902"[0m
+[92m+  ),[0m
+[92m+  "doi:10.1000/shared" -> List([0m
+[92m+    "dblp:conf/c/WA",[0m
+[92m+    "openalex:W900"[0m
+[92m+  ),[0m
+[92m+  "dblp:homepages/p/HannaPoe" -> List([0m
+[92m+    "sc-mention:v1:a580f5b2df5227df05118d8a0703fe3af12a8aec01def3d67dc9679be062a38e",[0m
+[92m+    "sc-mention:v1:c697e44907efa0d7f433ecc3c64304a3abf656b8a712c0e1c584825c4e8d1944"[0m
+[92m+  ),[0m
+[92m+  "openalex:A77" -> List([0m
+[92m+    "sc-mention:v1:0687ff4954a402dceac59b22a94510e041a17945beb71ae35770c200f7a2df4a",[0m
+[92m+    "sc-mention:v1:b2f88f2e6447259bf21cd6b98c0893006f71660dbb40ebbfd01c7379f3300cc8"[0m
+[92m+  ),[0m
+[92m+  "orcid:0000-0002-1825-0097" -> List([0m
+[92m+    "sc-mention:v1:23a67c0f53e6a122b20b15c28c7a60afddb331cf779eeba8976bf637045c4744",[0m
+[92m+    "sc-mention:v1:23cca17a25d591e49083f24ba472828864c90ad5b6516a8158651452c44a54bd",[0m
+[92m+    "sc-mention:v1:a09070cc5502cd1e9e86059a1bfc246d8bdef87ac16fb36982fb1b84fc0f12f1"[0m
+[92m+  )[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.CanonicalIdSpec.$init$$$anonfun$3[0m[1m([0m[1mCanonicalIdSpec.scala[0m:[1m151[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.CanonicalIdSpec[0m.[91ma shared identifier is taken by no cluster; each falls to its next rule[0m [90m0.005s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/CanonicalIdSpec.scala:165
+164:    // o1 and o3 hold only the shared ORCID: they fall to the hashed ID of their own member
+[7m165:    assertEquals(a(o1.id).canonicalId, hashed(o1))[0m
+166:    assertEquals(a(o3.id).canonicalId, hashed(o3))
+values are not the same
+[1m=> Obtained[0m
+orcid:0000-0002-1825-0097
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-sc-researcher:v1:59c5cf827ed2c05690f3dce935bc8a8b148be86ef26f8fb44ca26253850781db[0m
+[92m+orcid:0000-0002-1825-0097[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.CanonicalIdSpec.$init$$$anonfun$5[0m[1m([0m[1mCanonicalIdSpec.scala[0m:[1m165[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.CanonicalIdSpec[0m.[91mthe helper: the order, a shared identifier skipped, the fallback for each kind[0m [90m0.002s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/CanonicalIdSpec.scala:235
+234:    assertEquals(Clusterer.canonical(d, pv), h)
+[7m235:    assertEquals(Clusterer.canonical(d, pv, Set(h)), o)[0m
+236:    assertEquals(Clusterer.canonical(d, pv, Set(h, o)), "openalex:A1")
+values are not the same
+[1m=> Obtained[0m
+dblp:homepages/a/A
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-orcid:0000-0002-1825-0097[0m
+[92m+dblp:homepages/a/A[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.CanonicalIdSpec.$init$$$anonfun$9[0m[1m([0m[1mCanonicalIdSpec.scala[0m:[1m235[0m[1m)[0m
+[32morg.scholarchain.entityresolution.CanonicalIdSpec[0m: finished [90m0.543s[0m
+Test run [36morg.scholarchain.entityresolution.CanonicalIdSpec[0m finished: [91m3 failed[0m, 0 ignored, 7 total [90m0.56s[0m
+[error] Failed: Total 7, Failed 3, Errors 0, Passed 4
+[error] Failed tests:
+[error] 	org.scholarchain.entityresolution.CanonicalIdSpec
+[error] (entityResolution / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 7 s, completed Nov 18, 2026, 7:39:29 AM

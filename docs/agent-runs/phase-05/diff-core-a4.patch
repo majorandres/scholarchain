@@ -1,0 +1,96 @@
+diff --git a/pre-a4/modules/core/src/main/resources/scholarchain-defaults.conf b/post-a4/modules/core/src/main/resources/scholarchain-defaults.conf
+index d0d7406..f97bcb7 100644
+--- a/pre-a4/modules/core/src/main/resources/scholarchain-defaults.conf
++++ b/post-a4/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -40,6 +40,11 @@ scholarchain {
+     # Version of the adjudication system prompt file (E9); the file lives in the entity-resolution
+     # module resources.
+     promptVersion = "prompt-v1"
++    # Suspect-identifier guard (P5-6). A complete ORCID or OpenAlex-author exact group whose
++    # members span more than this many distinct normalized family-name keys is not trusted: its
++    # members become UNRESOLVED with reason suspect_identifier and it gives no must-link.
++    # Integer, at least 1.
++    maxFamilyNameKeysPerIdGroup = 2
+   }
+ 
+   algorithms {
+diff --git a/pre-a4/modules/core/src/main/resources/scholarchain.conf b/post-a4/modules/core/src/main/resources/scholarchain.conf
+index 098e8e5..af45d3b 100644
+--- a/pre-a4/modules/core/src/main/resources/scholarchain.conf
++++ b/post-a4/modules/core/src/main/resources/scholarchain.conf
+@@ -38,6 +38,7 @@ scholarchain {
+     rejectThreshold = ${?SCHOLARCHAIN_ER_REJECT_THRESHOLD}
+     maxAdjudicationsPerRun = ${?SCHOLARCHAIN_ER_MAX_ADJUDICATIONS}
+     promptVersion = ${?SCHOLARCHAIN_ER_PROMPT_VERSION}
++    maxFamilyNameKeysPerIdGroup = ${?SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP}
+   }
+ 
+   algorithms {
+diff --git a/pre-a4/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/post-a4/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index 5a71f4a..0568d4d 100644
+--- a/pre-a4/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/post-a4/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -60,7 +60,8 @@ final case class EntityResolutionConfig(
+     acceptThreshold: Double,
+     rejectThreshold: Double,
+     maxAdjudicationsPerRun: Int,
+-    promptVersion: String
++    promptVersion: String,
++    maxFamilyNameKeysPerIdGroup: Int
+ )
+ 
+ final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: Int)
+@@ -344,7 +345,8 @@ object ConfigLoader {
+           c.getDouble("entityResolution.acceptThreshold"),
+           c.getDouble("entityResolution.rejectThreshold"),
+           c.getInt("entityResolution.maxAdjudicationsPerRun"),
+-          c.getString("entityResolution.promptVersion")
++          c.getString("entityResolution.promptVersion"),
++          c.getInt("entityResolution.maxFamilyNameKeysPerIdGroup")
+         ),
+         algorithms = AlgorithmConfig(
+           BridgeConfig(
+@@ -427,6 +429,10 @@ object ConfigLoader {
+         c.entityResolution.maxAdjudicationsPerRun
+       ),
+       Checks.nonEmpty("entityResolution.promptVersion", c.entityResolution.promptVersion),
++      Checks.positive(
++        "entityResolution.maxFamilyNameKeysPerIdGroup",
++        c.entityResolution.maxFamilyNameKeysPerIdGroup
++      ),
+       Checks.positive("algorithms.bridge.topK", c.algorithms.bridge.topK),
+       Checks
+         .finiteNonNegative("algorithms.bridge.minEdgeWeight", c.algorithms.bridge.minEdgeWeight),
+diff --git a/pre-a4/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/post-a4/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index 38e6c1b..1b9d483 100644
+--- a/pre-a4/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/post-a4/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -277,7 +277,27 @@ class ConfigSpec extends munit.FunSuite {
+     assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_SKIP_SAME_SOURCE_PAIRS" -> "maybe")).isLeft)
+   }
+ 
+-  test("E9: llm.adjudicationModel, llm.adjudicationEffort and entityResolution.promptVersion") {
++  test("P5-6: entityResolution.maxFamilyNameKeysPerIdGroup defaults to 2, overrides, validates") {
++    assertEquals(loaded(fullEnv).entityResolution.maxFamilyNameKeysPerIdGroup, 2)
++    val o = loaded(fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> "5"))
++    assertEquals(o.entityResolution.maxFamilyNameKeysPerIdGroup, 5)
++    assertEquals(
++      loaded(
++        fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> "1")
++      ).entityResolution.maxFamilyNameKeysPerIdGroup,
++      1
++    )
++    List("0", "-1", "abc", "").foreach { v =>
++      val r = load(fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> v))
++      assert(r.isLeft, v)
++    }
++    val msg = load(fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> "0")).left
++      .getOrElse(Nil)
++      .mkString(" ")
++    assert(msg.contains("maxFamilyNameKeysPerIdGroup"), msg)
++  }
++
++  test("E9: llm.adjudicationModel,llm.adjudicationEffort and entityResolution.promptVersion") {
+     val c = loaded(fullEnv)
+     assertEquals(c.llm.adjudicationModel, "claude-haiku-5-5")
+     assertEquals(c.llm.adjudicationEffort, "low")

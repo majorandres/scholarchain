@@ -1,0 +1,31 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.entityresolution.adjudication.AdjudicationSpec[0m started
+[91m==> X [0m[91morg.scholarchain.entityresolution.adjudication.AdjudicationSpec[0m.[91mtwo candidates with the same canonical input both get the one entry written for the first[0m [90m0.04s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/adjudication/AdjudicationSpec.scala:395
+394:    val second = applier.apply(cand2)
+[7m395:    assertEquals(second.map(_.outcome), Some(MatchOutcome.Accepted))[0m
+396:    assert(second.get.reasons.contains("llm_shared_key_from:" + cand.candidateId))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = Accepted()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.adjudication.AdjudicationSpec.$init$$$anonfun$17[0m[1m([0m[1mAdjudicationSpec.scala[0m:[1m395[0m[1m)[0m
+[32morg.scholarchain.entityresolution.adjudication.AdjudicationSpec[0m: finished [90m0.325s[0m
+Test run [36morg.scholarchain.entityresolution.adjudication.AdjudicationSpec[0m finished: [91m1 failed[0m, 0 ignored, 32 total [90m0.341s[0m
+[error] Failed: Total 32, Failed 1, Errors 0, Passed 31
+[error] Failed tests:
+[error] 	org.scholarchain.entityresolution.adjudication.AdjudicationSpec
+[error] (entityResolution / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 8 s, completed Nov 18, 2026, 12:19:58 PM

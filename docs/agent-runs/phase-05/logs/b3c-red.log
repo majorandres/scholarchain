@@ -1,0 +1,51 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 5 Scala sources to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 8 Scala sources to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.entityresolution.SharedKeyResolveSpec[0m started
+[91m==> X [0m[91morg.scholarchain.entityresolution.SharedKeyResolveSpec[0m.[91ma candidate with the same canonical input as an entry gets its answer, with no entry of its own[0m [90m0.237s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/SharedKeyResolveSpec.scala:116
+115:    assertEquals((dA.outcome, dA.adjudicated), (MatchOutcome.Rejected, true))
+[7m116:    assertEquals((dB.outcome, dB.adjudicated), (MatchOutcome.Rejected, true))[0m
+117:    assert(dB.reasons.contains("llm_shared_key_from:" + cA.candidateId), dB.reasons.toString)
+values are not the same
+[1m=> Obtained[0m
+Tuple2(
+  _1 = Unresolved(),
+  _2 = false
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Tuple2(
+[91m-  _1 = Rejected(),[0m
+[91m-  _2 = true[0m
+[92m+  _1 = Unresolved(),[0m
+[92m+  _2 = false[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.SharedKeyResolveSpec.$init$$$anonfun$3[0m[1m([0m[1mSharedKeyResolveSpec.scala[0m:[1m116[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.SharedKeyResolveSpec[0m.[91mthe keys that `adjudicate --dry-run` reports as hits are the keys `resolve` applies[0m [90m0.116s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/SharedKeyResolveSpec.scala:149
+148:    val answered = List(cA, cB, cC).filter(c => decisionOf(out, c).adjudicated).map(_.candidateId)
+[7m149:    assertEquals(answered.toSet, hits.keySet)[0m
+150:  }
+values are not the same
+[1m=> Obtained[0m
+Set(
+  "sc-candidate:v1:bddd11d041c6e62ca6e356d3063e3ffd3a4ff0af5496f6f3bde505e87dd160cb"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Set(
+[91m-  "sc-candidate:v1:0a26b676df8ad9b823c553853cad1101ed86e24ee135c4b213294f33beace948",[0m
+   "sc-candidate:v1:bddd11d041c6e62ca6e356d3063e3ffd3a4ff0af5496f6f3bde505e87dd160cb"
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.SharedKeyResolveSpec.$init$$$anonfun$4[0m[1m([0m[1mSharedKeyResolveSpec.scala[0m:[1m149[0m[1m)[0m
+[32morg.scholarchain.entityresolution.SharedKeyResolveSpec[0m: finished [90m0.381s[0m
+Test run [36morg.scholarchain.entityresolution.SharedKeyResolveSpec[0m finished: [91m2 failed[0m, 0 ignored, 3 total [90m0.396s[0m
+[error] Failed: Total 3, Failed 2, Errors 0, Passed 1
+[error] Failed tests:
+[error] 	org.scholarchain.entityresolution.SharedKeyResolveSpec
+[error] (entityResolution / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 17 s, completed Nov 18, 2026, 1:17:06 PM

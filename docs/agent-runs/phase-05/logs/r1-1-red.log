@@ -1,0 +1,163 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 5 Scala sources to /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m started
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m.[91meach kind has an exact_group_check row with its own confusion matrix and n[0m [90m0.361s[0m munit.FailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala:139 no exact_group_check row for researcher
+138:    val k = json(section)(kind)
+[7m139:    assert(k.obj.contains("exact_group_check"), "no exact_group_check row for " + kind)[0m
+140:    k("exact_group_check")
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ExactGroupCheckSpec.checks[0m[1m([0m[1mR1ExactGroupCheckSpec.scala[0m:[1m139[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ExactGroupCheckSpec.$init$$$anonfun$1[0m[1m([0m[1mR1ExactGroupCheckSpec.scala[0m:[1m144[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m.[91mall, per-path and recall rows count only pairs with a decision record[0m [90m0.014s[0m munit.ComparisonFailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala:160
+159:    val all = json("resolutionBefore")("researcher")("all")
+[7m160:    assertEquals(num(all("labeledPairs")), 4) // rp1, rp2, rp3, re1[0m
+161:    assertEquals(num(all("confusionMatrix")("match")("ACCEPTED")), 2) // rp1, re1
+values are not the same
+[1m=> Obtained[0m
+7
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-4[0m
+[92m+7[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ExactGroupCheckSpec.$init$$$anonfun$2[0m[1m([0m[1mR1ExactGroupCheckSpec.scala[0m:[1m160[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m.[91mthe after rows (P5-17) are split the same way[0m [90m0.001s[0m munit.FailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala:139 no exact_group_check row for researcher
+138:    val k = json(section)(kind)
+[7m139:    assert(k.obj.contains("exact_group_check"), "no exact_group_check row for " + kind)[0m
+140:    k("exact_group_check")
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ExactGroupCheckSpec.checks[0m[1m([0m[1mR1ExactGroupCheckSpec.scala[0m:[1m139[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ExactGroupCheckSpec.$init$$$anonfun$3[0m[1m([0m[1mR1ExactGroupCheckSpec.scala[0m:[1m175[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m.[91mevaluation.md has the exact_group_check row, and the recall statement says recorded only[0m [90m0.001s[0m munit.FailException: modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala:183
+182:    val md = Files.readString(root.resolve("out").resolve("evaluation.md"))
+[7m183:    assert(md.contains("exact_group_check"), md)[0m
+184:    assert(json("recallStatement").str.contains("decision record"), json("recallStatement").str)
+# Entity-resolution evaluation
+
+Labeled pairs used: 10, unsure (left out): 0
+
+## researcher resolution
+
+Unsure labels left out of every metric: 0
+
+REJECTED on the exact-ID path (different identifiers, not scored): 0 pairs, of which labeled non-match 0, match 0. REJECTED by score: 1 pairs, of which labeled non-match 1, match 0.
+
+| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |
+|---|---|---|---|---|---|
+| all | 7 | 0.750 | 0.600 | 0.667 | 0.714 |
+| exact_id | 4 | 0.667 | 0.667 | 0.667 | 0.750 |
+| deterministic_bibliographic | 0 | n/a | n/a | n/a | n/a |
+| probabilistic | 3 | 1.000 | 0.500 | 0.667 | 0.667 |
+| llm_adjudicated | 0 | n/a | n/a | n/a | n/a |
+
+## work resolution
+
+Unsure labels left out of every metric: 0
+
+REJECTED on the exact-ID path (different identifiers, not scored): 0 pairs, of which labeled non-match 0, match 0. REJECTED by score: 0 pairs, of which labeled non-match 0, match 0.
+
+| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |
+|---|---|---|---|---|---|
+| all | 3 | 1.000 | 0.667 | 0.800 | 0.667 |
+| exact_id | 2 | 1.000 | 1.000 | 1.000 | 1.000 |
+| deterministic_bibliographic | 0 | n/a | n/a | n/a | n/a |
+| probabilistic | 1 | n/a | 0.000 | n/a | 0.000 |
+| llm_adjudicated | 0 | n/a | n/a | n/a | n/a |
+
+
+## Label corrections (P5-17)
+
+Corrections applied: 0 (no corrections file). The labels after corrections equal the frozen labels, so every `after` value below equals its `before` value.
+
+Corrected labels are written to `labels-corrected.csv` in this directory. Nothing is written next to the human labels.
+
+## Before and after, with 95% Wilson intervals
+
+Intervals are Wilson score intervals at 95%. `n` is the denominator: accepted pairs for precision, labeled matches for recall. Below n=30 the interval is marked `small n`. An interval with n=0 is undefined and is shown as such.
+
+### researcher
+
+| scope | metric | before (frozen labels) | after (corrected labels) |
+|---|---|---|---|
+| all | labeled pairs | 7 | 7 |
+| all | precision | 0.750 [0.301, 0.954] n=4 (small n) | 0.750 [0.301, 0.954] n=4 (small n) |
+| all | recall (among candidate pairs) | 0.600 [0.231, 0.882] n=5 (small n) | 0.600 [0.231, 0.882] n=5 (small n) |
+| all | F1 | 0.667 | 0.667 |
+| all | coverage | 0.714 | 0.714 |
+| exact_id | labeled pairs | 4 | 4 |
+| exact_id | precision | 0.667 [0.208, 0.939] n=3 (small n) | 0.667 [0.208, 0.939] n=3 (small n) |
+| exact_id | recall (among candidate pairs) | 0.667 [0.208, 0.939] n=3 (small n) | 0.667 [0.208, 0.939] n=3 (small n) |
+| exact_id | F1 | 0.667 | 0.667 |
+| exact_id | coverage | 0.750 | 0.750 |
+| deterministic_bibliographic | labeled pairs | 0 | 0 |
+| deterministic_bibliographic | precision | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | F1 | n/a | n/a |
+| deterministic_bibliographic | coverage | n/a | n/a |
+| probabilistic | labeled pairs | 3 | 3 |
+| probabilistic | precision | 1.000 [0.207, 1.000] n=1 (small n) | 1.000 [0.207, 1.000] n=1 (small n) |
+| probabilistic | recall (among candidate pairs) | 0.500 [0.095, 0.905] n=2 (small n) | 0.500 [0.095, 0.905] n=2 (small n) |
+| probabilistic | F1 | 0.667 | 0.667 |
+| probabilistic | coverage | 0.667 | 0.667 |
+| llm_adjudicated | labeled pairs | 0 | 0 |
+| llm_adjudicated | precision | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | F1 | n/a | n/a |
+| llm_adjudicated | coverage | n/a | n/a |
+
+### work
+
+| scope | metric | before (frozen labels) | after (corrected labels) |
+|---|---|---|---|
+| all | labeled pairs | 3 | 3 |
+| all | precision | 1.000 [0.342, 1.000] n=2 (small n) | 1.000 [0.342, 1.000] n=2 (small n) |
+| all | recall (among candidate pairs) | 0.667 [0.208, 0.939] n=3 (small n) | 0.667 [0.208, 0.939] n=3 (small n) |
+| all | F1 | 0.800 | 0.800 |
+| all | coverage | 0.667 | 0.667 |
+| exact_id | labeled pairs | 2 | 2 |
+| exact_id | precision | 1.000 [0.342, 1.000] n=2 (small n) | 1.000 [0.342, 1.000] n=2 (small n) |
+| exact_id | recall (among candidate pairs) | 1.000 [0.342, 1.000] n=2 (small n) | 1.000 [0.342, 1.000] n=2 (small n) |
+| exact_id | F1 | 1.000 | 1.000 |
+| exact_id | coverage | 1.000 | 1.000 |
+| deterministic_bibliographic | labeled pairs | 0 | 0 |
+| deterministic_bibliographic | precision | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| deterministic_bibliographic | F1 | n/a | n/a |
+| deterministic_bibliographic | coverage | n/a | n/a |
+| probabilistic | labeled pairs | 1 | 1 |
+| probabilistic | precision | undefined (n=0) | undefined (n=0) |
+| probabilistic | recall (among candidate pairs) | 0.000 [0.000, 0.793] n=1 (small n) | 0.000 [0.000, 0.793] n=1 (small n) |
+| probabilistic | F1 | n/a | n/a |
+| probabilistic | coverage | 0.000 | 0.000 |
+| llm_adjudicated | labeled pairs | 0 | 0 |
+| llm_adjudicated | precision | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | recall (among candidate pairs) | undefined (n=0) | undefined (n=0) |
+| llm_adjudicated | F1 | n/a | n/a |
+| llm_adjudicated | coverage | n/a | n/a |
+
+## Held-out rule (P5-17)
+
+All labels are held-out. The policy, thresholds, weights and prompt were frozen before labeling. This evaluation tunes nothing. The threshold tables are descriptive only. A threshold read from them would be chosen with gold labels and would need a new policy version, reported as such.
+
+## LLM path (P5-19)
+
+- researcher: applied in the resolve run 0 answers, abstention rate n/a; cache entries 0, abstention rate n/a. Abstain reason codes (cache): {}. Invalid reasons (cache): {}
+- work: applied in the resolve run 0 answers, abstention rate n/a; cache entries 0, abstention rate n/a. Abstain reason codes (cache): {}. Invalid reasons (cache): {}
+
+Details in `llm-path.json`.
+
+False positives: 1 (see false-positives.csv). False negatives: 3 (see false-negatives.csv).
+
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.entityresolution.R1ExactGroupCheckSpec.$init$$$anonfun$4[0m[1m([0m[1mR1ExactGroupCheckSpec.scala[0m:[1m183[0m[1m)[0m
+[32morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m: finished [90m0.398s[0m
+Test run [36morg.scholarchain.entityresolution.R1ExactGroupCheckSpec[0m finished: [91m4 failed[0m, 0 ignored, 4 total [90m0.423s[0m
+[error] Failed: Total 4, Failed 4, Errors 0, Passed 0
+[error] Failed tests:
+[error] 	org.scholarchain.entityresolution.R1ExactGroupCheckSpec
+[error] (entityResolution / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 8 s, completed Nov 18, 2026, 2:51:45 PM

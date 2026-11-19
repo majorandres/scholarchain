@@ -1,0 +1,328 @@
+diff --git a/baseline/tests/adversarial/CommonNamesSpec.scala b/current/tests/adversarial/CommonNamesSpec.scala
+index 467e27c..09f0738 100644
+--- a/baseline/tests/adversarial/CommonNamesSpec.scala
++++ b/current/tests/adversarial/CommonNamesSpec.scala
+@@ -97,30 +97,96 @@ class CommonNamesSpec extends SerialSuite {
+     assertEquals(c.j08.counter(C.EmittedPairs), (Plain + 6 + 4).toLong)
+   }
+ 
++  /** A DBLP disambiguation page for the bare name "Wei Wang" (a non-person homepage, P4-24). */
++  private lazy val nonPerson: org.scholarchain.hadoop.JobResult = {
++    val npDir = dir.resolve("np")
++    val page =
++      "<www mdate=\"2024-01-01\" key=\"homepages/cn/d/Disamb\" publtype=\"disambiguation\">" +
++        "<author>Wei Wang</author><title>Home Page</title></www>"
++    val f = writeLatin1(npDir.resolve("in").resolve("np.xml"), dblpDocument(page))
++    ok(
++      DblpExtractJob.run(
++        localConf(npDir),
++        params(npDir, "common-np"),
++        List(f.toString),
++        inputLabels = List(DblpFixtureLabel)
++      )
++    )
++  }
++
++  // E1 (decided): every DBLP mention gets one exact `dblpname` key (its raw name, suffix kept),
++  // except a mention whose name belongs to a non-person homepage (read from J01
++  // `non-person-homepages/`). 412 mentions: 202 are the bare "Wei Wang" (200 + 2 in paper Four).
+   test(
+-    "ADV-5.06 only an exact ORCID links mentions: 2 of the 'Wei Wang 0001' mentions, not S4 or the plain ones"
++    "ADV-5.06a E1: without non-person homepages every mention gets a dblpname key: 412 + 3 ORCID = 415"
+   ) {
++    val dir2 = dir.resolve("ids-a")
++    val p = params(dir2, "common-ids-a")
++    val conf = localConf(dir2)
++    val j03 =
++      ok(ExactIdentifierIndexJob.run(conf, p, Nil, List(c.j01.outputPath + "author-mentions"), Nil))
++    assertEquals(j03.counter(C.DblpnameMentionKeys), mentions.size.toLong)
++    assertEquals(j03.counter(C.DblpnameExcludedMentionNames), 0L)
++    assertEquals(j03.counter(C.IndexEntries), mentions.size.toLong + 3L) // 412 + orcid X x2, Z x1
++    assertEquals(Out.index(j03).count(_._1.startsWith("orcid:")), 3)
++  }
++
++  test(
++    "ADV-5.06 E1: a disambiguation page keeps the bare 'Wei Wang' out of dblpname; suffixed names and ORCIDs stay"
++  ) {
++    assertEquals(nonPerson.counter(C.NonPersonHomepages), 1L)
+     val dir2 = dir.resolve("ids")
+     val p = params(dir2, "common-ids")
+     val conf = localConf(dir2)
+     val j03 =
+-      ok(ExactIdentifierIndexJob.run(conf, p, Nil, List(c.j01.outputPath + "author-mentions"), Nil))
+-    assertEquals(j03.counter(C.IndexEntries), 3L) // orcid X twice, orcid Z once
++      ok(
++        ExactIdentifierIndexJob.run(
++          conf,
++          p,
++          Nil,
++          List(c.j01.outputPath + "author-mentions"),
++          Nil,
++          List(nonPerson.outputPath + "non-person-homepages")
++        )
++      )
++    val bare = mentions.count(_.rawName == "Wei Wang")
++    assertEquals(bare, Plain + 2)
++    assertEquals(j03.counter(C.DblpnameExcludedMentionNames), bare.toLong)
++    assertEquals(j03.counter(C.DblpnameMentionKeys), (mentions.size - bare).toLong)
++    assertEquals(j03.counter(C.IndexEntries), (mentions.size - bare).toLong + 3L)
++    val keys = Out.index(j03).map(_._1)
++    assert(!keys.contains("dblpname:Wei Wang"), "a disambiguation name gets no dblpname identity")
++    assertEquals(keys.count(_ == "dblpname:Wei Wang 0001"), 4) // Four, S1, S2, S4
++    assertEquals(keys.count(_ == "dblpname:Wei Wang 0002"), 2) // Four, S3
++    assertEquals(keys.count(_.startsWith("orcid:")), 3) // orcid X twice, orcid Z once
++
+     val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
+     val matches = Out.groups(j04, "exact-matches")
+-    assertEquals(matches.map(_.identifier), List("orcid:" + orcidX))
++    // ORCID X still links exactly S1 and S2; the exact dblp name now also links the 0001 and 0002
++    // mentions, which is the decided E1 identity rule (dblp: one name string per person). The
++    // bare name is never grouped: nothing is merged by an ambiguous name.
++    assertEquals(
++      matches.map(_.identifier).sorted,
++      List("dblpname:Wei Wang 0001", "dblpname:Wei Wang 0002", "orcid:" + orcidX)
++    )
+     assertEquals(Out.groups(j04, "exact-conflicts"), Nil)
+     val byId = mentions.map(m => m.mentionId -> m).toMap
+-    val members = matches.head.members.map(m => byId(m._2))
++    val orcidGroup = matches.find(_.identifier == "orcid:" + orcidX).get
++    val members = orcidGroup.members.map(m => byId(m._2))
+     assertEquals(members.map(_.workId).sorted, List("dblp:conf/cn/S1", "dblp:conf/cn/S2"))
+     assert(members.forall(_.rawName == "Wei Wang 0001"))
+-    assertEquals(j04.counter("UNMATCHED_KEYS"), 1L) // orcid Z has one mention only
++    // orcid Z, plus every dblpname key held by one mention only
++    assertEquals(j04.counter("UNMATCHED_KEYS"), 1L + (mentions.size - bare - 6).toLong)
+     val inAnyGroup = matches.flatMap(_.members.map(_._2)).toSet
+-    val s4 = mentions.find(m => m.workId == "dblp:conf/cn/S4" && m.rawName == "Wei Wang 0001").get
+     assert(
+-      !inAnyGroup.contains(s4.mentionId),
+-      "same name and suffix without ORCID must not be linked"
++      mentions.filter(_.rawName == "Wei Wang").forall(m => !inAnyGroup.contains(m.mentionId)),
++      "the bare, ambiguous name must not link any mention"
+     )
++    // S4 is a 0001 mention without ORCID: it joins only the exact-name group, never the ORCID group
++    val s4 = mentions.find(m => m.workId == "dblp:conf/cn/S4" && m.rawName == "Wei Wang 0001").get
++    assert(!orcidGroup.members.exists(_._2 == s4.mentionId))
++    val nameGroup = matches.find(_.identifier == "dblpname:Wei Wang 0001").get
++    assert(nameGroup.members.exists(_._2 == s4.mentionId))
+   }
+ 
+   test("ADV-5.07 AuthorPaperRecords keep the name as the paper printed it") {
+diff --git a/baseline/tests/adversarial/DuplicateIdentifierSpec.scala b/current/tests/adversarial/DuplicateIdentifierSpec.scala
+index 9ea35cf..41e97b3 100644
+--- a/baseline/tests/adversarial/DuplicateIdentifierSpec.scala
++++ b/current/tests/adversarial/DuplicateIdentifierSpec.scala
+@@ -334,14 +334,36 @@ class DuplicateIdentifierSpec extends SerialSuite {
+   }
+ 
+   test(
+-    "ADV-4.11 nothing is merged by name: 'Wei Wang 0001/0002/plain' without IDs are not indexed"
++    "ADV-4.11 E1: an ID-less mention gets no external-ID entry, only its exact dblpname key; non-DBLP mentions get none"
+   ) {
+-    val indexed = Out.index(normal.j03).filter(_._2 == "MENTION").map(_._3).toSet
+-    val mentionsWithoutId = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions")
+-      .filter(_.externalIds.isEmpty)
+-      .map(_.mentionId)
++    val mentionsAll = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions") ++
++      read[org.scholarchain.core.AuthorMention](normal.j02, "author-mentions")
++    val entries = Out.index(normal.j03).filter(_._2 == "MENTION")
++    val mentionsWithoutId = mentionsAll
++      .filter(m => m.externalIds.isEmpty && m.provenance.sourceDataset == SourceType.Dblp)
+     assert(mentionsWithoutId.nonEmpty)
+-    assert(mentionsWithoutId.forall(!indexed.contains(_)))
++    // no ID is fabricated: an ID-less DBLP mention has exactly one entry, its dblpname key
++    mentionsWithoutId.foreach { m =>
++      val keys = entries.filter(_._3 == m.mentionId).map(_._1)
++      assertEquals(keys, List("dblpname:" + m.rawName), "mention " + m.mentionId)
++    }
++    // one dblpname key per DBLP mention: the name is the raw dblp name, suffix kept
++    val dblpMentions = mentionsAll.filter(_.provenance.sourceDataset == SourceType.Dblp)
++    dblpMentions.foreach { m =>
++      val names = entries.filter(e => e._3 == m.mentionId && e._1.startsWith("dblpname:"))
++      assertEquals(names.map(_._1), List("dblpname:" + m.rawName), "mention " + m.mentionId)
++    }
++    // no dblpname key for an OpenAlex mention, whatever its display name
++    val nonDblp = mentionsAll.filterNot(_.provenance.sourceDataset == SourceType.Dblp)
++    assert(nonDblp.nonEmpty)
++    nonDblp.foreach { m =>
++      assert(!entries.exists(e => e._3 == m.mentionId && e._1.startsWith("dblpname:")), m.mentionId)
++    }
++    // the OpenAlex "Wei Wang" does not join the DBLP "Wei Wang 0001/0002": nothing is merged by name
++    val ww = Out.groups(normal.j04, "exact-matches").map(_.identifier)
++    assert(!ww.contains("dblpname:Wei Wang"))
++    assertEquals(normal.j03.counter(C.DblpnameMentionKeys), dblpMentions.size.toLong)
++    assertEquals(normal.j03.counter(C.DblpnameExcludedMentionNames), 0L)
+     // the two DBLP Wei Wang mentions carry the same ORCID: they are grouped by ORCID, with their
+     // distinct names (suffix 0001 / 0002) untouched
+     val names = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions")
+@@ -351,6 +373,41 @@ class DuplicateIdentifierSpec extends SerialSuite {
+     assertEquals(names, List("Wei Wang 0001", "Wei Wang 0002"))
+   }
+ 
++  test(
++    "ADV-4.11b E1: a non-person (disambiguation) name gets no dblpname key; a person homepage and a mention with the exact name share one"
++  ) {
++    val dir = tempDir("dup-np")
++    val p = params(dir, "dup-np")
++    val conf = localConf(dir)
++    val f = writeLatin1(
++      dir.resolve("in").resolve("np.xml"),
++      dblpDocument(
++        paper("conf/dup/N1", "Np one", au("Pin Chen") + au("Real Person")),
++        rec("www", "homepages/dup/c/Chen", "2024-01-01", au("Pin Chen") + "<title>Home</title>")
++          .replace("<www ", "<www publtype=\"disambiguation\" "),
++        rec("www", "homepages/dup/r/Real", "2024-01-01", au("Real Person") + "<title>Home</title>")
++      )
++    ).toString
++    val j01 = ok(DblpExtractJob.run(conf, p, List(f), inputLabels = List(DblpFixtureLabel)))
++    val j03 = ok(
++      ExactIdentifierIndexJob.run(
++        conf,
++        p,
++        Nil,
++        List(j01.outputPath + "author-mentions"),
++        List(j01.outputPath + "researchers"),
++        List(j01.outputPath + "non-person-homepages")
++      )
++    )
++    val keys = Out.index(j03).map(_._1)
++    assert(!keys.contains("dblpname:Pin Chen"), "disambiguation name must not be indexed")
++    assertEquals(j03.counter(C.DblpnameExcludedMentionNames), 1L)
++    assertEquals(keys.count(_ == "dblpname:Real Person"), 2) // the mention and the homepage
++    val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
++    val g = Out.groups(j04, "exact-matches").find(_.identifier == "dblpname:Real Person").get
++    assertEquals(g.members.map(_._1).sorted, List("MENTION", "RESEARCHER"))
++  }
++
+   test("ADV-4.12 every identifier key appears in exactly one of exact-matches / exact-conflicts") {
+     val m = Out.groups(normal.j04, "exact-matches").map(_.identifier)
+     val c = Out.groups(normal.j04, "exact-conflicts").map(_.identifier)
+diff --git a/baseline/tests/adversarial/SpilledCollapseSpec.scala b/current/tests/adversarial/SpilledCollapseSpec.scala
+index da259cd..8923a20 100644
+--- a/baseline/tests/adversarial/SpilledCollapseSpec.scala
++++ b/current/tests/adversarial/SpilledCollapseSpec.scala
+@@ -74,13 +74,34 @@ class SpilledCollapseSpec extends SerialSuite {
+     )
+   }
+ 
++  // Part C: p and q share the ORCID and the year 2010, so they meet in the same finer-level block
++  // with u (no ORCID, 2010). w (1970) makes the level-0 block spill: p, u, w are three blocked
++  // members above the cap 2 (q is collapsed in it, and the collapse is void in a spilled block).
++  private def surnameC(i: Int) = "Zq" + letters(i)
++
++  private val worksC: List[String] = (0 until scenarios).toList.flatMap { i =>
++    val name = "Fa " + surnameC(i)
++    val o = Some(orcid(3, i))
++    // E1 (J03 `dblpname`): the exact dblp name is an identity key, so mentions that share the exact
++    // name form an exact group of their own. The blocking key strips the four-digit dblp suffix, so
++    // u ("... 0001") and w ("... 0002") still block with p and q, but differ as exact dblp names.
++    // Only p and q (the same name and the same ORCID) form an exact group; u and w stay unlinked.
++    List(
++      work("conf/sp/C" + i + "p", name, o, 2010, venue = true),
++      work("conf/sp/C" + i + "q", name, o, 2010, venue = true),
++      work("conf/sp/C" + i + "u", name + " 0001", None, 2010, venue = true),
++      work("conf/sp/C" + i + "w", name + " 0002", None, 1970, venue = true)
++    )
++  }
++
+   private lazy val dir = tempDir("spill-collapse")
+   private lazy val p4 = params(dir, "spill", 1, maxBlock = 2)
+   private lazy val p5 = params(dir, "spill", 2, maxBlock = 2)
+   private lazy val conf = localConf(dir)
+ 
+   private lazy val run = {
+-    val f = writeLatin1(dir.resolve("in").resolve("s.xml"), dblpDocument((worksA ++ worksB)*))
++    val f =
++      writeLatin1(dir.resolve("in").resolve("s.xml"), dblpDocument((worksA ++ worksB ++ worksC)*))
+     val j01 = ok(
+       DblpExtractJob.run(conf, p4, List(f.toString), inputLabels = List(DblpFixtureLabel))
+     )
+@@ -115,9 +136,29 @@ class SpilledCollapseSpec extends SerialSuite {
+       .map(ujson.read(_))
+       .map(v => v("workId").str -> v("mentionId").str)
+       .toMap
++    // the same J05 chain with the collapse disabled: no exact-group input (all else identical)
++    val p5off = params(dir, "spill", 3, maxBlock = 2)
++    val j05off = BlockingKeyJob.run(
++      conf,
++      p5off,
++      List(j07.outputPath + "mention-blocking-inputs"),
++      List(j07.outputPath + "work-blocking-inputs"),
++      Nil,
++      Nil
++    )
++    assert(j05off.rounds.forall(_.success), j05off.rounds.map(_.diagnostics).mkString("; "))
++    offResult = j05off
+     (j04, j05, mentionOf)
+   }
+ 
++  private var offResult: org.scholarchain.hadoop.BlockingResult = _
++
++  private def setsOf(r: org.scholarchain.hadoop.BlockingResult): List[Set[String]] =
++    r.rounds
++      .flatMap(x => lines(x.outputPath, "blocks"))
++      .map(upickle.default.read[BlockRecord](_))
++      .map(_.members.map(_.entityId).toSet)
++
+   private def mention(key: String): String = run._3("dblp:conf/sp/" + key)
+ 
+   private def blockSets: List[Set[String]] =
+@@ -140,6 +181,18 @@ class SpilledCollapseSpec extends SerialSuite {
+       assert(!g.truncated)
+       assert(matches.exists(_.identifier == "orcid:" + orcid(2, i)))
+     }
++    // E1 fixture guard (scenario C): u and w differ from p and q as exact dblp names, so they are
++    // in no exact group, and the only group of p and q is the ORCID pair (plus its dblpname twin)
++    val allMembers = (matches ++ Out.groups(run._1, "exact-conflicts")).map(g => g.identifier -> g)
++    (0 until scenarios).foreach { i =>
++      val k = "C" + i
++      val (p, q, u, w) = (mention(k + "p"), mention(k + "q"), mention(k + "u"), mention(k + "w"))
++      val withUW = allMembers.filter(_._2.members.exists(m => m._2 == u || m._2 == w))
++      assertEquals(withUW.map(_._1), Nil, "u or w is in an exact group in scenario " + i)
++      val ofP = allMembers.filter(_._2.members.exists(_._2 == p))
++      assert(ofP.forall(_._2.members.map(_._2).toSet == Set(p, q)), "p's groups are not {p, q}")
++      assert(ofP.exists(_._1 == "orcid:" + orcid(3, i)))
++    }
+   }
+ 
+   test("ADV-10.01 (P4-21) a member collapsed in a spilled block meets its no-ID partner later") {
+@@ -161,14 +214,32 @@ class SpilledCollapseSpec extends SerialSuite {
+   }
+ 
+   test(
+-    "ADV-10.02 (P4-21) the exact pair is still collapsed at the finer level, not blocked twice"
++    "ADV-10.02 (P4-21) p and q reach the same finer-level block and the exact pair collapses there"
+   ) {
+-    // p and q are in different year buckets, so they never share a final block
+-    val sets = blockSets
+-    (0 until scenarios).foreach { i =>
+-      val k = "A" + i
+-      assert(!sets.exists(s => s(mention(k + "p")) && s(mention(k + "q"))))
+-    }
++    def check(sets: List[Set[String]], collapsing: Boolean): Unit =
++      (0 until scenarios).foreach { i =>
++        val k = "C" + i
++        val (p, q, u) = (mention(k + "p"), mention(k + "q"), mention(k + "u"))
++        // the pair is never blocked together (a collapse drops one of them from the block)
++        assert(!sets.exists(s => s(p) && s(q)), "p and q share a block in scenario " + i)
++        val withU = sets.filter(s => s(u) && (s(p) || s(q)))
++        if (collapsing)
++          assert(
++            withU.exists(s => s == Set(p, u) || s == Set(q, u)),
++            "no finer block holds u and exactly one of p, q in scenario " + i
++          )
++        else
++          assert(withU.isEmpty, "collapse disabled but a bounded block formed in scenario " + i)
++      }
++    val on = blockSets
++    // the collapse really ran (final drops) and the level-0 block really spilled
++    assert(run._2.counter("EXACT_GROUP_MEMBERS_COLLAPSED") >= scenarios.toLong)
++    assert(run._2.counter("OVERSIZE_BLOCKS") >= scenarios.toLong)
++    check(on, collapsing = true)
++    // same fixture, collapse disabled (no exact-group input): p, q, u form a block of three,
++    // above the cap, so there is no bounded block {x, u} and no collapse is counted
++    assertEquals(offResult.counter("EXACT_GROUP_MEMBERS_COLLAPSED"), 0L)
++    check(setsOf(offResult), collapsing = false)
+   }
+ 
+   test("ADV-10.03 (P4-21) at the last level an oversize block lists its collapsed members too") {

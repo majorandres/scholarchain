@@ -1,0 +1,1940 @@
+diff --git a/baseline/modules/hadoop/README.md b/current/modules/hadoop/README.md
+index 8ed90b3..5e8b1b4 100644
+--- a/baseline/modules/hadoop/README.md
++++ b/current/modules/hadoop/README.md
+@@ -17,8 +17,10 @@ DBLP XML (.xml, .xml.bz2, .xml.gz) --J01--> works, author-mentions, researchers,
+                                             non-person-homepages
+ OpenAlex / Crossref / ORCID JSONL  --J02--> works, author-mentions, researchers, venues, institutions,
+                                             topics, work-topic-links, affiliation-links,
++                                            work-links (OpenAlex `ids.arxiv`, when present),
+                                             source-record-details
+-works + author-mentions + researchers (J01, J02) --J03--> identifier-index
++works + author-mentions + researchers (J01, J02)
++  + non-person-homepages + work-links (J01, J02)  --J03--> identifier-index
+ identifier-index                                  --J04--> exact-matches, exact-conflicts,
+                                                            exact-truncated, oversize-groups
+ works + author-mentions (J01, J02)                --J07--> publication-teams, author-papers,
+@@ -81,7 +83,7 @@ compression, partitioning and output paths come out the same.
+ | Provenance | Every record carries `Provenance(sourceDataset, snapshot, sourceRecordId, runId, policyVersion, schemaVersion)`. Policy versions: `hadoop-j01-dblp-extract-v1`, `hadoop-j02-source-normalize-v1`, `hadoop-j03-exact-identifier-index-v1`, `hadoop-j04-exact-identifier-join-v1`, `hadoop-j05-blocking-key-v1`, `hadoop-j06-candidate-join-v1`, `hadoop-j07-publication-team-v1`, `hadoop-j08-coauthor-pair-expansion-v1`, `hadoop-j09-graph-candidate-export-v1`. |
+ | Rejects | `rejects/<reason>/` below the job output, a `RejectRecord` (schemaVersion 1) per rejected record: job, reason, source dataset, snapshot, source record ID, detail, a clipped excerpt, run ID, policy version. Counter `REJECTED_RECORDS` and one `REJECT_<REASON>` counter per reason. Nothing is dropped silently. |
+ | No shared state | Tasks read an immutable copy of the parameters from the Hadoop `Configuration`. Per-task fields (a parser, a sink, a local maximum) are never shared. Cross-task sums are counters. A maximum (largest team, group, block) is not a counter: each task that tracks one writes a row to `_task-stats/` (next section), and the driver folds the rows after the job (P4-11). |
+-| `_task-stats/` | A per-task statistics output. For the job output `<dir>/run=<r>/` the rows are `<dir>/_task-stats/run=<r>/<m or r>-<task index>.json` (a J05 round `<dir>/round=NN/` has `<dir>/_task-stats/round=NN/`). A row is `{schemaVersion, job, runId, kind, task, maxima, histograms}`. **Before a job starts, the driver deletes that output's own `_task-stats/<run=...|round=NN>/` directory (P4-26 8a)**, so a rerun of the same output, for example after only `run=<r>/` was deleted and the earlier run had more reducers, never folds the stale rows (such as `r-000004.json`) into its maxima; only the rows of the current run are read. After the job the driver reads the rows of that job and run, takes the largest value of each name, adds it to `JobResult.counters` under its plain name (`LARGEST_TEAM_SIZE`, `LARGEST_PAIR_EXPANSION`, `LARGEST_GROUP_SIZE`, `LARGEST_BLOCK_BEFORE_REKEY`, `LARGEST_BLOCK_AFTER_REKEY`, `LARGEST_OVERSIZE_BLOCK`), prints it as `max NAME = value`, sums each histogram over the rows (bucket by bucket), prints it, and writes `job-summary.json` (`maxima`, all `counters`, and `histograms`) next to the rows. A histogram (P4-28) has at most 26 buckets: the bucket of a size is the smallest power of two that is at least the size (`1`, `2`, `4`, ..., `16777216`), and every size above 2^24 is `gt_16777216`; buckets are listed in increasing order. J05 records two (see J05). The rows are a sibling of the output directory because their number follows the number of tasks, which is a property of the cluster, not of the data; the output directory itself stays equal for equal input. The number of Hadoop counters no longer depends on the number of tasks, so `mapreduce.job.counters.max` is not a limit of the job. A task retry overwrites its own row. |
++| `_task-stats/` | A per-task statistics output. For the job output `<dir>/run=<r>/` the rows are `<dir>/_task-stats/run=<r>/<m or r>-<task index>.json` (a J05 round `<dir>/round=NN/` has `<dir>/_task-stats/round=NN/`). A row is `{schemaVersion, job, runId, kind, task, maxima, histograms}`. **Before a job starts, and only when the job's output path does not exist (a rerun that Hadoop will refuse leaves the completed run's rows and summary alone), the driver deletes that output's own `_task-stats/<run=...|round=NN>/` directory (P4-26 8a)**, so a rerun of the same output, for example after only `run=<r>/` was deleted and the earlier run had more reducers, never folds the stale rows (such as `r-000004.json`) into its maxima; only the rows of the current run are read. After the job the driver reads the rows of that job and run, takes the largest value of each name, adds it to `JobResult.counters` under its plain name (`LARGEST_TEAM_SIZE`, `LARGEST_PAIR_EXPANSION`, `LARGEST_GROUP_SIZE`, `LARGEST_BLOCK_BEFORE_REKEY`, `LARGEST_BLOCK_AFTER_REKEY`, `LARGEST_OVERSIZE_BLOCK`), prints it as `max NAME = value`, sums each histogram over the rows (bucket by bucket), prints it, and writes `job-summary.json` (`maxima`, all `counters`, and `histograms`) next to the rows. A histogram (P4-28) has at most 26 buckets: the bucket of a size is the smallest power of two that is at least the size (`1`, `2`, `4`, ..., `16777216`), and every size above 2^24 is `gt_16777216`; buckets are listed in increasing order. J05 records two (see J05). The rows are a sibling of the output directory because their number follows the number of tasks, which is a property of the cluster, not of the data; the output directory itself stays equal for equal input. The number of Hadoop counters no longer depends on the number of tasks, so `mapreduce.job.counters.max` is not a limit of the job. A task retry overwrites its own row. |
+ | Determinism | Equal input gives equal records. Sorting happens in the shuffle and in explicit tie-breaks (latest `mdate`, then a content hash that does not contain the run ID; smallest members by byte order). Tests compare the sorted records of two runs with different run IDs, ignoring the run ID. |
+ | Identifier normalization | DOI and ORCID are normalized only by core (`StableIds`). Names, blocking keys and match features come only from `entityResolutionKeys`. |
+ | Privacy | Abstracts and raw affiliation strings are never read into an output. Core's `SourceRecordDetails` validator rejects field names that contain `abstract` or `raw_affiliation`. An affiliation is an `Institution` and an `AffiliationLink`. |
+@@ -101,7 +103,7 @@ earlier job, given as a path on the command line.
+ | Item | Contract |
+ |---|---|
+ | Purpose | DBLP XML to normalized DBLP records |
+-| Command line | `--input a,b` and `--input-snapshots la,lb`: **one snapshot label for each input**, verbatim from the manifest (see "Snapshot labels"). With one input, `--snapshot-dblp L` may stand for `--input-snapshots L`. **With two or more inputs every input needs its own label (P4-23): one label, `--snapshot-dblp`, or no label is refused**, because one label on two datasets is a wrong provenance. A refused run exits with code 2 before any job starts. Also `--dtd`, `--record-types`. A record, its mention IDs and its rejects carry the label of the input that its split belongs to; a duplicate or conflict reject carries the label of the kept version. |
++| Command line | `--input a,b` and `--input-snapshots la,lb`: **one snapshot label for each input**, verbatim from the manifest (see "Snapshot labels"). With one input, `--snapshot-dblp L` may stand for `--input-snapshots L`. **With two or more inputs every input needs its own label (P4-23): one label, `--snapshot-dblp`, or no label is refused**, because one label on two datasets is a wrong provenance. **An `--input` that is a glob or a directory expanding to more than one file is refused too, whatever the labels**, because one label would cover several files; pass each DBLP file as its own `--input` with its own label. A refused run exits with code 2 before any job starts. Also `--dtd`, `--record-types`. A record, its mention IDs and its rejects carry the label of the input that its split belongs to; a duplicate or conflict reject carries the label of the kept version. |
+ | Input format | `DblpXmlInputFormat` (custom). `.xml`, `.xml.bz2` (splittable by bzip2 block), `.xml.gz` (one split). ISO-8859-1 decoding (`scholarchain.dblp.input.charset`). Records longer than `hadoop.dblpMaxRecordBytes` (default 16 MiB) are not buffered. |
+ | Input key / value | `LongWritable` byte offset of the record's start tag; `Text` the record's XML, from `<` of the start tag to `>` of the end tag. A mark (NUL-prefixed) in front of the text means an oversize record, an unterminated record, or a notice about an unterminated comment or declaration. |
+ | Record boundaries | Found by tag, never by line (`</incollection><incollection ...>` on one line). A split owns the records whose start tag lies in it and reads a record to its end tag across the boundary. All ten DTD types: article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis, www, person, data. |
+@@ -113,7 +115,7 @@ earlier job, given as a path on the command line.
+ | Reducer input / output | all bundles of one key. Keeps the version with the latest `mdate` (tie: larger content hash, which does not contain the run ID). Writes `works/`, `author-mentions/`, `researchers/`, `venues/`, `institutions/`, `affiliation-links/`, `work-links/`, `source-record-details/`, `non-person-homepages/`. Identical copies go to `rejects/duplicate_record/`; differing copies go to `rejects/conflicting_record/`, whose excerpt is the losing version's own content (its work or researcher JSON with the run ID replaced by `<run>`, clipped to 400 characters), while the detail names the kept version (P4-13, item 9). An entity is written once, with the smallest source record ID as its provenance. |
+ | Core records | `WorkRecord` (`dblp:<key>`, DOI as external ID), `AuthorMention` (author order = position, `orcid:<id>` from the author `orcid` attribute, name as printed with its dblp suffix), `CanonicalResearcher` for a `www` or `person` record **without a `publtype`** (H10: `dblp:homepages/...`, name variants, ORCID from the `orcid.org` url), `Venue`, `Institution` and `AffiliationLink` (researcher to institution) from `<note type="affiliation">`, `WorkLink` (`ee`, `url`, `crossref`), `SourceRecordDetails` |
+ | Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS` (distinct source records), `REJECTED_RECORDS`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`, `MISSING_KEY`, `SCHEMA_FAILURES`, `OVERSIZE_RECORD_BYTES_REJECTED`, `UNTERMINATED_MARKUP`, `INVALID_IDENTIFIERS`, `INVALID_YEARS` (year problems only), `EMPTY_AUTHOR_ELEMENTS`, `EDITOR_ELEMENTS_NOT_EMITTED`, `WORKS_EMITTED`, `MENTIONS_EMITTED`, `RESEARCHERS_EMITTED`, `VENUES_EMITTED`, `INSTITUTIONS_EMITTED`, `AFFILIATION_LINKS_EMITTED`, `WORK_LINKS_EMITTED`, `DETAILS_EMITTED`, `NON_PERSON_HOMEPAGES` and one counter per `publtype`: `NON_PERSON_HOMEPAGES_DISAMBIGUATION`, `NON_PERSON_HOMEPAGES_GROUP`, `NON_PERSON_HOMEPAGES_NOSHOW`, and `NON_PERSON_HOMEPAGES_OTHER` for any other value (bounded, so the number of counters does not depend on the data; the record keeps its own `publtype`) |
+-| Non-person homepages (P4-24) | A `www`/`person` record with any non-blank `publtype` (`disambiguation`, `group`, `noshow`, ...) is not a person. It makes **no** `CanonicalResearcher`, no `Institution`, no `AffiliationLink`, so it reaches no J03 index entry, no J04 group and no J05 blocking input (J03 reads `researchers/`; J09 exports `researchers/`). Its `SourceRecordDetails` (which carries `publtype`) is written to `source-record-details/` as for every record and, in addition, to the versioned output **`non-person-homepages/`**, counted by `NON_PERSON_HOMEPAGES` and the per-`publtype` counter. The record is not a reject. J09 does not export `non-person-homepages/` (nor `source-record-details/`); Phase 5 reads it from the J01 output, for example for the disambiguation names as known-ambiguous strings. Tier-small has 11,353 `disambiguation` pages among its 126,711 homepages (P4-24). A homepage without a `publtype` stays a researcher, whatever its key prefix. |
++| Non-person homepages (P4-24) | A `www`/`person` record with any non-blank `publtype` (`disambiguation`, `group`, `noshow`, ...) is not a person. It makes **no** `CanonicalResearcher`, no `Institution`, no `AffiliationLink`, so it reaches no J03 index entry, no J04 group and no J05 blocking input (J03 reads `researchers/`; J09 exports `researchers/`). Its `SourceRecordDetails` (which carries `publtype`) is written to `source-record-details/` as for every record and, in addition, to the versioned output **`non-person-homepages/`**, counted by `NON_PERSON_HOMEPAGES` and the per-`publtype` counter. The record is not a reject. The page's author names are kept in the details field `author` (an ordinary record has them as mentions; a non-person page has none), because J03 reads `non-person-homepages/` and leaves exactly those names out of the `dblpname` index (E1, see J03). J09 does not export `non-person-homepages/` (nor `source-record-details/`). Tier-small has 11,354 `disambiguation` pages among its 126,711 homepages (P4-24, run log). A homepage without a `publtype` is a researcher only when its key starts with `homepages/`; a `www` or `person` key outside `homepages/` fails the researcher ID rule and becomes the reject `invalid_key` (pinned by a test). |
+ | Reject conditions | `malformed_xml` (broken markup, undeclared entity), `unterminated_record`, `unterminated_markup`, `oversize_record`, `unsupported_record_type` (not in `scholarchain.dblp.recordTypes`), `missing_key`, `invalid_key`, `missing_title`, `missing_name` (person without a name), `schema_failure` (a core validator failed), `invalid_identifier` (bad ORCID or DOI: the value is left out, the record is kept), `invalid_value` (year not a number, empty author), `duplicate_record`, `conflicting_record` |
+ | Expected reducers | `numReducers` (2 by default) |
+ | Prefixes | in: `<raw prefix>/dblp/...` (tier files `dblp-<tier>.xml.bz2`); out: `<hadoop prefix>/j01-dblp-extract/` |
+@@ -136,6 +138,8 @@ earlier job, given as a path on the command line.
+ | Typed records | OpenAlex: `Institution` (ID, name, country) and `AffiliationLink` (mention to institution) for every institution of an authorship; `Topic` and `WorkTopicLink` (with score) for every `topics` and `concepts` entry; the ROR IDs go to the details as `institution_ror`. Crossref: an `Institution` named from each author affiliation (`sc-institution` ID) and an `AffiliationLink`. ORCID: an `Institution` for each affiliation name and an `AffiliationLink` from the researcher. Abstracts are never read. The institution names are also the mention's `affiliation` text (a core field). |
+ | Details | citation and reference counts, ISSN, publisher, container title, primary source ID and ISSN-L, ROR IDs |
+ | Counters | the J01 set, plus `BLANK_LINES`, `TOPICS_EMITTED`, `WORK_TOPIC_LINKS_EMITTED` |
++| arXiv link (E5) | An OpenAlex record with `ids.arxiv` writes a `WorkLink` (`linkType` `arxiv`, the value as printed) to `work-links/` (`WORK_LINKS_EMITTED`); J03 normalizes it through core. The tier-main fetch selects no `ids`, so those records carry no link; the arXiv DOI form needs none (J03 reads it from the work's DOI). |
++| Input files | plain or compressed by extension. A multi-member gzip file (the fetched enrichment files, one member per flush) is read in full; `Phase5HadoopSpec` pins it. A gzip file is not splittable: one map task reads one file. |
+ | Reject conditions | `malformed_json`, `missing_key` (no id/DOI/ORCID), `invalid_key` (not a valid work ID), `invalid_identifier` (bad ORCID), `missing_title`, `missing_name`, `schema_failure`, `duplicate_record`, `conflicting_record`, `invalid_value` (an authorship without a name, a topic without a label, an institution without ID or name). With no `mdate` in these sources, a conflict is decided by the content hash (without the run ID). |
+ | Reducers / codec / idempotency | as J01 |
+ | Prefixes | in: `<raw prefix>/openalex/...`, `crossref/...`, `orcid/...`; out: `<hadoop prefix>/j02-source-normalize/` |
+@@ -148,12 +152,15 @@ earlier job, given as a path on the command line.
+ | Purpose | normalized records to identifier-keyed index entries |
+ | Input format | `TextInputFormat` over the J01/J02 `works/`, `author-mentions/` and `researchers/` directories (gzip read by extension); one mapper class per record type (`WorkIndexMapper`, `MentionIndexMapper`, `ResearcherIndexMapper`) |
+ | Input key / value | `LongWritable` offset; `Text` one core record, validated with core's `Wire.read` |
+-| Namespaces | `doi`, `orcid` (check digit verified), `dblp`, `openalex` (`Ids.IdentifierNamespaces`). arXiv and Semantic Scholar are not selected sources (no value exists); a new namespace is added in `IdentifierKeys.namespaceOf` and core `Ids` |
++| Command line | `--works`, `--mentions`, `--researchers` (at least one), `--non-person-homepages` (J01 `non-person-homepages/`; required with `--mentions` or `--researchers`, the directory may be empty) and `--work-links` (J01 and J02 `work-links/`, optional) |
++| Namespaces | the entity's own IDs: `doi`, `orcid` (check digit verified), `dblp`, `openalex`; and two namespaces that J03 derives (core `StableIds.identifierKey`, one normalizer for each): `dblpname` and `arxiv`. `s2` and `repo` have a rule in core and no selected source, so they do not occur. A new namespace is added in `IdentifierKeys.namespaceOf` and core `Ids` |
++| `dblpname` (E1) | The exact decoded author name of a DBLP record, with any four-digit suffix (`dblpname:Wei Wang 0003`), is the key. Indexed for (a) every **DBLP mention** (`rawName`) and (b) every `<author>` name of a **DBLP person homepage** (`CanonicalResearcher.displayName` and `nameVariants`, aliases included). dblp gives each person one unique name string, so J04 joins a mention to its homepage researcher by this key. OpenAlex, Crossref and ORCID names are never indexed here (`provenance.sourceDataset` must be `dblp`). Names of a non-person homepage (side table read from `non-person-homepages/` details field `author`, `NON_PERSON_NAMES_LOADED`) are left out for homepages and mentions alike: counted in `DBLPNAME_EXCLUDED_HOMEPAGE_NAMES` and `DBLPNAME_EXCLUDED_MENTION_NAMES`, written to `rejects/non_person_name/`, not indexed. A name core refuses (a control character) is `invalid_identifier`. The entry's `entityExternalIds` stay the entity's own IDs, so a clash of ORCIDs or DBLP keys inside a `dblpname` group is a conflict (J04). A group of more than `maxBlockSize` entities is `exact-truncated/` (never must-link, P4-1). |
++| `arxiv` (E5) | A work gets an `arxiv:` key (`arxiv:2301.12345`, `arxiv:hep-th/9901001`, version stripped, by core's normalizer) from (a) an `arxiv.org` abs or pdf URL in a DBLP `<ee>` or `<url>` link (`work-links/` of J01), (b) a link of type `arxiv` (OpenAlex `ids.arxiv`, J02 `work-links/`), (c) a work DOI `10.48550/arXiv.<id>`. **Choice:** the DataCite DOI 10.48550/arXiv.\<id\> names the preprint with arXiv ID \<id\>, so it is the same identifier and is read as that arXiv ID; the DOI stays indexed as `doi:` too. Consequence: a preprint (arXiv DOI) and a published version (publisher DOI) with one arXiv ID have disjoint DOI sets, so J04 reports an `exact-conflicts/` group (`conflictNamespaces` `doi`), not a match. Two DBLP records with one arXiv ID likewise conflict in `dblp`. A value that looks like arXiv but fails core's rule is `invalid_identifier`. Side table: the works with an arXiv-type link (`ARXIV_LINK_WORKS_LOADED`, at most `hadoop.maxSideTableEntries`). |
+ | Mapper output | key `<identifier>\u0000<kind>\u0000<entity ID>` (kind WORK, MENTION or RESEARCHER); value core `IdentifierIndexEntry` JSON, validated before it is written |
+ | Combiner / partitioner | none / `NaturalKeyPartitioner` on the identifier (text before the first U+0000) |
+ | Reducer | one call per (identifier, kind, entity). One entry is written to `identifier-index/`. An identical extra copy is a duplicate (`rejects/duplicate_index_entry/`), a copy with a different identifier set is a conflict (`rejects/conflicting_index_entry/`) |
+-| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `INDEX_ENTRIES`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`, `INVALID_IDENTIFIERS`, `SCHEMA_FAILURES`, `SKIPPED_DERIVED_IDENTIFIERS` (an `sc-` ID is not an external identifier) |
+-| Reject conditions | `schema_failure`, `invalid_identifier` (identifier in no known namespace), `duplicate_index_entry`, `conflicting_index_entry` |
++| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `INDEX_ENTRIES`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`, `INVALID_IDENTIFIERS`, `SCHEMA_FAILURES`, `SKIPPED_DERIVED_IDENTIFIERS` (an `sc-` ID is not an external identifier); E1: `DBLPNAME_MENTION_KEYS`, `DBLPNAME_HOMEPAGE_KEYS`, `DBLPNAME_EXCLUDED_MENTION_NAMES`, `DBLPNAME_EXCLUDED_HOMEPAGE_NAMES`; E5: `ARXIV_KEYS_FROM_LINKS`, `ARXIV_KEYS_FROM_DOIS`; maxima from `_task-stats/`: `NON_PERSON_NAMES_LOADED`, `ARXIV_LINK_WORKS_LOADED` |
++| Reject conditions | `schema_failure`, `invalid_identifier` (identifier in no known namespace, an unusable arXiv value or dblp name), `non_person_name`, `duplicate_index_entry`, `conflicting_index_entry` |
+ | Reducers / codec / idempotency | as J01 |
+ | Prefixes | in and out below `<hadoop prefix>`: `j01-dblp-extract/`, `j02-source-normalize/` in; `j03-exact-identifier-index/` out |
+ | Test fixture | J01 on the synthetic DBLP sample plus J02 on the three enrichment samples; hand-built entries |
+@@ -193,8 +200,8 @@ writes `<base>/j05-blocking-key/snapshot=<s>/run=<r>/round=NN/`.
+ | Partitioner | `NaturalKeyPartitioner` on the blocking key (the part before U+0000) |
+ | Sort and grouping | secondary sort: `NaturalKeyGroupingComparator` groups by the blocking key; the sort is the byte order of the whole key, so the members of a group arrive in ID order and copies of one member are adjacent |
+ | Reducer input / output | all members of one blocking key. One member: `SINGLETON_BLOCKS`. 2 to `maxBlockSize` members: one `BlockRecord` in `blocks/` (members in ID order). More than `maxBlockSize` members that are not collapsed, or more than `maxBlockSize` collapsed ones (`OVERSIZE_BLOCKS`): the group is never held, only a bounded buffer is kept (see the collapse row); every member, collapsed ones included, is re-keyed with `BlockingScheme.refine` to the next finer level that gives it a key (`pending/`, `REKEYED_MEMBERS`) or, with no finer key or at the last level, written to `oversize-blocks/` (`OVERSIZE_MEMBERS`, reason `no_finer_key` or `last_level_oversize`). Each oversize group has a record in `oversize-block-summaries/`, whose `blockSize` is the number of distinct members that arrived, collapsed ones included. The driver starts the next round while members were re-keyed, at most one round per key level (5 for researchers, 4 for works). |
+-| Output records | `BlockRecord`, `OversizeBlockMember`, `OversizeBlockSummary`, and the `BlockEntry` lines of `pending/` (Hadoop-local, schemaVersion 1, with provenance; a `BlockEntry` carries `schemaVersion` and the provenance of the J07 record it came from, with the J05 run ID and policy version, P4-13 item 11) |
+-| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `BLOCK_KEYS_EMITTED`, `BLOCKS_EMITTED`, `BLOCK_MEMBERS_EMITTED`, `SINGLETON_BLOCKS`, `DUPLICATE_MEMBERS`, `EXACT_GROUP_MEMBERS_COLLAPSED`, `EXACT_COLLAPSE_UNTRACKED_GROUPS`, `OVERSIZE_BLOCKS`, `REKEYED_BLOCKS`, `REKEYED_MEMBERS`, `OVERSIZE_MEMBERS`, `OVERSIZE_FINAL_BLOCKS`, `MISSING_KEY`, `MISSING_VENUE_NAME`, `SCHEMA_FAILURES`; the counter `EXACT_MATCHED_EXCLUDED` of the first version is gone. `EXACT_GROUP_MEMBERS_COLLAPSED` counts only final drops (a block that ended within the cap). Maxima from `_task-stats/`: `LARGEST_GROUP_SIZE` (any round; for a spilled block all arrived members, else the blocked members), `LARGEST_BLOCK_BEFORE_REKEY` (level 0), `LARGEST_BLOCK_AFTER_REKEY` (largest emitted block), `LARGEST_OVERSIZE_BLOCK`. `BlockingResult.counters` adds the rounds (maxima: the largest). |
++| Output records | `BlockRecord` (each `BlockMember` carries `source`, the wire name of its record's source dataset; J06 uses it for the same-source skip, E2), `OversizeBlockMember`, `OversizeBlockSummary`, and the `BlockEntry` lines of `pending/` (Hadoop-local, schemaVersion 1, with provenance; a `BlockEntry` carries `schemaVersion` and the provenance of the J07 record it came from, with the J05 run ID and policy version, P4-13 item 11) |
++| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `BLOCK_KEYS_EMITTED`, `BLOCKS_EMITTED`, `BLOCK_MEMBERS_EMITTED`, `SINGLETON_BLOCKS`, `DUPLICATE_MEMBERS`, `EXACT_GROUP_MEMBERS_COLLAPSED`, `EXACT_COLLAPSE_UNTRACKED_GROUPS`, `OVERSIZE_BLOCKS`, `REKEYED_BLOCKS`, `REKEYED_MEMBERS`, `OVERSIZE_MEMBERS`, `OVERSIZE_FINAL_BLOCKS`, `MISSING_KEY`, `MISSING_VENUE_NAME`, `SCHEMA_FAILURES`; the counter `EXACT_MATCHED_EXCLUDED` of the first version is gone. `EXACT_GROUP_MEMBERS_COLLAPSED` counts only final drops (a block that ended within the cap). Maxima from `_task-stats/`: `LARGEST_GROUP_SIZE` (any round; for a spilled block all arrived members, else the blocked members), `LARGEST_BLOCK_BEFORE_REKEY` (level 0), `LARGEST_BLOCK_AFTER_REKEY` (largest emitted block), `LARGEST_OVERSIZE_BLOCK` (the largest number of distinct members that arrived in a block that ended oversize at the last level or had members with no finer key, i.e. a block counted in `OVERSIZE_FINAL_BLOCKS` and listed in `oversize-blocks/`; 0 when every spilled block could be re-keyed, even if `OVERSIZE_BLOCKS` is not 0). `BlockingResult.counters` adds the rounds (maxima: the largest). |
+ | Block-size histograms (P4-28) | Two histograms in each round's `_task-stats/round=NN/job-summary.json` under `histograms` (and printed by the driver, and in `JobResult.histograms`; `BlockingResult.histograms` sums the rounds): `blockSizeArrived` (for each blocking key, the number of distinct members that reached it, collapsed ones included) and `blockSizeBlocked` (the members the block holds after the final collapse; for a spilled block the same as arrived). Buckets are powers of two, `1` to `16777216`, and `gt_16777216`, in increasing order, summed over the reducers. Each blocking key counts once, so in each round the bucket counts add up to `SINGLETON_BLOCKS` + `BLOCKS_EMITTED` + the records of `oversize-block-summaries/`. Phase 5 uses them with the candidate count to choose `maxBlockSize` (P4-28). |
+ | Reject conditions | `missing_blocking_key`, `schema_failure` |
+ | Expected reducers | `numReducers` per round |
+@@ -210,12 +217,12 @@ writes `<base>/j05-blocking-key/snapshot=<s>/run=<r>/round=NN/`.
+ | Purpose | blocks to `MatchCandidate` records with match features |
+ | Input format | `TextInputFormat` over the `round=*/blocks/` directories of J05 (`CandidateJoinJob.blockDirs`) |
+ | Input key / value | `LongWritable` offset; `Text` one `BlockRecord` |
+-| Join | the pairs inside a block: each member is prepared once with `MatchFeatures.prepare`, then `researcherFeatures` or `workFeatures` (feature version `f1`) give the features of each pair. A block has at most `maxBlockSize` members, so at most `maxBlockSize` * (`maxBlockSize` - 1) / 2 pairs. A block above the cap (not written by J05) is rejected as `oversize_block`. Two mentions of one work are not paired (`hadoop.skipSameWorkPairs`, default true; `--skip-same-work-pairs true|false` overrides it for one run): the authors of one work are distinct people. They are counted in `SAME_WORK_PAIRS_SKIPPED`. |
++| Join | the pairs inside a block: each member is prepared once with `MatchFeatures.prepare`, then `researcherFeatures` or `workFeatures` (feature version `f1`) give the features of each pair. A block has at most `maxBlockSize` members, so at most `maxBlockSize` * (`maxBlockSize` - 1) / 2 pairs. A block above the cap (not written by J05) is rejected as `oversize_block`. Two mentions of one work are not paired (`hadoop.skipSameWorkPairs`, default true; `--skip-same-work-pairs true|false` overrides it for one run): the authors of one work are distinct people. They are counted in `SAME_WORK_PAIRS_SKIPPED`. **Same-source skip (E2):** a pair whose two members come from the same source dataset is skipped before any feature is computed (`hadoop.skipSameSourcePairs`, default true; `--skip-same-source-pairs true|false` overrides it for one run). Within a source its own identifiers are authoritative (dblp names, OpenAlex author IDs, DOIs), so Phase 5 matches across sources only. The source of a member is `BlockMember.source`, the wire name of `provenance.sourceDataset` of the J07 input that J05 blocked; an empty value (a block written before Phase 5) is unknown and never skipped. The pairs are counted in `SAME_SOURCE_PAIRS_SKIPPED` and are not in `PAIRS_EXPANDED`. |
+ | Mapper output | key `<left ID>\u0000<right ID>` (canonical byte order, mention-mention or work-work); value `MatchCandidate` JSON (`candidateId = StableIds.matchCandidateId(left, right, blockingKey)`, the `f1.` features, the blocking key, provenance), validated by core |
+ | Combiner | none |
+ | Partitioner | `NaturalKeyPartitioner` on the left ID |
+ | Reducer | all candidates of one pair, one for each blocking key that put the two together. The one with the byte-order smallest blocking key is written to `candidates/`; the others are counted (`DUPLICATE_CANDIDATES`) and written to `rejects/duplicate_candidate/` |
+-| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `PAIRS_EXPANDED` (before de-duplication), `CANDIDATES_EMITTED`, `DUPLICATE_CANDIDATES`, `SAME_WORK_PAIRS_SKIPPED`, `SELF_PAIRS_DROPPED`, `OVERSIZE_BLOCKS`, `SCHEMA_FAILURES` |
++| Counters | `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `PAIRS_EXPANDED` (before de-duplication), `CANDIDATES_EMITTED`, `DUPLICATE_CANDIDATES`, `SAME_WORK_PAIRS_SKIPPED`, `SAME_SOURCE_PAIRS_SKIPPED`, `SELF_PAIRS_DROPPED`, `OVERSIZE_BLOCKS`, `SCHEMA_FAILURES` |
+ | Reject conditions | `schema_failure` (not a block, wrong member count, unknown kind, a candidate that fails core's validator), `oversize_block`, `duplicate_candidate` |
+ | Expected reducers | `numReducers` |
+ | Prefixes | in: `<hadoop prefix>/j05-blocking-key/.../round=NN/blocks/`; out: `.../j06-candidate-join/` |
+@@ -308,6 +315,23 @@ J04's output root to J05 (`--j04-output`), and uses `REDUCERS` (default 2). `Sna
+ labels on the command lines of both drivers against the manifest, and that both pass `--j04-output`.
+ It submits nothing to AWS and uses no network.
+ 
++### Locally (tier-main plus the fetched enrichment, phase 5)
++
++```text
++bash modules/hadoop/scripts/run-tier-main-chain.sh LABEL RUNHEX64 [MAXTEAM [MAXBLOCK [REDUCERS]]]
++```
++
++`modules/hadoop/scripts/run-tier-main-chain.sh` runs the full chain J01 to J09 on DBLP tier-main plus the three
++fetched sources, each with its E4 label: `openalex-api.tier-main.v1`, `crossref-api.tier-main.v1` and
++`orcid-public-api-v3.0.tier-main.v1` (DBLP keeps `dblp.xml.2026-11-01`). The inputs are fixed paths below
++`datasets/raw/` (the tier-main bz2 file and `works.jsonl.gz`, `works.jsonl.gz`, `records.jsonl.gz` of the
++three fetched labels, multi-member gzip); the script exits 2 when one is missing. Environment:
++`CEILING_SECONDS` (default 14400) is the wall-time ceiling for the whole chain, each job gets what is left
++and the script exits 3 when it is used up; `SKIP_SAME_SOURCE_PAIRS=true|false` overrides
++`hadoop.skipSameSourcePairs` for J06. It writes below `modules/hadoop/target/tier-main-chain/run-LABEL/` and
++prints the wall seconds of each job. `SnapshotLabelsSpec` checks its labels against the manifest. Run it in
++the background. It submits nothing to AWS and uses no network.
++
+ ### Locally (one job)
+ 
+ Hadoop is a `Provided` dependency, so it is not on the runtime classpath of `hadoop/runMain`, which fails
+@@ -328,9 +352,10 @@ provenance snapshot of the records that J03 to J09 derive), `--run-id`, `--outpu
+ `--max-team-size`, `--max-block-size`, `--reducers`, which override the configuration for a bounded local
+ run. Each job's own options are in its `main`: J01 `--input`, `--input-snapshots` (one label per input), `--dtd`,
+ `--record-types`; J02 `--openalex`, `--crossref`, `--orcid` and `--snapshot-openalex`,
+-`--snapshot-crossref`, `--snapshot-orcid`; J03 `--works`, `--mentions`, `--researchers`; J04 `--index`;
++`--snapshot-crossref`, `--snapshot-orcid`; J03 `--works`, `--mentions`, `--researchers`,
++`--non-person-homepages`, `--work-links`; J04 `--index`;
+ J05 `--mention-inputs`, `--work-inputs`, `--venues`, `--j04-output` (J04's output root); J06
+-`--j05-output`, `--skip-same-work-pairs`; J07 `--works`, `--mentions`; J08 `--teams`; J09 `--j01`,
++`--j05-output`, `--skip-same-work-pairs`, `--skip-same-source-pairs`; J07 `--works`, `--mentions`; J08 `--teams`; J09 `--j01`,
+ `--j02`, `--j04`, `--j06`, `--j07`, `--j08`, `--match-decisions`.
+ 
+ ### EMR
+@@ -356,6 +381,7 @@ the value, and a job's `-D <job key>=<value>` overrides both for one run. The jo
+ | `hadoop.dblpLookBehindBytes` | 262144 | `SCHOLARCHAIN_HADOOP_DBLP_LOOK_BEHIND_BYTES` | `scholarchain.dblp.input.lookBehindBytes` | J01 input format |
+ | `hadoop.maxSideTableEntries` | 5000000 | `SCHOLARCHAIN_HADOOP_MAX_SIDE_TABLE_ENTRIES` | `scholarchain.j05.maxSideTableEntries` | J05 tables |
+ | `hadoop.skipSameWorkPairs` | true | `SCHOLARCHAIN_HADOOP_SKIP_SAME_WORK_PAIRS` | `scholarchain.j06.skipSameWorkPairs` | J06 |
++| `hadoop.skipSameSourcePairs` | true | `SCHOLARCHAIN_HADOOP_SKIP_SAME_SOURCE_PAIRS` | `scholarchain.j06.skipSameSourcePairs` | J06 (E2) |
+ 
+ `hadoop.dblpLookBehindBytes` must be greater than `hadoop.dblpMaxMarkupBytes` (core's `ConfigLoader.validate`
+ rule, P4-26 8b; the default look-behind 262144 is 4 times the default markup limit). `HadoopSettings.fromEnv`
+@@ -383,6 +409,10 @@ of them is changed, for example to `openalex.sample.2026-11-11`.
+ | Crossref sample | `crossref-api.2026-11-11` |
+ | ORCID sample | `orcid-public-api-v3.0.2026-11-11` |
+ 
++The tier-main enrichment (phase 5, decision E4) has three more labels, used by `run-tier-main-chain.sh` and
++in the manifest: `openalex-api.tier-main.v1`, `crossref-api.tier-main.v1`,
++`orcid-public-api-v3.0.tier-main.v1`.
++
+ J01 takes one label for each `--input` (`--input-snapshots`); with more than one input, every input needs its
+ own label, and one label or `--snapshot-dblp` is refused (P4-23). J02 takes one for each source
+ (`--snapshot-openalex`, `--snapshot-crossref`, `--snapshot-orcid`). A run with a missing label is refused;
+diff --git a/baseline/modules/hadoop/scripts/run-local-chain.sh b/current/modules/hadoop/scripts/run-local-chain.sh
+index 5dada37..db75160 100644
+--- a/baseline/modules/hadoop/scripts/run-local-chain.sh
++++ b/current/modules/hadoop/scripts/run-local-chain.sh
+@@ -56,7 +56,7 @@ cd "$ROOT"
+ exec sbt \
+   "hadoop/Test/runMain $M.DblpExtractJob $GENERIC $COMMON --input $S/dblp/dblp_real_sample.xml,$S/dblp/dblp_synthetic_sample.xml --input-snapshots dblp-real-sample.2026-11-11,dblp-synthetic-sample.2026-11-11" \
+   "hadoop/Test/runMain $M.SourceNormalizeJob $GENERIC $COMMON --openalex $S/openalex/works_sample.jsonl --crossref $S/crossref/works_sample.jsonl --orcid $S/orcid/records_sample.jsonl --snapshot-openalex openalex-api.2026-11-11 --snapshot-crossref crossref-api.2026-11-11 --snapshot-orcid orcid-public-api-v3.0.2026-11-11" \
+-  "hadoop/Test/runMain $M.ExactIdentifierIndexJob $GENERIC $COMMON --works $(d j01-dblp-extract)/works,$(d j02-source-normalize)/works --mentions $(d j01-dblp-extract)/author-mentions,$(d j02-source-normalize)/author-mentions --researchers $(d j01-dblp-extract)/researchers,$(d j02-source-normalize)/researchers" \
++  "hadoop/Test/runMain $M.ExactIdentifierIndexJob $GENERIC $COMMON --works $(d j01-dblp-extract)/works,$(d j02-source-normalize)/works --mentions $(d j01-dblp-extract)/author-mentions,$(d j02-source-normalize)/author-mentions --researchers $(d j01-dblp-extract)/researchers,$(d j02-source-normalize)/researchers --non-person-homepages $(d j01-dblp-extract)/non-person-homepages --work-links $(d j01-dblp-extract)/work-links,$(d j02-source-normalize)/work-links" \
+   "hadoop/Test/runMain $M.ExactIdentifierJoinJob $GENERIC $COMMON --index $(d j03-exact-identifier-index)/identifier-index" \
+   "hadoop/Test/runMain $M.PublicationTeamJob $GENERIC $COMMON --works $(d j01-dblp-extract)/works,$(d j02-source-normalize)/works --mentions $(d j01-dblp-extract)/author-mentions,$(d j02-source-normalize)/author-mentions" \
+   "hadoop/Test/runMain $M.CoauthorPairExpansionJob $GENERIC $COMMON --teams $(d j07-publication-team)/publication-teams" \
+diff --git a/baseline/modules/hadoop/scripts/run-tier-chain.sh b/current/modules/hadoop/scripts/run-tier-chain.sh
+index 4fb8790..b8fcdc9 100644
+--- a/baseline/modules/hadoop/scripts/run-tier-chain.sh
++++ b/current/modules/hadoop/scripts/run-tier-chain.sh
+@@ -46,7 +46,7 @@ step() {
+ T0=$(date +%s)
+ 
+ step J01 "hadoop/Test/runMain $M.DblpExtractJob $COMMON --input $TIER --input-snapshots $SNAP"
+-step J03 "hadoop/Test/runMain $M.ExactIdentifierIndexJob $COMMON --works $(d j01-dblp-extract)/works --mentions $(d j01-dblp-extract)/author-mentions --researchers $(d j01-dblp-extract)/researchers"
++step J03 "hadoop/Test/runMain $M.ExactIdentifierIndexJob $COMMON --works $(d j01-dblp-extract)/works --mentions $(d j01-dblp-extract)/author-mentions --researchers $(d j01-dblp-extract)/researchers --non-person-homepages $(d j01-dblp-extract)/non-person-homepages --work-links $(d j01-dblp-extract)/work-links"
+ step J04 "hadoop/Test/runMain $M.ExactIdentifierJoinJob $COMMON --index $(d j03-exact-identifier-index)/identifier-index"
+ step J07 "hadoop/Test/runMain $M.PublicationTeamJob $COMMON --works $(d j01-dblp-extract)/works --mentions $(d j01-dblp-extract)/author-mentions"
+ step J08 "hadoop/Test/runMain $M.CoauthorPairExpansionJob $COMMON --teams $(d j07-publication-team)/publication-teams"
+diff --git a/current/modules/hadoop/scripts/run-tier-main-chain.sh b/current/modules/hadoop/scripts/run-tier-main-chain.sh
+new file mode 100644
+index 0000000..7139761
+--- /dev/null
++++ b/current/modules/hadoop/scripts/run-tier-main-chain.sh
+@@ -0,0 +1,96 @@
++#!/bin/bash
++# Real-scale run of the full chain J01 to J09 on DBLP tier-main plus the three fetched enrichment
++# sources (phase 5, decision E4). It reads files under datasets/raw/ and writes only below
++# modules/hadoop/target/tier-main-chain/. It submits nothing to AWS and uses no network.
++#
++# usage: bash modules/hadoop/scripts/run-tier-main-chain.sh LABEL RUNHEX64 [MAXTEAM [MAXBLOCK [REDUCERS]]]
++#   LABEL     name of the run directory: modules/hadoop/target/tier-main-chain/run-LABEL
++#   RUNHEX64  64 hex digits; the run ID is sc-run:v1:RUNHEX64
++# Environment:
++#   CEILING_SECONDS  wall-time ceiling for the whole chain (default 14400, four hours). Each job
++#                    gets what is left of it, and the script stops with exit 3 when it is used up.
++#   SKIP_SAME_SOURCE_PAIRS  true or false: overrides hadoop.skipSameSourcePairs for J06 (default:
++#                    core's configuration, true)
++#
++# Inputs (fixed paths; the script refuses to start when one is missing). Every input has its own
++# snapshot label, verbatim from datasets/dataset-manifest.yaml (decision P4-3):
++#   dblp.xml.2026-11-01                          datasets/raw/dblp/2026-11-01/subsets/tier-main/dblp-tier-main.xml.bz2
++#   openalex-api.tier-main.v1                    datasets/raw/openalex/openalex-api.tier-main.v1/works.jsonl.gz
++#   crossref-api.tier-main.v1                    datasets/raw/crossref/crossref-api.tier-main.v1/works.jsonl.gz
++#   orcid-public-api-v3.0.tier-main.v1           datasets/raw/orcid/orcid-public-api-v3.0.tier-main.v1/records.jsonl.gz
++# The three fetched files are multi-member gzip JSONL (fetch_enrichment.py appends one member per
++# flush). They are not splittable, so each is read by one map task.
++#
++# The script times each job: it runs one sbt command per job and prints the wall seconds.
++set -euo pipefail
++
++if [ "$#" -lt 2 ]; then
++  echo "usage: bash modules/hadoop/scripts/run-tier-main-chain.sh LABEL RUNHEX64 [MAXTEAM [MAXBLOCK [REDUCERS]]]" >&2
++  exit 2
++fi
++LABEL="$1"
++HEX="$2"
++TEAM="${3:-}"
++BLOCK="${4:-}"
++REDUCERS="${5:-2}"
++CEILING="${CEILING_SECONDS:-14400}"
++SKIP_SOURCE="${SKIP_SAME_SOURCE_PAIRS:-}"
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
++RAW="$ROOT/datasets/raw"
++DBLP_IN="$RAW/dblp/2026-11-01/subsets/tier-main/dblp-tier-main.xml.bz2"
++OA_IN="$RAW/openalex/openalex-api.tier-main.v1/works.jsonl.gz"
++CR_IN="$RAW/crossref/crossref-api.tier-main.v1/works.jsonl.gz"
++OR_IN="$RAW/orcid/orcid-public-api-v3.0.tier-main.v1/records.jsonl.gz"
++for f in "$DBLP_IN" "$OA_IN" "$CR_IN" "$OR_IN"; do
++  if [ ! -f "$f" ]; then
++    echo "missing input: $f (the enrichment files come from datasets/scripts/fetch_enrichment.py)" >&2
++    exit 2
++  fi
++done
++
++OUT="$ROOT/modules/hadoop/target/tier-main-chain/run-$LABEL"
++SNAP="dblp.xml.2026-11-01"
++RUNID="sc-run:v1:$HEX"
++SEG="sc-run-v1-$HEX"
++
++COMMON="--snapshot $SNAP --run-id $RUNID --output-base $OUT --reducers $REDUCERS"
++[ -n "$TEAM" ] && COMMON="$COMMON --max-team-size $TEAM"
++[ -n "$BLOCK" ] && COMMON="$COMMON --max-block-size $BLOCK"
++J06_EXTRA=""
++[ -n "$SKIP_SOURCE" ] && J06_EXTRA="--skip-same-source-pairs $SKIP_SOURCE"
++
++d() { echo "$OUT/$1/snapshot=$SNAP/run=$SEG"; }
++M=org.scholarchain.hadoop
++cd "$ROOT"
++
++T0=$(date +%s)
++step() {
++  local name="$1"
++  shift
++  local t0 left
++  t0=$(date +%s)
++  left=$(( CEILING - (t0 - T0) ))
++  if [ "$left" -le 0 ]; then
++    echo "=== $name not started: the ceiling of $CEILING seconds is used up" >&2
++    exit 3
++  fi
++  echo "=== $name start $(date -u +%H:%M:%S) ceiling_left_seconds $left"
++  timeout "$left" sbt "$@"
++  echo "=== $name wall_seconds $(( $(date +%s) - t0 ))"
++}
++
++J01="j01-dblp-extract"
++J02="j02-source-normalize"
++
++step J01 "hadoop/Test/runMain $M.DblpExtractJob $COMMON --input $DBLP_IN --input-snapshots $SNAP"
++step J02 "hadoop/Test/runMain $M.SourceNormalizeJob $COMMON --openalex $OA_IN --crossref $CR_IN --orcid $OR_IN --snapshot-openalex openalex-api.tier-main.v1 --snapshot-crossref crossref-api.tier-main.v1 --snapshot-orcid orcid-public-api-v3.0.tier-main.v1"
++step J03 "hadoop/Test/runMain $M.ExactIdentifierIndexJob $COMMON --works $(d $J01)/works,$(d $J02)/works --mentions $(d $J01)/author-mentions,$(d $J02)/author-mentions --researchers $(d $J01)/researchers,$(d $J02)/researchers --non-person-homepages $(d $J01)/non-person-homepages --work-links $(d $J01)/work-links,$(d $J02)/work-links"
++step J04 "hadoop/Test/runMain $M.ExactIdentifierJoinJob $COMMON --index $(d j03-exact-identifier-index)/identifier-index"
++step J07 "hadoop/Test/runMain $M.PublicationTeamJob $COMMON --works $(d $J01)/works,$(d $J02)/works --mentions $(d $J01)/author-mentions,$(d $J02)/author-mentions"
++step J08 "hadoop/Test/runMain $M.CoauthorPairExpansionJob $COMMON --teams $(d j07-publication-team)/publication-teams"
++step J05 "hadoop/Test/runMain $M.BlockingKeyJob $COMMON --mention-inputs $(d j07-publication-team)/mention-blocking-inputs --work-inputs $(d j07-publication-team)/work-blocking-inputs --venues $(d $J01)/venues,$(d $J02)/venues --j04-output $(d j04-exact-identifier-join)"
++step J06 "hadoop/Test/runMain $M.CandidateJoinJob $COMMON --j05-output $(d j05-blocking-key) $J06_EXTRA"
++step J09 "hadoop/Test/runMain $M.GraphCandidateExportJob $COMMON --j01 $(d $J01) --j02 $(d $J02) --j04 $(d j04-exact-identifier-join) --j06 $(d j06-candidate-join) --j07 $(d j07-publication-team) --j08 $(d j08-coauthor-pair-expansion)"
++
++echo "=== TOTAL wall_seconds $(( $(date +%s) - T0 ))"
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+index 1777efb..f90b981 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+@@ -272,7 +272,8 @@ class MentionBlockMapper extends BlockMapperBase {
+                 venueName(in.venueId, context),
+                 in.coauthors,
+                 in.affiliation,
+-                in.externalIds
++                in.externalIds,
++                in.provenance.sourceDataset.wire
+               ),
+               in.provenance
+             ),
+@@ -312,7 +313,8 @@ class WorkBlockMapper extends BlockMapperBase {
+                 venueName(in.venueId, context),
+                 in.authors,
+                 None,
+-                in.externalIds
++                in.externalIds,
++                in.provenance.sourceDataset.wire
+               ),
+               in.provenance
+             ),
+@@ -350,17 +352,18 @@ class PendingBlockMapper extends BlockMapperBase {
+   *
+   *   - One member: nothing to compare (SINGLETON_BLOCKS).
+   *   - 2 to `maxBlockSize` members: one [[BlockRecord]] in `blocks/`.
+-  *   - More than `maxBlockSize` members (OVERSIZE_BLOCKS): the group is never held. The first
+-  *     `maxBlockSize` + 1 members that were buffered, and every member after them, are re-keyed
+-  *     with the next finer level that gives the member a key (`pending/`, REKEYED_MEMBERS) or, when
+-  *     the member has none or the level was the finest, written to `oversize-blocks/`
+-  *     (OVERSIZE_MEMBERS). A summary record per oversize group goes to `oversize-block-summaries/`.
++  *   - More than `maxBlockSize` members (OVERSIZE_BLOCKS): the group is never held. The members
++  *     buffered so far, and every member after them, are re-keyed with the next finer level that
++  *     gives the member a key (`pending/`, REKEYED_MEMBERS) or, when the member has none or the
++  *     level was the finest, written to `oversize-blocks/` (OVERSIZE_MEMBERS). A summary record per
++  *     oversize group goes to `oversize-block-summaries/`.
+   *
+-  * The reducer buffers at most `maxBlockSize` + 1 members, so a giant group cannot exhaust the
+-  * heap. The members of a group arrive sorted by ID (secondary sort, see
+-  * [[NaturalKeyGroupingComparator]]), so copies of one member are adjacent and are removed with
+-  * DUPLICATE_MEMBERS, in a small group and in an oversize group alike. A member that was re-keyed
+-  * from several oversize groups leaves one copy in each of them.
++  * The reducer buffers at most `maxBlockSize` blocked members and at most `maxBlockSize` collapsed
++  * ones (see the collapse paragraphs below), so a giant group cannot exhaust the heap. The members
++  * of a group arrive sorted by ID (secondary sort, see [[NaturalKeyGroupingComparator]]), so copies
++  * of one member are adjacent and are removed with DUPLICATE_MEMBERS, in a small group and in an
++  * oversize group alike. A member that was re-keyed from several oversize groups leaves one copy in
++  * each of them.
+   *
+   * Exact groups (P4-2, P4-21, P4-22). Members arrive in ID order, so in a block the first member of
+   * a complete exact group (J04 `exact-matches/`) that the reducer sees is the smallest one. It is
+@@ -718,8 +721,8 @@ object BlockingKeyJob {
+     BlockingResult(rounds.toList, params.outputPath(JobNames.J05))
+   }
+ 
+-  /** `--j04-output` is J04's output root: J05 reads its `exact-matches/`, `exact-conflicts/` and
+-    * `exact-truncated/` itself (P4-2).
++  /** `--j04-output` is J04's output root: J05 reads its `exact-matches/`, `exact-conflicts/`,
++    * `exact-truncated/` and `oversize-groups/` itself (P4-2).
+     */
+   def drive(conf: Configuration, cli: Cli): Either[String, JobResult] =
+     cli.jobParams(sys.env).flatMap { params =>
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/CandidateJoinJob.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/CandidateJoinJob.scala
+index ab74592..c354f2a 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/CandidateJoinJob.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/CandidateJoinJob.scala
+@@ -31,6 +31,14 @@ object CandidateJoinConf {
+     * (SAME_WORK_PAIRS_SKIPPED).
+     */
+   val SkipSameWorkPairs: String = "scholarchain.j06.skipSameWorkPairs"
++
++  /** When true (the default, `hadoop.skipSameSourcePairs`, E2), two members of one source dataset
++    * are not paired, before any feature is computed: within a source its own identifiers (dblp
++    * names, OpenAlex author IDs, DOIs) are authoritative, and Phase 5 matches across sources only.
++    * A member with no recorded source is never skipped. The skipped pairs are counted
++    * (SAME_SOURCE_PAIRS_SKIPPED).
++    */
++  val SkipSameSourcePairs: String = "scholarchain.j06.skipSameSourcePairs"
+ }
+ 
+ /** J06 map: all pairs inside one bounded block, with their features.
+@@ -50,10 +58,13 @@ class CandidateJoinMapper extends BaseMapper {
+   override protected def policyVersion: String = PolicyVersions.J06
+ 
+   private var skipSameWork = true
++  private var skipSameSource = true
+ 
+   override def setup(context: Ctx): Unit = {
+     super.setup(context)
+     skipSameWork = context.getConfiguration.getBoolean(CandidateJoinConf.SkipSameWorkPairs, true)
++    skipSameSource =
++      context.getConfiguration.getBoolean(CandidateJoinConf.SkipSameSourcePairs, true)
+   }
+ 
+   override def map(key: LongWritable, value: Text, context: Ctx): Unit = {
+@@ -138,6 +149,8 @@ class CandidateJoinMapper extends BaseMapper {
+         val c = members(j)
+         if (skipSameWork && researcher && a.workId == c.workId)
+           count(context, C.SameWorkPairsSkipped)
++        else if (skipSameSource && a.source.nonEmpty && a.source == c.source)
++          count(context, C.SameSourcePairsSkipped)
+         else
+           UndirectedPair.canonicalOrDrop(a.entityId, c.entityId) match {
+             case None                => count(context, C.SelfPairsDropped)
+@@ -235,12 +248,16 @@ object CandidateJoinJob {
+       base: Configuration,
+       params: JobParams,
+       blocks: Seq[String],
+-      skipSameWorkPairs: Option[Boolean] = None
++      skipSameWorkPairs: Option[Boolean] = None,
++      skipSameSourcePairs: Option[Boolean] = None
+   ): (Job, String) = {
+     val job = Jobs.newJob(base, JobNames.J06, params)
+     skipSameWorkPairs.foreach(b =>
+       job.getConfiguration.setBoolean(CandidateJoinConf.SkipSameWorkPairs, b)
+     )
++    skipSameSourcePairs.foreach(b =>
++      job.getConfiguration.setBoolean(CandidateJoinConf.SkipSameSourcePairs, b)
++    )
+     job.setJarByClass(classOf[CandidateJoinReducer])
+     job.setInputFormatClass(classOf[TextInputFormat])
+     job.setMapperClass(classOf[CandidateJoinMapper])
+@@ -253,9 +270,10 @@ object CandidateJoinJob {
+       base: Configuration,
+       params: JobParams,
+       blocks: Seq[String],
+-      skipSameWorkPairs: Option[Boolean] = None
++      skipSameWorkPairs: Option[Boolean] = None,
++      skipSameSourcePairs: Option[Boolean] = None
+   ): JobResult = {
+-    val (job, out) = configure(base, params, blocks, skipSameWorkPairs)
++    val (job, out) = configure(base, params, blocks, skipSameWorkPairs, skipSameSourcePairs)
+     Jobs.run(job, JobNames.J06, out)
+   }
+ 
+@@ -265,14 +283,16 @@ object CandidateJoinJob {
+       j05 <- cli.required("j05-output")
+       blocks = blockDirs(conf, j05)
+       _ <- Either.cond(blocks.nonEmpty, (), "no round=*/blocks directory below " + j05)
+-      skip <- cli.optional("skip-same-work-pairs") match {
+-        case None    => Right(None)
+-        case Some(v) =>
+-          v.toBooleanOption
+-            .map(b => Some(b))
+-            .toRight("--skip-same-work-pairs must be true or false")
+-      }
+-    } yield run(conf, params, blocks, skip)
++      skip <- booleanOption(cli, "skip-same-work-pairs")
++      skipSource <- booleanOption(cli, "skip-same-source-pairs")
++    } yield run(conf, params, blocks, skip, skipSource)
++
++  private def booleanOption(cli: Cli, name: String): Either[String, Option[Boolean]] =
++    cli.optional(name) match {
++      case None    => Right(None)
++      case Some(v) =>
++        v.toBooleanOption.map(b => Some(b)).toRight("--" + name + " must be true or false")
++    }
+ 
+   def main(args: Array[String]): Unit = Cli.exit(Cli.runTool(args)(drive))
+ }
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
+index 7b939fc..fd90e18 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
+@@ -175,7 +175,7 @@ class DblpExtractReducer extends BundleReducer {
+   *
+   * Outputs under `<base>/j01-dblp-extract/snapshot=<s>/run=<r>/`: `works/`, `author-mentions/`,
+   * `researchers/` (DBLP person records), `venues/`, `institutions/`, `affiliation-links/`,
+-  * `work-links/`, `source-record-details/` and `rejects/<reason>/`.
++  * `work-links/`, `source-record-details/`, `non-person-homepages/` and `rejects/<reason>/`.
+   */
+ object DblpExtractJob {
+ 
+@@ -189,6 +189,23 @@ object DblpExtractJob {
+     (if (matched.isEmpty) List(p) else matched).map(m => fs.makeQualified(m).toString)
+   }
+ 
++  /** The data files that one input stands for: a glob is expanded, a directory is listed (hidden
++    * and `_` files are skipped, as Hadoop's input listing does), a file counts as itself.
++    */
++  private[hadoop] def filesOf(conf: Configuration, input: String): List[String] =
++    qualified(conf, input).flatMap { q =>
++      val p = new Path(q)
++      val fs = p.getFileSystem(conf)
++      if (fs.exists(p) && fs.getFileStatus(p).isDirectory)
++        fs.listStatus(p)
++          .toList
++          .filter(s =>
++            s.isFile && !s.getPath.getName.startsWith("_") && !s.getPath.getName.startsWith(".")
++          )
++          .map(_.getPath.toString)
++      else List(q)
++    }
++
+   /** `inputLabels`: one snapshot label for each input (P4-3, P4-23). With a single input and none,
+     * the `dblp` label in `params.sourceSnapshots` applies. With more than one input, one label for
+     * all of them, or none, is refused. A run that finds no label is refused with an
+@@ -206,6 +223,16 @@ object DblpExtractJob {
+       case Left(err) => throw new IllegalArgumentException(err)
+       case Right(ls) => ls
+     }
++    // One label stands for one file: an input that expands to several files (a glob or a
++    // directory) would give them all the same label, which is the mislabel P4-3 forbids (P4-32).
++    inputs.foreach { in =>
++      val files = filesOf(base, in)
++      if (files.size > 1)
++        throw new IllegalArgumentException(
++          s"the input $in expands to ${files.size} files and has one snapshot label; " +
++            "give each DBLP file as its own --input with its own label in --input-snapshots"
++        )
++    }
+     val job = Jobs.newJob(base, JobNames.J01, params)
+     val conf = job.getConfiguration
+     dtdPath.foreach(p => conf.set(DblpExtractKeys.DtdPath, p))
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/ExactIdentifierJobs.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/ExactIdentifierJobs.scala
+index 35191de..2c2c29f 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/ExactIdentifierJobs.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/ExactIdentifierJobs.scala
+@@ -7,6 +7,7 @@ import org.apache.hadoop.mapreduce.Job
+ import org.apache.hadoop.mapreduce.lib.input.{FileInputFormat, MultipleInputs, TextInputFormat}
+ import org.scholarchain.core.{
+   AuthorMention,
++  ByteOrder,
+   CanonicalResearcher,
+   EntityKind,
+   ExactIdentifierGroup,
+@@ -16,21 +17,41 @@ import org.scholarchain.core.{
+   OversizeGroupMember,
+   Provenance,
+   SchemaVersions,
++  SourceRecordDetails,
+   SourceType,
++  StableIds,
+   Validator,
+   Wire,
++  WorkLink,
+   WorkRecord
+ }
+ import scala.collection.mutable
+ import upickle.default.Reader
+ 
++/** Configuration keys of J03. Paths are comma-separated; none is a literal bucket. */
++object IndexConf {
++
++  /** J01 `non-person-homepages/` directories (E1). Their author names are never indexed in the
++    * `dblpname` namespace, for homepages and for mentions alike.
++    */
++  val NonPersonHomepages: String = "scholarchain.j03.nonPersonHomepages"
++
++  /** J01 and J02 `work-links/` directories: the DBLP `<ee>` links and the OpenAlex `ids.arxiv`
++    * values that J03 turns into `arxiv` keys (E5).
++    */
++  val WorkLinks: String = "scholarchain.j03.workLinks"
++}
++
+ /** Exact identifier namespaces. Normalization of DOI, ORCID and OpenAlex values is core's
+   * (`StableIds`) and was applied by J01 and J02; this object only checks that a value is in a known
+   * namespace and well formed (`Ids`).
+   *
+   * Selected sources: DBLP (`dblp:`), OpenAlex (`openalex:`), Crossref (`doi:`) and ORCID
+-  * (`orcid:`). arXiv and Semantic Scholar are not selected sources, so no value in those namespaces
+-  * exists; a new namespace is added in [[namespaceOf]] and core's `Ids`.
++  * (`orcid:`). The Phase 5 namespaces are never part of an entity's own identifier set; J03 derives
++  * them: `dblpname:` from DBLP author names (E1) and `arxiv:` from DBLP `<ee>` links, OpenAlex
++  * `ids.arxiv` and 10.48550/arXiv.* DOIs (E5). Their keys are core's `StableIds.identifierKey`.
++  * `s2:` and `repo:` have a rule in core but no selected source. A new namespace is added in
++  * [[namespaceOf]] and core's `Ids`.
+   */
+ object IdentifierKeys {
+   private val OpenAlexRe = "^openalex:[A-Z][0-9]{1,15}$".r
+@@ -40,7 +61,10 @@ object IdentifierKeys {
+     else if (Ids.isOrcid(id)) Some("orcid")
+     else if (Ids.isDblp(id)) Some("dblp")
+     else if (OpenAlexRe.findFirstIn(id).isDefined) Some("openalex")
+-    else None
++    else
++      Ids.Phase5Namespaces
++        .find(ns => id != null && id.startsWith(ns + ":"))
++        .filter(_ => Ids.isCanonicalPhase5Key(id))
+ 
+   val Namespaces: List[String] = Ids.IdentifierNamespaces
+ 
+@@ -64,6 +88,24 @@ abstract class IndexMapper[T](kind: EntityKind)(implicit r: Reader[T], v: Valida
+   protected def externalIds(t: T): List[String]
+   protected def provenanceOf(t: T): Provenance
+ 
++  /** Identifier keys that J03 derives besides the entity's own external IDs (`dblpname:`,
++    * `arxiv:`). The entry of a derived key still lists only the entity's external IDs.
++    */
++  protected def derivedKeys(t: T, line: String, context: Ctx): List[String] = Nil
++
++  /** Reads the side tables of the task. Called once, from `setup`. */
++  protected def loadSideTables(conf: Configuration): Unit = ()
++
++  /** The sizes of the side tables, written as task maxima. */
++  protected def sideTableSizes: Map[String, Long] = Map.empty
++
++  override protected def taskMaxima: Map[String, Long] = sideTableSizes
++
++  override def setup(context: Ctx): Unit = {
++    super.setup(context)
++    loadSideTables(context.getConfiguration)
++  }
++
+   override def map(key: LongWritable, value: Text, context: Ctx): Unit = {
+     val line = value.toString
+     if (line.trim.nonEmpty) {
+@@ -83,7 +125,7 @@ abstract class IndexMapper[T](kind: EntityKind)(implicit r: Reader[T], v: Valida
+           val p = provenanceOf(t)
+           val ids = externalIds(t)
+           count(context, C.AcceptedRecords)
+-          ids.foreach { identifier =>
++          (ids ++ derivedKeys(t, line, context)).distinct.foreach { identifier =>
+             IdentifierKeys.namespaceOf(identifier) match {
+               case None if identifier.startsWith("sc-") =>
+                 // a ScholarChain-derived ID (hash of title/year/author, or an identity cluster) is
+@@ -131,22 +173,203 @@ abstract class IndexMapper[T](kind: EntityKind)(implicit r: Reader[T], v: Valida
+   }
+ }
+ 
++/** Work index: the work's DOIs and IDs, and its `arxiv:` keys (E5). A work gets an arXiv key from
++  * three places, each normalized by core (`StableIds.identifierKey("arxiv", ...)`):
++  *   - an `arxiv.org` abs or pdf URL in a DBLP `<ee>` or `<url>` link (J01 `work-links/`);
++  *   - a link of type `arxiv` (OpenAlex `ids.arxiv`, J02 `work-links/`);
++  *   - a DOI of the form 10.48550/arXiv.<id>. This is the DataCite DOI of the preprint with the
++  *     same arXiv ID, so the two are one identifier and the DOI is read as that arXiv ID. The DOI
++  *     itself stays indexed in the `doi:` namespace.
++  * A link value that looks like arXiv but that core rejects is counted (INVALID_IDENTIFIERS) and
++  * written to `rejects/invalid_identifier/`.
++  */
+ class WorkIndexMapper extends IndexMapper[WorkRecord](EntityKind.WorkEntity) {
+   protected def entityId(t: WorkRecord): String = t.workId
+   protected def externalIds(t: WorkRecord): List[String] = t.externalIds
+   protected def provenanceOf(t: WorkRecord): Provenance = t.provenance
++
++  private var arxivLinks: Map[String, List[String]] = Map.empty
++
++  override protected def sideTableSizes: Map[String, Long] =
++    Map(C.ArxivLinkWorksLoaded -> arxivLinks.size.toLong)
++
++  override protected def loadSideTables(conf: Configuration): Unit = {
++    val table = mutable.HashMap.empty[String, mutable.TreeSet[String]]
++    SideInputs.foreachLine(conf, SideInputs.paths(conf, IndexConf.WorkLinks)) { line =>
++      val l = upickle.default.read[WorkLink](line)
++      if (WorkIndexMapper.isArxivLink(l)) {
++        table.getOrElseUpdate(l.workId, mutable.TreeSet.empty[String](ByteOrder.ordering)) +=
++          l.value
++        BlockSideTables.guard(conf, table.size, "the arXiv link table")
++      }
++    }
++    arxivLinks = table.view.mapValues(_.toList).toMap
++  }
++
++  override protected def derivedKeys(t: WorkRecord, line: String, context: Ctx): List[String] = {
++    def key(raw: String, what: String, counter: String): Option[String] =
++      try {
++        val k = StableIds.identifierKey("arxiv", raw)
++        count(context, counter)
++        Some(k)
++      } catch {
++        case e: IllegalArgumentException =>
++          count(context, C.InvalidIdentifiers)
++          rejector.reject(
++            "invalid_identifier",
++            t.provenance.sourceDataset,
++            Some(t.provenance.sourceRecordId),
++            "arXiv " + what + " " + raw + ": " + e.getMessage,
++            line
++          )
++          None
++      }
++    val fromLinks =
++      arxivLinks.getOrElse(t.workId, Nil).flatMap(key(_, "link", C.ArxivKeysFromLinks))
++    val fromDois = t.externalIds
++      .flatMap(WorkIndexMapper.arxivDoiId)
++      .flatMap(key(_, "DOI", C.ArxivKeysFromDois))
++    (fromLinks ++ fromDois).distinct
++  }
++}
++
++object WorkIndexMapper {
++  private val ArxivDoiPrefix = "doi:10.48550/arxiv."
++
++  /** The arXiv ID of a `doi:10.48550/arxiv.<id>` work ID, as printed after the prefix. */
++  def arxivDoiId(doi: String): Option[String] =
++    if (doi != null && doi.toLowerCase.startsWith(ArxivDoiPrefix))
++      Some(doi.substring(ArxivDoiPrefix.length))
++    else None
++
++  /** An `arxiv` link, or an `ee` or `url` link that points at arxiv.org. */
++  def isArxivLink(l: WorkLink): Boolean =
++    l.linkType == "arxiv" ||
++      ((l.linkType == "ee" || l.linkType == "url") && l.value.toLowerCase.contains("arxiv.org/"))
+ }
+ 
+-class MentionIndexMapper extends IndexMapper[AuthorMention](EntityKind.MentionEntity) {
++/** The `dblpname` keys of a DBLP person (E1). The exact decoded name of a DBLP author element, with
++  * any four-digit suffix, is the key (`StableIds.identifierKey("dblpname", name)`). dblp gives each
++  * person one unique name string, so a mention and a person homepage with the same name are one
++  * person: J04 joins them. A name that belongs to a non-person homepage (disambiguation, group,
++  * noshow; P4-24) is left out for homepages and mentions alike: it is counted, written to
++  * `rejects/non_person_name/`, and not indexed. Names of OpenAlex, Crossref and ORCID records are
++  * never indexed here (the callers pass DBLP records only).
++  */
++trait DblpNameKeys {
++  private var nonPerson: Set[String] = Set.empty
++
++  protected def nonPersonNames: Set[String] = nonPerson
++
++  protected def loadNonPersonNames(conf: Configuration): Unit = {
++    val names = mutable.HashSet.empty[String]
++    SideInputs.foreachLine(conf, SideInputs.paths(conf, IndexConf.NonPersonHomepages)) { line =>
++      val d = upickle.default.read[SourceRecordDetails](line)
++      d.fields.getOrElse("author", Nil).foreach { n =>
++        try names += StableIds.identifierKey("dblpname", n)
++        catch { case _: IllegalArgumentException => () }
++      }
++      BlockSideTables.guard(conf, names.size, "the non-person name table")
++    }
++    nonPerson = names.toSet
++  }
++
++  protected def nonPersonSize: Map[String, Long] = Map(
++    C.NonPersonNamesLoaded -> nonPerson.size.toLong
++  )
++
++  protected def dblpNameKeys(
++      names: List[String],
++      indexedCounter: String,
++      excludedCounter: String,
++      count: (String) => Unit,
++      reject: (String, String) => Unit
++  ): List[String] =
++    names.distinct.flatMap { name =>
++      try {
++        val key = StableIds.identifierKey("dblpname", name)
++        if (nonPerson.contains(key)) {
++          count(excludedCounter)
++          reject("non_person_name", "name of a non-person homepage, not indexed: " + name)
++          None
++        } else {
++          count(indexedCounter)
++          Some(key)
++        }
++      } catch {
++        case e: IllegalArgumentException =>
++          count(C.InvalidIdentifiers)
++          reject("invalid_identifier", "dblp name " + name + ": " + e.getMessage)
++          None
++      }
++    }
++}
++
++/** Mention index: the mention's ORCIDs, and for a DBLP mention its `dblpname` key. */
++class MentionIndexMapper
++    extends IndexMapper[AuthorMention](EntityKind.MentionEntity)
++    with DblpNameKeys {
+   protected def entityId(t: AuthorMention): String = t.mentionId
+   protected def externalIds(t: AuthorMention): List[String] = t.externalIds
+   protected def provenanceOf(t: AuthorMention): Provenance = t.provenance
++
++  override protected def sideTableSizes: Map[String, Long] = nonPersonSize
++  override protected def loadSideTables(conf: Configuration): Unit = loadNonPersonNames(conf)
++
++  override protected def derivedKeys(t: AuthorMention, line: String, context: Ctx): List[String] =
++    if (t.provenance.sourceDataset != SourceType.Dblp) Nil
++    else
++      dblpNameKeys(
++        List(t.rawName),
++        C.DblpnameMentionKeys,
++        C.DblpnameExcludedMentionNames,
++        c => count(context, c),
++        (reason, detail) =>
++          rejector.reject(
++            reason,
++            t.provenance.sourceDataset,
++            Some(t.provenance.sourceRecordId),
++            detail,
++            line
++          )
++      )
+ }
+ 
+-class ResearcherIndexMapper extends IndexMapper[CanonicalResearcher](EntityKind.ResearcherEntity) {
++/** Researcher index: the researcher's IDs, and for a DBLP person homepage every name on the page
++  * (the primary name and the aliases) as a `dblpname` key.
++  */
++class ResearcherIndexMapper
++    extends IndexMapper[CanonicalResearcher](EntityKind.ResearcherEntity)
++    with DblpNameKeys {
+   protected def entityId(t: CanonicalResearcher): String = t.researcherId
+   protected def externalIds(t: CanonicalResearcher): List[String] = t.externalIds
+   protected def provenanceOf(t: CanonicalResearcher): Provenance = t.provenance
++
++  override protected def sideTableSizes: Map[String, Long] = nonPersonSize
++  override protected def loadSideTables(conf: Configuration): Unit = loadNonPersonNames(conf)
++
++  override protected def derivedKeys(
++      t: CanonicalResearcher,
++      line: String,
++      context: Ctx
++  ): List[String] =
++    if (t.provenance.sourceDataset != SourceType.Dblp || !Ids.isDblpResearcher(t.researcherId))
++      Nil
++    else
++      dblpNameKeys(
++        t.displayName :: t.nameVariants,
++        C.DblpnameHomepageKeys,
++        C.DblpnameExcludedHomepageNames,
++        c => count(context, c),
++        (reason, detail) =>
++          rejector.reject(
++            reason,
++            t.provenance.sourceDataset,
++            Some(t.provenance.sourceRecordId),
++            detail,
++            line
++          )
++      )
+ }
+ 
+ /** J03 reduce: one call per (identifier, kind, entity). More than one value means the entity was
+@@ -208,9 +431,13 @@ object ExactIdentifierIndexJob {
+       params: JobParams,
+       works: Seq[String],
+       mentions: Seq[String],
+-      researchers: Seq[String]
++      researchers: Seq[String],
++      nonPersonHomepages: Seq[String] = Nil,
++      workLinks: Seq[String] = Nil
+   ): (Job, String) = {
+     val job = Jobs.newJob(base, JobNames.J03, params)
++    job.getConfiguration.set(IndexConf.NonPersonHomepages, nonPersonHomepages.mkString(","))
++    job.getConfiguration.set(IndexConf.WorkLinks, workLinks.mkString(","))
+     job.setJarByClass(classOf[IndexReducer])
+     job.setReducerClass(classOf[IndexReducer])
+     works.foreach(p =>
+@@ -237,18 +464,27 @@ object ExactIdentifierIndexJob {
+       params: JobParams,
+       works: Seq[String],
+       mentions: Seq[String],
+-      researchers: Seq[String]
++      researchers: Seq[String],
++      nonPersonHomepages: Seq[String] = Nil,
++      workLinks: Seq[String] = Nil
+   ): JobResult = {
+-    val (job, out) = configure(base, params, works, mentions, researchers)
++    val (job, out) =
++      configure(base, params, works, mentions, researchers, nonPersonHomepages, workLinks)
+     Jobs.run(job, JobNames.J03, out)
+   }
+ 
++  /** `--non-person-homepages` is required with `--mentions` or `--researchers`, so that the names
++    * of non-person homepages are never indexed by accident (E1). The directory may be empty.
++    */
+   def drive(conf: Configuration, cli: Cli): Either[String, JobResult] =
+     cli.jobParams(sys.env).flatMap { params =>
+       val (w, m, r) = (cli.list("works"), cli.list("mentions"), cli.list("researchers"))
++      val np = cli.list("non-person-homepages")
+       if (w.isEmpty && m.isEmpty && r.isEmpty)
+         Left("give at least one of --works, --mentions, --researchers")
+-      else Right(run(conf, params, w, m, r))
++      else if ((m.nonEmpty || r.nonEmpty) && np.isEmpty)
++        Left("--mentions and --researchers need --non-person-homepages (J01 non-person-homepages/)")
++      else Right(run(conf, params, w, m, r, np, cli.list("work-links")))
+     }
+ 
+   def main(args: Array[String]): Unit = Cli.exit(Cli.runTool(args)(drive))
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/HadoopRecords.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/HadoopRecords.scala
+index 12fcbdd..fd5acca 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/HadoopRecords.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/HadoopRecords.scala
+@@ -144,7 +144,9 @@ object WorkBlockingInput {
+ /** One member of a blocking group, in the form the key and feature functions need. For a mention
+   * `name` is the printed name and `people` the coauthors; for a work `name` is the title and
+   * `people` the authors. `venue` is a venue name. `workId` is the mention's work, or the work
+-  * itself.
++  * itself. `source` is the wire name of the member's source dataset (from its provenance); J06 uses
++  * it to skip same-source pairs (E2). An empty value (a record written before Phase 5) means
++  * unknown, and such a member is never skipped.
+   */
+ final case class BlockMember(
+     entityId: String,
+@@ -154,7 +156,8 @@ final case class BlockMember(
+     venue: Option[String],
+     people: List[String],
+     affiliation: Option[String],
+-    externalIds: List[String]
++    externalIds: List[String],
++    source: String = ""
+ )
+ 
+ object BlockMember {
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
+index 92cb0f0..286731c 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
+@@ -28,7 +28,8 @@ final case class JobParams(
+     dblpMaxMarkupBytes: Option[Int] = None,
+     dblpLookBehindBytes: Option[Long] = None,
+     maxSideTableEntries: Option[Int] = None,
+-    skipSameWorkPairs: Option[Boolean] = None
++    skipSameWorkPairs: Option[Boolean] = None,
++    skipSameSourcePairs: Option[Boolean] = None
+ ) {
+ 
+   /** Snapshot label of one source dataset; falls back to the run's snapshot. J01 and J02 never use
+@@ -84,6 +85,9 @@ final case class JobParams(
+     skipSameWorkPairs.filter(_ => unset(JobParams.KSkipSameWork)).foreach { v =>
+       conf.setBoolean(JobParams.KSkipSameWork, v)
+     }
++    skipSameSourcePairs.filter(_ => unset(JobParams.KSkipSameSource)).foreach { v =>
++      conf.setBoolean(JobParams.KSkipSameSource, v)
++    }
+   }
+ }
+ 
+@@ -105,6 +109,7 @@ object JobParams {
+   val KDblpLookBehind: String = org.scholarchain.hadoop.dblp.DblpInputKeys.LookBehindBytes
+   val KMaxSideTable: String = BlockingKeysConf.MaxSideTableEntries
+   val KSkipSameWork: String = CandidateJoinConf.SkipSameWorkPairs
++  val KSkipSameSource: String = CandidateJoinConf.SkipSameSourcePairs
+ 
+   private def optInt(conf: Configuration, key: String): Option[Int] =
+     Option(conf.get(key)).map(_ => conf.getInt(key, 0))
+@@ -124,7 +129,8 @@ object JobParams {
+       optInt(conf, KDblpMaxMarkup),
+       Option(conf.get(KDblpLookBehind)).map(_ => conf.getLong(KDblpLookBehind, 0L)),
+       optInt(conf, KMaxSideTable),
+-      Option(conf.get(KSkipSameWork)).map(_ => conf.getBoolean(KSkipSameWork, true))
++      Option(conf.get(KSkipSameWork)).map(_ => conf.getBoolean(KSkipSameWork, true)),
++      Option(conf.get(KSkipSameSource)).map(_ => conf.getBoolean(KSkipSameSource, true))
+     )
+ 
+   /** Parameters whose caps, reducer count and limits are those of core's `HadoopConfig`. */
+@@ -147,7 +153,8 @@ object JobParams {
+       Some(h.dblpMaxMarkupBytes),
+       Some(h.dblpLookBehindBytes),
+       Some(h.maxSideTableEntries),
+-      Some(h.skipSameWorkPairs)
++      Some(h.skipSameWorkPairs),
++      Some(h.skipSameSourcePairs)
+     )
+ }
+ 
+@@ -177,6 +184,7 @@ object HadoopSettings {
+       val lookBehind = c.getLong("hadoop.dblpLookBehindBytes")
+       val sideTable = c.getInt("hadoop.maxSideTableEntries")
+       val skipSame = c.getBoolean("hadoop.skipSameWorkPairs")
++      val skipSameSource = c.getBoolean("hadoop.skipSameSourcePairs")
+       val problems = List(
+         if (team >= 2) Nil else List("hadoop.maxTeamSize must be >= 2"),
+         if (block >= 2) Nil else List("hadoop.maxBlockSize must be >= 2"),
+@@ -206,7 +214,8 @@ object HadoopSettings {
+             maxMarkup,
+             lookBehind,
+             sideTable,
+-            skipSame
++            skipSame,
++            skipSameSource
+           )
+         )
+       else Left(problems)
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
+index 302280c..0049f92 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
+@@ -55,6 +55,20 @@ object C {
+   val InvalidIdentifiers = "INVALID_IDENTIFIERS"
+   val InvalidYears = "INVALID_YEARS"
+   val IndexEntries = "INDEX_ENTRIES"
++
++  // J03 dblpname and arxiv (E1, E5)
++  val DblpnameMentionKeys = "DBLPNAME_MENTION_KEYS"
++  val DblpnameHomepageKeys = "DBLPNAME_HOMEPAGE_KEYS"
++  val DblpnameExcludedMentionNames = "DBLPNAME_EXCLUDED_MENTION_NAMES"
++  val DblpnameExcludedHomepageNames = "DBLPNAME_EXCLUDED_HOMEPAGE_NAMES"
++  val ArxivKeysFromLinks = "ARXIV_KEYS_FROM_LINKS"
++  val ArxivKeysFromDois = "ARXIV_KEYS_FROM_DOIS"
++
++  /** Maxima (per task, maximum over tasks): the distinct non-person names and the works with an
++    * arXiv link that a J03 task loaded.
++    */
++  val NonPersonNamesLoaded = "NON_PERSON_NAMES_LOADED"
++  val ArxivLinkWorksLoaded = "ARXIV_LINK_WORKS_LOADED"
+   val ExactMatchGroups = "EXACT_MATCH_GROUPS"
+   val ExactConflictGroups = "EXACT_CONFLICT_GROUPS"
+   val ExactTruncatedGroups = "EXACT_TRUNCATED_GROUPS"
+@@ -115,6 +129,7 @@ object C {
+   val CandidatesEmitted = "CANDIDATES_EMITTED"
+   val DuplicateCandidates = "DUPLICATE_CANDIDATES"
+   val SameWorkPairsSkipped = "SAME_WORK_PAIRS_SKIPPED"
++  val SameSourcePairsSkipped = "SAME_SOURCE_PAIRS_SKIPPED"
+   val LargestBlockPairs = "LARGEST_BLOCK_PAIRS"
+ 
+   // Export (J09)
+@@ -429,7 +444,11 @@ object Jobs {
+     */
+   def run(job: Job, jobName: String, outputPath: String): JobResult = {
+     // rows of an earlier run of this output are never folded into this run's maxima (P4-26 8a)
+-    TaskStats.clear(job.getConfiguration, new Path(outputPath))
++    // Only when the output path is free: Hadoop's output check refuses an existing output, and the
++    // refused rerun must not delete the statistics and job summary of the completed run (P4-32).
++    val outPath = new Path(outputPath)
++    if (!outPath.getFileSystem(job.getConfiguration).exists(outPath))
++      TaskStats.clear(job.getConfiguration, outPath)
+     val ok = job.waitForCompletion(true)
+     val counters = scala.collection.mutable.TreeMap.empty[String, Long]
+     val it = job.getCounters.getGroup(C.Group).iterator()
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SourceNormalizers.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SourceNormalizers.scala
+index efd101f..294344e 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SourceNormalizers.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/SourceNormalizers.scala
+@@ -16,6 +16,7 @@ import org.scholarchain.core.{
+   Topic,
+   Validator,
+   Venue,
++  WorkLink,
+   WorkRecord,
+   WorkTopicLink
+ }
+@@ -159,13 +160,15 @@ private[hadoop] object NormalizeSupport {
+       researcher: Option[CanonicalResearcher],
+       venue: Option[Venue],
+       details: SourceRecordDetails,
+-      enrichment: Enrichment = Enrichment.Empty
++      enrichment: Enrichment = Enrichment.Empty,
++      workLinks: List[WorkLink] = Nil
+   ): ExtractBundle = {
+     val parts = work.map(Json.write(_)).toList ++ mentions.map(Json.write(_)) ++
+       researcher.map(Json.write(_)).toList ++ venue.map(Json.write(_)).toList ++
+       enrichment.topics.map(Json.write(_)) ++ enrichment.institutions.map(Json.write(_)) ++
+       enrichment.workTopicLinks.map(Json.write(_)) ++
+-      enrichment.affiliationLinks.map(Json.write(_)) ++ List(Json.write(details))
++      enrichment.affiliationLinks.map(Json.write(_)) ++ workLinks.map(Json.write(_)) ++
++      List(Json.write(details))
+     ExtractBundle(
+       SchemaVersions.Records,
+       kind,
+@@ -179,7 +182,8 @@ private[hadoop] object NormalizeSupport {
+       enrichment.topics,
+       enrichment.institutions,
+       enrichment.workTopicLinks,
+-      enrichment.affiliationLinks
++      enrichment.affiliationLinks,
++      workLinks
+     )
+   }
+ 
+@@ -410,6 +414,7 @@ object OpenAlexNormalizer extends SourceNormalizer {
+         ),
+         recordId
+       )
++      links <- arxivLinks(o, workId, p)
+     } yield {
+       val d = SourceRecordDetails(
+         SchemaVersions.Records,
+@@ -421,12 +426,33 @@ object OpenAlexNormalizer extends SourceNormalizer {
+         p
+       )
+       MappedRecord(
+-        bundle("publication", recordId, runId, Some(w), ms, None, v, d, e),
++        bundle("publication", recordId, runId, Some(w), ms, None, v, d, e, links),
+         notes.toList,
+         0
+       )
+     }
+   }
++
++  /** The arXiv ID of the OpenAlex `ids` object, when the record has one (E5), as a WorkLink of type
++    * `arxiv` that carries the value as printed; J03 normalizes it through core. The fetched
++    * tier-main records do not select `ids`, so there it is absent and no link is made. The
++    * 10.48550/arXiv.* DOI form needs no link: J03 reads it from the work's DOI.
++    */
++  private def arxivLinks(
++      o: ujson.Obj,
++      workId: String,
++      p: Provenance
++  ): Either[MappingFailure, List[WorkLink]] =
++    value(o, "ids").flatMap(string(_, "arxiv")).toList match {
++      case Nil => Right(Nil)
++      case vs  =>
++        val links = vs.map(v => WorkLink(SchemaVersions.Records, workId, "arxiv", v, p))
++        val checked = links.map(validated(_, "arXiv link of " + workId))
++        checked.collectFirst { case Left(f) => f } match {
++          case Some(f) => Left(f)
++          case None    => Right(links)
++        }
++    }
+ }
+ 
+ /** Crossref works to WorkRecord, AuthorMention, Venue and affiliations. The DOI is the work ID
+diff --git a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
+index b80954b..1dd718b 100644
+--- a/baseline/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
++++ b/current/modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
+@@ -108,8 +108,9 @@ object DblpMapping {
+   def isNonPerson(rec: DblpRecord): Boolean = rec.publtype.exists(_.trim.nonEmpty)
+ 
+   /** The record of a non-person homepage: its [[SourceRecordDetails]] (which carries the
+-    * `publtype`) and nothing else. No researcher, no affiliation link and no institution is made,
+-    * so the record reaches no identifier index, no exact group and no blocking input (P4-24).
++    * `publtype`, and the page's author names in the field `author`) and nothing else. No
++    * researcher, no affiliation link and no institution is made, so the record reaches no
++    * identifier index, no exact group and no blocking input (P4-24).
+     */
+   private def mapNonPerson(
+       rec: DblpRecord,
+@@ -119,7 +120,17 @@ object DblpMapping {
+   ): Either[MappingFailure, MappedRecord] = {
+     // the details are built as for every other record (they are not validated: a blank value of a
+     // `rel` field in a source record would otherwise reject the whole record)
+-    val d = details(rec, prov(rec.key, snapshot, runId, policy))
++    val base = details(rec, prov(rec.key, snapshot, runId, policy))
++    // The names of the page are kept in the details field `author`, because J03 must leave exactly
++    // these names out of the dblpname index (E1). An ordinary record carries its authors as
++    // mentions; this record has none.
++    val names = rec.authors.map(_.text).filter(_.nonEmpty).distinct
++    val d =
++      if (names.isEmpty) base
++      else
++        base.copy(fields =
++          ListMap.from((base.fields + ("author" -> names)).toList.sortBy(_._1)(ByteOrder.ordering))
++        )
+     Right(
+       MappedRecord(
+         ExtractBundle(
+diff --git a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockingSpec.scala b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockingSpec.scala
+index 25a552f..524b9ea 100644
+--- a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockingSpec.scala
++++ b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockingSpec.scala
+@@ -89,8 +89,15 @@ class BlockingSpec extends munit.FunSuite {
+       Nil
+     )
+     assert(j05.success, j05.rounds.map(_.diagnostics).mkString("; "))
++    // these fixtures are DBLP only: the same-source skip (E2) is off here, so J06's pair mechanics
++    // are tested on them; the skip has its own tests (Phase5HadoopSpec)
+     val j06 =
+-      CandidateJoinJob.run(conf, params, j05.blockDirs.filter(d => new java.io.File(d).isDirectory))
++      CandidateJoinJob.run(
++        conf,
++        params,
++        j05.blockDirs.filter(d => new java.io.File(d).isDirectory),
++        skipSameSourcePairs = Some(false)
++      )
+     assert(j06.success, j06.diagnostics)
+     println("COUNTERS J05 " + fmt(j05.counters))
+     println("COUNTERS J06 " + fmt(j06.counters))
+@@ -383,7 +390,13 @@ class BlockingSpec extends munit.FunSuite {
+     assertEquals(skipped.counter(C.SameWorkPairsSkipped), 3L)
+     assertEquals(skipped.counter(C.CandidatesEmitted), 0L)
+     val p2 = TestSupport.params(dir.resolve("out2"), "samework", 2)
+-    val kept = CandidateJoinJob.run(conf, p2, j05.blockDirs, skipSameWorkPairs = Some(false))
++    val kept = CandidateJoinJob.run(
++      conf,
++      p2,
++      j05.blockDirs,
++      skipSameWorkPairs = Some(false),
++      skipSameSourcePairs = Some(false)
++    )
+     assertEquals(kept.counter(C.SameWorkPairsSkipped), 0L)
+     assertEquals(kept.counter(C.CandidatesEmitted), 3L)
+   }
+diff --git a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala
+index 8ce9d49..6f3161a 100644
+--- a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala
++++ b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala
+@@ -341,6 +341,37 @@ class CollapseSpillSpec extends munit.FunSuite {
+     assertEquals(j04.taskStatsTasks, 2) // only this run's two reducers
+   }
+ 
++  test(
++    "P4-32: a rerun that Hadoop refuses (output exists) keeps the completed run's _task-stats/"
++  ) {
++    val dir = TestSupport.tempDir("refused-rerun")
++    val run = TestSupport.runId("refused-rerun", 1)
++    val idx = TestSupport.write(
++      dir.resolve("index/part-0.jsonl"),
++      List('1', '2').map(c => entry(run, Orc1, c, List(Orc1))).mkString("\n") + "\n"
++    )
++    val p4 = TestSupport.params(dir.resolve("out"), "refused-rerun", 1)
++    val conf = TestSupport.localConf(dir)
++    val first = ExactIdentifierJoinJob.run(conf, p4, List(idx.toString))
++    assert(first.success, first.diagnostics)
++    val stats = TaskStats.dirFor(new Path(first.outputPath))
++    val fs = stats.getFileSystem(conf)
++    val summary = new Path(stats, TaskStats.SummaryFile)
++    val rows = fs.listStatus(stats).map(_.getPath.getName).sorted.toList
++    assert(fs.exists(summary), "the first run wrote no job summary")
++    def bytes(p: Path): String = {
++      val in = fs.open(p)
++      try new String(in.readAllBytes(), "UTF-8")
++      finally in.close()
++    }
++    val before = bytes(summary)
++    // same run ID, output exists: Hadoop refuses the rerun
++    intercept[java.io.IOException](ExactIdentifierJoinJob.run(conf, p4, List(idx.toString)))
++    assert(fs.exists(summary), "the refused rerun deleted the job summary")
++    assertEquals(bytes(summary), before)
++    assertEquals(fs.listStatus(stats).map(_.getPath.getName).sorted.toList, rows)
++  }
++
+   test("SizeHistogram buckets: powers of two, bounded, with one overflow bucket") {
+     import SizeHistogram.bucket
+     assertEquals(
+diff --git a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpDefectJobSpec.scala b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpDefectJobSpec.scala
+index 9b418e7..3acc0dd 100644
+--- a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpDefectJobSpec.scala
++++ b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpDefectJobSpec.scala
+@@ -136,6 +136,25 @@ class DblpDefectJobSpec extends munit.FunSuite {
+     assert(detail.contains("sha256:"), detail)
+   }
+ 
++  test(
++    "P4-24: a homepage without publtype is a researcher only under homepages/; else invalid_key"
++  ) {
++    val doc = TestSupport.dblpDocument(
++      "<www mdate=\"2020-01-01\" key=\"homepages/1/2\"><author>Ann Able</author></www>",
++      "<www mdate=\"2020-01-01\" key=\"notahomepage/1/3\"><author>Bo Baker</author></www>",
++      "<person mdate=\"2020-01-01\" key=\"persons/1/4\"><author>Cy Cook</author></person>"
++    )
++    val (r, _, _) = run(List(doc))
++    val researchers = TestSupport.lines(r.outputPath, "researchers")
++    assertEquals(researchers.size, 1)
++    assert(researchers.head.contains("homepages/1/2"), researchers.head)
++    val bad = TestSupport.lines(r.outputPath, "rejects/invalid_key")
++    assertEquals(bad.size, 2)
++    assert(bad.exists(_.contains("notahomepage/1/3")))
++    assert(bad.exists(_.contains("persons/1/4")))
++    assertEquals(r.counter(C.RejectedRecords), 2L)
++  }
++
+   test("two identical copies: the duplicate reject names the same version in every run") {
+     val v = art("a/Dup", "Same", "", "2022-02-02")
+     val (a, pa, _) = run(List(TestSupport.dblpDocument(v, v)), attempt = 1)
+diff --git a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExactIdentifierSpec.scala b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExactIdentifierSpec.scala
+index c878016..75343b4 100644
+--- a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExactIdentifierSpec.scala
++++ b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExactIdentifierSpec.scala
+@@ -53,7 +53,9 @@ class ExactIdentifierSpec extends munit.FunSuite {
+       params,
+       List(j01.outputPath + "works", j02.outputPath + "works"),
+       List(j01.outputPath + "author-mentions", j02.outputPath + "author-mentions"),
+-      List(j01.outputPath + "researchers", j02.outputPath + "researchers")
++      List(j01.outputPath + "researchers", j02.outputPath + "researchers"),
++      List(j01.outputPath + "non-person-homepages"),
++      List(j01.outputPath + "work-links", j02.outputPath + "work-links")
+     )
+     assert(j03.success, j03.diagnostics)
+     val j04 = ExactIdentifierJoinJob.run(conf, params, List(j03.outputPath + "identifier-index"))
+@@ -88,7 +90,11 @@ class ExactIdentifierSpec extends munit.FunSuite {
+     assertEquals(r.counter(C.InvalidIdentifiers), 0L)
+     assertEquals(r.counter(C.SchemaFailures), 0L)
+     assert(entries.forall(_.schemaVersion == 1))
+-    assert(entries.forall(e => Set("doi", "orcid", "dblp", "openalex").contains(e.namespace)))
++    assert(
++      entries.forall(e =>
++        Set("doi", "orcid", "dblp", "openalex", "dblpname", "arxiv").contains(e.namespace)
++      )
++    )
+     assert(entries.forall(e => e.identifierKey.startsWith(e.namespace + ":")))
+     assert(entries.forall(_.provenance.runId == normal.params.runId))
+     assert(entries.forall(_.provenance.policyVersion == PolicyVersions.J03))
+@@ -146,7 +152,22 @@ class ExactIdentifierSpec extends munit.FunSuite {
+       )
+     )
+     assertEquals(r.counter("UNMATCHED_KEYS") > 0, true)
+-    assertEquals(matches.size, 12) // 5 DOIs + 6 ORCIDs + 1 OpenAlex author
++    // 5 DOIs + 6 ORCIDs + 1 OpenAlex author, and the dblpname groups (E1): "Aditya Grover" (a
++    // mention and the person homepage), "Geoffrey E. Hinton" (two mentions) and "Yoshua Bengio"
++    // (the two mentions of one work, which clustering later keeps apart as a same-work pair)
++    assertEquals(
++      matches.groupBy(_.namespace).view.mapValues(_.size).toMap,
++      Map("doi" -> 5, "orcid" -> 6, "openalex" -> 1, "dblpname" -> 3)
++    )
++    assertEquals(
++      matches.filter(_.namespace == "dblpname").map(_.identifierKey).sorted,
++      List(
++        "dblpname:Aditya Grover",
++        "dblpname:Geoffrey E. Hinton",
++        "dblpname:Yoshua Bengio"
++      )
++    )
++    assertEquals(matches.size, 15)
+   }
+ 
+   test("a repeated run gives logically equivalent J03 and J04 output") {
+diff --git a/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/Phase5HadoopSpec.scala b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/Phase5HadoopSpec.scala
+new file mode 100644
+index 0000000..4d16a61
+--- /dev/null
++++ b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/Phase5HadoopSpec.scala
+@@ -0,0 +1,586 @@
++package org.scholarchain.hadoop
++
++import java.io.ByteArrayOutputStream
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import java.util.zip.GZIPOutputStream
++import org.scholarchain.core.{
++  AuthorMention,
++  EntityKind,
++  ExactIdentifierGroup,
++  IdentifierIndexEntry,
++  MatchCandidate,
++  Provenance,
++  SourceRecordDetails,
++  SourceType,
++  WorkLink,
++  WorkRecord
++}
++
++/** Phase 5, Part A2: J03 `dblpname` (E1) and `arxiv` (E5) keys, the J06 same-source skip (E2), and
++  * J02 on a multi-member gzip input (the shape of the fetched enrichment files).
++  *
++  * Every fixture is hand-checkable. The control runs (no non-person list, skip off) show that each
++  * assertion depends on the feature.
++  */
++class Phase5HadoopSpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private def article(key: String, authors: List[String], extra: String = ""): String =
++    "<article mdate=\"2020-01-01\" key=\"" + key + "\">" +
++      authors.map(a => "<author>" + a + "</author>").mkString +
++      "<title>Title of " + key.takeRight(2) + ".</title><year>2020</year><journal>J</journal>" +
++      extra + "</article>"
++
++  private def www(key: String, names: List[String], publtype: Option[String] = None): String =
++    "<www mdate=\"2020-01-01\" key=\"" + key + "\"" +
++      publtype.map(p => " publtype=\"" + p + "\"").getOrElse("") + ">" +
++      names.map(a => "<author>" + a + "</author>").mkString + "</www>"
++
++  private def entries(r: JobResult): List[IdentifierIndexEntry] =
++    TestSupport
++      .lines(r.outputPath, "identifier-index")
++      .map(upickle.default.read[IdentifierIndexEntry](_))
++
++  private def groups(r: JobResult, dir: String): List[ExactIdentifierGroup] =
++    TestSupport.lines(r.outputPath, dir).map(upickle.default.read[ExactIdentifierGroup](_))
++
++  // ---------------------------------------------------------------- E1 and E5 on J01 output
++
++  final case class Dblp(j01: JobResult, j03: JobResult, j04: JobResult, control: JobResult)
++
++  private lazy val dblp: Dblp = {
++    val dir = TestSupport.tempDir("p5-dblpname")
++    val doc = TestSupport.dblpDocument(
++      article("journals/x/A1", List("Wei Wang 0003", "Alice Smith")),
++      article(
++        "journals/x/A2",
++        List("Wei Wang 0003", "Rob Jones"),
++        "<ee>https://arxiv.org/pdf/2301.12345v1</ee>"
++      ),
++      article(
++        "journals/x/A3",
++        List("Bob Jones 0001"),
++        "<ee>https://doi.org/10.48550/arXiv.2301.12345</ee>"
++      ),
++      article("journals/x/A4", Nil, "<ee>https://arxiv.org/abs/not-an-id</ee>"),
++      www("homepages/w/WeiWang0003", List("Wei Wang 0003")),
++      www("homepages/j/BobJones1", List("Bob Jones 0001", "Rob Jones")),
++      www("homepages/j/RobJones", List("Rob Jones"), Some("group"))
++    )
++    val file = TestSupport.write(dir.resolve("in/p5.xml"), doc)
++    val conf = TestSupport.localConf(dir)
++    val params = TestSupport.params(dir.resolve("out"), "p5-dblpname", 1)
++    val j01 = DblpExtractJob.run(conf, params, List(file.toString))
++    assert(j01.success, j01.diagnostics)
++    def j03(attempt: Int, nonPerson: Seq[String]) = {
++      val p = TestSupport.params(dir.resolve("out"), "p5-dblpname", attempt)
++      val r = ExactIdentifierIndexJob.run(
++        conf,
++        p,
++        List(j01.outputPath + "works"),
++        List(j01.outputPath + "author-mentions"),
++        List(j01.outputPath + "researchers"),
++        nonPerson,
++        List(j01.outputPath + "work-links")
++      )
++      assert(r.success, r.diagnostics)
++      r
++    }
++    val main = j03(3, List(j01.outputPath + "non-person-homepages"))
++    val control = j03(5, Nil)
++    val j04 = ExactIdentifierJoinJob.run(
++      conf,
++      TestSupport.params(dir.resolve("out"), "p5-dblpname", 4),
++      List(main.outputPath + "identifier-index")
++    )
++    assert(j04.success, j04.diagnostics)
++    Dblp(j01, main, j04, control)
++  }
++
++  test("E1: J01 keeps the author names of a non-person homepage in its details") {
++    val np = TestSupport
++      .lines(dblp.j01.outputPath, "non-person-homepages")
++      .map(upickle.default.read[SourceRecordDetails](_))
++    assertEquals(np.map(_.recordKey), List("homepages/j/RobJones"))
++    assertEquals(np.head.fields.get("author"), Some(List("Rob Jones")))
++    assertEquals(np.head.publtype, Some("group"))
++  }
++
++  test("E1: DBLP mentions and person homepages get dblpname keys, and non-person names none") {
++    val r = dblp.j03
++    val keys = entries(r).filter(_.namespace == "dblpname")
++    // mentions: Wei Wang 0003 twice, Alice Smith, Bob Jones 0001; homepages: the two persons
++    assertEquals(r.counter(C.DblpnameMentionKeys), 4L)
++    assertEquals(r.counter(C.DblpnameHomepageKeys), 2L)
++    assertEquals(
++      keys.map(e => (e.identifierKey, e.entityKind)).sortBy(x => (x._1, x._2.wire)),
++      List(
++        ("dblpname:Alice Smith", EntityKind.MentionEntity),
++        ("dblpname:Bob Jones 0001", EntityKind.MentionEntity),
++        ("dblpname:Bob Jones 0001", EntityKind.ResearcherEntity),
++        ("dblpname:Wei Wang 0003", EntityKind.MentionEntity),
++        ("dblpname:Wei Wang 0003", EntityKind.MentionEntity),
++        ("dblpname:Wei Wang 0003", EntityKind.ResearcherEntity)
++      )
++    )
++    assert(keys.forall(_.provenance.sourceDataset == SourceType.Dblp))
++    // "Rob Jones" is the name of a group page: the A2 mention and the alias on Bob's page are left out
++    assert(!keys.exists(_.identifierKey == "dblpname:Rob Jones"))
++    assertEquals(r.counter(C.DblpnameExcludedMentionNames), 1L)
++    assertEquals(r.counter(C.DblpnameExcludedHomepageNames), 1L)
++    assertEquals(r.taskMaxima.get(C.NonPersonNamesLoaded), Some(1L))
++    assertEquals(TestSupport.lines(r.outputPath, "rejects/non_person_name").size, 2)
++    assert(TestSupport.rejectReasons(r.outputPath).contains("non_person_name"))
++  }
++
++  test("E1 control: without the non-person list the group page's name is indexed") {
++    val keys = entries(dblp.control).filter(_.namespace == "dblpname").map(_.identifierKey)
++    // the A2 mention and the alias on Bob's page (the group page itself is not a researcher)
++    assertEquals(keys.count(_ == "dblpname:Rob Jones"), 2)
++    assertEquals(dblp.control.counter(C.DblpnameExcludedMentionNames), 0L)
++  }
++
++  test("E1: J04 joins a mention to the homepage of the same name and nobody else") {
++    val m = groups(dblp.j04, "exact-matches").filter(_.namespace == "dblpname")
++    val byKey = m.map(g => g.identifierKey -> g).toMap
++    assertEquals(byKey.keySet, Set("dblpname:Wei Wang 0003", "dblpname:Bob Jones 0001"))
++    val ww = byKey("dblpname:Wei Wang 0003")
++    assertEquals(ww.memberCount, 3)
++    assertEquals(
++      ww.members.map(_.entityKind),
++      List[EntityKind](
++        EntityKind.MentionEntity,
++        EntityKind.MentionEntity,
++        EntityKind.ResearcherEntity
++      )
++    )
++    assert(ww.members.exists(_.entityId == "dblp:homepages/w/WeiWang0003"))
++    assertEquals(byKey("dblpname:Bob Jones 0001").memberCount, 2)
++    assert(!ww.truncated && ww.conflictNamespaces.isEmpty)
++  }
++
++  test(
++    "E5: arxiv keys come from <ee> links and from 10.48550/arXiv DOIs, invalid ones are counted"
++  ) {
++    val r = dblp.j03
++    val ax = entries(r).filter(_.namespace == "arxiv")
++    // A2 by its pdf link (version stripped), A3 by the arXiv DOI; A4's link is not an arXiv ID
++    assertEquals(
++      ax.map(e => (e.identifierKey, e.entityId)).sorted,
++      List(
++        ("arxiv:2301.12345", "dblp:journals/x/A2"),
++        ("arxiv:2301.12345", "dblp:journals/x/A3")
++      )
++    )
++    assertEquals(r.counter(C.ArxivKeysFromLinks), 1L)
++    assertEquals(r.counter(C.ArxivKeysFromDois), 1L)
++    assertEquals(r.counter(C.InvalidIdentifiers), 1L)
++    assertEquals(TestSupport.lines(r.outputPath, "rejects/invalid_identifier").size, 1)
++    assertEquals(r.taskMaxima.get(C.ArxivLinkWorksLoaded), Some(2L))
++    // the DOI of A3 is still indexed as a DOI
++    assert(entries(r).exists(_.identifierKey == "doi:10.48550/arxiv.2301.12345"))
++    // two different DBLP records with one arXiv ID are a conflict, as for one DOI
++    val g = groups(dblp.j04, "exact-conflicts").filter(_.namespace == "arxiv")
++    assertEquals(g.map(_.conflictNamespaces), List(List("dblp")))
++    assertEquals(groups(dblp.j04, "exact-matches").count(_.namespace == "arxiv"), 0)
++  }
++
++  // ---------------------------------------------------------------- E5 on hand-built records
++
++  private def prov(source: SourceType, id: String) =
++    Provenance(source, "snap", id, TestSupport.runId("p5-arxiv"), "p", 1)
++
++  private def work(source: SourceType, id: String, ids: List[String]): String =
++    upickle.default.write(
++      WorkRecord(1, id, "T " + id, Some(2020), None, "article", ids, prov(source, id))
++    )
++
++  private def link(source: SourceType, workId: String, kind: String, value: String): String =
++    upickle.default.write(WorkLink(1, workId, kind, value, prov(source, workId)))
++
++  test("E5: DBLP <ee> links, OpenAlex ids.arxiv and arXiv DOIs meet in one arxiv group") {
++    val dir = TestSupport.tempDir("p5-arxiv")
++    val a = "dblp:journals/x/A"
++    val w7 = "openalex:W7"
++    val b = "dblp:journals/x/B"
++    val w8 = "openalex:W8"
++    val d = "dblp:journals/x/D"
++    val works = TestSupport.write(
++      dir.resolve("works/part-0.jsonl"),
++      List(
++        work(SourceType.Dblp, a, List(a, "doi:10.1000/a1")),
++        work(SourceType.OpenAlex, w7, List(w7)),
++        work(SourceType.Dblp, b, List(b, "doi:10.1000/b1")),
++        // the preprint's own DOI and a link naming the same ID: one entry, not two
++        work(SourceType.OpenAlex, w8, List(w8, "doi:10.48550/arxiv.2302.00001")),
++        work(SourceType.Dblp, d, List(d))
++      ).mkString("\n") + "\n"
++    )
++    val links = TestSupport.write(
++      dir.resolve("links/part-0.jsonl"),
++      List(
++        link(SourceType.Dblp, a, "ee", "https://arxiv.org/abs/2301.12345v2"),
++        link(SourceType.Dblp, a, "ee", "https://doi.org/10.1000/a1"), // not arXiv: ignored
++        link(SourceType.OpenAlex, w7, "arxiv", "arXiv:2301.12345"),
++        link(SourceType.Dblp, b, "ee", "https://arxiv.org/pdf/2302.00001v1.pdf"),
++        link(SourceType.OpenAlex, w8, "arxiv", "2302.00001v3"),
++        link(SourceType.Dblp, d, "url", "http://www.arxiv.org/abs/hep-th/9901001")
++      ).mkString("\n") + "\n"
++    )
++    val conf = TestSupport.localConf(dir)
++    val params = TestSupport.params(dir.resolve("out"), "p5-arxiv", 1)
++    val j03 = ExactIdentifierIndexJob.run(
++      conf,
++      params,
++      List(works.getParent.toString),
++      Nil,
++      Nil,
++      Nil,
++      List(links.getParent.toString)
++    )
++    assert(j03.success, j03.diagnostics)
++    val ax = entries(j03).filter(_.namespace == "arxiv")
++    assertEquals(
++      ax.map(e => (e.identifierKey, e.entityId)).sorted,
++      List(
++        ("arxiv:2301.12345", a),
++        ("arxiv:2301.12345", w7),
++        ("arxiv:2302.00001", b),
++        ("arxiv:2302.00001", w8),
++        ("arxiv:hep-th/9901001", d)
++      )
++    )
++    assertEquals(j03.counter(C.ArxivKeysFromLinks), 5L)
++    assertEquals(j03.counter(C.ArxivKeysFromDois), 1L)
++    assertEquals(j03.counter(C.InvalidIdentifiers), 0L)
++    val j04 = ExactIdentifierJoinJob.run(
++      conf,
++      TestSupport.params(dir.resolve("out"), "p5-arxiv", 2),
++      List(j03.outputPath + "identifier-index")
++    )
++    assert(j04.success, j04.diagnostics)
++    // A (DBLP) and W7 (OpenAlex) hold IDs of different namespaces only: an exact match
++    val m = groups(j04, "exact-matches").filter(_.namespace == "arxiv")
++    assertEquals(m.map(_.identifierKey), List("arxiv:2301.12345"))
++    assertEquals(m.head.memberCount, 2)
++    // B has a publisher DOI and W8 the preprint's DOI: the doi sets are disjoint, so the group is a
++    // conflict and is not merged (the same rule as for any two authoritative IDs)
++    val c = groups(j04, "exact-conflicts").filter(_.namespace == "arxiv")
++    assertEquals(c.map(_.identifierKey), List("arxiv:2302.00001"))
++    assertEquals(c.head.conflictNamespaces, List("doi"))
++  }
++
++  test("E5: a work without an arXiv link or DOI, or with no link table, gets no arxiv key") {
++    val dir = TestSupport.tempDir("p5-noarxiv")
++    val works = TestSupport.write(
++      dir.resolve("works/part-0.jsonl"),
++      work(SourceType.OpenAlex, "openalex:W9", List("openalex:W9", "doi:10.1000/z")) + "\n"
++    )
++    val params = TestSupport.params(dir.resolve("out"), "p5-noarxiv", 1)
++    val j03 = ExactIdentifierIndexJob.run(
++      TestSupport.localConf(dir),
++      params,
++      List(works.getParent.toString),
++      Nil,
++      Nil
++    )
++    assert(j03.success, j03.diagnostics)
++    assertEquals(entries(j03).count(_.namespace == "arxiv"), 0)
++    assertEquals(j03.counter(C.ArxivKeysFromLinks) + j03.counter(C.ArxivKeysFromDois), 0L)
++  }
++
++  test("E1: only DBLP records get dblpname keys; the driver needs the non-person list") {
++    val dir = TestSupport.tempDir("p5-onlydblp")
++    def mention(source: SourceType, id: Char, name: String): String =
++      upickle.default.write(
++        AuthorMention(
++          1,
++          "sc-mention:v1:" + id.toString * 64,
++          "openalex:W1",
++          0,
++          name,
++          name.toLowerCase,
++          Nil,
++          None,
++          prov(source, "r" + id)
++        )
++      )
++    val file = TestSupport.write(
++      dir.resolve("m/part-0.jsonl"),
++      List(
++        mention(SourceType.OpenAlex, '1', "Wei Wang 0003"),
++        mention(SourceType.Crossref, '2', "Wei Wang 0003"),
++        mention(SourceType.Orcid, '3', "Wei Wang 0003"),
++        mention(SourceType.Dblp, '4', "Wei Wang 0003")
++      ).mkString("\n") + "\n"
++    )
++    val params = TestSupport.params(dir.resolve("out"), "p5-onlydblp", 1)
++    val r = ExactIdentifierIndexJob.run(
++      TestSupport.localConf(dir),
++      params,
++      Nil,
++      List(file.getParent.toString),
++      Nil
++    )
++    assert(r.success, r.diagnostics)
++    val keys = entries(r)
++    assertEquals(keys.map(_.entityId), List("sc-mention:v1:" + "4" * 64))
++    assertEquals(keys.map(_.identifierKey), List("dblpname:Wei Wang 0003"))
++    val cli = Cli.parse(
++      Array(
++        "--snapshot",
++        "s",
++        "--run-id",
++        TestSupport.runId("x"),
++        "--output-base",
++        dir.resolve("o").toString,
++        "--mentions",
++        file.getParent.toString
++      )
++    )
++    val refused = ExactIdentifierIndexJob.drive(TestSupport.localConf(dir), cli)
++    assert(refused.left.exists(_.contains("--non-person-homepages")), refused.toString)
++  }
++
++  // ---------------------------------------------------------------- E2 on J06
++
++  private def member(i: Int, source: String) =
++    BlockMember(
++      "sc-mention:v1:" + i.toString * 64,
++      "dblp:conf/x/W" + i,
++      "A B",
++      Some(2020),
++      None,
++      Nil,
++      None,
++      Nil,
++      source
++    )
++
++  private def blockFile(dir: Path): Path = {
++    val p = Provenance(
++      SourceType.ScholarChain,
++      "snap",
++      "k",
++      TestSupport.runId("p5-j06"),
++      "p",
++      1
++    )
++    // block 1: two DBLP and two OpenAlex mentions (6 pairs, 2 within a source)
++    val b1 = BlockRecord(
++      1,
++      "rk1|0|b|a",
++      "researcher",
++      0,
++      4,
++      List(member(1, "dblp"), member(2, "dblp"), member(3, "openalex"), member(4, "openalex")),
++      p
++    )
++    // block 2: two members with no recorded source are never skipped
++    val b2 = BlockRecord(
++      1,
++      "rk1|0|c|a",
++      "researcher",
++      0,
++      2,
++      List(member(5, ""), member(6, "")),
++      p
++    )
++    TestSupport.write(
++      dir.resolve("blocks/part-0.jsonl"),
++      List(upickle.default.write(b1), upickle.default.write(b2)).mkString("\n") + "\n"
++    )
++  }
++
++  private def candidates(r: JobResult): List[MatchCandidate] =
++    TestSupport.lines(r.outputPath, "candidates").map(upickle.default.read[MatchCandidate](_))
++
++  test("E2: J06 skips a pair of one source before the features, and counts it") {
++    val dir = TestSupport.tempDir("p5-j06")
++    blockFile(dir)
++    val blocks = List(dir.resolve("blocks").toString)
++    val conf = TestSupport.localConf(dir)
++    val skipped =
++      CandidateJoinJob.run(conf, TestSupport.params(dir.resolve("out"), "p5-j06", 1), blocks)
++    assert(skipped.success, skipped.diagnostics)
++    assertEquals(skipped.counter(C.SameSourcePairsSkipped), 2L)
++    assertEquals(skipped.counter(C.PairsExpanded), 5L) // 4 cross-source + 1 unknown-source
++    assertEquals(skipped.counter(C.CandidatesEmitted), 5L)
++    val ids = candidates(skipped).map(c => (c.leftId.takeRight(1), c.rightId.takeRight(1)))
++    assertEquals(
++      ids.sorted,
++      List(("1", "3"), ("1", "4"), ("2", "3"), ("2", "4"), ("5", "6"))
++    )
++    // control: switched off, every pair is a candidate
++    val kept = CandidateJoinJob.run(
++      conf,
++      TestSupport.params(dir.resolve("out"), "p5-j06", 2),
++      blocks,
++      skipSameSourcePairs = Some(false)
++    )
++    assertEquals(kept.counter(C.SameSourcePairsSkipped), 0L)
++    assertEquals(kept.counter(C.CandidatesEmitted), 7L)
++  }
++
++  test("E2: the configured value and the --skip-same-source-pairs option reach the tasks") {
++    val dir = TestSupport.tempDir("p5-j06-opt")
++    blockFile(dir)
++    val conf = TestSupport.localConf(dir)
++    // configuration (JobParams, as core's hadoop.skipSameSourcePairs gives it): off
++    val off = TestSupport
++      .params(dir.resolve("out"), "p5-j06-opt", 1)
++      .copy(skipSameSourcePairs = Some(false))
++    val r = CandidateJoinJob.run(conf, off, List(dir.resolve("blocks").toString))
++    assertEquals(r.counter(C.SameSourcePairsSkipped), 0L)
++    assertEquals(r.counter(C.CandidatesEmitted), 7L)
++    // an option beats the configuration; a bad value is refused
++    val j05 = dir.resolve("j05")
++    Files.createDirectories(j05.resolve("round=00"))
++    Files.move(dir.resolve("blocks"), j05.resolve("round=00/blocks"))
++    def args(v: String) = Array(
++      "--snapshot",
++      "dblp.xml.2026-11-01",
++      "--run-id",
++      TestSupport.runId("p5-j06-opt", 2),
++      "--output-base",
++      dir.resolve("out2").toString,
++      "--j05-output",
++      j05.toString,
++      "--skip-same-source-pairs",
++      v
++    )
++    assert(
++      CandidateJoinJob
++        .drive(conf, Cli.parse(args("maybe")))
++        .left
++        .exists(_.contains("true or false"))
++    )
++    val viaCli = CandidateJoinJob.drive(conf, Cli.parse(args("true")))
++    assertEquals(viaCli.toOption.get.counter(C.SameSourcePairsSkipped), 2L)
++  }
++
++  test("E2: core's hadoop.skipSameSourcePairs is read from the configuration and the environment") {
++    val on = HadoopSettings.fromEnv(Map.empty).toOption.get
++    assertEquals(on.skipSameSourcePairs, true)
++    val off = HadoopSettings
++      .fromEnv(Map("SCHOLARCHAIN_HADOOP_SKIP_SAME_SOURCE_PAIRS" -> "false"))
++      .toOption
++      .get
++    assertEquals(off.skipSameSourcePairs, false)
++    val p = JobParams.fromHadoopConfig(off, "/tmp/b", "s", TestSupport.runId("x"), Map.empty)
++    val c = new org.apache.hadoop.conf.Configuration(false)
++    p.writeTo(c)
++    assertEquals(c.getBoolean("scholarchain.j06.skipSameSourcePairs", true), false)
++    assertEquals(JobParams.fromConf(c), p)
++  }
++
++  test(
++    "E2: J05 records the source of each member, so J06 skips DBLP-DBLP and keeps DBLP-OpenAlex"
++  ) {
++    val dir = TestSupport.tempDir("p5-j06-chain")
++    val conf = TestSupport.localConf(dir)
++    val params = TestSupport.params(dir.resolve("out"), "p5-j06-chain", 1)
++    val j01 = DblpExtractJob.run(
++      conf,
++      params,
++      List(TestSupport.sample(TestSupport.DblpSyntheticSample).toString)
++    )
++    val j02 = SourceNormalizeJob.run(
++      conf,
++      params,
++      Map(SourceType.OpenAlex -> Seq(TestSupport.sample("openalex/works_sample.jsonl").toString))
++    )
++    assert(j01.success && j02.success)
++    val both = List(j01, j02)
++    val j07 = PublicationTeamJob.run(
++      conf,
++      params,
++      both.map(_.outputPath + "works"),
++      both.map(_.outputPath + "author-mentions")
++    )
++    assert(j07.success, j07.diagnostics)
++    val j05 = BlockingKeyJob.run(
++      conf,
++      params,
++      List(j07.outputPath + "mention-blocking-inputs"),
++      List(j07.outputPath + "work-blocking-inputs"),
++      both.map(_.outputPath + "venues"),
++      Nil
++    )
++    assert(j05.success)
++    val dirs = j05.blockDirs.filter(d => new java.io.File(d).isDirectory)
++    val members = dirs
++      .flatMap(d => TestSupport.lines(d.stripSuffix("/blocks"), "blocks"))
++      .map(upickle.default.read[BlockRecord](_))
++      .flatMap(_.members)
++    assertEquals(members.map(_.source).toSet, Set("dblp", "openalex"))
++    val sourceOf = members.map(m => m.entityId -> m.source).toMap
++    val on = CandidateJoinJob.run(conf, TestSupport.params(dir.resolve("o1"), "p5-chain", 2), dirs)
++    val off = CandidateJoinJob.run(
++      conf,
++      TestSupport.params(dir.resolve("o2"), "p5-chain", 3),
++      dirs,
++      skipSameSourcePairs = Some(false)
++    )
++    assert(on.success && off.success)
++    assert(candidates(on).forall(c => sourceOf(c.leftId) != sourceOf(c.rightId)))
++    assert(candidates(off).exists(c => sourceOf(c.leftId) == sourceOf(c.rightId)))
++    assertEquals(on.counter(C.SameSourcePairsSkipped) > 0, true)
++    assertEquals(
++      off.counter(C.PairsExpanded) - on.counter(C.PairsExpanded),
++      on.counter(C.SameSourcePairsSkipped)
++    )
++  }
++
++  // ---------------------------------------------------------------- J02 on multi-member gzip
++
++  private def gzipMember(text: String): Array[Byte] = {
++    val bytes = new ByteArrayOutputStream()
++    val gz = new GZIPOutputStream(bytes)
++    gz.write(text.getBytes(StandardCharsets.UTF_8))
++    gz.close()
++    bytes.toByteArray
++  }
++
++  test("J02 reads a multi-member gzip JSONL file (the fetched enrichment shape), all members") {
++    val dir = TestSupport.tempDir("p5-gzip")
++    def line(n: Int, extra: String = "") =
++      "{\"id\":\"https://openalex.org/W" + n + "\",\"title\":\"Work " + n +
++        "\",\"doi\":\"https://doi.org/10.1000/gz" + n + "\",\"authorships\":[]" + extra + "}\n"
++    // three members, each appended by one flush of the fetcher: 2 + 1 + 2 records
++    val members = List(
++      line(11) + line(12, ",\"ids\":{\"arxiv\":\"https://arxiv.org/abs/2301.00012\"}"),
++      line(13),
++      line(14) + line(15)
++    )
++    val file = dir.resolve("in/works.jsonl.gz")
++    TestSupport.writeBytes(file, members.map(gzipMember).reduce(_ ++ _))
++    // a single-member control with the same first member decodes with plain gzip
++    assertEquals(
++      new String(
++        new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(gzipMember("x")))
++          .readAllBytes(),
++        StandardCharsets.UTF_8
++      ),
++      "x"
++    )
++    val conf = TestSupport.localConf(dir)
++    val params = TestSupport.params(dir.resolve("out"), "p5-gzip", 1)
++    val r = SourceNormalizeJob.run(conf, params, Map(SourceType.OpenAlex -> Seq(file.toString)))
++    assert(r.success, r.diagnostics)
++    assertEquals(r.counter(C.InputRecords), 5L)
++    assertEquals(r.counter(C.WorksEmitted), 5L)
++    val ws = TestSupport.lines(r.outputPath, "works").map(upickle.default.read[WorkRecord](_))
++    assertEquals(ws.map(_.workId).sorted, (11 to 15).map("openalex:W" + _).toList)
++    // E5: ids.arxiv becomes a work link of type arxiv; the others have no ids and no link
++    val ls = TestSupport.lines(r.outputPath, "work-links").map(upickle.default.read[WorkLink](_))
++    assertEquals(
++      ls.map(l => (l.workId, l.linkType, l.value)),
++      List(("openalex:W12", "arxiv", "https://arxiv.org/abs/2301.00012"))
++    )
++    assertEquals(TestSupport.rejectReasons(r.outputPath), Nil)
++  }
++}
+diff --git a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
+index e5b9b3e..cdff4c7 100644
+--- a/baseline/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
++++ b/current/modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
+@@ -84,6 +84,40 @@ class SnapshotLabelsSpec extends munit.FunSuite {
+     assertEquals(runSnapshot(text(TierChain)), RunSnapshot)
+   }
+ 
++  test("phase 5: the tier-main chain gives each fetched source its E4 label, all in the manifest") {
++    val rel = "modules/hadoop/scripts/run-tier-main-chain.sh"
++    val script = text(rel)
++    val manifest = text("datasets/dataset-manifest.yaml")
++    val e4 = Set(
++      "openalex-api.tier-main.v1",
++      "crossref-api.tier-main.v1",
++      "orcid-public-api-v3.0.tier-main.v1"
++    )
++    val seen = commandLineLabels(script)
++    assertEquals(seen, e4 + RunSnapshot)
++    seen.foreach(l => assert(manifest.contains(l), "label not in the manifest: " + l))
++    assertEquals(runSnapshot(script), RunSnapshot)
++    // J02 labels every source on its own command line, J01 labels its input
++    val j02 = commandLines(script).filter(_.contains("SourceNormalizeJob"))
++    assertEquals(j02.size, 1)
++    List("openalex", "crossref", "orcid").foreach { s =>
++      assert(j02.head.contains("--snapshot-" + s + " "), s)
++    }
++    val j01 = commandLines(script).filter(_.contains("DblpExtractJob"))
++    assertEquals(j01.size, 1)
++    assert(j01.head.contains("--input-snapshots $SNAP"))
++    // J05 gets J04's output root, J03 gets the non-person list and the work links
++    assert(commandLines(script).filter(_.contains("BlockingKeyJob")).head.contains("--j04-output"))
++    val j03 = commandLines(script).filter(_.contains("ExactIdentifierIndexJob")).head
++    assert(j03.contains("--non-person-homepages") && j03.contains("--work-links"))
++    assert(text("modules/hadoop/README.md").contains("run-tier-main-chain.sh"))
++    // the same J03 options in the two other drivers
++    List(LocalChain, TierChain).foreach { r =>
++      val l = commandLines(text(r)).filter(_.contains("ExactIdentifierIndexJob")).head
++      assert(l.contains("--non-person-homepages") && l.contains("--work-links"), r)
++    }
++  }
++
+   test("P4-23: the label test sees a wrong label on a command line, and not one in a comment") {
+     val local = text(LocalChain)
+     val good = commandLineLabels(local)
+@@ -296,6 +330,32 @@ class SnapshotLabelsSpec extends munit.FunSuite {
+     assertEquals(SnapshotLabels.forDblpInputs(params, in, List("a", "b")), Right(List("a", "b")))
+   }
+ 
++  test("P4-32: one label for an input glob or directory with more than one file is refused") {
++    val dir = TestSupport.tempDir("labels-j01-glob")
++    val params = TestSupport.params(dir.resolve("out"), "labels-j01-glob") // has a dblp label
++    val doc = TestSupport.dblpDocument("<article key=\"a/A\"><title>T</title></article>")
++    val a = TestSupport.write(dir.resolve("in/a.xml"), doc)
++    TestSupport.write(dir.resolve("in/b.xml"), doc)
++    val conf = TestSupport.localConf(dir)
++    val glob = dir.resolve("in").toString + "/*.xml"
++    // the dblp source label (--snapshot-dblp) and an explicit single label are both refused
++    List(Nil, List("dblp-real-sample.2026-11-11")).foreach { labels =>
++      val e = intercept[IllegalArgumentException](
++        DblpExtractJob.configure(conf, params, List(glob), None, None, labels)
++      )
++      assert(e.getMessage.contains("expands to 2 files"), e.getMessage)
++    }
++    val d = intercept[IllegalArgumentException](
++      DblpExtractJob.configure(conf, params, List(dir.resolve("in").toString))
++    )
++    assert(d.getMessage.contains("expands to 2 files"), d.getMessage)
++    // one file, or a glob that matches one file, is accepted
++    assert(DblpExtractJob.configure(conf, params, List(a.toString))._1 != null)
++    assert(
++      DblpExtractJob.configure(conf, params, List(dir.resolve("in").toString + "/a.*"))._1 != null
++    )
++  }
++
+   test("P4-23: the J01 command line refuses one label or --snapshot-dblp for two inputs") {
+     val dir = TestSupport.tempDir("labels-cli-many")
+     val common = Array(

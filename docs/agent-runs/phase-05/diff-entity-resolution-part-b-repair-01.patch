@@ -1,0 +1,1277 @@
+diff --git a/pre-r1/modules/entity-resolution/README.md b/post-r1/modules/entity-resolution/README.md
+index d635c6f..3486c88 100644
+--- a/pre-r1/modules/entity-resolution/README.md
++++ b/post-r1/modules/entity-resolution/README.md
+@@ -108,13 +108,26 @@ The existing A5 output `modules/entity-resolution/target/resolve/er-policy-v2/ru
+ empty, and `resolve` never overwrites, so B3 uses its own `--out` under `modules/entity-resolution/target/`. No call is
+ made, no key is needed. Run from the repository root.
+ 
++The command does not pin `--run-id` (P5-20). With `--adjudications`, the run ID is derived from the policy, the prompt,
++the chain run names and the SHA-256 of the cache file, so it differs from the A5 run ID (no cache) and from a run with
++another cache. `summary.json` records `adjudicationCache` (`used`, `path`, `sha256`, `entries`; only `used: false`
++when no cache is given) and `chainInputs` (the `j01` ... `j07` directories read). An explicit `--run-id` still works,
++but then the ID must name the cache: a run ID that is shared with an unadjudicated run hides which answers were
++applied. `--adjudications <file>` that does not exist is refused (exit 2), and nothing is written.
++
+ ```text
+-sbt -J-Xmx8g "entityResolution/runMain org.scholarchain.entityresolution.cli.Main resolve --chain-root modules/hadoop/target/tier-main-chain/run-a3 --run-id sc-run:v1:6b315eb376aacb13ef9d2cafc48f90e88ad3509ddb24139ec2c27319caadc7f5 --adjudications modules/entity-resolution/adjudications/adjudications-v2.jsonl --out modules/entity-resolution/target/resolve-b3/er-policy-v2/run=sc-run-v1-6b315eb376aacb13ef9d2cafc48f90e88ad3509ddb24139ec2c27319caadc7f5"
+-sbt -J-Xmx8g "entityResolution/runMain org.scholarchain.entityresolution.cli.Main evaluate --resolve-out modules/entity-resolution/target/resolve-b3/er-policy-v2/run=sc-run-v1-6b315eb376aacb13ef9d2cafc48f90e88ad3509ddb24139ec2c27319caadc7f5 --chain-root modules/hadoop/target/tier-main-chain/run-a3"
++sbt -J-Xmx8g "entityResolution/runMain org.scholarchain.entityresolution.cli.Main resolve --chain-root modules/hadoop/target/tier-main-chain/run-a3 --adjudications modules/entity-resolution/adjudications/adjudications-v2.jsonl --out modules/entity-resolution/target/resolve-b3d/er-policy-v2"
++sbt -J-Xmx8g "entityResolution/runMain org.scholarchain.entityresolution.cli.Main evaluate --resolve-out modules/entity-resolution/target/resolve-b3d/er-policy-v2 --chain-root modules/hadoop/target/tier-main-chain/run-a3"
+ ```
+ 
+-`evaluate` writes into `<resolve-out>/evaluation/`. With no `gold/label-corrections-v2.csv` it reports zero
+-corrections.
++`evaluate` writes into `<resolve-out>/evaluation/` and refuses an `--out` that is not empty (exit 2), as `resolve`
++does. With no `gold/label-corrections-v2.csv` it reports zero corrections.
++
++Answers applied are not the calls made (P5-21): the rule is **answers applied ≥ calls**. A cached answer is applied to
++every unresolved-band candidate whose canonical input equals the entry's, selected or not, so B2's 270 calls became 301
++applied answers, 31 of them by a shared key. `llm-path.json` and the LLM-path section of `evaluation.md` show
++`appliedBySharedKey` (the counter `adjudication.applied_by_shared_key`) next to the cache entries, which are one per
++call.
+ 
+ ## Commands
+ 
+@@ -128,6 +141,10 @@ sbt -J-Xmx8g "entityResolution/runMain org.scholarchain.entityresolution.cli.Mai
+ sbt -J-Xmx8g "entityResolution/runMain org.scholarchain.entityresolution.cli.Main evaluate --resolve-out <resolve dir> [--labels <csv>] [--queue <csv>] [--features <csv>] [--corrections <csv>] [--adjudications <cache file>] [--chain-root <chain dir>] [--out <dir>]"
+ ```
+ 
++`--max N` of `adjudicate` must be a positive whole number (anything else is refused, exit 2) and is clamped to the
++configured `entityResolution.maxAdjudicationsPerRun` (the clamp is printed). `resolve` and `evaluate` refuse an
++`--out` that is not empty.
++
+ `--chain-root` is a Hadoop chain directory such as `modules/hadoop/target/tier-chain/run-F1`. It holds
+ `jNN-*/snapshot=*/run=*/`; the single run of each job is found. If a job has several runs, or the inputs live in
+ different places (DBLP and the enrichment sources), name the run directories explicitly:
+@@ -343,7 +360,16 @@ an exact group that has no decision record is read from the assignments (both en
+ accept threshold on the grid 0.05 to 0.95 step 0.05 (the LLM answers are not applied). The false positives and false
+ negatives are all listed, with the source record IDs and links of both sides. `--chain-root` adds the blocking recall
+ on silver pairs: the share of cross-source pairs linked by an exact ORCID (mentions) or DOI (works) in a complete group
+-that the J06 candidate set contains. It is a lower bound, because J05 collapses the members of a complete group.
++that the J06 candidate set contains. It is a lower bound, because J05 collapses the members of a complete group. In
++fact it is **not informative by construction**: J05 collapses complete groups before J06, so the DOI share is 0 and the
++ORCID share is small whatever the blocking does; `evaluation.md` says so in one line (`blockingRecallNote` in the JSON).
++
++**Candidate pairs and exact-group checks (P5-20).** A labeled pair with no decision record is not a candidate pair: it
++is a cluster-level check on a complete J04 exact group, which J05 collapses before J06. `evaluate` reports those pairs
++as their own row, `exact_group_check`, for each kind, with its own confusion matrix, Wilson intervals and n, in the
++before and after results alike. The per-path rows, the `all` rows and "recall among candidate pairs" count only pairs
++with a decision record. A metric with no pairs behind it (for example work precision with no accepted recorded pair)
++stays undefined, n=0, and is never tuned.
+ 
+ ### Corrections, intervals and the LLM path (P5-17, P5-19)
+ 
+@@ -380,8 +406,8 @@ that the J06 candidate set contains. It is a lower bound, because J05 collapses
+ ## No leakage (E13)
+ 
+ Only `evaluation` reads the labels. `LeakageSpec` fails if any class outside `evaluation`, `queue` and `cli`
+-(including `policy`, `scoring`, `clustering`, `adjudication` and `resolve`) mentions the gold path, the labels file
+-or the evaluation package. Thresholds and weights are frozen before labeling; the LLM never sees a label.
++(including `policy`, `scoring`, `clustering`, `adjudication` and `resolve`) mentions the gold path, a labels file
++(every `labels-v[0-9]+`, not only `labels-v1`) or the evaluation package. Thresholds and weights are frozen before labeling; the LLM never sees a label.
+ 
+ ## Layout
+ 
+diff --git a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/cli/Main.scala b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/cli/Main.scala
+index 72e4eb3..5d6c077 100644
+--- a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/cli/Main.scala
++++ b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/cli/Main.scala
+@@ -113,8 +113,15 @@ object Main {
+ 
+   private def resolve(a: Args, s: ErSettings, p: PolicyFile): Int = {
+     val chain = chainOf(a)
++    // P5-21: a named cache that is missing is refused (exit 2) before anything is written
++    val cache = a.path("adjudications")
++    cache.filterNot(Files.exists(_)).foreach { m =>
++      throw new Refused(List("--adjudications file does not exist: " + m))
++    }
++    // P5-20: the run ID covers the cache, so a run with a cache is not a run without one
+     val runId =
+-      a.get("run-id").getOrElse(Resolver.deriveRunId(chain, p.policyVersion, s.promptVersion))
++      a.get("run-id")
++        .getOrElse(Resolver.deriveRunId(chain, p.policyVersion, s.promptVersion, cache))
+     val out = a
+       .path("out")
+       .getOrElse(
+@@ -124,7 +131,7 @@ object Main {
+           .resolve(p.policyVersion)
+           .resolve("run=" + HadoopRun.segment(runId))
+       )
+-    val opts = ResolveOptions(chain, out, Some(runId), a.path("adjudications"))
++    val opts = ResolveOptions(chain, out, Some(runId), cache)
+     Resolver.run(opts, s, p) match {
+       case Left(errs) =>
+         Console.err.println("resolve failed:\n  " + errs.mkString("\n  "))
+@@ -254,6 +261,27 @@ object Main {
+       cache.get(key).map(_ => i.candidate.candidateId -> key)
+     }.toMap
+ 
++  /** P5-21 finding 4: `--max` is parsed safely and never exceeds the configured
++    * `entityResolution.maxAdjudicationsPerRun`. A value that is not a positive whole number is a
++    * refusal (exit 2). A value above the configured bound is clamped to it, and the clamp is
++    * printed. Without `--max` the configured value is used.
++    */
++  def effectiveMax(a: Args, s: ErSettings): Int =
++    a.get("max") match {
++      case None      => s.maxAdjudicationsPerRun
++      case Some(raw) =>
++        val n = raw.trim.toIntOption.filter(_ > 0).getOrElse {
++          throw new Refused(List("--max must be a positive whole number, got '" + raw + "'"))
++        }
++        if (n > s.maxAdjudicationsPerRun) {
++          println(
++            "--max " + n + " exceeds the configured maxAdjudicationsPerRun " +
++              s.maxAdjudicationsPerRun + ": clamped to " + s.maxAdjudicationsPerRun
++          )
++          s.maxAdjudicationsPerRun
++        } else n
++    }
++
+   private def adjudicate(a: Args, s: ErSettings, p: PolicyFile, env: Map[String, String]): Int = {
+     Policy.verify(p, s).left.foreach(e => throw new Refused(e))
+     val chain = chainOf(a)
+@@ -262,7 +290,7 @@ object Main {
+         .getOrElse(erDir().resolve("adjudications").resolve(defaultCacheName(p.policyVersion)))
+     val queuePath =
+       a.path("queue").getOrElse(erDir().resolve("gold").resolve(p.reviewQueue.name + ".csv"))
+-    val max = a.get("max").map(_.toInt).getOrElse(s.maxAdjudicationsPerRun)
++    val max = effectiveMax(a, s)
+     val plan = planBand(chain, s, p, queuePath, max)
+     val items = plan.items
+     println(
+@@ -346,6 +374,8 @@ object Main {
+     val (labels, queue, features) = evaluatePaths(a, p, erDir())
+     val out = a.path("out").getOrElse(resolveOut.resolve("evaluation"))
+     OutputGuard.check(out).left.foreach(e => throw new Refused(List(e)))
++    // P5-21 finding 10: raw results are never overwritten, as for `resolve`
++    if (Evaluation.hasEntries(out)) throw new Refused(List(Evaluation.notEmptyMessage(out)))
+     if (!Files.exists(labels)) throw new Refused(List("no labels file: " + labels))
+     val chain = a.path("chain-root").map(_ => chainOf(a))
+     val sourceOf: String => String =
+diff --git a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/clustering/Clusterer.scala b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/clustering/Clusterer.scala
+index d640119..286c0ba 100644
+--- a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/clustering/Clusterer.scala
++++ b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/clustering/Clusterer.scala
+@@ -128,7 +128,10 @@ object Clusterer {
+     * holds is skipped, so two clusters that clustering keeps apart never get the same ID. A cluster
+     * takes the first identifier of the order that no other cluster holds. With none left it takes
+     * the fallback: the hashed ID of its smallest member mention (researchers) or its smallest
+-    * member work ID (works). Both fallbacks name one member, so they are never shared.
++    * member work ID (works). Both fallbacks name one member, so two clusters never take the same
++    * fallback. For works the fallback can still be an identifier that another cluster holds (a
++    * Crossref work `doi:X` whose DOI a kept-apart cluster also holds): it is still unique to this
++    * cluster, because no other cluster may take a shared identifier (P5-22, review finding 7b).
+     */
+   def canonical(d: ClusterData, policyVersion: String, shared: String => Boolean): String =
+     claims(d).find(id => !shared(id)).getOrElse {
+diff --git a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Corrections.scala b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Corrections.scala
+index 9b30921..269aa31 100644
+--- a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Corrections.scala
++++ b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Corrections.scala
+@@ -158,6 +158,7 @@ object LlmReport {
+ 
+   private final class Tally {
+     var total = 0
++    var sharedKey = 0
+     val answers = mutable.TreeMap.empty[String, Int]
+     val abstainReasons = mutable.TreeMap.empty[String, Int]
+     val invalidReasons = mutable.TreeMap.empty[String, Int]
+@@ -203,6 +204,7 @@ object LlmReport {
+               codes,
+               detail.takeWhile(c => c != ':' && c != ' ')
+             )
++            if (d.reasons.exists(_.startsWith("llm_shared_key_from:"))) applied(kind).sharedKey += 1
+           }
+         }
+       }
+@@ -227,10 +229,16 @@ object LlmReport {
+     ujson.Obj(
+       "definition" -> ("abstention rate = (abstain + invalid_response) / answers. 'appliedInResolveRun' " +
+         "counts the decisions of the resolve output that carry an LLM answer; 'cacheEntries' counts " +
+-        "the entries of the adjudication cache, applied or not."),
+-      "appliedInResolveRun" -> ujson.Obj.from(
+-        PairKind.all.map(k => k.label -> applied(k.label).json)
+-      ),
++        "the entries of the adjudication cache, applied or not, one for each call made. " +
++        "Rule: answers applied ≥ calls. A cached answer is applied to every unresolved-band " +
++        "candidate whose canonical input equals the entry's, selected or not; " +
++        "'appliedBySharedKey' (the counter applied_by_shared_key) counts the answers applied " +
++        "to a candidate other than the one the entry was written for."),
++      "appliedInResolveRun" -> ujson.Obj.from(PairKind.all.map { k =>
++        val j = applied(k.label).json
++        j("appliedBySharedKey") = applied(k.label).sharedKey
++        k.label -> j
++      }),
+       "cacheEntries" -> ujson.Obj(
+         "file" -> cache.map(p => ujson.Str(p.toString): ujson.Value).getOrElse(ujson.Null),
+         "present" -> cache.exists(Files.exists(_)),
+diff --git a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Evaluation.scala b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Evaluation.scala
+index f1cd7d7..c3ffd2d 100644
+--- a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Evaluation.scala
++++ b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/evaluation/Evaluation.scala
+@@ -60,9 +60,38 @@ final case class Metrics(
+   * UNRESOLVED ones out. Coverage = labeled pairs with a decision other than UNRESOLVED / labeled
+   * pairs. `unsure` labels are counted and left out of every metric. The path of a pair is the path
+   * of its decision.
++  *
++  * P5-20: only pairs with a decision record (`recorded`) are candidate pairs. A labeled pair with
++  * no decision record is a cluster-level check on a complete J04 exact group (J05 collapses those
++  * groups, so the pair is never a J06 candidate). Those pairs are reported as their own
++  * `exact_group_check` row, with their own confusion matrix and intervals, and are in no per-path
++  * row, no "all" row and no "recall among candidate pairs".
+   */
+ object Evaluation {
+ 
++  /** The name of the row that holds the labeled pairs with no decision record. */
++  val ExactGroupCheck = "exact_group_check"
++
++  /** The sentence that says what recall means, with the exact-group split (P5-20). */
++  val RecallStatement: String =
++    "Recall is recall among candidate pairs: accepted matches over all labeled matches in the " +
++      "queue sample that have a decision record. Labeled pairs with no decision record " +
++      "(cluster-level checks on complete J04 exact groups, which J05 collapses before J06) are " +
++      "not candidate pairs: they are reported only in the " + ExactGroupCheck + " row, and are in " +
++      "no per-path row, no all row and no recall among candidate pairs."
++
++  /** E14 / finding 8: the blocking recall on silver pairs carries no information here. */
++  val BlockingRecallNote: String =
++    "Note: blocking recall on silver pairs is not informative by construction " +
++      "(J05 collapses complete groups before J06, so those pairs are never candidates)."
++
++  /** The pairs of one scope: `all` and each path hold the recorded pairs only (P5-20). */
++  def inScope(js: List[Judged], scope: String): List[Judged] = scope match {
++    case "all"           => js.filter(_.decisionFound)
++    case ExactGroupCheck => js.filterNot(_.decisionFound)
++    case p               => js.filter(j => j.decisionFound && j.path == p)
++  }
++
+   val Outcomes: List[String] = List("ACCEPTED", "REJECTED", "CONFLICT", "UNRESOLVED")
+   val Paths: List[String] =
+     List("exact_id", "deterministic_bibliographic", "probabilistic", "llm_adjudicated")
+@@ -342,6 +371,7 @@ object Evaluation {
+       adjudications: Option[Path] = None
+   ): Either[List[String], ujson.Obj] =
+     for {
++      _ <- if (hasEntries(outDir)) Left(List(notEmptyMessage(outDir))) else Right(())
+       labels <- readLabels(labelsCsv)
+       queue <- readQueue(queueCsv)
+       _ <- {
+@@ -384,15 +414,16 @@ object Evaluation {
+       val md = new StringBuilder("# Entity-resolution evaluation\n\n")
+       md.append("Labeled pairs used: " + judged.size + ", unsure (left out): " + unsure + "\n\n")
+       PairKinds.foreach { kind =>
+-        val ks = judged.filter(_.kind == kind)
++        val kAll = judged.filter(_.kind == kind)
++        val ks = inScope(kAll, "all") // the pairs with a decision record
+         val perPath = ujson.Obj()
+         (Paths).foreach { p =>
+-          val ps = ks.filter(_.path == p)
+-          perPath(p) = metricsJson(metrics(ps))
++          perPath(p) = metricsJson(metrics(inScope(kAll, p)))
+         }
+         byKind(kind) = ujson.Obj(
+           "all" -> metricsJson(metrics(ks)),
+           "byPath" -> perPath,
++          ExactGroupCheck -> metricsJson(metrics(inScope(kAll, ExactGroupCheck))),
+           "rejected" -> rejectedSplit(ks),
+           "unsureLeftOut" -> unsureByKind(kind)
+         )
+@@ -408,11 +439,15 @@ object Evaluation {
+             rs("scored")("labeledNonMatch").num.toInt + ", match " +
+             rs("scored")("labeledMatch").num.toInt + ".\n\n"
+         )
++        md.append(
++          "Candidate pairs only: the rows below count the labeled pairs that have a decision record. The " +
++            ExactGroupCheck + " row holds the labeled pairs with no decision record (cluster-level checks on complete J04 exact groups), counted in no other row.\n\n"
++        )
+         md.append(
+           "| path | pairs | precision | recall (among candidate pairs) | F1 | coverage |\n|---|---|---|---|---|---|\n"
+         )
+         ("all" :: Paths).foreach { p =>
+-          val m = metrics(if (p == "all") ks else ks.filter(_.path == p))
++          val m = metrics(inScope(kAll, p))
+           def f(o: Option[Double]) = o.map(x => fmt("%.3f", x)).getOrElse("n/a")
+           md.append(
+             "| " + p + " | " + m.labeled + " | " + f(m.precision) + " | " + f(
+@@ -421,6 +456,18 @@ object Evaluation {
+           )
+         }
+         md.append("\n")
++        locally {
++          val g = metrics(inScope(kAll, ExactGroupCheck))
++          def f(o: Option[Double]) = o.map(x => fmt("%.3f", x)).getOrElse("n/a")
++          md.append(
++            "| scope | pairs | precision | recall (cluster-level, not candidate pairs) | F1 | coverage |\n|---|---|---|---|---|---|\n"
++          )
++          md.append(
++            "| " + ExactGroupCheck + " | " + g.labeled + " | " + f(g.precision) + " | " + f(
++              g.recallAmongCandidatePairs
++            ) + " | " + f(g.f1) + " | " + f(g.coverage) + " |\n\n"
++          )
++        }
+         // sensitivity
+         val sens = sensitivity(ks)
+         val sb = new StringBuilder(
+@@ -533,12 +580,14 @@ object Evaluation {
+       val changed = corrections.nonEmpty
+       def kindJson(js: List[Judged], uk: Map[String, Int]): ujson.Obj =
+         ujson.Obj.from(PairKinds.map { kind =>
+-          val ks = js.filter(_.kind == kind)
++          val kAll = js.filter(_.kind == kind)
++          val ks = inScope(kAll, "all")
+           kind -> ujson.Obj(
+             "all" -> metricsJson(metrics(ks)),
+             "byPath" -> ujson.Obj.from(
+-              Paths.map(p => p -> metricsJson(metrics(ks.filter(_.path == p))))
++              Paths.map(p => p -> metricsJson(metrics(inScope(kAll, p))))
+             ),
++            ExactGroupCheck -> metricsJson(metrics(inScope(kAll, ExactGroupCheck))),
+             "rejected" -> rejectedSplit(ks),
+             "unsureLeftOut" -> uk(kind)
+           )
+@@ -572,17 +621,22 @@ object Evaluation {
+       md.append("## Before and after, with 95% Wilson intervals\n\n")
+       md.append(
+         "Intervals are Wilson score intervals at 95%. `n` is the denominator: accepted pairs for precision, labeled matches for recall. Below n=" +
+-          Wilson.SmallN + " the interval is marked `small n`. An interval with n=0 is undefined and is shown as such.\n\n"
++          Wilson.SmallN + " the interval is marked `small n`. An interval with n=0 is undefined and is shown as such. " +
++          "`all` and each path count only pairs with a decision record; `" + ExactGroupCheck +
++          "` holds the labeled pairs with no decision record (cluster-level checks on complete J04 exact groups).\n\n"
+       )
+       PairKinds.foreach { kind =>
+         md.append(
+           "### " + kind + "\n\n| scope | metric | before (frozen labels) | after (corrected labels) |\n|---|---|---|---|\n"
+         )
+-        ("all" :: Paths).foreach { p =>
+-          val b = metrics(judged.filter(_.kind == kind).filter(j => p == "all" || j.path == p))
+-          val a = metrics(judgedAfter.filter(_.kind == kind).filter(j => p == "all" || j.path == p))
++        ("all" :: Paths ::: List(ExactGroupCheck)).foreach { p =>
++          val b = metrics(inScope(judged.filter(_.kind == kind), p))
++          val a = metrics(inScope(judgedAfter.filter(_.kind == kind), p))
+           val (btp, bacc, bm, _) = counts(b)
+           val (atp, aacc, am, _) = counts(a)
++          val recallLabel =
++            if (p == ExactGroupCheck) "recall (cluster-level, not candidate pairs)"
++            else "recall (among candidate pairs)"
+           md.append("| " + p + " | labeled pairs | " + b.labeled + " | " + a.labeled + " |\n")
+           md.append(
+             "| " + p + " | precision | " + Wilson.text(btp, bacc) + " | " + Wilson.text(
+@@ -591,7 +645,7 @@ object Evaluation {
+             ) + " |\n"
+           )
+           md.append(
+-            "| " + p + " | recall (among candidate pairs) | " + Wilson.text(
++            "| " + p + " | " + recallLabel + " | " + Wilson.text(
+               btp,
+               bm
+             ) + " | " + Wilson.text(atp, am) + " |\n"
+@@ -633,8 +687,11 @@ object Evaluation {
+         md.append(
+           "- " + kind + ": applied in the resolve run " + a(
+             "answers"
+-          ).num.toInt + " answers, abstention rate " + rate(a) +
+-            "; cache entries " + c("answers").num.toInt + ", abstention rate " + rate(
++          ).num.toInt + " answers (" + a("appliedBySharedKey").num.toInt +
++            " by shared key), abstention rate " + rate(a) +
++            "; cache entries (one per call) " + c(
++              "answers"
++            ).num.toInt + ", abstention rate " + rate(
+               c
+             ) + ". Abstain reason codes (cache): " +
+             ujson.write(c("abstainReasonCodes")) + ". Invalid reasons (cache): " + ujson.write(
+@@ -642,7 +699,10 @@ object Evaluation {
+             ) + "\n"
+         )
+       }
+-      md.append("\nDetails in `llm-path.json`.\n\n")
++      md.append(
++        "\nRule: answers applied ≥ calls. A cached answer is applied to every unresolved-band candidate whose canonical input equals the entry's (`applied_by_shared_key`), selected or not, so the answers applied can exceed the calls made. Details in `llm-path.json`.\n\n"
++      )
++      md.append(BlockingRecallNote + "\n\n")
+       val recall = chain.map(c => blockingRecall(c, sourceOf)).getOrElse(ujson.Null)
+       val json = ujson.Obj(
+         "labeledPairsUsed" -> judged.size,
+@@ -670,7 +730,10 @@ object Evaluation {
+         "falsePositives" -> fps.size,
+         "falseNegatives" -> fns.size,
+         "blockingRecallOnSilverPairs" -> recall,
+-        "recallStatement" -> "Recall is recall among candidate pairs: accepted matches over all labeled matches in the queue sample.",
++        "blockingRecallNote" -> BlockingRecallNote,
++        "recallStatement" -> RecallStatement,
++        "falsePositivesWithoutDecisionRecord" -> fps.count(!_.decisionFound),
++        "falseNegativesWithoutDecisionRecord" -> fns.count(!_.decisionFound),
+         "thresholdsChosenWithGoldLabels" -> false
+       )
+       Files.write(
+@@ -678,7 +741,11 @@ object Evaluation {
+         ujson.write(json, indent = 2).getBytes(StandardCharsets.UTF_8)
+       )
+       md.append(
+-        "False positives: " + fps.size + " (see false-positives.csv). False negatives: " + fns.size + " (see false-negatives.csv).\n"
++        "False positives: " + fps.size + " (see false-positives.csv). False negatives: " + fns.size + " (see false-negatives.csv). Of these, " + fps
++          .count(!_.decisionFound) + " false positives and " +
++          fns.count(
++            !_.decisionFound
++          ) + " false negatives have no decision record (" + ExactGroupCheck + ").\n"
+       )
+       Files.write(outDir.resolve("evaluation.md"), md.toString.getBytes(StandardCharsets.UTF_8))
+       json
+@@ -686,6 +753,17 @@ object Evaluation {
+ 
+   private val PairKinds = List("researcher", "work")
+ 
++  /** P5-21 finding 10: raw results are never overwritten, as for `resolve`. */
++  def hasEntries(dir: Path): Boolean =
++    Files.isDirectory(dir) && {
++      val s = Files.list(dir)
++      try s.findFirst().isPresent
++      finally s.close()
++    }
++
++  def notEmptyMessage(dir: Path): String =
++    "output directory is not empty and is never overwritten: " + dir
++
+   /** `labels-v2.csv` gives `labels-v2-corrected.csv`. */
+   def correctedName(labelsCsv: Path): String =
+     labelsCsv.getFileName.toString.stripSuffix(".csv") + "-corrected.csv"
+diff --git a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/resolve/Resolver.scala b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/resolve/Resolver.scala
+index 3cfa212..c8493f8 100644
+--- a/pre-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/resolve/Resolver.scala
++++ b/post-r1/modules/entity-resolution/src/main/scala/org/scholarchain/entityresolution/resolve/Resolver.scala
+@@ -42,11 +42,65 @@ final case class ResolveResult(
+ object Resolver {
+ 
+   /** The run ID when none is given: a hash of the policy, the prompt and the input run names, so
+-    * equal inputs give an equal run ID.
++    * equal inputs give an equal run ID. P5-20: when an adjudication cache is given, its SHA-256 is
++    * part of the hash, so a run with a cache never shares a run ID with a run without one, and two
++    * different caches give two run IDs. Without a cache the hash input is what it was before.
+     */
+-  def deriveRunId(chain: Chain, policyVersion: String, promptVersion: String): String = {
++  def deriveRunId(
++      chain: Chain,
++      policyVersion: String,
++      promptVersion: String,
++      adjudications: Option[Path] = None
++  ): String = {
+     val names = List(chain.j04, chain.j05, chain.j06, chain.j07).flatten.map(_.getFileName.toString)
+-    Hashing.hashedId("sc-run", List("er-resolve", policyVersion, promptVersion) ++ names)
++    val cache = adjudications.toList.map(p => "adjudications-sha256:" + fileSha256(p))
++    Hashing.hashedId(
++      "sc-run",
++      List("er-resolve", policyVersion, promptVersion) ++ names ++ cache
++    )
++  }
++
++  /** The SHA-256 of a file's bytes, in lower-case hex. */
++  def fileSha256(p: Path): String = {
++    val md = java.security.MessageDigest.getInstance("SHA-256")
++    val in = Files.newInputStream(p)
++    try {
++      val buf = new Array[Byte](1 << 16)
++      var n = in.read(buf)
++      while (n >= 0) {
++        md.update(buf, 0, n)
++        n = in.read(buf)
++      }
++    } finally in.close()
++    md.digest().map(b => "%02x".format(b & 0xff)).mkString
++  }
++
++  /** What `summary.json` says about the cache (P5-20): its path, SHA-256 and entry count, or that
++    * none was used.
++    */
++  private def cacheInfo(adjudications: Option[Path]): ujson.Obj =
++    adjudications match {
++      case None    => ujson.Obj("used" -> false)
++      case Some(p) =>
++        ujson.Obj(
++          "used" -> true,
++          "path" -> p.toString,
++          "sha256" -> fileSha256(p),
++          "entries" -> new AdjudicationCache(p).size
++        )
++    }
++
++  /** The chain input directories that the run read (P5-20). */
++  private def chainInputs(chain: Chain): ujson.Obj = {
++    def arr(ps: List[Path]): ujson.Value = ujson.Arr.from(ps.map(p => ujson.Str(p.toString)))
++    ujson.Obj(
++      "j01" -> arr(chain.j01),
++      "j02" -> arr(chain.j02),
++      "j04" -> arr(chain.j04.toList),
++      "j05" -> arr(chain.j05.toList),
++      "j06" -> arr(chain.j06.toList),
++      "j07" -> arr(chain.j07.toList)
++    )
+   }
+ 
+   private val PathByRank: Array[MatchPath] = Array(
+@@ -62,8 +116,11 @@ object Resolver {
+       policy: PolicyFile
+   ): Either[List[String], ResolveResult] =
+     Policy.verify(policy, settings) match {
+-      case Left(errs) => Left(errs)
+-      case Right(_)   =>
++      case Left(errs)                                              => Left(errs)
++      case Right(_) if opts.adjudications.exists(!Files.exists(_)) =>
++        // P5-21: a named cache that is missing is refused, not skipped; nothing is written
++        Left(List("adjudication cache does not exist: " + opts.adjudications.get))
++      case Right(_) =>
+         OutputGuard.check(opts.out) match {
+           case Left(e)    => Left(List(e))
+           case Right(out) =>
+@@ -88,7 +145,8 @@ object Resolver {
+   ): ResolveResult = {
+     val pv = policy.policyVersion
+     val chain = opts.chain
+-    val runId = opts.runId.getOrElse(deriveRunId(chain, pv, settings.promptVersion))
++    val runId =
++      opts.runId.getOrElse(deriveRunId(chain, pv, settings.promptVersion, opts.adjudications))
+     val counters = new Counters
+     Files.createDirectories(out)
+     val invalidOut = new JsonlOut(out.resolve("invalid-input"))
+@@ -103,7 +161,7 @@ object Resolver {
+     val exact =
+       ExactLinks.loadChain(chain, mentions, policy, settings.maxFamilyNameKeysPerIdGroup, counters)
+     val teams = Tables.loadTeams(chain.teams, exact.multiWorkMembers, counters)
+-    val applier = opts.adjudications.filter(Files.exists(_)).map { p =>
++    val applier = opts.adjudications.map { p =>
+       val cache = new AdjudicationCache(p)
+       // Details for the endpoints of every unresolved-band candidate, the same set `adjudicate`
+       // selects from, not only the cache's endpoints: a candidate whose canonical input equals an
+@@ -486,6 +544,9 @@ object Resolver {
+     invalidOut.close()
+ 
+     val summary = buildSummary(policy, settings, runId, counters, clusterEntities.toMap)
++    // P5-20: which cache (if any) and which chain inputs this run read
++    summary("adjudicationCache") = cacheInfo(opts.adjudications)
++    summary("chainInputs") = chainInputs(chain)
+     Files.write(
+       out.resolve("summary.json"),
+       ujson.write(summary, indent = 2).getBytes(StandardCharsets.UTF_8)
+diff --git a/pre-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/EvaluationSpec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/EvaluationSpec.scala
+index 20a613a..215232d 100644
+--- a/pre-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/EvaluationSpec.scala
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/EvaluationSpec.scala
+@@ -138,13 +138,17 @@ class EvaluationSpec extends munit.FunSuite {
+ 
+   test("researcher resolution: precision, recall, F1, coverage and the confusion matrix") {
+     val all = m("researcher")
+-    assertEquals(all("labeledPairs").num.toInt, 12)
+-    assertEquals(all("precision").num, 5.0 / 7)
+-    assertEquals(all("recallAmongCandidatePairs").num, 5.0 / 7)
+-    assert(math.abs(all("f1").num - 5.0 / 7) < 1e-12)
+-    assertEquals(all("coverage").num, 11.0 / 12)
++    // P5-20: x01 has no decision record, so it is in exact_group_check only, not in "all"
++    assertEquals(all("labeledPairs").num.toInt, 11)
++    assertEquals(all("precision").num, 4.0 / 6)
++    assertEquals(all("recallAmongCandidatePairs").num, 4.0 / 6)
++    assert(math.abs(all("f1").num - 4.0 / 6) < 1e-12)
++    assertEquals(all("coverage").num, 10.0 / 11)
++    val grp = json("resolution")("researcher")("exact_group_check")
++    assertEquals(grp("labeledPairs").num.toInt, 1)
++    assertEquals(grp("confusionMatrix")("match")("ACCEPTED").num.toInt, 1)
+     val cm = all("confusionMatrix")
+-    assertEquals(cm("match")("ACCEPTED").num.toInt, 5)
++    assertEquals(cm("match")("ACCEPTED").num.toInt, 4)
+     assertEquals(cm("match")("REJECTED").num.toInt, 1)
+     assertEquals(cm("match")("UNRESOLVED").num.toInt, 1)
+     assertEquals(cm("non-match")("ACCEPTED").num.toInt, 2)
+@@ -157,14 +161,18 @@ class EvaluationSpec extends munit.FunSuite {
+     assertEquals(all("labeledPairs").num.toInt, 5)
+     assertEquals(all("precision").num, 2.0 / 3)
+     assertEquals(all("recallAmongCandidatePairs").num, 2.0 / 3)
+-    assertNotEquals(all("precision").num, m("researcher")("precision").num)
++    assertNotEquals(all("coverage").num, m("researcher")("coverage").num)
++    assertEquals(
++      json("resolution")("work")("exact_group_check")("labeledPairs").num.toInt,
++      0
++    )
+   }
+ 
+   test("metrics by match path: exact, deterministic, probabilistic and LLM-adjudicated") {
+     val ex = m("researcher", Some("exact_id"))
+     assertEquals(
+       (ex("labeledPairs").num.toInt, ex("precision").num, ex("recallAmongCandidatePairs").num),
+-      (3, 1.0, 1.0)
++      (2, 1.0, 1.0) // r01 and r07; x01 has no decision record (exact_group_check)
+     )
+     val det = m("researcher", Some("deterministic_bibliographic"))
+     assertEquals((det("precision").num, det("recallAmongCandidatePairs").num), (0.5, 1.0))
+diff --git a/pre-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/LeakageSpec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/LeakageSpec.scala
+index df0db56..cae7bae 100644
+--- a/pre-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/LeakageSpec.scala
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/LeakageSpec.scala
+@@ -15,7 +15,7 @@ object LeakageCheck {
+ 
+   private val Forbidden: List[(String, scala.util.matching.Regex)] = List(
+     "the gold path" -> "(?i)\\bgold\\b".r,
+-    "the labels file" -> "labels-v1".r,
++    "the labels file" -> "labels-v[0-9]+".r,
+     "the evaluation package" -> "entityresolution\\.evaluation".r,
+     "an import of an evaluation package" -> "(?m)^\\s*import\\s+.*\\bevaluation\\b".r
+   )
+@@ -240,7 +240,7 @@ class LeakageSpec extends munit.FunSuite {
+         s.iterator()
+           .asScala
+           .filter(_.toString.endsWith(".scala"))
+-          .filter(f => Files.readString(f).contains("labels-v1"))
++          .filter(f => "labels-v[0-9]+".r.findFirstIn(Files.readString(f)).isDefined)
+           .map(pkg.relativize(_).toString)
+           .toList
+       finally s.close()
+diff --git a/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1CliGuardsSpec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1CliGuardsSpec.scala
+new file mode 100644
+index 0000000..f17b430
+--- /dev/null
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1CliGuardsSpec.scala
+@@ -0,0 +1,147 @@
++package org.scholarchain.entityresolution
++
++import java.nio.file.{Files, Path}
++
++import org.scholarchain.entityresolution.cli.Main
++
++import TestData.World
++
++/** Part B repair-01, P5-21 (findings 4, 5 and 10): the CLI fails closed. Every refusal is a
++  * `Main.Refused`, which `Main.main` turns into exit code 2.
++  */
++class R1CliGuardsSpec extends munit.FunSuite {
++
++  private val chain = World.build(TestData.tempDir("er-r1-cli-chain"))
++  private val chainRoot = chain.j04.get.getParent.getParent.getParent
++  private val v1 = Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1")
++
++  private def adjudicate(max: String, env: Map[String, String]): (Int, String) = {
++    val printed = new java.io.ByteArrayOutputStream
++    val code = Console.withOut(printed) {
++      Main.run(
++        List(
++          "adjudicate",
++          "--chain-root",
++          chainRoot.toString,
++          "--cache",
++          TestData.tempDir("er-r1-cli-cache").resolve("c.jsonl").toString,
++          "--queue",
++          "none.csv",
++          "--max",
++          max,
++          "--dry-run"
++        ),
++        env
++      )
++    }
++    (code, printed.toString("UTF-8"))
++  }
++
++  // ----- finding 4: --max -----
++
++  test("--max above the configured maxAdjudicationsPerRun is clamped to it, and says so") {
++    val env = v1 + ("SCHOLARCHAIN_ER_MAX_ADJUDICATIONS" -> "5")
++    val (code, text) = adjudicate("50", env)
++    assertEquals(code, 0)
++    assert(text.contains("of at most 5"), text)
++    assert(!text.contains("of at most 50"), text)
++    assert(text.contains("clamped"), text)
++  }
++
++  test("--max at or below the configured bound is used as given") {
++    val env = v1 + ("SCHOLARCHAIN_ER_MAX_ADJUDICATIONS" -> "5")
++    val (code, text) = adjudicate("3", env)
++    assertEquals(code, 0)
++    assert(text.contains("of at most 3"), text)
++    assert(!text.contains("clamped"), text)
++  }
++
++  test("a non-numeric or non-positive --max is a refusal, not an exception") {
++    List("abc", "", "1.5", "0", "-3", "99999999999").foreach { bad =>
++      val r = intercept[Main.Refused](adjudicate(bad, v1))
++      assert(r.reasons.exists(_.contains("--max")), bad + ": " + r.reasons)
++    }
++  }
++
++  // ----- finding 5: --adjudications on a missing file -----
++
++  test("resolve --adjudications <missing file> is refused and writes nothing") {
++    val out = TestData.tempDir("er-r1-cli-missing").resolve("run")
++    val missing = TestData.tempDir("er-r1-cli-nocache").resolve("typo.jsonl")
++    val r = intercept[Main.Refused](
++      Main.run(
++        List(
++          "resolve",
++          "--chain-root",
++          chainRoot.toString,
++          "--out",
++          out.toString,
++          "--adjudications",
++          missing.toString
++        ),
++        v1
++      )
++    )
++    assert(r.reasons.exists(_.contains("typo.jsonl")), r.reasons)
++    assert(!Files.exists(out))
++  }
++
++  // ----- finding 10: evaluate never overwrites -----
++
++  test("evaluate refuses an --out that already holds results, and leaves them unchanged") {
++    val root = TestData.tempDir("er-r1-cli-eval")
++    val resolveOut = Files.createDirectories(root.resolve("resolve"))
++    val labels = root.resolve("labels.csv")
++    Files.writeString(labels, "candidateId,label,notes\n")
++    val queue = root.resolve("queue.csv")
++    Files.writeString(queue, "candidateId,kind,left_id,right_id\n")
++    val out = root.resolve("eval-out")
++    def run(): Int =
++      Main.run(
++        List(
++          "evaluate",
++          "--resolve-out",
++          resolveOut.toString,
++          "--labels",
++          labels.toString,
++          "--queue",
++          queue.toString,
++          "--out",
++          out.toString
++        ),
++        v1
++      )
++    assertEquals(run(), 0)
++    val json: Path = out.resolve("evaluation.json")
++    val before = Files.readAllBytes(json)
++    val r = intercept[Main.Refused](run())
++    assert(r.reasons.exists(_.contains("not empty")), r.reasons)
++    assertEquals(Files.readAllBytes(json).toList, before.toList)
++  }
++
++  test("evaluate accepts an --out that does not exist yet or is an empty directory") {
++    val root = TestData.tempDir("er-r1-cli-eval2")
++    val labels = root.resolve("labels.csv")
++    Files.writeString(labels, "candidateId,label,notes\n")
++    val queue = root.resolve("queue.csv")
++    Files.writeString(queue, "candidateId,kind,left_id,right_id\n")
++    val out = Files.createDirectories(root.resolve("empty-out"))
++    assertEquals(
++      Main.run(
++        List(
++          "evaluate",
++          "--resolve-out",
++          root.toString,
++          "--labels",
++          labels.toString,
++          "--queue",
++          queue.toString,
++          "--out",
++          out.toString
++        ),
++        v1
++      ),
++      0
++    )
++  }
++}
+diff --git a/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala
+new file mode 100644
+index 0000000..51069a5
+--- /dev/null
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ExactGroupCheckSpec.scala
+@@ -0,0 +1,188 @@
++package org.scholarchain.entityresolution
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++
++import org.scholarchain.core._
++import org.scholarchain.entityresolution.evaluation.Evaluation
++import org.scholarchain.entityresolution.queue.{Csv, ReviewQueue}
++
++/** Part B repair-01, P5-20 finding 1: labeled pairs with no decision record (cluster-level checks
++  * on complete exact groups) are reported as their own `exact_group_check` row. The per-path rows,
++  * the "all" row and "recall among candidate pairs" count only pairs that have a decision record.
++  */
++class R1ExactGroupCheckSpec extends munit.FunSuite {
++
++  // (id, kind, outcome, path, score); every row here has a decision record
++  private val recorded: List[(String, String, MatchOutcome, String)] = List(
++    ("rp1", "researcher", MatchOutcome.Accepted, "probabilistic"),
++    ("rp2", "researcher", MatchOutcome.Rejected, "probabilistic"),
++    ("rp3", "researcher", MatchOutcome.Unresolved, "probabilistic"),
++    ("re1", "researcher", MatchOutcome.Accepted, "exact_id"),
++    ("wp1", "work", MatchOutcome.Unresolved, "probabilistic")
++  )
++
++  // no decision record: the assignments say whether both ends share a canonical ID
++  // (id, kind, same cluster)
++  private val unrecorded: List[(String, String, Boolean)] = List(
++    ("rx1", "researcher", true), // label match: accepted TP
++    ("rx2", "researcher", true), // label non-match: accepted FP
++    ("rx3", "researcher", false), // label match: unresolved
++    ("wx1", "work", true), // label match
++    ("wx2", "work", true) // label match
++  )
++
++  private val labels = Map(
++    "rp1" -> "match",
++    "rp2" -> "non-match",
++    "rp3" -> "match",
++    "re1" -> "match",
++    "wp1" -> "match",
++    "rx1" -> "match",
++    "rx2" -> "non-match",
++    "rx3" -> "match",
++    "wx1" -> "match",
++    "wx2" -> "match"
++  )
++
++  private def cid(id: String): String = "sc-candidate:v1:" + id
++  private def left(id: String, kind: String): String =
++    if (kind == "work") "doi:10.1000/a" + id else "dblp:homepages/x/a" + id
++  private def right(id: String, kind: String): String =
++    if (kind == "work") "doi:10.1000/b" + id else "dblp:homepages/x/b" + id
++
++  private def decision(id: String, kind: String, o: MatchOutcome, path: String): MatchDecision = {
++    val l = left(id, kind)
++    val r = right(id, kind)
++    MatchDecision(
++      1,
++      StableIds.matchDecisionId(l, r, "er-policy-v1"),
++      l,
++      r,
++      o,
++      0.9,
++      List("path:" + path, "candidate:" + cid(id), "policy:er-policy-v1"),
++      false,
++      if (o == MatchOutcome.Accepted) Some(l) else None,
++      TestData.prov(SourceType.ScholarChain, "s", cid(id), "er-policy-v1")
++    )
++  }
++
++  private def queueCsv(rows: List[(String, String, String, String)]): String = {
++    val sb = new StringBuilder(ReviewQueue.Columns.mkString(",") + "\n")
++    rows.foreach { case (id, kind, l, r) =>
++      val m = Map(
++        "candidateId" -> cid(id),
++        "kind" -> kind,
++        "left_id" -> l,
++        "right_id" -> r,
++        "left_source_record_id" -> ("L" + id),
++        "right_source_record_id" -> ("R" + id),
++        "left_name" -> "A Name",
++        "right_name" -> "B Name",
++        "left_links" -> "https://dblp.org/rec/L",
++        "right_links" -> "https://openalex.org/R"
++      )
++      sb.append(ReviewQueue.Columns.map(c => Csv.quote(m.getOrElse(c, ""))).mkString(","))
++        .append('\n')
++    }
++    sb.toString
++  }
++
++  private lazy val root: Path = TestData.tempDir("er-r1-exact")
++
++  private lazy val json: ujson.Obj = {
++    val resolveOut = root.resolve("resolve")
++    def dir(name: String, o: MatchOutcome): Unit =
++      TestData.writeGz(
++        resolveOut.resolve(name),
++        recorded.filter(_._3 == o).map(x => Wire.write(decision(x._1, x._2, x._3, x._4)))
++      )
++    dir("accepted", MatchOutcome.Accepted)
++    dir("rejected", MatchOutcome.Rejected)
++    dir("unresolved", MatchOutcome.Unresolved)
++    dir("conflict", MatchOutcome.Conflict)
++    def assign(id: String, canonical: String) =
++      ujson.write(ujson.Obj("entityId" -> id, "canonicalId" -> canonical))
++    TestData.writeGz(
++      resolveOut.resolve("assignments"),
++      unrecorded.flatMap { case (id, kind, same) =>
++        List(
++          assign(left(id, kind), "c:" + id),
++          assign(right(id, kind), if (same) "c:" + id else "d:" + id)
++        )
++      }
++    )
++    val q: Path = root.resolve("queue.csv")
++    Files.write(
++      q,
++      queueCsv(
++        recorded.map(x => (x._1, x._2, left(x._1, x._2), right(x._1, x._2))) ++
++          unrecorded.map(x => (x._1, x._2, left(x._1, x._2), right(x._1, x._2)))
++      ).getBytes(StandardCharsets.UTF_8)
++    )
++    val lab = root.resolve("labels.csv")
++    Files.write(
++      lab,
++      ("candidateId,label,notes\n" + labels
++        .map { case (id, l) => cid(id) + "," + l + ",n" }
++        .mkString("\n") + "\n").getBytes(StandardCharsets.UTF_8)
++    )
++    Evaluation
++      .run(resolveOut, lab, q, root.resolve("out"), None, _ => "")
++      .fold(e => fail(e.mkString), identity)
++  }
++
++  private def num(v: ujson.Value): Int = v.num.toInt
++
++  private def checks(section: String, kind: String): ujson.Value = {
++    val k = json(section)(kind)
++    assert(k.obj.contains("exact_group_check"), "no exact_group_check row for " + kind)
++    k("exact_group_check")
++  }
++
++  test("each kind has an exact_group_check row with its own confusion matrix and n") {
++    val r = checks("resolutionBefore", "researcher")
++    assertEquals(num(r("labeledPairs")), 3)
++    assertEquals(num(r("confusionMatrix")("match")("ACCEPTED")), 1)
++    assertEquals(num(r("confusionMatrix")("match")("UNRESOLVED")), 1)
++    assertEquals(num(r("confusionMatrix")("non-match")("ACCEPTED")), 1)
++    assertEquals(num(r("precisionInterval")("n")), 2)
++    assertEquals(num(r("precisionInterval")("successes")), 1)
++    assertEquals(num(r("recallAmongCandidatePairsInterval")("n")), 2)
++    val w = checks("resolutionBefore", "work")
++    assertEquals(num(w("labeledPairs")), 2)
++    assertEquals(num(w("precisionInterval")("n")), 2)
++    assertEquals(num(w("precisionInterval")("successes")), 2)
++  }
++
++  test("all, per-path and recall rows count only pairs with a decision record") {
++    val all = json("resolutionBefore")("researcher")("all")
++    assertEquals(num(all("labeledPairs")), 4) // rp1, rp2, rp3, re1
++    assertEquals(num(all("confusionMatrix")("match")("ACCEPTED")), 2) // rp1, re1
++    assertEquals(num(all("confusionMatrix")("non-match")("ACCEPTED")), 0)
++    assertEquals(num(all("recallAmongCandidatePairsInterval")("n")), 3) // rp1, rp3, re1
++    val exact = json("resolutionBefore")("researcher")("byPath")("exact_id")
++    assertEquals(num(exact("labeledPairs")), 1) // re1 only
++    // a work pair set with no accepted recorded candidate: precision is undefined, not tuned
++    val w = json("resolutionBefore")("work")("all")
++    assertEquals(num(w("labeledPairs")), 1)
++    assertEquals(num(w("precisionInterval")("n")), 0)
++    assertEquals(w("precision"), ujson.Null)
++    assertEquals(json("resolutionBefore")("work")("byPath")("exact_id")("precision"), ujson.Null)
++  }
++
++  test("the after rows (P5-17) are split the same way") {
++    val r = checks("resolutionAfter", "researcher")
++    assertEquals(num(r("labeledPairs")), 3)
++    assertEquals(num(json("resolutionAfter")("researcher")("all")("labeledPairs")), 4)
++  }
++
++  test("evaluation.md has the exact_group_check row, and the recall statement says recorded only") {
++    json // run first
++    val md = Files.readString(root.resolve("out").resolve("evaluation.md"))
++    assert(md.contains("exact_group_check"), md)
++    assert(json("recallStatement").str.contains("decision record"), json("recallStatement").str)
++    assert(json("recallStatement").str.contains("exact_group_check"))
++  }
++}
+diff --git a/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1LeakageV2Spec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1LeakageV2Spec.scala
+new file mode 100644
+index 0000000..db41bc2
+--- /dev/null
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1LeakageV2Spec.scala
+@@ -0,0 +1,37 @@
++package org.scholarchain.entityresolution
++
++import java.nio.file.Files
++
++/** Part B repair-01, P5-21 finding 3 (module part): the leakage check forbids every `labels-vN`,
++  * not only `labels-v1`.
++  */
++class R1LeakageV2Spec extends munit.FunSuite {
++
++  private def plant(version: String): List[String] = {
++    val root = Files.createTempDirectory("er-r1-plant")
++    val d = Files.createDirectories(root.resolve("clustering"))
++    Files.writeString(
++      d.resolve("Planted.scala"),
++      "package x\nobject P { val f = \"" + version + ".csv\" }\n"
++    )
++    LeakageCheck.checkedDirs(root).flatMap(LeakageCheck.violations)
++  }
++
++  test("a planted labels-v2 reference is found") {
++    val found = plant("labels-v2")
++    assert(found.exists(_.contains("the labels file")), found.toString)
++  }
++
++  test("every labels-vN is found, and a name that is not a labels file is not") {
++    List("labels-v1", "labels-v3", "labels-v10").foreach { v =>
++      assert(plant(v).nonEmpty, v)
++    }
++    assertEquals(plant("labels-vX"), Nil)
++    assertEquals(plant("labels"), Nil)
++  }
++
++  test("the real sources carry no labels-vN outside evaluation, queue and cli") {
++    val pkg = LeakageCheck.mainPackage()
++    assertEquals(LeakageCheck.checkedDirs(pkg).flatMap(LeakageCheck.violations), Nil)
++  }
++}
+diff --git a/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ReportNotesSpec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ReportNotesSpec.scala
+new file mode 100644
+index 0000000..0ead156
+--- /dev/null
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1ReportNotesSpec.scala
+@@ -0,0 +1,136 @@
++package org.scholarchain.entityresolution
++
++import java.nio.file.{Files, Path}
++
++import org.scholarchain.core._
++import org.scholarchain.entityresolution.adjudication.{AdjudicationCache, CacheEntry}
++import org.scholarchain.entityresolution.evaluation.Evaluation
++
++/** Part B repair-01, P5-21 findings 6 and 8: the LLM-path report says "answers applied >= calls"
++  * and shows `applied_by_shared_key` beside the calls; the evaluation report says in one line that
++  * blocking recall on silver pairs is not informative by construction.
++  */
++class R1ReportNotesSpec extends munit.FunSuite {
++
++  private def decision(
++      l: String,
++      r: String,
++      outcome: MatchOutcome,
++      reasons: List[String]
++  ): MatchDecision =
++    MatchDecision(
++      1,
++      StableIds.matchDecisionId(l, r, "er-policy-v1"),
++      l,
++      r,
++      outcome,
++      0.8,
++      List(
++        "path:llm_adjudicated",
++        "candidate:sc-candidate:v1:" + l,
++        "policy:er-policy-v1"
++      ) ++ reasons,
++      true,
++      if (outcome == MatchOutcome.Accepted) Some(l) else None,
++      TestData.prov(SourceType.ScholarChain, "s", l, "er-policy-v1")
++    )
++
++  private def entry(id: String, kind: String): CacheEntry =
++    CacheEntry(
++      "k-" + id,
++      "sc-candidate:v1:" + id,
++      id,
++      id + "b",
++      kind,
++      "prompt-v1",
++      "claude-haiku-5-5",
++      "er-policy-v1",
++      "{}",
++      CacheEntry.Ok,
++      "",
++      "accept",
++      Nil,
++      0.8,
++      List("NAME_COMPATIBLE"),
++      "end_turn",
++      10,
++      5
++    )
++
++  private lazy val root: Path = TestData.tempDir("er-r1-notes")
++
++  private def json: ujson.Obj = result._1
++  private def llm: ujson.Value = result._2
++  private def md: String = result._3
++
++  private lazy val result: (ujson.Obj, ujson.Value, String) = {
++    val resolveOut = root.resolve("resolve")
++    // three answers applied: researcher 2 (one by a shared key), work 1 (by a shared key);
++    // the cache holds the 2 entries (one call each) that the 3 answers came from
++    val rOwn = decision(
++      "dblp:homepages/x/ar1",
++      "dblp:homepages/x/br1",
++      MatchOutcome.Accepted,
++      List("llm:accept", "llm_reasons:NAME_COMPATIBLE")
++    )
++    val rShared = decision(
++      "dblp:homepages/x/ar2",
++      "dblp:homepages/x/br2",
++      MatchOutcome.Unresolved,
++      List("llm:abstain", "llm_reasons:", "llm_shared_key_from:sc-candidate:v1:ar1")
++    )
++    val wShared = decision(
++      "doi:10.1000/aw1",
++      "doi:10.1000/bw1",
++      MatchOutcome.Rejected,
++      List("llm:reject", "llm_reasons:", "llm_shared_key_from:sc-candidate:v1:cw0")
++    )
++    TestData.writeGz(resolveOut.resolve("accepted"), List(Wire.write(rOwn)))
++    TestData.writeGz(resolveOut.resolve("unresolved"), List(Wire.write(rShared)))
++    TestData.writeGz(resolveOut.resolve("rejected"), List(Wire.write(wShared)))
++    val cachePath = root.resolve("cache.jsonl")
++    val cache = new AdjudicationCache(cachePath)
++    cache.append(entry("r1", "researcher"))
++    cache.append(entry("cw0", "work"))
++    val labels = root.resolve("labels.csv")
++    Files.writeString(labels, "candidateId,label,notes\n")
++    val queue = root.resolve("queue.csv")
++    Files.writeString(queue, "candidateId,kind,left_id,right_id\n")
++    val out = root.resolve("out")
++    val j = Evaluation
++      .run(resolveOut, labels, queue, out, None, _ => "", None, None, Some(cachePath))
++      .fold(e => fail(e.mkString), identity)
++    (
++      j,
++      ujson.read(Files.readString(out.resolve("llm-path.json"))),
++      Files.readString(out.resolve("evaluation.md"))
++    )
++  }
++
++  test("llm-path.json counts the answers applied by a shared key beside the cache entries") {
++    val r = llm("appliedInResolveRun")("researcher")
++    assertEquals(r("answers").num.toInt, 2)
++    assertEquals(r("appliedBySharedKey").num.toInt, 1)
++    val w = llm("appliedInResolveRun")("work")
++    assertEquals((w("answers").num.toInt, w("appliedBySharedKey").num.toInt), (1, 1))
++    assertEquals(llm("cacheEntries")("byKind")("researcher")("answers").num.toInt, 1)
++    assertEquals(llm("cacheEntries")("byKind")("work")("answers").num.toInt, 1)
++  }
++
++  test("llm-path.json says answers applied >= calls") {
++    assert(llm("definition").str.contains("answers applied ≥ calls"), llm("definition").str)
++    assert(llm("definition").str.contains("applied_by_shared_key"), llm("definition").str)
++  }
++
++  test("evaluation.md shows the shared-key answers next to the cache entries and the rule") {
++    assert(md.contains("1 by shared key"), md)
++    assert(md.contains("answers applied ≥ calls"), md)
++  }
++
++  test("evaluation.md and evaluation.json say blocking recall on silver pairs is not informative") {
++    val line = "blocking recall on silver pairs is not informative by construction"
++    assert(md.contains(line), md)
++    assert(md.contains("J05 collapses complete groups before J06"), md)
++    assert(json("blockingRecallNote").str.contains(line), json("blockingRecallNote").str)
++  }
++}
+diff --git a/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1RunIdSpec.scala b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1RunIdSpec.scala
+new file mode 100644
+index 0000000..d4670b4
+--- /dev/null
++++ b/post-r1/modules/entity-resolution/src/test/scala/org/scholarchain/entityresolution/R1RunIdSpec.scala
+@@ -0,0 +1,115 @@
++package org.scholarchain.entityresolution
++
++import java.nio.file.{Files, Path}
++
++import org.scholarchain.entityresolution.adjudication._
++import org.scholarchain.entityresolution.cli.Main
++import org.scholarchain.entityresolution.load.{Details, Tables}
++import org.scholarchain.entityresolution.model.{Counters, PairKind}
++
++import TestData.World
++
++/** Part B repair-01, P5-20 finding 2: a run with an adjudication cache does not share a run ID with
++  * a run without it, two caches give two run IDs, and summary.json records the cache and the chain
++  * inputs that were read. All through the command line.
++  */
++class R1RunIdSpec extends munit.FunSuite {
++
++  private val chain = World.build(TestData.tempDir("er-r1-runid-chain"))
++  private val chainRoot = chain.j04.get.getParent.getParent.getParent
++  private val env = Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1")
++
++  private def resolveCli(extra: List[String]): ujson.Value = {
++    val out = TestData.tempDir("er-r1-runid-out").resolve("run")
++    val code = Main.run(
++      List("resolve", "--chain-root", chainRoot.toString, "--out", out.toString) ++ extra,
++      env
++    )
++    assertEquals(code, 0)
++    ujson.read(Files.readString(out.resolve("summary.json")))
++  }
++
++  /** A cache with one entry, written by the adjudicator with a fake client. */
++  private def cacheWithOneEntry(): Path = {
++    val band = World.candidates(4)
++    val mentions = Tables.loadMentions(chain.mentionDirs, new Counters)
++    val details = Details.load(chain, Set(band.leftId, band.rightId), mentions)
++    val input = AdjInput.build(
++      PairKind.Researcher,
++      details(band.leftId),
++      details(band.rightId),
++      band.features
++    )
++    val ok =
++      """{"decision":"accept","citedFields":["left.name"],"confidence":0.8,"reasonCodes":["NAME_COMPATIBLE"]}"""
++    val path = TestData.tempDir("er-r1-cache").resolve("c.jsonl")
++    val cfg =
++      AdjConfig("claude-haiku-5-5", "low", "prompt-v1", "er-policy-v1", 10, 100000L, 300, None)
++    new Adjudicator(
++      new FakeClient(List(Right(ClientReply(ok, "end_turn", 1, 1)))),
++      new AdjudicationCache(path),
++      cfg,
++      "p"
++    ).run(List(Prepared(band, PairKind.Researcher, input)))
++    path
++  }
++
++  private def emptyCache(): Path = {
++    val p = TestData.tempDir("er-r1-cache-empty").resolve("c.jsonl")
++    Files.write(p, Array.emptyByteArray)
++    p
++  }
++
++  test("the same chain with and without a cache gives different run IDs") {
++    val without = resolveCli(Nil)("runId").str
++    val withCache = resolveCli(List("--adjudications", cacheWithOneEntry().toString))("runId").str
++    assertNotEquals(without, withCache)
++  }
++
++  test("without a cache the run ID is the same as before (reproducible)") {
++    val a = resolveCli(Nil)("runId").str
++    val b = resolveCli(Nil)("runId").str
++    assertEquals(a, b)
++    val expected = org.scholarchain.entityresolution.resolve.Resolver
++      .deriveRunId(chain, "er-policy-v1", "prompt-v1")
++    assertEquals(a, expected)
++  }
++
++  test("two different caches give different run IDs; the same cache gives the same one") {
++    val one = cacheWithOneEntry()
++    val a = resolveCli(List("--adjudications", one.toString))("runId").str
++    val b = resolveCli(List("--adjudications", emptyCache().toString))("runId").str
++    val a2 = resolveCli(List("--adjudications", one.toString))("runId").str
++    assertNotEquals(a, b)
++    assertEquals(a, a2)
++  }
++
++  test("summary.json records the cache path, sha256 and entry count, and the chain inputs") {
++    val cache = cacheWithOneEntry()
++    val s = resolveCli(List("--adjudications", cache.toString))
++    val c = s("adjudicationCache")
++    assertEquals(c("used").bool, true)
++    assertEquals(c("path").str, cache.toString)
++    assertEquals(c("entries").num.toInt, 1)
++    val sha = java.security.MessageDigest
++      .getInstance("SHA-256")
++      .digest(Files.readAllBytes(cache))
++      .map("%02x".format(_))
++      .mkString
++    assertEquals(c("sha256").str, sha)
++    val inputs = s("chainInputs")
++    assert(inputs("j04").arr.nonEmpty && inputs("j06").arr.nonEmpty && inputs("j01").arr.nonEmpty)
++    assertEquals(inputs("j06").arr.head.str, chain.j06.get.toString)
++  }
++
++  test("summary.json says no cache when none was given") {
++    val s = resolveCli(Nil)
++    assertEquals(s("adjudicationCache")("used").bool, false)
++    assert(!s("adjudicationCache").obj.contains("sha256"))
++  }
++
++  test("an explicit --run-id still works") {
++    val id = "sc-run:v1:" + ("ab" * 32)
++    assertEquals(resolveCli(List("--run-id", id))("runId").str, id)
++  }
++}

@@ -1,0 +1,656 @@
+# Phase 05 Part A validation log (orchestrator), written 2026-11-13T12:10:41-05:00
+
+## 1. sbt check
+Full run of 2026-11-13 11:55 to 12:10 -05:00, after the A3 runs. Complete output (ANSI colours stripped) follows; the raw log is logs/a3-check.txt.
+$ sbt check
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[success] Total time: 3 s, completed Nov 13, 2026, 11:55:49 AM
+[info] scalafmt: Checking 1 Scala sources (/home/majorandres/scholarchain)...
+[info] scalafmt: Checking 2 Scala sources (/home/majorandres/scholarchain)...
+[success] Total time: 2 s, completed Nov 13, 2026, 11:55:51 AM
+[success] Total time: 2 s, completed Nov 13, 2026, 11:55:53 AM
+Test run org.scholarchain.entityresolution.keys.CompatibleNamesSpec started
+org.scholarchain.entityresolution.keys.CompatibleNamesSpec: finished 0.275s
+Test run org.scholarchain.entityresolution.keys.CompatibleNamesSpec finished: 0 failed, 0 ignored, 3 total 0.325s
+Test run org.scholarchain.entityresolution.keys.NamesSpec started
+org.scholarchain.entityresolution.keys.NamesSpec: finished 0.335s
+Test run org.scholarchain.entityresolution.keys.NamesSpec finished: 0 failed, 0 ignored, 11 total 0.362s
+Test run org.scholarchain.entityresolution.keys.TextSpec started
+org.scholarchain.entityresolution.keys.TextSpec: finished 0.419s
+Test run org.scholarchain.entityresolution.keys.TextSpec finished: 0 failed, 0 ignored, 12 total 0.446s
+Test run org.scholarchain.entityresolution.LeakageSpec started
+org.scholarchain.entityresolution.LeakageSpec: finished 0.113s
+Test run org.scholarchain.entityresolution.LeakageSpec finished: 0 failed, 0 ignored, 5 total 0.114s
+Test run org.scholarchain.core.Phase5Spec started
+org.scholarchain.core.Phase5Spec: finished 0.567s
+Test run org.scholarchain.core.Phase5Spec finished: 0 failed, 0 ignored, 18 total 0.569s
+Test run org.scholarchain.core.StableIdSpec started
+org.scholarchain.core.StableIdSpec: finished 0.622s
+Test run org.scholarchain.core.StableIdSpec finished: 0 failed, 0 ignored, 31 total 0.646s
+Test run org.scholarchain.core.ValidationSpec started
+org.scholarchain.core.ValidationSpec: finished 0.407s
+Test run org.scholarchain.core.ValidationSpec finished: 0 failed, 0 ignored, 47 total 0.407s
+Test run org.scholarchain.entityresolution.adjudication.AdjudicationSpec started
+org.scholarchain.entityresolution.adjudication.AdjudicationSpec: finished 0.74s
+Test run org.scholarchain.entityresolution.adjudication.AdjudicationSpec finished: 0 failed, 0 ignored, 31 total 0.749s
+Test run org.scholarchain.core.WireContractSpec started
+org.scholarchain.core.WireContractSpec: finished 0.573s
+Test run org.scholarchain.core.WireContractSpec finished: 0 failed, 0 ignored, 46 total 0.575s
+Test run org.scholarchain.entityresolution.PolicySpec started
+org.scholarchain.entityresolution.PolicySpec: finished 0.299s
+Test run org.scholarchain.entityresolution.PolicySpec finished: 0 failed, 0 ignored, 11 total 0.299s
+Test run org.scholarchain.entityresolution.DeciderSpec started
+org.scholarchain.entityresolution.DeciderSpec: finished 0.151s
+Test run org.scholarchain.entityresolution.DeciderSpec finished: 0 failed, 0 ignored, 11 total 0.152s
+Test run org.scholarchain.entityresolution.ClustererSpec started
+org.scholarchain.entityresolution.ClustererSpec: finished 0.121s
+Test run org.scholarchain.entityresolution.ClustererSpec finished: 0 failed, 0 ignored, 11 total 0.122s
+policy er-policy-v1 run sc-run:v1:c409b0ea9a453ce5cdddf732b9fd566b8b3a514588df8c0872da7c3392eac975
+output /tmp/er-cli-out13906924349845231157/run
+{
+  "researcher": {
+    "decisions": 11,
+    "unresolved": 4,
+    "rate": 0.36363636363636365
+  },
+  "work": {
+    "decisions": 2,
+    "unresolved": 0,
+    "rate": 0
+  }
+}
+summary /tmp/er-cli-out13906924349845231157/run/summary.json
+resolve failed:
+  configured acceptThreshold 0.8 differs from the policy file's 0.9
+Test run org.scholarchain.entityresolution.QueueSpec started
+org.scholarchain.entityresolution.QueueSpec: finished 0.614s
+Test run org.scholarchain.entityresolution.QueueSpec finished: 0 failed, 0 ignored, 11 total 0.614s
+rows 11
+  researcher.path2: quota 20, selected 2, available 2
+  researcher.path3_accept: quota 35, selected 2, available 2
+  researcher.path3_reject: quota 35, selected 1, available 1
+  researcher.path3_unresolved: quota 70, selected 1, available 1
+  work.path3_accept: quota 25, selected 1, available 1
+  work.path3_reject: quota 25, selected 0, available 0
+  work.path3_unresolved: quota 50, selected 0, available 0
+  negatives.researcher: quota 20, selected 2, available 3
+  negatives.work: quota 10, selected 1, available 1
+  exact.researcher: quota 10, selected 0, available 0
+  exact.work: quota 10, selected 1, available 1
+wrote /tmp/er-cli-q4590622785884468535/queue.csv and /tmp/er-cli-q4590622785884468535/queue.md
+unresolved-band candidates 1 (review-queue pairs among them 0); selected 1 of at most 5
+pairs with complete inputs: 1
+dry run: no call is made. cache hits 0, calls needed 1
+estimated input tokens (all pairs, chars/3) 989, prompt prompt-v1 model claude-haiku-5-5
+Test run org.scholarchain.entityresolution.keys.BlockingKeysSpec started
+org.scholarchain.entityresolution.keys.BlockingKeysSpec: finished 1.604s
+Test run org.scholarchain.entityresolution.keys.BlockingKeysSpec finished: 0 failed, 0 ignored, 18 total 1.629s
+Test run org.scholarchain.entityresolution.EvaluationSpec started
+org.scholarchain.entityresolution.EvaluationSpec: finished 0.682s
+Test run org.scholarchain.entityresolution.EvaluationSpec finished: 0 failed, 0 ignored, 11 total 0.682s
+unresolved-band candidates 1 (review-queue pairs among them 0); selected 1 of at most 5
+pairs with complete inputs: 1
+ANTHROPIC_API_KEY is not set; real adjudication calls need it in the environment
+Test run org.scholarchain.entityresolution.CliAndIoSpec started
+org.scholarchain.entityresolution.CliAndIoSpec: finished 0.898s
+Test run org.scholarchain.entityresolution.CliAndIoSpec finished: 0 failed, 0 ignored, 10 total 0.899s
+Test run org.scholarchain.core.ConfigSpec started
+org.scholarchain.core.ConfigSpec: finished 1.755s
+Test run org.scholarchain.core.ConfigSpec finished: 0 failed, 0 ignored, 30 total 1.776s
+[info] Passed: Total 172, Failed 0, Errors 0, Passed 172
+Test run org.scholarchain.entityresolution.ResolveSpec started
+org.scholarchain.entityresolution.ResolveSpec: finished 1.234s
+Test run org.scholarchain.entityresolution.ResolveSpec finished: 0 failed, 0 ignored, 14 total 1.235s
+[info] Passed: Total 115, Failed 0, Errors 0, Passed 115
+Test run org.scholarchain.core.ConfigSpec started
+org.scholarchain.core.ConfigSpec: finished 1.645s
+Test run org.scholarchain.core.ConfigSpec finished: 0 failed, 0 ignored, 30 total 1.692s
+Test run org.scholarchain.core.ValidationSpec started
+org.scholarchain.core.ValidationSpec: finished 0.314s
+Test run org.scholarchain.core.ValidationSpec finished: 0 failed, 0 ignored, 47 total 0.315s
+Test run org.scholarchain.core.StableIdSpec started
+org.scholarchain.core.StableIdSpec: finished 0.084s
+Test run org.scholarchain.core.StableIdSpec finished: 0 failed, 0 ignored, 31 total 0.084s
+Test run org.scholarchain.core.WireContractSpec started
+org.scholarchain.core.WireContractSpec: finished 0.151s
+Test run org.scholarchain.core.WireContractSpec finished: 0 failed, 0 ignored, 46 total 0.152s
+Test run org.scholarchain.core.Phase5Spec started
+org.scholarchain.core.Phase5Spec: finished 0.059s
+Test run org.scholarchain.core.Phase5Spec finished: 0 failed, 0 ignored, 18 total 0.059s
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+Test run org.scholarchain.entityresolution.keys.MatchFeaturesSpec started
+org.scholarchain.entityresolution.keys.MatchFeaturesSpec: finished 4.484s
+Test run org.scholarchain.entityresolution.keys.MatchFeaturesSpec finished: 0 failed, 0 ignored, 13 total 4.511s
+[info] Passed: Total 57, Failed 0, Errors 0, Passed 57
+Test run org.scholarchain.hadoop.BlockSideTablesSpec started
+org.scholarchain.hadoop.BlockSideTablesSpec: finished 0.726s
+Test run org.scholarchain.hadoop.BlockSideTablesSpec finished: 0 failed, 0 ignored, 3 total 0.756s
+COUNTERS samples j01-dblp-extract ACCEPTED_RECORDS=11 DETAILS_EMITTED=11 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=11 MENTIONS_EMITTED=20 RESEARCHERS_EMITTED=1 VENUES_EMITTED=5 WORKS_EMITTED=10 WORK_LINKS_EMITTED=10
+COUNTERS samples j02-source-normalize ACCEPTED_RECORDS=16 AFFILIATION_LINKS_EMITTED=35 DETAILS_EMITTED=16 INPUT_RECORDS=16 INSTITUTIONS_EMITTED=21 MENTIONS_EMITTED=24 RESEARCHERS_EMITTED=6 VENUES_EMITTED=6 WORKS_EMITTED=10
+COUNTERS samples j03-exact-identifier-index ACCEPTED_RECORDS=71 ARXIV_LINK_WORKS_LOADED=0 DBLPNAME_HOMEPAGE_KEYS=2 DBLPNAME_MENTION_KEYS=20 INDEX_ENTRIES=80 INPUT_RECORDS=71 NON_PERSON_NAMES_LOADED=0
+COUNTERS samples j04-exact-identifier-join ACCEPTED_RECORDS=15 EXACT_MATCH_GROUPS=15 INPUT_RECORDS=80 LARGEST_GROUP_SIZE=3 UNMATCHED_KEYS=40
+COUNTERS samples j01-dblp-extract ACCEPTED_RECORDS=11 DETAILS_EMITTED=11 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=11 MENTIONS_EMITTED=20 RESEARCHERS_EMITTED=1 VENUES_EMITTED=5 WORKS_EMITTED=10 WORK_LINKS_EMITTED=10
+COUNTERS samples j02-source-normalize ACCEPTED_RECORDS=16 AFFILIATION_LINKS_EMITTED=35 DETAILS_EMITTED=16 INPUT_RECORDS=16 INSTITUTIONS_EMITTED=21 MENTIONS_EMITTED=24 RESEARCHERS_EMITTED=6 VENUES_EMITTED=6 WORKS_EMITTED=10
+COUNTERS samples j03-exact-identifier-index ACCEPTED_RECORDS=71 ARXIV_LINK_WORKS_LOADED=0 DBLPNAME_HOMEPAGE_KEYS=2 DBLPNAME_MENTION_KEYS=20 INDEX_ENTRIES=80 INPUT_RECORDS=71 NON_PERSON_NAMES_LOADED=0
+COUNTERS samples j04-exact-identifier-join ACCEPTED_RECORDS=15 EXACT_MATCH_GROUPS=15 INPUT_RECORDS=80 LARGEST_GROUP_SIZE=3 UNMATCHED_KEYS=40
+Test run org.scholarchain.hadoop.ExactIdentifierSpec started
+org.scholarchain.hadoop.ExactIdentifierSpec: finished 22.224s
+Test run org.scholarchain.hadoop.ExactIdentifierSpec finished: 0 failed, 0 ignored, 12 total 22.225s
+Test run org.scholarchain.hadoop.dblp.DblpParserSpec started
+org.scholarchain.hadoop.dblp.DblpParserSpec: finished 0.067s
+Test run org.scholarchain.hadoop.dblp.DblpParserSpec finished: 0 failed, 0 ignored, 16 total 0.068s
+Test run org.scholarchain.hadoop.ExactCollapseSpec started
+org.scholarchain.hadoop.ExactCollapseSpec: finished 7.108s
+Test run org.scholarchain.hadoop.ExactCollapseSpec finished: 0 failed, 0 ignored, 7 total 7.109s
+error: stop here
+job j SUCCEEDED
+output /o
+  X = 1
+  job maxima from _task-stats/ (2 tasks)
+  max M = 7
+job j FAILED
+output /o
+  X = 1
+  job maxima from _task-stats/ (2 tasks)
+  max M = 7
+failure: boom
+error: bad
+error: refused
+Test run org.scholarchain.hadoop.UnitSpec started
+org.scholarchain.hadoop.UnitSpec: finished 0.405s
+Test run org.scholarchain.hadoop.UnitSpec finished: 0 failed, 0 ignored, 20 total 0.406s
+Test run org.scholarchain.hadoop.Phase5HadoopSpec started
+org.scholarchain.hadoop.Phase5HadoopSpec: finished 22.288s
+Test run org.scholarchain.hadoop.Phase5HadoopSpec finished: 0 failed, 0 ignored, 13 total 22.288s
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS fixture maxTeam=3 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=3 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 COAUTHORS_TRUNCATED=12 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 OVERSIZE_AUTHOR_TEAMS=2 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=3 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=10 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12 OVERSIZE_PAIRS=72 OVERSIZE_TEAMS=2
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS real-sample j01-dblp-extract ACCEPTED_RECORDS=25 AFFILIATION_LINKS_EMITTED=1 DETAILS_EMITTED=25 EDITOR_ELEMENTS_NOT_EMITTED=3 INPUT_RECORDS=25 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=52 NON_PERSON_HOMEPAGES=2 NON_PERSON_HOMEPAGES_DISAMBIGUATION=1 NON_PERSON_HOMEPAGES_GROUP=1 RESEARCHERS_EMITTED=2 VENUES_EMITTED=9 WORKS_EMITTED=21 WORK_LINKS_EMITTED=49
+COUNTERS real-sample j07-publication-team ACCEPTED_RECORDS=21 AUTHOR_PAPERS_EMITTED=52 INPUT_RECORDS=73 LARGEST_TEAM_SIZE=11 TEAMS_EMITTED=21 WORKS_WITHOUT_AUTHORS=4
+COUNTERS real-sample j08-coauthor-pair-expansion ACCEPTED_RECORDS=21 EMITTED_PAIRS=113 INPUT_RECORDS=21 LARGEST_PAIR_EXPANSION=55 LARGEST_TEAM_SIZE=11
+Test run org.scholarchain.hadoop.PipelineSpec started
+org.scholarchain.hadoop.PipelineSpec: finished 20.997s
+Test run org.scholarchain.hadoop.PipelineSpec finished: 0 failed, 0 ignored, 14 total 20.998s
+Test run org.scholarchain.hadoop.SourceNormalizeSpec started
+org.scholarchain.hadoop.SourceNormalizeSpec: finished 4.89s
+Test run org.scholarchain.hadoop.SourceNormalizeSpec finished: 0 failed, 0 ignored, 11 total 4.891s
+COUNTERS J05 ACCEPTED_RECORDS=154 BLOCKS_EMITTED=10 BLOCK_KEYS_EMITTED=198 BLOCK_MEMBERS_EMITTED=47 DUPLICATE_MEMBERS=14 INPUT_RECORDS=154 LARGEST_BLOCK_AFTER_REKEY=5 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=7 MISSING_KEY=1 OVERSIZE_BLOCKS=10 OVERSIZE_FINAL_BLOCKS=3 OVERSIZE_MEMBERS=21 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 REKEYED_BLOCKS=7 REKEYED_MEMBERS=66 SINGLETON_BLOCKS=50
+COUNTERS J06 ACCEPTED_RECORDS=10 CANDIDATES_EMITTED=70 DUPLICATE_CANDIDATES=19 INPUT_RECORDS=10 PAIRS_EXPANDED=89 REJECTED_RECORDS=19 REJECT_DUPLICATE_CANDIDATE=19
+COUNTERS J05 ACCEPTED_RECORDS=154 BLOCKS_EMITTED=10 BLOCK_KEYS_EMITTED=198 BLOCK_MEMBERS_EMITTED=47 DUPLICATE_MEMBERS=14 INPUT_RECORDS=154 LARGEST_BLOCK_AFTER_REKEY=5 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=7 MISSING_KEY=1 OVERSIZE_BLOCKS=10 OVERSIZE_FINAL_BLOCKS=3 OVERSIZE_MEMBERS=21 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 REKEYED_BLOCKS=7 REKEYED_MEMBERS=66 SINGLETON_BLOCKS=50
+COUNTERS J06 ACCEPTED_RECORDS=10 CANDIDATES_EMITTED=70 DUPLICATE_CANDIDATES=19 INPUT_RECORDS=10 PAIRS_EXPANDED=89 REJECTED_RECORDS=19 REJECT_DUPLICATE_CANDIDATE=19
+COUNTERS J05 ACCEPTED_RECORDS=88 BLOCKS_EMITTED=3 BLOCK_KEYS_EMITTED=87 BLOCK_MEMBERS_EMITTED=38 INPUT_RECORDS=88 LARGEST_BLOCK_AFTER_REKEY=24 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=0 MISSING_KEY=1 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 SINGLETON_BLOCKS=49
+COUNTERS J06 ACCEPTED_RECORDS=3 CANDIDATES_EMITTED=318 INPUT_RECORDS=3 PAIRS_EXPANDED=318
+COUNTERS J05 ACCEPTED_RECORDS=88 BLOCKS_EMITTED=3 BLOCK_KEYS_EMITTED=87 BLOCK_MEMBERS_EMITTED=38 INPUT_RECORDS=88 LARGEST_BLOCK_AFTER_REKEY=24 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=0 MISSING_KEY=1 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 SINGLETON_BLOCKS=49
+COUNTERS J06 ACCEPTED_RECORDS=3 CANDIDATES_EMITTED=318 INPUT_RECORDS=3 PAIRS_EXPANDED=318
+Test run org.scholarchain.hadoop.BlockingSpec started
+org.scholarchain.hadoop.BlockingSpec: finished 30.996s
+Test run org.scholarchain.hadoop.BlockingSpec finished: 0 failed, 0 ignored, 12 total 30.998s
+COUNTERS J09 ACCEPTED_RECORDS=610 EXPORTED_AFFILIATION_LINKS=36 EXPORTED_AUTHOR_MENTIONS=96 EXPORTED_AUTHOR_PAPERS=96 EXPORTED_COAUTHOR_PAIR_CANDIDATES=149 EXPORTED_EXACT_IDENTIFIER_GROUPS=15 EXPORTED_INSTITUTIONS=22 EXPORTED_MATCH_CANDIDATES=26 EXPORTED_MENTION_TEAMS=41 EXPORTED_RESEARCHERS=9 EXPORTED_VENUES=20 EXPORTED_WORKS=41 EXPORTED_WORK_LINKS=59 INPUT_RECORDS=610
+Test run org.scholarchain.hadoop.ExportSpec started
+org.scholarchain.hadoop.ExportSpec: finished 17.257s
+Test run org.scholarchain.hadoop.ExportSpec finished: 0 failed, 0 ignored, 8 total 17.257s
+error: 2 inputs but 1 snapshot labels: every input needs its own label
+error: no snapshot label for the 2 DBLP inputs: give --input-snapshots with one label per --input; --snapshot-dblp is one label and is refused with more than one input
+error: no snapshot label for the DBLP input (give --input-snapshots, one label per --input)
+error: no snapshot label for the input of source crossref (give --snapshot-crossref)
+job j01-dblp-extract SUCCEEDED
+output /tmp/scholarchain-hadoop-labels-cli14220472537625523698/out/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-c9db6e9cff4d6b7a3de3bd9d13d273de04cb86c823bc93930c977deeeb466709/
+  ACCEPTED_RECORDS = 25
+  AFFILIATION_LINKS_EMITTED = 1
+  DETAILS_EMITTED = 25
+  EDITOR_ELEMENTS_NOT_EMITTED = 3
+  INPUT_RECORDS = 25
+  INSTITUTIONS_EMITTED = 1
+  MENTIONS_EMITTED = 52
+  NON_PERSON_HOMEPAGES = 2
+  NON_PERSON_HOMEPAGES_DISAMBIGUATION = 1
+  NON_PERSON_HOMEPAGES_GROUP = 1
+  RESEARCHERS_EMITTED = 2
+  VENUES_EMITTED = 9
+  WORKS_EMITTED = 21
+  WORK_LINKS_EMITTED = 49
+Test run org.scholarchain.hadoop.SnapshotLabelsSpec started
+org.scholarchain.hadoop.SnapshotLabelsSpec: finished 5.894s
+Test run org.scholarchain.hadoop.SnapshotLabelsSpec finished: 0 failed, 0 ignored, 15 total 5.894s
+Test run org.scholarchain.hadoop.dblp.DblpMarkupSpec started
+org.scholarchain.hadoop.dblp.DblpMarkupSpec: finished 6.052s
+Test run org.scholarchain.hadoop.dblp.DblpMarkupSpec finished: 0 failed, 0 ignored, 17 total 6.052s
+Test run org.scholarchain.hadoop.DblpDefectJobSpec started
+org.scholarchain.hadoop.DblpDefectJobSpec: finished 10.178s
+Test run org.scholarchain.hadoop.DblpDefectJobSpec finished: 0 failed, 0 ignored, 7 total 10.178s
+Test run org.scholarchain.hadoop.dblp.DblpMappingSpec started
+org.scholarchain.hadoop.dblp.DblpMappingSpec: finished 0.031s
+Test run org.scholarchain.hadoop.dblp.DblpMappingSpec finished: 0 failed, 0 ignored, 9 total 0.031s
+Test run org.scholarchain.hadoop.DblpExtractJobSpec started
+org.scholarchain.hadoop.DblpExtractJobSpec: finished 7.755s
+Test run org.scholarchain.hadoop.DblpExtractJobSpec finished: 0 failed, 0 ignored, 5 total 7.755s
+Test run org.scholarchain.hadoop.CollapseSpillSpec started
+org.scholarchain.hadoop.CollapseSpillSpec: finished 15.564s
+Test run org.scholarchain.hadoop.CollapseSpillSpec finished: 0 failed, 0 ignored, 11 total 15.564s
+Test run org.scholarchain.hadoop.dblp.DblpInputFormatSpec started
+org.scholarchain.hadoop.dblp.DblpInputFormatSpec: finished 10.222s
+Test run org.scholarchain.hadoop.dblp.DblpInputFormatSpec finished: 0 failed, 0 ignored, 13 total 10.222s
+Test run org.scholarchain.hadoop.DblpInputJobSpec started
+org.scholarchain.hadoop.DblpInputJobSpec: finished 11.197s
+Test run org.scholarchain.hadoop.DblpInputJobSpec finished: 0 failed, 0 ignored, 8 total 11.197s
+Test run org.scholarchain.tests.DuplicateIdentifierSpec started
+org.scholarchain.tests.DuplicateIdentifierSpec: finished 17.903s
+Test run org.scholarchain.tests.DuplicateIdentifierSpec finished: 0 failed, 0 ignored, 16 total 17.917s
+Test run org.scholarchain.tests.MalformedXmlSpec started
+org.scholarchain.tests.MalformedXmlSpec: finished 13.446s
+Test run org.scholarchain.tests.MalformedXmlSpec finished: 0 failed, 0 ignored, 30 total 13.446s
+Test run org.scholarchain.tests.SpilledCollapseSpec started
+org.scholarchain.tests.SpilledCollapseSpec: finished 9.946s
+Test run org.scholarchain.tests.SpilledCollapseSpec finished: 0 failed, 0 ignored, 4 total 9.947s
+Test run org.scholarchain.tests.PipelineDeterminismSpec started
+org.scholarchain.tests.PipelineDeterminismSpec: finished 22.405s
+Test run org.scholarchain.tests.PipelineDeterminismSpec finished: 0 failed, 0 ignored, 11 total 22.405s
+Test run org.scholarchain.tests.MissingFieldsSpec started
+org.scholarchain.tests.MissingFieldsSpec: finished 3.337s
+Test run org.scholarchain.tests.MissingFieldsSpec finished: 0 failed, 0 ignored, 19 total 3.337s
+Test run org.scholarchain.tests.ExactTruncationChainSpec started
+org.scholarchain.tests.ExactTruncationChainSpec: finished 6.657s
+Test run org.scholarchain.tests.ExactTruncationChainSpec finished: 0 failed, 0 ignored, 5 total 6.657s
+Test run org.scholarchain.tests.GiantTeamSpec started
+org.scholarchain.tests.GiantTeamSpec: finished 22.569s
+Test run org.scholarchain.tests.GiantTeamSpec finished: 0 failed, 0 ignored, 11 total 22.57s
+Test run org.scholarchain.tests.CommonNamesSpec started
+org.scholarchain.tests.CommonNamesSpec: finished 7.847s
+Test run org.scholarchain.tests.CommonNamesSpec finished: 0 failed, 0 ignored, 8 total 7.847s
+Test run org.scholarchain.tests.SplitBoundarySpec started
+org.scholarchain.tests.SplitBoundarySpec: finished 129.512s
+Test run org.scholarchain.tests.SplitBoundarySpec finished: 0 failed, 0 ignored, 14 total 129.512s
+Test run org.scholarchain.tests.UnicodeEntitySpec started
+org.scholarchain.tests.UnicodeEntitySpec: finished 2.159s
+Test run org.scholarchain.tests.UnicodeEntitySpec finished: 0 failed, 0 ignored, 14 total 2.159s
+[info] Passed: Total 172, Failed 0, Errors 0, Passed 172
+[info] Passed: Total 132, Failed 0, Errors 0, Passed 132
+[info] Passed: Total 201, Failed 0, Errors 0, Passed 201
+[success] Total time: 434 s (0:07:14.0), completed Nov 13, 2026, 12:03:07 PM
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for core / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for storage / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for entityResolutionKeys / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for sparkAnalytics / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for hadoop / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for rag / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for entityResolution / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for services / Test / testOnly
+[info] Passed: Total 0, Failed 0, Errors 0, Passed 0
+[info] No tests to run for integrationTests / Test / testOnly
+[success] Total time: 1 s, completed Nov 13, 2026, 12:03:08 PM
+[info] scalafmt: Checking 1 Scala sources (/home/majorandres/scholarchain)...
+[info] scalafmt: Checking 2 Scala sources (/home/majorandres/scholarchain)...
+Test run org.scholarchain.entityresolution.keys.CompatibleNamesSpec started
+org.scholarchain.entityresolution.keys.CompatibleNamesSpec: finished 0.085s
+Test run org.scholarchain.entityresolution.keys.CompatibleNamesSpec finished: 0 failed, 0 ignored, 3 total 0.094s
+Test run org.scholarchain.entityresolution.keys.NamesSpec started
+org.scholarchain.entityresolution.keys.NamesSpec: finished 0.181s
+Test run org.scholarchain.entityresolution.keys.NamesSpec finished: 0 failed, 0 ignored, 11 total 0.188s
+Test run org.scholarchain.entityresolution.keys.TextSpec started
+org.scholarchain.entityresolution.keys.TextSpec: finished 0.267s
+Test run org.scholarchain.entityresolution.keys.TextSpec finished: 0 failed, 0 ignored, 12 total 0.274s
+Test run org.scholarchain.entityresolution.LeakageSpec started
+org.scholarchain.entityresolution.LeakageSpec: finished 0.138s
+Test run org.scholarchain.entityresolution.LeakageSpec finished: 0 failed, 0 ignored, 5 total 0.15s
+Test run org.scholarchain.core.Phase5Spec started
+org.scholarchain.core.Phase5Spec: finished 0.598s
+Test run org.scholarchain.core.Phase5Spec finished: 0 failed, 0 ignored, 18 total 0.599s
+Test run org.scholarchain.core.StableIdSpec started
+org.scholarchain.core.StableIdSpec: finished 0.671s
+Test run org.scholarchain.core.StableIdSpec finished: 0 failed, 0 ignored, 31 total 0.686s
+Test run org.scholarchain.entityresolution.keys.BlockingKeysSpec started
+org.scholarchain.entityresolution.keys.BlockingKeysSpec: finished 0.766s
+Test run org.scholarchain.entityresolution.keys.BlockingKeysSpec finished: 0 failed, 0 ignored, 18 total 0.773s
+Test run org.scholarchain.entityresolution.ClustererSpec started
+org.scholarchain.entityresolution.ClustererSpec: finished 0.106s
+Test run org.scholarchain.entityresolution.ClustererSpec finished: 0 failed, 0 ignored, 11 total 0.107s
+Test run org.scholarchain.entityresolution.adjudication.AdjudicationSpec started
+org.scholarchain.entityresolution.adjudication.AdjudicationSpec: finished 0.412s
+Test run org.scholarchain.entityresolution.adjudication.AdjudicationSpec finished: 0 failed, 0 ignored, 31 total 0.423s
+Test run org.scholarchain.core.ValidationSpec started
+org.scholarchain.core.ValidationSpec: finished 0.288s
+Test run org.scholarchain.core.ValidationSpec finished: 0 failed, 0 ignored, 47 total 0.289s
+Test run org.scholarchain.entityresolution.PolicySpec started
+org.scholarchain.entityresolution.PolicySpec: finished 0.217s
+Test run org.scholarchain.entityresolution.PolicySpec finished: 0 failed, 0 ignored, 11 total 0.217s
+Test run org.scholarchain.entityresolution.DeciderSpec started
+org.scholarchain.entityresolution.DeciderSpec: finished 0.145s
+Test run org.scholarchain.entityresolution.DeciderSpec finished: 0 failed, 0 ignored, 11 total 0.145s
+Test run org.scholarchain.core.WireContractSpec started
+org.scholarchain.core.WireContractSpec: finished 0.542s
+Test run org.scholarchain.core.WireContractSpec finished: 0 failed, 0 ignored, 46 total 0.547s
+policy er-policy-v1 run sc-run:v1:c409b0ea9a453ce5cdddf732b9fd566b8b3a514588df8c0872da7c3392eac975
+output /tmp/er-cli-out7532661337994100707/run
+{
+  "researcher": {
+    "decisions": 11,
+    "unresolved": 4,
+    "rate": 0.36363636363636365
+  },
+  "work": {
+    "decisions": 2,
+    "unresolved": 0,
+    "rate": 0
+  }
+}
+summary /tmp/er-cli-out7532661337994100707/run/summary.json
+resolve failed:
+  configured acceptThreshold 0.8 differs from the policy file's 0.9
+rows 11
+  researcher.path2: quota 20, selected 2, available 2
+  researcher.path3_accept: quota 35, selected 2, available 2
+  researcher.path3_reject: quota 35, selected 1, available 1
+  researcher.path3_unresolved: quota 70, selected 1, available 1
+  work.path3_accept: quota 25, selected 1, available 1
+  work.path3_reject: quota 25, selected 0, available 0
+  work.path3_unresolved: quota 50, selected 0, available 0
+  negatives.researcher: quota 20, selected 2, available 3
+  negatives.work: quota 10, selected 1, available 1
+  exact.researcher: quota 10, selected 0, available 0
+  exact.work: quota 10, selected 1, available 1
+wrote /tmp/er-cli-q11383850780207587543/queue.csv and /tmp/er-cli-q11383850780207587543/queue.md
+Test run org.scholarchain.entityresolution.QueueSpec started
+org.scholarchain.entityresolution.QueueSpec: finished 0.545s
+Test run org.scholarchain.entityresolution.QueueSpec finished: 0 failed, 0 ignored, 11 total 0.545s
+unresolved-band candidates 1 (review-queue pairs among them 0); selected 1 of at most 5
+pairs with complete inputs: 1
+dry run: no call is made. cache hits 0, calls needed 1
+estimated input tokens (all pairs, chars/3) 989, prompt prompt-v1 model claude-haiku-5-5
+Test run org.scholarchain.entityresolution.EvaluationSpec started
+org.scholarchain.entityresolution.EvaluationSpec: finished 0.543s
+Test run org.scholarchain.entityresolution.EvaluationSpec finished: 0 failed, 0 ignored, 11 total 0.543s
+unresolved-band candidates 1 (review-queue pairs among them 0); selected 1 of at most 5
+pairs with complete inputs: 1
+ANTHROPIC_API_KEY is not set; real adjudication calls need it in the environment
+Test run org.scholarchain.entityresolution.CliAndIoSpec started
+org.scholarchain.entityresolution.CliAndIoSpec: finished 0.625s
+Test run org.scholarchain.entityresolution.CliAndIoSpec finished: 0 failed, 0 ignored, 10 total 0.626s
+Test run org.scholarchain.core.ConfigSpec started
+org.scholarchain.core.ConfigSpec: finished 1.397s
+Test run org.scholarchain.core.ConfigSpec finished: 0 failed, 0 ignored, 30 total 1.411s
+[info] Passed: Total 172, Failed 0, Errors 0, Passed 172
+Test run org.scholarchain.entityresolution.ResolveSpec started
+org.scholarchain.entityresolution.ResolveSpec: finished 0.936s
+Test run org.scholarchain.entityresolution.ResolveSpec finished: 0 failed, 0 ignored, 14 total 0.937s
+[info] Passed: Total 115, Failed 0, Errors 0, Passed 115
+Test run org.scholarchain.core.ConfigSpec started
+org.scholarchain.core.ConfigSpec: finished 1.152s
+Test run org.scholarchain.core.ConfigSpec finished: 0 failed, 0 ignored, 30 total 1.194s
+Test run org.scholarchain.core.ValidationSpec started
+org.scholarchain.core.ValidationSpec: finished 0.319s
+Test run org.scholarchain.core.ValidationSpec finished: 0 failed, 0 ignored, 47 total 0.32s
+Test run org.scholarchain.core.StableIdSpec started
+org.scholarchain.core.StableIdSpec: finished 0.082s
+Test run org.scholarchain.core.StableIdSpec finished: 0 failed, 0 ignored, 31 total 0.083s
+Test run org.scholarchain.core.WireContractSpec started
+org.scholarchain.core.WireContractSpec: finished 0.142s
+Test run org.scholarchain.core.WireContractSpec finished: 0 failed, 0 ignored, 46 total 0.142s
+Test run org.scholarchain.core.Phase5Spec started
+org.scholarchain.core.Phase5Spec: finished 0.051s
+Test run org.scholarchain.core.Phase5Spec finished: 0 failed, 0 ignored, 18 total 0.052s
+Test run org.scholarchain.entityresolution.keys.MatchFeaturesSpec started
+org.scholarchain.entityresolution.keys.MatchFeaturesSpec: finished 3.706s
+Test run org.scholarchain.entityresolution.keys.MatchFeaturesSpec finished: 0 failed, 0 ignored, 13 total 3.713s
+[info] Passed: Total 57, Failed 0, Errors 0, Passed 57
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+Test run org.scholarchain.hadoop.BlockSideTablesSpec started
+org.scholarchain.hadoop.BlockSideTablesSpec: finished 0.551s
+Test run org.scholarchain.hadoop.BlockSideTablesSpec finished: 0 failed, 0 ignored, 3 total 0.574s
+COUNTERS samples j01-dblp-extract ACCEPTED_RECORDS=11 DETAILS_EMITTED=11 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=11 MENTIONS_EMITTED=20 RESEARCHERS_EMITTED=1 VENUES_EMITTED=5 WORKS_EMITTED=10 WORK_LINKS_EMITTED=10
+COUNTERS samples j02-source-normalize ACCEPTED_RECORDS=16 AFFILIATION_LINKS_EMITTED=35 DETAILS_EMITTED=16 INPUT_RECORDS=16 INSTITUTIONS_EMITTED=21 MENTIONS_EMITTED=24 RESEARCHERS_EMITTED=6 VENUES_EMITTED=6 WORKS_EMITTED=10
+COUNTERS samples j03-exact-identifier-index ACCEPTED_RECORDS=71 ARXIV_LINK_WORKS_LOADED=0 DBLPNAME_HOMEPAGE_KEYS=2 DBLPNAME_MENTION_KEYS=20 INDEX_ENTRIES=80 INPUT_RECORDS=71 NON_PERSON_NAMES_LOADED=0
+COUNTERS samples j04-exact-identifier-join ACCEPTED_RECORDS=15 EXACT_MATCH_GROUPS=15 INPUT_RECORDS=80 LARGEST_GROUP_SIZE=3 UNMATCHED_KEYS=40
+COUNTERS samples j01-dblp-extract ACCEPTED_RECORDS=11 DETAILS_EMITTED=11 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=11 MENTIONS_EMITTED=20 RESEARCHERS_EMITTED=1 VENUES_EMITTED=5 WORKS_EMITTED=10 WORK_LINKS_EMITTED=10
+COUNTERS samples j02-source-normalize ACCEPTED_RECORDS=16 AFFILIATION_LINKS_EMITTED=35 DETAILS_EMITTED=16 INPUT_RECORDS=16 INSTITUTIONS_EMITTED=21 MENTIONS_EMITTED=24 RESEARCHERS_EMITTED=6 VENUES_EMITTED=6 WORKS_EMITTED=10
+COUNTERS samples j03-exact-identifier-index ACCEPTED_RECORDS=71 ARXIV_LINK_WORKS_LOADED=0 DBLPNAME_HOMEPAGE_KEYS=2 DBLPNAME_MENTION_KEYS=20 INDEX_ENTRIES=80 INPUT_RECORDS=71 NON_PERSON_NAMES_LOADED=0
+COUNTERS samples j04-exact-identifier-join ACCEPTED_RECORDS=15 EXACT_MATCH_GROUPS=15 INPUT_RECORDS=80 LARGEST_GROUP_SIZE=3 UNMATCHED_KEYS=40
+Test run org.scholarchain.hadoop.ExactIdentifierSpec started
+org.scholarchain.hadoop.ExactIdentifierSpec: finished 20.947s
+Test run org.scholarchain.hadoop.ExactIdentifierSpec finished: 0 failed, 0 ignored, 12 total 20.947s
+Test run org.scholarchain.hadoop.dblp.DblpParserSpec started
+org.scholarchain.hadoop.dblp.DblpParserSpec: finished 0.063s
+Test run org.scholarchain.hadoop.dblp.DblpParserSpec finished: 0 failed, 0 ignored, 16 total 0.064s
+Test run org.scholarchain.hadoop.ExactCollapseSpec started
+org.scholarchain.hadoop.ExactCollapseSpec: finished 6.659s
+Test run org.scholarchain.hadoop.ExactCollapseSpec finished: 0 failed, 0 ignored, 7 total 6.66s
+error: stop here
+job j SUCCEEDED
+output /o
+  X = 1
+  job maxima from _task-stats/ (2 tasks)
+  max M = 7
+job j FAILED
+output /o
+  X = 1
+  job maxima from _task-stats/ (2 tasks)
+  max M = 7
+failure: boom
+error: bad
+error: refused
+Test run org.scholarchain.hadoop.UnitSpec started
+org.scholarchain.hadoop.UnitSpec: finished 0.279s
+Test run org.scholarchain.hadoop.UnitSpec finished: 0 failed, 0 ignored, 20 total 0.279s
+Test run org.scholarchain.hadoop.Phase5HadoopSpec started
+org.scholarchain.hadoop.Phase5HadoopSpec: finished 21.266s
+Test run org.scholarchain.hadoop.Phase5HadoopSpec finished: 0 failed, 0 ignored, 13 total 21.266s
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS fixture maxTeam=3 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=3 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 COAUTHORS_TRUNCATED=12 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 OVERSIZE_AUTHOR_TEAMS=2 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=3 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=10 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12 OVERSIZE_PAIRS=72 OVERSIZE_TEAMS=2
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS fixture maxTeam=50 j01-dblp-extract ACCEPTED_RECORDS=12 AFFILIATION_LINKS_EMITTED=1 CONFLICT_RECORDS=1 DETAILS_EMITTED=12 DUPLICATE_RECORDS=1 EDITOR_ELEMENTS_NOT_EMITTED=2 INPUT_RECORDS=17 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=31 MISSING_KEY=1 REJECTED_RECORDS=5 REJECT_CONFLICTING_RECORD=1 REJECT_DUPLICATE_RECORD=1 REJECT_MALFORMED_XML=1 REJECT_MISSING_NAME=1 REJECT_MISSING_TITLE=1 RESEARCHERS_EMITTED=1 VENUES_EMITTED=2 WORKS_EMITTED=11 WORK_LINKS_EMITTED=1
+COUNTERS fixture maxTeam=50 j07-publication-team ACCEPTED_RECORDS=11 AUTHOR_PAPERS_EMITTED=31 INPUT_RECORDS=42 LARGEST_TEAM_SIZE=12 REJECTED_RECORDS=1 REJECT_REPEATED_AUTHOR_IN_TEAM=1 REPEATED_AUTHOR_NAMES=1 TEAMS_EMITTED=11 WORKS_WITHOUT_AUTHORS=2
+COUNTERS fixture maxTeam=50 j08-coauthor-pair-expansion ACCEPTED_RECORDS=11 EMITTED_PAIRS=82 INPUT_RECORDS=11 LARGEST_PAIR_EXPANSION=66 LARGEST_TEAM_SIZE=12
+COUNTERS real-sample j01-dblp-extract ACCEPTED_RECORDS=25 AFFILIATION_LINKS_EMITTED=1 DETAILS_EMITTED=25 EDITOR_ELEMENTS_NOT_EMITTED=3 INPUT_RECORDS=25 INSTITUTIONS_EMITTED=1 MENTIONS_EMITTED=52 NON_PERSON_HOMEPAGES=2 NON_PERSON_HOMEPAGES_DISAMBIGUATION=1 NON_PERSON_HOMEPAGES_GROUP=1 RESEARCHERS_EMITTED=2 VENUES_EMITTED=9 WORKS_EMITTED=21 WORK_LINKS_EMITTED=49
+COUNTERS real-sample j07-publication-team ACCEPTED_RECORDS=21 AUTHOR_PAPERS_EMITTED=52 INPUT_RECORDS=73 LARGEST_TEAM_SIZE=11 TEAMS_EMITTED=21 WORKS_WITHOUT_AUTHORS=4
+COUNTERS real-sample j08-coauthor-pair-expansion ACCEPTED_RECORDS=21 EMITTED_PAIRS=113 INPUT_RECORDS=21 LARGEST_PAIR_EXPANSION=55 LARGEST_TEAM_SIZE=11
+Test run org.scholarchain.hadoop.PipelineSpec started
+org.scholarchain.hadoop.PipelineSpec: finished 19.894s
+Test run org.scholarchain.hadoop.PipelineSpec finished: 0 failed, 0 ignored, 14 total 19.894s
+Test run org.scholarchain.hadoop.SourceNormalizeSpec started
+org.scholarchain.hadoop.SourceNormalizeSpec: finished 4.467s
+Test run org.scholarchain.hadoop.SourceNormalizeSpec finished: 0 failed, 0 ignored, 11 total 4.468s
+COUNTERS J05 ACCEPTED_RECORDS=154 BLOCKS_EMITTED=10 BLOCK_KEYS_EMITTED=198 BLOCK_MEMBERS_EMITTED=47 DUPLICATE_MEMBERS=14 INPUT_RECORDS=154 LARGEST_BLOCK_AFTER_REKEY=5 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=7 MISSING_KEY=1 OVERSIZE_BLOCKS=10 OVERSIZE_FINAL_BLOCKS=3 OVERSIZE_MEMBERS=21 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 REKEYED_BLOCKS=7 REKEYED_MEMBERS=66 SINGLETON_BLOCKS=50
+COUNTERS J06 ACCEPTED_RECORDS=10 CANDIDATES_EMITTED=70 DUPLICATE_CANDIDATES=19 INPUT_RECORDS=10 PAIRS_EXPANDED=89 REJECTED_RECORDS=19 REJECT_DUPLICATE_CANDIDATE=19
+COUNTERS J05 ACCEPTED_RECORDS=154 BLOCKS_EMITTED=10 BLOCK_KEYS_EMITTED=198 BLOCK_MEMBERS_EMITTED=47 DUPLICATE_MEMBERS=14 INPUT_RECORDS=154 LARGEST_BLOCK_AFTER_REKEY=5 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=7 MISSING_KEY=1 OVERSIZE_BLOCKS=10 OVERSIZE_FINAL_BLOCKS=3 OVERSIZE_MEMBERS=21 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 REKEYED_BLOCKS=7 REKEYED_MEMBERS=66 SINGLETON_BLOCKS=50
+COUNTERS J06 ACCEPTED_RECORDS=10 CANDIDATES_EMITTED=70 DUPLICATE_CANDIDATES=19 INPUT_RECORDS=10 PAIRS_EXPANDED=89 REJECTED_RECORDS=19 REJECT_DUPLICATE_CANDIDATE=19
+COUNTERS J05 ACCEPTED_RECORDS=88 BLOCKS_EMITTED=3 BLOCK_KEYS_EMITTED=87 BLOCK_MEMBERS_EMITTED=38 INPUT_RECORDS=88 LARGEST_BLOCK_AFTER_REKEY=24 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=0 MISSING_KEY=1 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 SINGLETON_BLOCKS=49
+COUNTERS J06 ACCEPTED_RECORDS=3 CANDIDATES_EMITTED=318 INPUT_RECORDS=3 PAIRS_EXPANDED=318
+COUNTERS J05 ACCEPTED_RECORDS=88 BLOCKS_EMITTED=3 BLOCK_KEYS_EMITTED=87 BLOCK_MEMBERS_EMITTED=38 INPUT_RECORDS=88 LARGEST_BLOCK_AFTER_REKEY=24 LARGEST_BLOCK_BEFORE_REKEY=24 LARGEST_GROUP_SIZE=24 LARGEST_OVERSIZE_BLOCK=0 MISSING_KEY=1 REJECTED_RECORDS=1 REJECT_MISSING_BLOCKING_KEY=1 SINGLETON_BLOCKS=49
+COUNTERS J06 ACCEPTED_RECORDS=3 CANDIDATES_EMITTED=318 INPUT_RECORDS=3 PAIRS_EXPANDED=318
+Test run org.scholarchain.hadoop.BlockingSpec started
+org.scholarchain.hadoop.BlockingSpec: finished 29.813s
+Test run org.scholarchain.hadoop.BlockingSpec finished: 0 failed, 0 ignored, 12 total 29.813s
+COUNTERS J09 ACCEPTED_RECORDS=610 EXPORTED_AFFILIATION_LINKS=36 EXPORTED_AUTHOR_MENTIONS=96 EXPORTED_AUTHOR_PAPERS=96 EXPORTED_COAUTHOR_PAIR_CANDIDATES=149 EXPORTED_EXACT_IDENTIFIER_GROUPS=15 EXPORTED_INSTITUTIONS=22 EXPORTED_MATCH_CANDIDATES=26 EXPORTED_MENTION_TEAMS=41 EXPORTED_RESEARCHERS=9 EXPORTED_VENUES=20 EXPORTED_WORKS=41 EXPORTED_WORK_LINKS=59 INPUT_RECORDS=610
+Test run org.scholarchain.hadoop.ExportSpec started
+org.scholarchain.hadoop.ExportSpec: finished 15.492s
+Test run org.scholarchain.hadoop.ExportSpec finished: 0 failed, 0 ignored, 8 total 15.493s
+error: 2 inputs but 1 snapshot labels: every input needs its own label
+error: no snapshot label for the 2 DBLP inputs: give --input-snapshots with one label per --input; --snapshot-dblp is one label and is refused with more than one input
+error: no snapshot label for the DBLP input (give --input-snapshots, one label per --input)
+error: no snapshot label for the input of source crossref (give --snapshot-crossref)
+job j01-dblp-extract SUCCEEDED
+output /tmp/scholarchain-hadoop-labels-cli3512776229026447618/out/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-c9db6e9cff4d6b7a3de3bd9d13d273de04cb86c823bc93930c977deeeb466709/
+  ACCEPTED_RECORDS = 25
+  AFFILIATION_LINKS_EMITTED = 1
+  DETAILS_EMITTED = 25
+  EDITOR_ELEMENTS_NOT_EMITTED = 3
+  INPUT_RECORDS = 25
+  INSTITUTIONS_EMITTED = 1
+  MENTIONS_EMITTED = 52
+  NON_PERSON_HOMEPAGES = 2
+  NON_PERSON_HOMEPAGES_DISAMBIGUATION = 1
+  NON_PERSON_HOMEPAGES_GROUP = 1
+  RESEARCHERS_EMITTED = 2
+  VENUES_EMITTED = 9
+  WORKS_EMITTED = 21
+  WORK_LINKS_EMITTED = 49
+Test run org.scholarchain.hadoop.SnapshotLabelsSpec started
+org.scholarchain.hadoop.SnapshotLabelsSpec: finished 5.713s
+Test run org.scholarchain.hadoop.SnapshotLabelsSpec finished: 0 failed, 0 ignored, 15 total 5.714s
+Test run org.scholarchain.hadoop.dblp.DblpMarkupSpec started
+org.scholarchain.hadoop.dblp.DblpMarkupSpec: finished 4.652s
+Test run org.scholarchain.hadoop.dblp.DblpMarkupSpec finished: 0 failed, 0 ignored, 17 total 4.652s
+Test run org.scholarchain.hadoop.DblpDefectJobSpec started
+org.scholarchain.hadoop.DblpDefectJobSpec: finished 9.96s
+Test run org.scholarchain.hadoop.DblpDefectJobSpec finished: 0 failed, 0 ignored, 7 total 9.96s
+Test run org.scholarchain.hadoop.dblp.DblpMappingSpec started
+org.scholarchain.hadoop.dblp.DblpMappingSpec: finished 0.04s
+Test run org.scholarchain.hadoop.dblp.DblpMappingSpec finished: 0 failed, 0 ignored, 9 total 0.04s
+Test run org.scholarchain.hadoop.DblpExtractJobSpec started
+org.scholarchain.hadoop.DblpExtractJobSpec: finished 7.88s
+Test run org.scholarchain.hadoop.DblpExtractJobSpec finished: 0 failed, 0 ignored, 5 total 7.88s
+Test run org.scholarchain.hadoop.CollapseSpillSpec started
+org.scholarchain.hadoop.CollapseSpillSpec: finished 16.672s
+Test run org.scholarchain.hadoop.CollapseSpillSpec finished: 0 failed, 0 ignored, 11 total 16.672s
+Test run org.scholarchain.hadoop.dblp.DblpInputFormatSpec started
+org.scholarchain.hadoop.dblp.DblpInputFormatSpec: finished 8.893s
+Test run org.scholarchain.hadoop.dblp.DblpInputFormatSpec finished: 0 failed, 0 ignored, 13 total 8.893s
+Test run org.scholarchain.hadoop.DblpInputJobSpec started
+org.scholarchain.hadoop.DblpInputJobSpec: finished 12.462s
+Test run org.scholarchain.hadoop.DblpInputJobSpec finished: 0 failed, 0 ignored, 8 total 12.462s
+Test run org.scholarchain.tests.DuplicateIdentifierSpec started
+org.scholarchain.tests.DuplicateIdentifierSpec: finished 18.338s
+Test run org.scholarchain.tests.DuplicateIdentifierSpec finished: 0 failed, 0 ignored, 16 total 18.353s
+Test run org.scholarchain.tests.MalformedXmlSpec started
+org.scholarchain.tests.MalformedXmlSpec: finished 13.559s
+Test run org.scholarchain.tests.MalformedXmlSpec finished: 0 failed, 0 ignored, 30 total 13.559s
+Test run org.scholarchain.tests.SpilledCollapseSpec started
+org.scholarchain.tests.SpilledCollapseSpec: finished 10.121s
+Test run org.scholarchain.tests.SpilledCollapseSpec finished: 0 failed, 0 ignored, 4 total 10.121s
+Test run org.scholarchain.tests.PipelineDeterminismSpec started
+org.scholarchain.tests.PipelineDeterminismSpec: finished 23.686s
+Test run org.scholarchain.tests.PipelineDeterminismSpec finished: 0 failed, 0 ignored, 11 total 23.687s
+Test run org.scholarchain.tests.MissingFieldsSpec started
+org.scholarchain.tests.MissingFieldsSpec: finished 2.131s
+Test run org.scholarchain.tests.MissingFieldsSpec finished: 0 failed, 0 ignored, 19 total 2.131s
+Test run org.scholarchain.tests.ExactTruncationChainSpec started
+org.scholarchain.tests.ExactTruncationChainSpec: finished 6.681s
+Test run org.scholarchain.tests.ExactTruncationChainSpec finished: 0 failed, 0 ignored, 5 total 6.681s
+Test run org.scholarchain.tests.GiantTeamSpec started
+org.scholarchain.tests.GiantTeamSpec: finished 21.322s
+Test run org.scholarchain.tests.GiantTeamSpec finished: 0 failed, 0 ignored, 11 total 21.322s
+Test run org.scholarchain.tests.CommonNamesSpec started
+org.scholarchain.tests.CommonNamesSpec: finished 7.945s
+Test run org.scholarchain.tests.CommonNamesSpec finished: 0 failed, 0 ignored, 8 total 7.947s
+Test run org.scholarchain.tests.SplitBoundarySpec started
+org.scholarchain.tests.SplitBoundarySpec: finished 143.002s
+Test run org.scholarchain.tests.SplitBoundarySpec finished: 0 failed, 0 ignored, 14 total 143.002s
+Test run org.scholarchain.tests.UnicodeEntitySpec started
+org.scholarchain.tests.UnicodeEntitySpec: finished 3.394s
+Test run org.scholarchain.tests.UnicodeEntitySpec finished: 0 failed, 0 ignored, 14 total 3.395s
+[info] Passed: Total 172, Failed 0, Errors 0, Passed 172
+[info] Passed: Total 132, Failed 0, Errors 0, Passed 132
+[info] Passed: Total 201, Failed 0, Errors 0, Passed 201
+[info] Test marker updated after 9 passing test tasks
+[success] Total time: 441 s (0:07:21.0), completed Nov 13, 2026, 12:10:29 PM
+exit 0
+
+## 2. Manifest validation
+$ python3 -B datasets/scripts/validate_manifest.py
+OK: manifest valid. datasets=4 samples=5 shared_dois=5 shared_orcids=6
+exit 0
+
+## 3. Dataset tests
+$ python3 -B -m pytest -q -p no:cacheprovider datasets/scripts
+............................                                             [100%]
+28 passed in 0.65s
+exit 0
+
+## 4. .pyc check
+$ find . -name '*.pyc' -not -path './.git/*'
+exit 0 (no lines above = none found)
+$ find . -name __pycache__ -not -path './.git/*'
+exit 0 (no lines above = none found)
+
+## 5. git status --short
+$ git status --short
+ M build.sbt
+ M datasets/README.md
+ M datasets/dataset-manifest.yaml
+ M datasets/schemas/openalex.md
+ M datasets/scripts/test_validate_manifest.py
+ M datasets/scripts/validate_manifest.py
+ M modules/core/src/main/resources/scholarchain-defaults.conf
+ M modules/core/src/main/resources/scholarchain.conf
+ M modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+ M modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+ M modules/core/src/main/scala/org/scholarchain/core/HandoffRecords.scala
+ M modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+ M modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+ M modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+ M modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+ M modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+ M modules/entity-resolution/keys/README.md
+ M modules/entity-resolution/keys/src/main/scala/org/scholarchain/entityresolution/keys/Names.scala
+ M modules/hadoop/README.md
+ M modules/hadoop/scripts/run-local-chain.sh
+ M modules/hadoop/scripts/run-tier-chain.sh
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/BlockingJobs.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/CandidateJoinJob.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/DblpExtractJob.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/ExactIdentifierJobs.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/HadoopRecords.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/Params.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/Plumbing.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/SourceNormalizers.scala
+ M modules/hadoop/src/main/scala/org/scholarchain/hadoop/dblp/DblpMapping.scala
+ M modules/hadoop/src/test/scala/org/scholarchain/hadoop/BlockingSpec.scala
+ M modules/hadoop/src/test/scala/org/scholarchain/hadoop/CollapseSpillSpec.scala
+ M modules/hadoop/src/test/scala/org/scholarchain/hadoop/DblpDefectJobSpec.scala
+ M modules/hadoop/src/test/scala/org/scholarchain/hadoop/ExactIdentifierSpec.scala
+ M modules/hadoop/src/test/scala/org/scholarchain/hadoop/SnapshotLabelsSpec.scala
+ M project/Dependencies.scala
+ M tests/adversarial/CommonNamesSpec.scala
+ M tests/adversarial/DuplicateIdentifierSpec.scala
+ M tests/adversarial/SpilledCollapseSpec.scala
+?? datasets/scripts/fetch_enrichment.py
+?? datasets/scripts/test_fetch_enrichment.py
+?? docs/agent-runs/phase-05/
+?? modules/core/src/test/resources/wire/EntityAssignment.json
+?? modules/core/src/test/resources/wire/EntityAssignmentNeverCompared.json
+?? modules/core/src/test/scala/org/scholarchain/core/Phase5Spec.scala
+?? modules/entity-resolution/README.md
+?? modules/entity-resolution/gold/
+?? modules/entity-resolution/keys/src/test/scala/org/scholarchain/entityresolution/keys/CompatibleNamesSpec.scala
+?? modules/entity-resolution/src/
+?? modules/hadoop/scripts/run-tier-main-chain.sh
+?? modules/hadoop/src/test/scala/org/scholarchain/hadoop/Phase5HadoopSpec.scala
+exit 0

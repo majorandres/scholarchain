@@ -1,0 +1,37 @@
+diff --git a/pre-a5/modules/core/src/main/resources/scholarchain.conf b/post-a5/modules/core/src/main/resources/scholarchain.conf
+index af45d3b..679b3aa 100644
+--- a/pre-a5/modules/core/src/main/resources/scholarchain.conf
++++ b/post-a5/modules/core/src/main/resources/scholarchain.conf
+@@ -32,7 +32,7 @@ scholarchain {
+   }
+ 
+   entityResolution {
+-    policyVersion = "er-policy-v1"
++    policyVersion = "er-policy-v2"
+     policyVersion = ${?SCHOLARCHAIN_ER_POLICY_VERSION}
+     acceptThreshold = ${?SCHOLARCHAIN_ER_ACCEPT_THRESHOLD}
+     rejectThreshold = ${?SCHOLARCHAIN_ER_REJECT_THRESHOLD}
+diff --git a/pre-a5/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/post-a5/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index 1b9d483..06afdef 100644
+--- a/pre-a5/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/post-a5/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -58,12 +58,18 @@ class ConfigSpec extends munit.FunSuite {
+     // defaults say graph-policy-default / er-policy-default, the versioned file pins the v1 names
+     assertEquals(c.graph.policyVersion, "graph-policy-v1")
+     assertEquals(c.graph.metricVersion, "metrics-v1")
+-    assertEquals(c.entityResolution.policyVersion, "er-policy-v1")
++    assertEquals(c.entityResolution.policyVersion, "er-policy-v2")
+     // values only in the defaults file are kept
+     assertEquals(c.entityResolution.acceptThreshold, 0.90)
+     assertEquals(c.algorithms.community.randomSeed, 441L)
+   }
+ 
++  test("P5-12: SCHOLARCHAIN_ER_POLICY_VERSION still selects er-policy-v1 over the v2 default") {
++    assertEquals(loaded(fullEnv).entityResolution.policyVersion, "er-policy-v2")
++    val c = loaded(fullEnv ++ Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
++    assertEquals(c.entityResolution.policyVersion, "er-policy-v1")
++  }
++
+   test("precedence: environment variables override the versioned file and the defaults") {
+     val c = loaded(
+       fullEnv ++ Map(
