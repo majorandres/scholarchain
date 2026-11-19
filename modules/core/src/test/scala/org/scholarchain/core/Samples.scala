@@ -266,6 +266,37 @@ object Samples {
     prov("conf/x/Y20")
   )
 
+  /** E8: provenance of an entity-resolution output (policy version is the ER policy). */
+  val ErPolicy: String = "er-policy-v1"
+  def provEr(recordId: String): Provenance =
+    Provenance(SourceType.Dblp, Snapshot, recordId, RunId, ErPolicy, V)
+
+  /** E8: a mention assigned to a canonical researcher by an accepted probabilistic decision. */
+  val assignment: EntityAssignment = EntityAssignment(
+    V,
+    MentionLow,
+    ResearcherA,
+    MatchPath.Probabilistic,
+    2,
+    List(decision.decisionId),
+    List("accepted at score 0.95"),
+    ErPolicy,
+    provEr("conf/x/Y20")
+  )
+
+  /** E8: a work that was never compared (P4-9): its own canonical entity, cluster of one. */
+  val neverComparedAssignment: EntityAssignment = EntityAssignment(
+    V,
+    WorkId,
+    WorkId,
+    MatchPath.OversizeBlockNotCompared,
+    1,
+    Nil,
+    Nil,
+    ErPolicy,
+    provEr("conf/x/Y20")
+  )
+
   val edge: CoauthorEdge = CoauthorEdge(
     V,
     EdgeId,

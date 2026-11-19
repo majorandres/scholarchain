@@ -116,6 +116,150 @@ object StableIds {
     upper
   }
 
+  // ----- identifier-index namespaces added in Phase 5 (E5) -------------------------------------
+  // One normalizer per namespace. Each throws IllegalArgumentException on input it rejects.
+
+  /** `dblpname` normalization (E1): the exact decoded dblp person name, with any four-digit
+    * disambiguation suffix (`Wei Wang 0003`). dblp gives each person one unique name string, and
+    * exact equality is the identity rule, so the only changes are: trim ASCII whitespace (space,
+    * tab, LF, CR, FF, VT), reject a blank result, and reject any control character (U+0000 to
+    * U+001F, U+007F), which would corrupt the line-oriented hand-off files. No case folding, no
+    * accent folding, no Unicode normalization, no whitespace collapsing: `Wei Wang 0003` and
+    * `wei wang 0003` are different keys. A name made of Unicode whitespace is not blank here.
+    */
+  def normalizeDblpName(raw: String): String = {
+    if (raw == null) throw new IllegalArgumentException("dblp name is null")
+    val t = trimAsciiWhitespace(raw)
+    if (t.isEmpty) throw new IllegalArgumentException("blank dblp name")
+    if (t.exists(c => c < ' ' || c == '\u007f'))
+      throw new IllegalArgumentException("dblp name contains a control character: " + raw)
+    t
+  }
+
+  private val ArxivUrlPrefix = "(?i)^https?://(www\\.|export\\.)?arxiv\\.org/(abs|pdf)/".r
+  private val ArxivPrefix = "(?i)^arxiv:".r
+  private val ArxivVersionSuffix = "(?i)v[0-9]+$".r
+  private val ArxivNew = "^([0-9]{2})(0[1-9]|1[0-2])\\.([0-9]{4,5})$".r
+  private val ArxivOld =
+    "^([a-z]+(?:-[a-z]+)*)(?:\\.([a-z]{2}))?/([0-9]{2})(0[1-9]|1[0-2])([0-9]{3})$".r
+
+  /** arXiv identifier normalization, to the bare canonical form (no namespace):
+    *   1. trim ASCII whitespace;
+    *   2. strip a case-insensitive `http(s)://[www.|export.]arxiv.org/abs/` or `/pdf/` prefix (and
+    *      then a trailing `.pdf`, case-insensitive), or else a case-insensitive `arXiv:` prefix;
+    *   3. strip a trailing version suffix `vN`;
+    *   4. require one of the two shapes: new style `YYMM.NNNN` (months 0704 to 1412) or
+    *      `YYMM.NNNNN` (from 1501), the month 01 to 12; or old style `archive/YYMMNNN` with an
+    *      optional subject class, `math/0309136` or `math.GT/0309136`. The archive is lower-cased,
+    *      the two-letter subject class is upper-cased. Anything else throws.
+    */
+  def normalizeArxiv(raw: String): String = {
+    if (raw == null) throw new IllegalArgumentException("arXiv ID is null")
+    val t = trimAsciiWhitespace(raw)
+    val body0 = ArxivUrlPrefix.findFirstIn(t) match {
+      case Some(p) =>
+        val rest = t.substring(p.length)
+        if (rest.length > 4 && rest.regionMatches(true, rest.length - 4, ".pdf", 0, 4))
+          rest.substring(0, rest.length - 4)
+        else rest
+      case None =>
+        ArxivPrefix.findFirstIn(t) match {
+          case Some(p) => t.substring(p.length)
+          case None    => t
+        }
+    }
+    val body = ArxivVersionSuffix.findFirstIn(body0) match {
+      case Some(v) => body0.substring(0, body0.length - v.length)
+      case None    => body0
+    }
+    body match {
+      case ArxivNew(yy, mm, digits) =>
+        val yymm = yy.toInt * 100 + mm.toInt
+        val ok = (digits.length == 4 && yymm >= 704 && yymm <= 1412) ||
+          (digits.length == 5 && yymm >= 1501)
+        if (!ok) throw new IllegalArgumentException("malformed arXiv ID: " + raw)
+        body
+      case _ =>
+        ArxivOld.findFirstMatchIn(body.toLowerCase(Locale.ROOT)) match {
+          case Some(m) =>
+            val cls = Option(m.group(2)).map(c => "." + c.toUpperCase(Locale.ROOT)).getOrElse("")
+            m.group(1) + cls + "/" + m.group(3) + m.group(4) + m.group(5)
+          case None => throw new IllegalArgumentException("malformed arXiv ID: " + raw)
+        }
+    }
+  }
+
+  private val S2Hex = "^[0-9a-f]{40}$"
+  private val S2Corpus = "^[0-9]{1,12}$"
+
+  /** Semantic Scholar paper ID normalization, to the bare canonical form (no namespace). Two forms:
+    *   - a 40-character hexadecimal paper ID, lower-cased (`s2:` then 40 hex);
+    *   - a CorpusId, canonical form `corpusid:<digits>` (1 to 12 digits, the prefix accepted in any
+    *     case, so `CorpusId:215416146` becomes `corpusid:215416146`); the key is then
+    *     `s2:corpusid:215416146`. Leading zeros are kept. A leading `s2:` is accepted and stripped,
+    *     so the function is idempotent on its own output.
+    */
+  def normalizeS2(raw: String): String = {
+    if (raw == null) throw new IllegalArgumentException("S2 ID is null")
+    val t0 = trimAsciiWhitespace(raw)
+    val t = if (t0.regionMatches(true, 0, "s2:", 0, 3)) t0.substring(3) else t0
+    val lower = t.toLowerCase(Locale.ROOT)
+    if (lower.matches(S2Hex)) lower
+    else if (lower.startsWith("corpusid:") && lower.substring("corpusid:".length).matches(S2Corpus))
+      lower
+    else throw new IllegalArgumentException("malformed Semantic Scholar ID: " + raw)
+  }
+
+  private val RepoHosts: Set[String] = Set("github.com", "gitlab.com", "bitbucket.org")
+  private val RepoScheme = "(?i)^https?://".r
+  private val RepoSegment = "^[a-z0-9._\\-]+$"
+
+  /** Repository URL normalization, to the bare canonical form `host/path` (no namespace):
+    * lower-case, no scheme (`http://` or `https://` stripped, or none given), no `www.`, no
+    * trailing slashes, no trailing `.git`. Only `github.com`, `gitlab.com` and `bitbucket.org`. The
+    * path must be `owner/repo` (exactly two segments) for GitHub and Bitbucket, and two or more
+    * segments for GitLab (subgroups). A segment is `[a-z0-9._-]+` and is not `.` or `..`. A port,
+    * user info, query or fragment is rejected, as is any other host or a deeper GitHub path such as
+    * `/tree/main`.
+    */
+  def normalizeRepo(raw: String): String = {
+    if (raw == null) throw new IllegalArgumentException("repository URL is null")
+    val t = trimAsciiWhitespace(raw)
+    val noScheme = RepoScheme.findFirstIn(t) match {
+      case Some(p) => t.substring(p.length)
+      case None    => t
+    }
+    val lower = noScheme.toLowerCase(Locale.ROOT)
+    val noWww = if (lower.startsWith("www.")) lower.substring(4) else lower
+    var path = noWww
+    while (path.endsWith("/")) path = path.substring(0, path.length - 1)
+    if (path.endsWith(".git")) path = path.substring(0, path.length - 4)
+    while (path.endsWith("/")) path = path.substring(0, path.length - 1)
+    val parts = path.split("/", -1).toList
+    val host = parts.head
+    val segs = parts.tail
+    val ok = RepoHosts.contains(host) && segs.forall(s =>
+      s.matches(RepoSegment) && s != "." && s != ".."
+    ) && (if (host == "gitlab.com") segs.size >= 2 else segs.size == 2)
+    if (!ok) throw new IllegalArgumentException("not a supported repository URL: " + raw)
+    path
+  }
+
+  /** The canonical identifier-index key `<namespace>:<value>` for every namespace in
+    * [[Ids.IdentifierNamespaces]]: the single entry point to the per-namespace normalizers. The
+    * four original namespaces behave as before (`dblp` is trimmed, `doi`, `openalex` and `orcid`
+    * use their normalizers, with no further validation). Throws for an unknown namespace or input a
+    * normalizer rejects.
+    */
+  def identifierKey(namespace: String, raw: String): String =
+    namespace match {
+      case "dblpname" => "dblpname:" + normalizeDblpName(raw)
+      case "arxiv"    => "arxiv:" + normalizeArxiv(raw)
+      case "s2"       => "s2:" + normalizeS2(raw)
+      case "repo"     => "repo:" + normalizeRepo(raw)
+      case other      => external(other, raw)
+    }
+
   private def external(namespace: String, rawId: String): String =
     namespace match {
       case "doi"      => "doi:" + normalizeDoi(rawId)
@@ -402,8 +546,26 @@ object Ids {
 
   def isEntityId(kind: EntityKind, id: String): Boolean = entityKindOf(id).contains(kind)
 
-  /** Namespaces of exact identifiers (the prefix of `dblp:`, `doi:`, `openalex:`, `orcid:`). */
-  val IdentifierNamespaces: List[String] = List("dblp", "doi", "openalex", "orcid")
+  /** Namespaces of exact identifiers (the prefix of `dblp:`, `doi:`, `openalex:`, `orcid:`, and
+    * from Phase 5 `dblpname:`, `arxiv:`, `s2:`, `repo:`, E5). The four Phase 5 namespaces are
+    * identifier-index keys only: they are not work or researcher IDs.
+    */
+  val IdentifierNamespaces: List[String] =
+    List("dblp", "doi", "openalex", "orcid", "dblpname", "arxiv", "s2", "repo")
+
+  /** The namespaces added in Phase 5. Their index keys must be in canonical form. */
+  val Phase5Namespaces: List[String] = List("dblpname", "arxiv", "s2", "repo")
+
+  /** True when `key` is `<ns>:<value>` for a Phase 5 namespace and is already canonical, i.e.
+    * [[StableIds.identifierKey]] returns it unchanged.
+    */
+  def isCanonicalPhase5Key(key: String): Boolean =
+    key != null && {
+      val i = key.indexOf(':')
+      i > 0 && Phase5Namespaces.contains(key.substring(0, i)) &&
+      (try StableIds.identifierKey(key.substring(0, i), key.substring(i + 1)) == key
+      catch { case _: IllegalArgumentException => false })
+    }
 
   def isNodeId(t: NodeType, id: String): Boolean = t match {
     case NodeType.ResearcherNode  => isResearcherId(id)

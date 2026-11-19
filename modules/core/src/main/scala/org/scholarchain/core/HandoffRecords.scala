@@ -110,7 +110,11 @@ private[core] object ExactIdentifierRules {
         identifierKey != null && identifierKey.startsWith(namespace + ":") &&
         identifierKey.length > namespace.length + 1
       ) Nil
-      else List(name + " must be '" + namespace + ":<value>', got " + identifierKey)
+      else List(name + " must be '" + namespace + ":<value>', got " + identifierKey),
+      // Phase 5 namespaces (E5): the value must already be in canonical form
+      if (Ids.Phase5Namespaces.contains(namespace) && !Ids.isCanonicalPhase5Key(identifierKey))
+        List(name + " is not a canonical " + namespace + " key: " + identifierKey)
+      else Nil
     )
 
   /** The entity ID must be of its kind. */
@@ -382,5 +386,81 @@ object WorkLink {
       Checks.nonEmpty("value", r.value),
       Checks.nested("provenance", r.provenance)
     )
+  }
+}
+
+/** The result of entity resolution for one author mention or one source work (Phase 5, E8): which
+  * canonical entity it belongs to and how that was decided. Phase 6 reads it to build the graph.
+  * One record per mention and per source work, every one of them (nothing is dropped): an entity
+  * with no accepted link, or never compared, is its own canonical entity.
+  *
+  *   - `entityId`: a mention ID or a work ID. A researcher ID is already canonical and has no
+  *     assignment.
+  *   - `canonicalId`: a researcher ID when `entityId` is a mention, a work ID when it is a work.
+  *     Chosen by E7: researchers by dblp homepage, ORCID, OpenAlex author ID, else
+  *     `StableIds.researcherIdFromIdentity`; works by DOI, DBLP key, OpenAlex ID, else
+  *     `StableIds.workIdFallback`.
+  *   - `matchPath`: see [[MatchPath]]. `singleton`, `oversize_block_not_compared` and
+  *     `missing_blocking_key` mean no link was accepted, so `clusterSize` is 1 and `decisionIds` is
+  *     empty. `deterministic_bibliographic` applies to mentions only.
+  *   - `clusterSize`: members of the canonical cluster, this entity included (at least 1).
+  *   - `decisionIds`: the `sc-decision` IDs of the accepted decisions that link it, sorted and
+  *     distinct. May be empty on `exact_id` (a group is not a decision).
+  *   - `reasons`: short free-text notes, for example why an entity was left apart; no blank entry.
+  *   - `policyVersion`: the entity-resolution policy version (`er-policy-v1`). Must equal
+  *     `provenance.policyVersion`, so the two cannot disagree.
+  */
+final case class EntityAssignment(
+    schemaVersion: Int,
+    entityId: String,
+    canonicalId: String,
+    matchPath: MatchPath,
+    clusterSize: Int,
+    decisionIds: List[String],
+    reasons: List[String],
+    policyVersion: String,
+    provenance: Provenance
+)
+
+object EntityAssignment {
+  implicit val rw: ReadWriter[EntityAssignment] = macroRW
+  implicit val validator: Validator[EntityAssignment] = new Validator[EntityAssignment] {
+    def validate(r: EntityAssignment): List[String] = {
+      val kind = Ids.entityKindOf(r.entityId)
+      val noLink = r.matchPath == MatchPath.Singleton || r.matchPath.neverCompared
+      Checks.all(
+        Checks.schema(r.schemaVersion),
+        kind match {
+          case Some(EntityKind.MentionEntity) =>
+            Checks.idCheck("canonicalId (researcher)", r.canonicalId, Ids.isResearcherId)
+          case Some(EntityKind.WorkEntity) =>
+            Checks.idCheck("canonicalId (work)", r.canonicalId, Ids.isWorkId)
+          case _ =>
+            List("entityId must be a mention ID or a work ID, got " + r.entityId)
+        },
+        Checks.positive("clusterSize", r.clusterSize),
+        if (noLink && r.clusterSize != 1)
+          List("a " + r.matchPath.wire + " assignment must have clusterSize 1")
+        else Nil,
+        if (noLink && r.decisionIds.nonEmpty)
+          List("a " + r.matchPath.wire + " assignment must have no decisionIds")
+        else Nil,
+        if (
+          r.matchPath == MatchPath.DeterministicBibliographic && kind != Some(
+            EntityKind.MentionEntity
+          )
+        )
+          List("deterministic_bibliographic applies to mentions only")
+        else Nil,
+        Checks.idsCheck("decisionIds", r.decisionIds, Ids.isHashed("sc-decision", _)),
+        if (r.decisionIds == ByteOrder.sortedDistinct(r.decisionIds)) Nil
+        else List("decisionIds must be sorted by byte order and distinct"),
+        r.reasons.flatMap(x => Checks.nonEmpty("reasons entry", x)),
+        Checks.nonEmpty("policyVersion", r.policyVersion),
+        if (r.provenance != null && r.policyVersion == r.provenance.policyVersion) Nil
+        else List("policyVersion must equal provenance.policyVersion"),
+        Checks.nested("provenance", r.provenance)
+      )
+    }
   }
 }

@@ -152,3 +152,52 @@ object EdgeType extends WireEnum[EdgeType]("EdgeType") {
   protected def members: List[EdgeType] =
     List(Coauthor, AuthoredBy, PublishedIn, AffiliatedWith, HasTopic)
 }
+
+/** How an entity got its canonical ID in entity resolution (Phase 5, E6 and E8). Wire strings are
+  * lower-case snake case. The first four are the E6 match paths; the last three say why an entity
+  * has no accepted link:
+  *   - `exact_id`: E6 path 1, a complete exact-identifier group;
+  *   - `deterministic_bibliographic`: E6 path 2, same work and compatible author position or name
+  *     (mentions only);
+  *   - `probabilistic`: E6 path 3, an accepted score;
+  *   - `llm_adjudicated`: E6 path 4, accepted by bounded adjudication;
+  *   - `singleton`: compared (or cluster-checked) and no link was accepted, including entities left
+  *     apart by a conflict or by a rejected or unresolved decision;
+  *   - `oversize_block_not_compared`: P4-9, a member of an oversize block that was never compared;
+  *   - `missing_blocking_key`: P4-9, a missing-key reject that was never compared.
+  * The last two are the P4-9 reasons, spelled exactly as in the decision, so the `never-compared/`
+  * output is expressed by these paths.
+  */
+sealed trait MatchPath extends WireValue {
+
+  /** True for the two P4-9 never-compared paths. */
+  def neverCompared: Boolean = false
+}
+object MatchPath extends WireEnum[MatchPath]("MatchPath") {
+  case object ExactId extends MatchPath { val wire = "exact_id" }
+  case object DeterministicBibliographic extends MatchPath {
+    val wire = "deterministic_bibliographic"
+  }
+  case object Probabilistic extends MatchPath { val wire = "probabilistic" }
+  case object LlmAdjudicated extends MatchPath { val wire = "llm_adjudicated" }
+  case object Singleton extends MatchPath { val wire = "singleton" }
+  case object OversizeBlockNotCompared extends MatchPath {
+    val wire = "oversize_block_not_compared"
+    override def neverCompared: Boolean = true
+  }
+  case object MissingBlockingKey extends MatchPath {
+    val wire = "missing_blocking_key"
+    override def neverCompared: Boolean = true
+  }
+
+  protected def members: List[MatchPath] =
+    List(
+      ExactId,
+      DeterministicBibliographic,
+      Probabilistic,
+      LlmAdjudicated,
+      Singleton,
+      OversizeBlockNotCompared,
+      MissingBlockingKey
+    )
+}

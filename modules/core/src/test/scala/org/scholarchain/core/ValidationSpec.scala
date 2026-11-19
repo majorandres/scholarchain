@@ -555,7 +555,7 @@ class ValidationSpec extends munit.FunSuite {
     assertEquals(errs(orcid), Nil)
     assertRejected(indexEntry.copy(entityKind = EntityKind.MentionEntity), "entityId")
     assertRejected(indexEntry.copy(entityId = MentionLow), "entityId")
-    assertRejected(indexEntry.copy(namespace = "arxiv"), "namespace")
+    assertRejected(indexEntry.copy(namespace = "isbn"), "namespace")
     assertRejected(indexEntry.copy(identifierKey = "orcid:0000-0002-1825-0097"), "identifierKey")
     assertRejected(indexEntry.copy(entityExternalIds = List(ResearcherA)), "entityExternalIds")
     assertRejected(orcid.copy(entityExternalIds = List(WorkId)), "entityExternalIds")

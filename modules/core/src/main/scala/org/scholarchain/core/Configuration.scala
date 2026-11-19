@@ -59,7 +59,9 @@ final case class EntityResolutionConfig(
     policyVersion: String,
     acceptThreshold: Double,
     rejectThreshold: Double,
-    maxAdjudicationsPerRun: Int
+    maxAdjudicationsPerRun: Int,
+    promptVersion: String,
+    maxFamilyNameKeysPerIdGroup: Int
 )
 
 final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: Int)
@@ -69,12 +71,21 @@ final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfi
 final case class LlmConfig(
     provider: LlmProvider,
     synthesisModelId: String,
-    adjudicationModelId: String,
+    adjudicationModel: String,
+    adjudicationEffort: String,
     maxOutputTokens: Int,
     maxTokensPerRun: Long,
     maxConcurrency: Int,
     anthropicSecretId: Option[String]
 )
+
+object LlmConfig {
+
+  /** Allowed values of `llm.adjudicationEffort` (the Anthropic `output_config.effort` levels used
+    * for adjudication, E9). Lower effort is cheaper; the default is `low`.
+    */
+  val AllowedEfforts: List[String] = List("low", "medium", "high")
+}
 
 final case class EmbeddingConfig(
     provider: EmbeddingProvider,
@@ -102,11 +113,13 @@ final case class DatasetsConfig(caps: Map[SourceType, DatasetCap])
   *   - dblpLookBehindBytes: bytes read before a split start to recover the markup state. It must be
   *     greater than dblpMaxMarkupBytes, so that the longest markup section that can cover a split
   *     start is seen whole (P4-26 8b).
+  *   - maxSideTableEntries: cap on each J05 side table.
+  *   - skipSameWorkPairs: J06 skips pairs of two authors of the same work.
+  *   - skipSameSourcePairs: J06 skips a candidate pair whose two members come from the same source
+  *     dataset, before features are computed, and counts the skipped pairs (Phase 5, E2).
   *
   * There are no default argument values: every value comes from `scholarchain-defaults.conf`, the
   * versioned file or the environment (P4-26 8b), so no second copy of a default exists in code.
-  *   - maxSideTableEntries: cap on each J05 side table.
-  *   - skipSameWorkPairs: J06 skips pairs of two authors of the same work.
   */
 final case class HadoopConfig(
     maxTeamSize: Int,
@@ -117,7 +130,8 @@ final case class HadoopConfig(
     dblpMaxMarkupBytes: Int,
     dblpLookBehindBytes: Long,
     maxSideTableEntries: Int,
-    skipSameWorkPairs: Boolean
+    skipSameWorkPairs: Boolean,
+    skipSameSourcePairs: Boolean
 )
 
 object HadoopConfig {
@@ -329,7 +343,9 @@ object ConfigLoader {
           c.getString("entityResolution.policyVersion"),
           c.getDouble("entityResolution.acceptThreshold"),
           c.getDouble("entityResolution.rejectThreshold"),
-          c.getInt("entityResolution.maxAdjudicationsPerRun")
+          c.getInt("entityResolution.maxAdjudicationsPerRun"),
+          c.getString("entityResolution.promptVersion"),
+          c.getInt("entityResolution.maxFamilyNameKeysPerIdGroup")
         ),
         algorithms = AlgorithmConfig(
           BridgeConfig(
@@ -346,7 +362,8 @@ object ConfigLoader {
         llm = LlmConfig(
           provider(LlmProvider, c, "llm.provider"),
           c.getString("llm.synthesisModelId"),
-          c.getString("llm.adjudicationModelId"),
+          c.getString("llm.adjudicationModel"),
+          c.getString("llm.adjudicationEffort"),
           c.getInt("llm.maxOutputTokens"),
           c.getLong("llm.maxTokensPerRun"),
           c.getInt("llm.maxConcurrency"),
@@ -369,7 +386,8 @@ object ConfigLoader {
           c.getInt("hadoop.dblpMaxMarkupBytes"),
           c.getLong("hadoop.dblpLookBehindBytes"),
           c.getInt("hadoop.maxSideTableEntries"),
-          c.getBoolean("hadoop.skipSameWorkPairs")
+          c.getBoolean("hadoop.skipSameWorkPairs"),
+          c.getBoolean("hadoop.skipSameSourcePairs")
         )
       )
       validate(cfg) match {
@@ -408,13 +426,24 @@ object ConfigLoader {
         "entityResolution.maxAdjudicationsPerRun",
         c.entityResolution.maxAdjudicationsPerRun
       ),
+      Checks.nonEmpty("entityResolution.promptVersion", c.entityResolution.promptVersion),
+      Checks.positive(
+        "entityResolution.maxFamilyNameKeysPerIdGroup",
+        c.entityResolution.maxFamilyNameKeysPerIdGroup
+      ),
       Checks.positive("algorithms.bridge.topK", c.algorithms.bridge.topK),
       Checks
         .finiteNonNegative("algorithms.bridge.minEdgeWeight", c.algorithms.bridge.minEdgeWeight),
       Checks.positive("algorithms.bridge.maxPathLength", c.algorithms.bridge.maxPathLength),
       Checks.positive("algorithms.community.maxIterations", c.algorithms.community.maxIterations),
       Checks.nonEmpty("llm.synthesisModelId", c.llm.synthesisModelId),
-      Checks.nonEmpty("llm.adjudicationModelId", c.llm.adjudicationModelId),
+      Checks.nonEmpty("llm.adjudicationModel", c.llm.adjudicationModel),
+      if (LlmConfig.AllowedEfforts.contains(c.llm.adjudicationEffort)) Nil
+      else
+        List(
+          "llm.adjudicationEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
+            ", was " + c.llm.adjudicationEffort
+        ),
       Checks.positive("llm.maxOutputTokens", c.llm.maxOutputTokens),
       Checks.positive("llm.maxConcurrency", c.llm.maxConcurrency),
       if (c.llm.maxTokensPerRun > 0) Nil else List("llm.maxTokensPerRun must be > 0"),

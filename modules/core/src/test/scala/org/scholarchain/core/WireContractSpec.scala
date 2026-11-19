@@ -56,6 +56,25 @@ class WireContractSpec extends munit.FunSuite {
   check("MatchDecision", Samples.decision)
   check("MatchDecisionWork", Samples.workDecision)
   check("CoauthorEdge", Samples.edge)
+  check("EntityAssignment", Samples.assignment)
+  check("EntityAssignmentNeverCompared", Samples.neverComparedAssignment)
+
+  test("E8: MatchPath wire strings are frozen") {
+    assertEquals(
+      MatchPath.values.map(_.wire),
+      List(
+        "exact_id",
+        "deterministic_bibliographic",
+        "probabilistic",
+        "llm_adjudicated",
+        "singleton",
+        "oversize_block_not_compared",
+        "missing_blocking_key"
+      )
+    )
+    assertEquals(MatchPath.values.filter(_.neverCompared).map(_.wire).size, 2)
+    assertEquals(MatchPath.fromWire("EXACT_ID"), None)
+  }
 
   test("P4-25: WORK-WORK pairs are valid and a mixed-kind pair is still rejected") {
     assertEquals(

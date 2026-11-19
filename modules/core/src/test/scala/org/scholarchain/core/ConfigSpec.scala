@@ -14,7 +14,6 @@ class ConfigSpec extends munit.FunSuite {
     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
     "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
-    "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "test-adjudication-model",
     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
     "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
     "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "8",
@@ -58,10 +57,16 @@ class ConfigSpec extends munit.FunSuite {
     // defaults say graph-policy-default / er-policy-default, the versioned file pins the v1 names
     assertEquals(c.graph.policyVersion, "graph-policy-v1")
     assertEquals(c.graph.metricVersion, "metrics-v1")
-    assertEquals(c.entityResolution.policyVersion, "er-policy-v1")
+    assertEquals(c.entityResolution.policyVersion, "er-policy-v2")
     // values only in the defaults file are kept
     assertEquals(c.entityResolution.acceptThreshold, 0.90)
     assertEquals(c.algorithms.community.randomSeed, 441L)
+  }
+
+  test("P5-12: SCHOLARCHAIN_ER_POLICY_VERSION still selects er-policy-v1 over the v2 default") {
+    assertEquals(loaded(fullEnv).entityResolution.policyVersion, "er-policy-v2")
+    val c = loaded(fullEnv ++ Map("SCHOLARCHAIN_ER_POLICY_VERSION" -> "er-policy-v1"))
+    assertEquals(c.entityResolution.policyVersion, "er-policy-v1")
   }
 
   test("precedence: environment variables override the versioned file and the defaults") {
@@ -125,7 +130,6 @@ class ConfigSpec extends munit.FunSuite {
       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
       "SCHOLARCHAIN_DYNAMODB_TABLE" -> "dynamoTable",
       "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
-      "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "adjudicationModelId",
       "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
       "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
     ).foreach { case (variable, key) =>
@@ -222,7 +226,7 @@ class ConfigSpec extends munit.FunSuite {
     val d = loaded(fullEnv).hadoop
     assertEquals(
       d,
-      HadoopConfig(50, 1000, 2, None, 16777216, 65536, 262144L, 5000000, true)
+      HadoopConfig(50, 1000, 2, None, 16777216, 65536, 262144L, 5000000, true, true)
     )
     val o = loaded(
       fullEnv ++ Map(
@@ -266,6 +270,79 @@ class ConfigSpec extends munit.FunSuite {
     assertEquals(h.dblpLookBehindBytes, 400L)
     assertEquals(h.maxSideTableEntries, 7)
     assertEquals(h.skipSameWorkPairs, false)
+  }
+
+  test("E2: hadoop.skipSameSourcePairs defaults to true and takes an environment override") {
+    assertEquals(loaded(fullEnv).hadoop.skipSameSourcePairs, true)
+    val off = loaded(fullEnv + ("SCHOLARCHAIN_HADOOP_SKIP_SAME_SOURCE_PAIRS" -> "false"))
+    assertEquals(off.hadoop.skipSameSourcePairs, false)
+    // independent of the same-work key
+    assertEquals(off.hadoop.skipSameWorkPairs, true)
+    assert(load(fullEnv + ("SCHOLARCHAIN_HADOOP_SKIP_SAME_SOURCE_PAIRS" -> "maybe")).isLeft)
+  }
+
+  test("P5-6: entityResolution.maxFamilyNameKeysPerIdGroup defaults to 2, overrides, validates") {
+    assertEquals(loaded(fullEnv).entityResolution.maxFamilyNameKeysPerIdGroup, 2)
+    val o = loaded(fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> "5"))
+    assertEquals(o.entityResolution.maxFamilyNameKeysPerIdGroup, 5)
+    assertEquals(
+      loaded(
+        fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> "1")
+      ).entityResolution.maxFamilyNameKeysPerIdGroup,
+      1
+    )
+    List("0", "-1", "abc", "").foreach { v =>
+      val r = load(fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> v))
+      assert(r.isLeft, v)
+    }
+    val msg = load(fullEnv + ("SCHOLARCHAIN_ER_MAX_FAMILY_NAME_KEYS_PER_ID_GROUP" -> "0")).left
+      .getOrElse(Nil)
+      .mkString(" ")
+    assert(msg.contains("maxFamilyNameKeysPerIdGroup"), msg)
+  }
+
+  test("P5-9: llm.adjudicationModelId is removed: not required, not in the resolved config") {
+    // fullEnv no longer supplies SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID and still loads
+    assert(!fullEnv.contains("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID"))
+    assert(load(fullEnv).isRight, load(fullEnv).toString)
+    val resolved = ConfigLoader.resolve(
+      ConfigLoader.classpathDefaults(),
+      ConfigLoader.classpathVersioned(),
+      fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "ignored")
+    )
+    assert(!resolved.hasPath("scholarchain.llm.adjudicationModelId"), resolved.toString)
+    assert(resolved.hasPath("scholarchain.llm.adjudicationModel"))
+    // a stray value for the removed variable is ignored, not an error
+    val c = loaded(fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "ignored"))
+    assertEquals(c.llm.adjudicationModel, "claude-haiku-5-5")
+  }
+
+  test("E9: llm.adjudicationModel,llm.adjudicationEffort and entityResolution.promptVersion") {
+    val c = loaded(fullEnv)
+    assertEquals(c.llm.adjudicationModel, "claude-haiku-5-5")
+    assertEquals(c.llm.adjudicationEffort, "low")
+    assertEquals(c.entityResolution.promptVersion, "prompt-v1")
+    // maxAdjudicationsPerRun defaults to the E9 run value (P5-21); the env override still applies
+    assertEquals(c.entityResolution.maxAdjudicationsPerRun, 300)
+    val o = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL" -> "test-model",
+        "SCHOLARCHAIN_LLM_ADJUDICATION_EFFORT" -> "medium",
+        "SCHOLARCHAIN_ER_PROMPT_VERSION" -> "prompt-v2"
+      )
+    )
+    assertEquals(o.llm.adjudicationModel, "test-model")
+    assertEquals(o.llm.adjudicationEffort, "medium")
+    assertEquals(o.entityResolution.promptVersion, "prompt-v2")
+    LlmConfig.AllowedEfforts.foreach { e =>
+      assert(load(fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_EFFORT" -> e)).isRight, e)
+    }
+    List("", "LOW", "max", "extreme").foreach { e =>
+      val r = load(fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_EFFORT" -> e))
+      assert(r.left.exists(_.exists(_.contains("llm.adjudicationEffort"))), e)
+    }
+    assert(load(fullEnv + ("SCHOLARCHAIN_LLM_ADJUDICATION_MODEL" -> " ")).isLeft)
+    assert(load(fullEnv + ("SCHOLARCHAIN_ER_PROMPT_VERSION" -> " ")).isLeft)
   }
 
   test("P4-26 8b: look-behind must be greater than the markup limit") {
