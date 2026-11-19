@@ -97,30 +97,96 @@ class CommonNamesSpec extends SerialSuite {
     assertEquals(c.j08.counter(C.EmittedPairs), (Plain + 6 + 4).toLong)
   }
 
+  /** A DBLP disambiguation page for the bare name "Wei Wang" (a non-person homepage, P4-24). */
+  private lazy val nonPerson: org.scholarchain.hadoop.JobResult = {
+    val npDir = dir.resolve("np")
+    val page =
+      "<www mdate=\"2024-01-01\" key=\"homepages/cn/d/Disamb\" publtype=\"disambiguation\">" +
+        "<author>Wei Wang</author><title>Home Page</title></www>"
+    val f = writeLatin1(npDir.resolve("in").resolve("np.xml"), dblpDocument(page))
+    ok(
+      DblpExtractJob.run(
+        localConf(npDir),
+        params(npDir, "common-np"),
+        List(f.toString),
+        inputLabels = List(DblpFixtureLabel)
+      )
+    )
+  }
+
+  // E1 (decided): every DBLP mention gets one exact `dblpname` key (its raw name, suffix kept),
+  // except a mention whose name belongs to a non-person homepage (read from J01
+  // `non-person-homepages/`). 412 mentions: 202 are the bare "Wei Wang" (200 + 2 in paper Four).
   test(
-    "ADV-5.06 only an exact ORCID links mentions: 2 of the 'Wei Wang 0001' mentions, not S4 or the plain ones"
+    "ADV-5.06a E1: without non-person homepages every mention gets a dblpname key: 412 + 3 ORCID = 415"
   ) {
+    val dir2 = dir.resolve("ids-a")
+    val p = params(dir2, "common-ids-a")
+    val conf = localConf(dir2)
+    val j03 =
+      ok(ExactIdentifierIndexJob.run(conf, p, Nil, List(c.j01.outputPath + "author-mentions"), Nil))
+    assertEquals(j03.counter(C.DblpnameMentionKeys), mentions.size.toLong)
+    assertEquals(j03.counter(C.DblpnameExcludedMentionNames), 0L)
+    assertEquals(j03.counter(C.IndexEntries), mentions.size.toLong + 3L) // 412 + orcid X x2, Z x1
+    assertEquals(Out.index(j03).count(_._1.startsWith("orcid:")), 3)
+  }
+
+  test(
+    "ADV-5.06 E1: a disambiguation page keeps the bare 'Wei Wang' out of dblpname; suffixed names and ORCIDs stay"
+  ) {
+    assertEquals(nonPerson.counter(C.NonPersonHomepages), 1L)
     val dir2 = dir.resolve("ids")
     val p = params(dir2, "common-ids")
     val conf = localConf(dir2)
     val j03 =
-      ok(ExactIdentifierIndexJob.run(conf, p, Nil, List(c.j01.outputPath + "author-mentions"), Nil))
-    assertEquals(j03.counter(C.IndexEntries), 3L) // orcid X twice, orcid Z once
+      ok(
+        ExactIdentifierIndexJob.run(
+          conf,
+          p,
+          Nil,
+          List(c.j01.outputPath + "author-mentions"),
+          Nil,
+          List(nonPerson.outputPath + "non-person-homepages")
+        )
+      )
+    val bare = mentions.count(_.rawName == "Wei Wang")
+    assertEquals(bare, Plain + 2)
+    assertEquals(j03.counter(C.DblpnameExcludedMentionNames), bare.toLong)
+    assertEquals(j03.counter(C.DblpnameMentionKeys), (mentions.size - bare).toLong)
+    assertEquals(j03.counter(C.IndexEntries), (mentions.size - bare).toLong + 3L)
+    val keys = Out.index(j03).map(_._1)
+    assert(!keys.contains("dblpname:Wei Wang"), "a disambiguation name gets no dblpname identity")
+    assertEquals(keys.count(_ == "dblpname:Wei Wang 0001"), 4) // Four, S1, S2, S4
+    assertEquals(keys.count(_ == "dblpname:Wei Wang 0002"), 2) // Four, S3
+    assertEquals(keys.count(_.startsWith("orcid:")), 3) // orcid X twice, orcid Z once
+
     val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
     val matches = Out.groups(j04, "exact-matches")
-    assertEquals(matches.map(_.identifier), List("orcid:" + orcidX))
+    // ORCID X still links exactly S1 and S2; the exact dblp name now also links the 0001 and 0002
+    // mentions, which is the decided E1 identity rule (dblp: one name string per person). The
+    // bare name is never grouped: nothing is merged by an ambiguous name.
+    assertEquals(
+      matches.map(_.identifier).sorted,
+      List("dblpname:Wei Wang 0001", "dblpname:Wei Wang 0002", "orcid:" + orcidX)
+    )
     assertEquals(Out.groups(j04, "exact-conflicts"), Nil)
     val byId = mentions.map(m => m.mentionId -> m).toMap
-    val members = matches.head.members.map(m => byId(m._2))
+    val orcidGroup = matches.find(_.identifier == "orcid:" + orcidX).get
+    val members = orcidGroup.members.map(m => byId(m._2))
     assertEquals(members.map(_.workId).sorted, List("dblp:conf/cn/S1", "dblp:conf/cn/S2"))
     assert(members.forall(_.rawName == "Wei Wang 0001"))
-    assertEquals(j04.counter("UNMATCHED_KEYS"), 1L) // orcid Z has one mention only
+    // orcid Z, plus every dblpname key held by one mention only
+    assertEquals(j04.counter("UNMATCHED_KEYS"), 1L + (mentions.size - bare - 6).toLong)
     val inAnyGroup = matches.flatMap(_.members.map(_._2)).toSet
-    val s4 = mentions.find(m => m.workId == "dblp:conf/cn/S4" && m.rawName == "Wei Wang 0001").get
     assert(
-      !inAnyGroup.contains(s4.mentionId),
-      "same name and suffix without ORCID must not be linked"
+      mentions.filter(_.rawName == "Wei Wang").forall(m => !inAnyGroup.contains(m.mentionId)),
+      "the bare, ambiguous name must not link any mention"
     )
+    // S4 is a 0001 mention without ORCID: it joins only the exact-name group, never the ORCID group
+    val s4 = mentions.find(m => m.workId == "dblp:conf/cn/S4" && m.rawName == "Wei Wang 0001").get
+    assert(!orcidGroup.members.exists(_._2 == s4.mentionId))
+    val nameGroup = matches.find(_.identifier == "dblpname:Wei Wang 0001").get
+    assert(nameGroup.members.exists(_._2 == s4.mentionId))
   }
 
   test("ADV-5.07 AuthorPaperRecords keep the name as the paper printed it") {

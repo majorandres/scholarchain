@@ -74,13 +74,34 @@ class SpilledCollapseSpec extends SerialSuite {
     )
   }
 
+  // Part C: p and q share the ORCID and the year 2010, so they meet in the same finer-level block
+  // with u (no ORCID, 2010). w (1970) makes the level-0 block spill: p, u, w are three blocked
+  // members above the cap 2 (q is collapsed in it, and the collapse is void in a spilled block).
+  private def surnameC(i: Int) = "Zq" + letters(i)
+
+  private val worksC: List[String] = (0 until scenarios).toList.flatMap { i =>
+    val name = "Fa " + surnameC(i)
+    val o = Some(orcid(3, i))
+    // E1 (J03 `dblpname`): the exact dblp name is an identity key, so mentions that share the exact
+    // name form an exact group of their own. The blocking key strips the four-digit dblp suffix, so
+    // u ("... 0001") and w ("... 0002") still block with p and q, but differ as exact dblp names.
+    // Only p and q (the same name and the same ORCID) form an exact group; u and w stay unlinked.
+    List(
+      work("conf/sp/C" + i + "p", name, o, 2010, venue = true),
+      work("conf/sp/C" + i + "q", name, o, 2010, venue = true),
+      work("conf/sp/C" + i + "u", name + " 0001", None, 2010, venue = true),
+      work("conf/sp/C" + i + "w", name + " 0002", None, 1970, venue = true)
+    )
+  }
+
   private lazy val dir = tempDir("spill-collapse")
   private lazy val p4 = params(dir, "spill", 1, maxBlock = 2)
   private lazy val p5 = params(dir, "spill", 2, maxBlock = 2)
   private lazy val conf = localConf(dir)
 
   private lazy val run = {
-    val f = writeLatin1(dir.resolve("in").resolve("s.xml"), dblpDocument((worksA ++ worksB)*))
+    val f =
+      writeLatin1(dir.resolve("in").resolve("s.xml"), dblpDocument((worksA ++ worksB ++ worksC)*))
     val j01 = ok(
       DblpExtractJob.run(conf, p4, List(f.toString), inputLabels = List(DblpFixtureLabel))
     )
@@ -115,8 +136,28 @@ class SpilledCollapseSpec extends SerialSuite {
       .map(ujson.read(_))
       .map(v => v("workId").str -> v("mentionId").str)
       .toMap
+    // the same J05 chain with the collapse disabled: no exact-group input (all else identical)
+    val p5off = params(dir, "spill", 3, maxBlock = 2)
+    val j05off = BlockingKeyJob.run(
+      conf,
+      p5off,
+      List(j07.outputPath + "mention-blocking-inputs"),
+      List(j07.outputPath + "work-blocking-inputs"),
+      Nil,
+      Nil
+    )
+    assert(j05off.rounds.forall(_.success), j05off.rounds.map(_.diagnostics).mkString("; "))
+    offResult = j05off
     (j04, j05, mentionOf)
   }
+
+  private var offResult: org.scholarchain.hadoop.BlockingResult = _
+
+  private def setsOf(r: org.scholarchain.hadoop.BlockingResult): List[Set[String]] =
+    r.rounds
+      .flatMap(x => lines(x.outputPath, "blocks"))
+      .map(upickle.default.read[BlockRecord](_))
+      .map(_.members.map(_.entityId).toSet)
 
   private def mention(key: String): String = run._3("dblp:conf/sp/" + key)
 
@@ -140,6 +181,18 @@ class SpilledCollapseSpec extends SerialSuite {
       assert(!g.truncated)
       assert(matches.exists(_.identifier == "orcid:" + orcid(2, i)))
     }
+    // E1 fixture guard (scenario C): u and w differ from p and q as exact dblp names, so they are
+    // in no exact group, and the only group of p and q is the ORCID pair (plus its dblpname twin)
+    val allMembers = (matches ++ Out.groups(run._1, "exact-conflicts")).map(g => g.identifier -> g)
+    (0 until scenarios).foreach { i =>
+      val k = "C" + i
+      val (p, q, u, w) = (mention(k + "p"), mention(k + "q"), mention(k + "u"), mention(k + "w"))
+      val withUW = allMembers.filter(_._2.members.exists(m => m._2 == u || m._2 == w))
+      assertEquals(withUW.map(_._1), Nil, "u or w is in an exact group in scenario " + i)
+      val ofP = allMembers.filter(_._2.members.exists(_._2 == p))
+      assert(ofP.forall(_._2.members.map(_._2).toSet == Set(p, q)), "p's groups are not {p, q}")
+      assert(ofP.exists(_._1 == "orcid:" + orcid(3, i)))
+    }
   }
 
   test("ADV-10.01 (P4-21) a member collapsed in a spilled block meets its no-ID partner later") {
@@ -161,14 +214,32 @@ class SpilledCollapseSpec extends SerialSuite {
   }
 
   test(
-    "ADV-10.02 (P4-21) the exact pair is still collapsed at the finer level, not blocked twice"
+    "ADV-10.02 (P4-21) p and q reach the same finer-level block and the exact pair collapses there"
   ) {
-    // p and q are in different year buckets, so they never share a final block
-    val sets = blockSets
-    (0 until scenarios).foreach { i =>
-      val k = "A" + i
-      assert(!sets.exists(s => s(mention(k + "p")) && s(mention(k + "q"))))
-    }
+    def check(sets: List[Set[String]], collapsing: Boolean): Unit =
+      (0 until scenarios).foreach { i =>
+        val k = "C" + i
+        val (p, q, u) = (mention(k + "p"), mention(k + "q"), mention(k + "u"))
+        // the pair is never blocked together (a collapse drops one of them from the block)
+        assert(!sets.exists(s => s(p) && s(q)), "p and q share a block in scenario " + i)
+        val withU = sets.filter(s => s(u) && (s(p) || s(q)))
+        if (collapsing)
+          assert(
+            withU.exists(s => s == Set(p, u) || s == Set(q, u)),
+            "no finer block holds u and exactly one of p, q in scenario " + i
+          )
+        else
+          assert(withU.isEmpty, "collapse disabled but a bounded block formed in scenario " + i)
+      }
+    val on = blockSets
+    // the collapse really ran (final drops) and the level-0 block really spilled
+    assert(run._2.counter("EXACT_GROUP_MEMBERS_COLLAPSED") >= scenarios.toLong)
+    assert(run._2.counter("OVERSIZE_BLOCKS") >= scenarios.toLong)
+    check(on, collapsing = true)
+    // same fixture, collapse disabled (no exact-group input): p, q, u form a block of three,
+    // above the cap, so there is no bounded block {x, u} and no collapse is counted
+    assertEquals(offResult.counter("EXACT_GROUP_MEMBERS_COLLAPSED"), 0L)
+    check(setsOf(offResult), collapsing = false)
   }
 
   test("ADV-10.03 (P4-21) at the last level an oversize block lists its collapsed members too") {

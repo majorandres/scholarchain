@@ -334,14 +334,36 @@ class DuplicateIdentifierSpec extends SerialSuite {
   }
 
   test(
-    "ADV-4.11 nothing is merged by name: 'Wei Wang 0001/0002/plain' without IDs are not indexed"
+    "ADV-4.11 E1: an ID-less mention gets no external-ID entry, only its exact dblpname key; non-DBLP mentions get none"
   ) {
-    val indexed = Out.index(normal.j03).filter(_._2 == "MENTION").map(_._3).toSet
-    val mentionsWithoutId = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions")
-      .filter(_.externalIds.isEmpty)
-      .map(_.mentionId)
+    val mentionsAll = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions") ++
+      read[org.scholarchain.core.AuthorMention](normal.j02, "author-mentions")
+    val entries = Out.index(normal.j03).filter(_._2 == "MENTION")
+    val mentionsWithoutId = mentionsAll
+      .filter(m => m.externalIds.isEmpty && m.provenance.sourceDataset == SourceType.Dblp)
     assert(mentionsWithoutId.nonEmpty)
-    assert(mentionsWithoutId.forall(!indexed.contains(_)))
+    // no ID is fabricated: an ID-less DBLP mention has exactly one entry, its dblpname key
+    mentionsWithoutId.foreach { m =>
+      val keys = entries.filter(_._3 == m.mentionId).map(_._1)
+      assertEquals(keys, List("dblpname:" + m.rawName), "mention " + m.mentionId)
+    }
+    // one dblpname key per DBLP mention: the name is the raw dblp name, suffix kept
+    val dblpMentions = mentionsAll.filter(_.provenance.sourceDataset == SourceType.Dblp)
+    dblpMentions.foreach { m =>
+      val names = entries.filter(e => e._3 == m.mentionId && e._1.startsWith("dblpname:"))
+      assertEquals(names.map(_._1), List("dblpname:" + m.rawName), "mention " + m.mentionId)
+    }
+    // no dblpname key for an OpenAlex mention, whatever its display name
+    val nonDblp = mentionsAll.filterNot(_.provenance.sourceDataset == SourceType.Dblp)
+    assert(nonDblp.nonEmpty)
+    nonDblp.foreach { m =>
+      assert(!entries.exists(e => e._3 == m.mentionId && e._1.startsWith("dblpname:")), m.mentionId)
+    }
+    // the OpenAlex "Wei Wang" does not join the DBLP "Wei Wang 0001/0002": nothing is merged by name
+    val ww = Out.groups(normal.j04, "exact-matches").map(_.identifier)
+    assert(!ww.contains("dblpname:Wei Wang"))
+    assertEquals(normal.j03.counter(C.DblpnameMentionKeys), dblpMentions.size.toLong)
+    assertEquals(normal.j03.counter(C.DblpnameExcludedMentionNames), 0L)
     // the two DBLP Wei Wang mentions carry the same ORCID: they are grouped by ORCID, with their
     // distinct names (suffix 0001 / 0002) untouched
     val names = read[org.scholarchain.core.AuthorMention](normal.j01, "author-mentions")
@@ -349,6 +371,41 @@ class DuplicateIdentifierSpec extends SerialSuite {
       .map(_.rawName)
       .sorted
     assertEquals(names, List("Wei Wang 0001", "Wei Wang 0002"))
+  }
+
+  test(
+    "ADV-4.11b E1: a non-person (disambiguation) name gets no dblpname key; a person homepage and a mention with the exact name share one"
+  ) {
+    val dir = tempDir("dup-np")
+    val p = params(dir, "dup-np")
+    val conf = localConf(dir)
+    val f = writeLatin1(
+      dir.resolve("in").resolve("np.xml"),
+      dblpDocument(
+        paper("conf/dup/N1", "Np one", au("Pin Chen") + au("Real Person")),
+        rec("www", "homepages/dup/c/Chen", "2024-01-01", au("Pin Chen") + "<title>Home</title>")
+          .replace("<www ", "<www publtype=\"disambiguation\" "),
+        rec("www", "homepages/dup/r/Real", "2024-01-01", au("Real Person") + "<title>Home</title>")
+      )
+    ).toString
+    val j01 = ok(DblpExtractJob.run(conf, p, List(f), inputLabels = List(DblpFixtureLabel)))
+    val j03 = ok(
+      ExactIdentifierIndexJob.run(
+        conf,
+        p,
+        Nil,
+        List(j01.outputPath + "author-mentions"),
+        List(j01.outputPath + "researchers"),
+        List(j01.outputPath + "non-person-homepages")
+      )
+    )
+    val keys = Out.index(j03).map(_._1)
+    assert(!keys.contains("dblpname:Pin Chen"), "disambiguation name must not be indexed")
+    assertEquals(j03.counter(C.DblpnameExcludedMentionNames), 1L)
+    assertEquals(keys.count(_ == "dblpname:Real Person"), 2) // the mention and the homepage
+    val j04 = ok(ExactIdentifierJoinJob.run(conf, p, List(j03.outputPath + "identifier-index")))
+    val g = Out.groups(j04, "exact-matches").find(_.identifier == "dblpname:Real Person").get
+    assertEquals(g.members.map(_._1).sorted, List("MENTION", "RESEARCHER"))
   }
 
   test("ADV-4.12 every identifier key appears in exactly one of exact-matches / exact-conflicts") {
