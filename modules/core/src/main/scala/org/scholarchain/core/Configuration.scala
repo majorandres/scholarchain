@@ -6,6 +6,7 @@ import com.typesafe.config.{
   ConfigFactory,
   ConfigRenderOptions,
   ConfigResolveOptions,
+  ConfigUtil,
   ConfigValueFactory
 }
 
@@ -64,7 +65,10 @@ final case class EntityResolutionConfig(
     maxFamilyNameKeysPerIdGroup: Int
 )
 
+/** `maxPathLength` is not read by Phase 6 Spark; Spark reads `spark.paths.maxHops`. */
 final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: Int)
+
+/** `maxIterations` is not read by Phase 6 Spark; Spark reads `spark.labelPropagation.maxSteps`. */
 final case class CommunityConfig(resolution: Double, maxIterations: Int, randomSeed: Long)
 final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfig)
 
@@ -175,6 +179,65 @@ object HadoopConfig {
       runSegment(runId) + "/"
 }
 
+/** Summary budget by type (S7). The sum must not exceed [[SparkConfig.maxSemanticSummaries]]. */
+final case class SummarySplit(researcher: Int, community: Int, path: Int, work: Int) {
+  def total: Long = researcher.toLong + community.toLong + path.toLong + work.toLong
+}
+
+/** Window pair compared by the window-comparison job (S6): `baseline` against `target`. */
+final case class WindowComparison(baseline: String, target: String)
+
+/** Benchmark pairs for path evidence (S5): `pairCount` deterministic pairs drawn from a pool of
+  * `poolSize` researchers (so at most poolSize * (poolSize - 1) / 2 distinct pairs), plus an
+  * optional list file.
+  */
+final case class BenchmarkConfig(pairCount: Int, poolSize: Int, pairsFile: Option[String])
+
+/** Spark stage settings (Phase 6, S3 to S7). No default argument values: every value comes from
+  * `scholarchain-defaults.conf`, the versioned file or the environment.
+  *   - windows: label to inclusive year range. The label is carried on every metric and output row.
+  *   - windowInclusionRule: how a work counts in a window; only `publication-year` is supported (a
+  *     work counts in a window when its publication year lies in the inclusive range).
+  *   - comparison: the two window labels compared (both must be in `windows`).
+  *   - maxSemanticSummaries and summarySplit: bound on semantic summaries (S3 Vectors limit).
+  *   - benchmark: path-evidence benchmark pairs.
+  *   - labelPropagationMaxSteps: maximum number of label propagation iterations. LPA is built from
+  *     DataFrame joins and aggregations, not Pregel.
+  *   - diameterSampleSize and diameterSeed: seeded BFS source sample for the effective diameter.
+  *   - diameterPercentile: percentile p, 0 < p <= 1, of sampled shortest-path lengths reported as
+  *     the effective diameter.
+  *   - pathsMaxHops: maximum hops of a path-evidence search.
+  *   - summariesListSize: number of list items (for example top collaborators) in a summary.
+  *   - checkpointInterval: GraphX Pregel's checkpoint interval
+  *     (`spark.graphx.pregel.checkpointInterval`). Only job 4 (connected components, GraphX) uses
+  *     it. Jobs 5, 6 and 8 (BFS paths, label propagation, k-core) checkpoint every step regardless
+  *     of this value.
+  *   - checkpointDir: checkpoint directory of iterative algorithms (a local path, or an HDFS or S3
+  *     URI on EMR).
+  */
+final case class SparkConfig(
+    windows: Map[String, TimeWindow],
+    windowInclusionRule: String,
+    comparison: WindowComparison,
+    maxSemanticSummaries: Int,
+    summarySplit: SummarySplit,
+    benchmark: BenchmarkConfig,
+    labelPropagationMaxSteps: Int,
+    diameterSampleSize: Int,
+    diameterSeed: Long,
+    diameterPercentile: Double,
+    pathsMaxHops: Int,
+    summariesListSize: Int,
+    checkpointInterval: Int,
+    checkpointDir: String
+)
+
+object SparkConfig {
+
+  /** Allowed values of `spark.windowInclusionRule`. */
+  val InclusionRules: List[String] = List("publication-year")
+}
+
 final case class ScholarChainConfig(
     configVersion: Int,
     storage: StorageConfig,
@@ -184,7 +247,8 @@ final case class ScholarChainConfig(
     llm: LlmConfig,
     embedding: EmbeddingConfig,
     datasets: DatasetsConfig,
-    hadoop: HadoopConfig
+    hadoop: HadoopConfig,
+    spark: SparkConfig
 )
 
 /** Configuration loader.
@@ -388,6 +452,37 @@ object ConfigLoader {
           c.getInt("hadoop.maxSideTableEntries"),
           c.getBoolean("hadoop.skipSameWorkPairs"),
           c.getBoolean("hadoop.skipSameSourcePairs")
+        ),
+        spark = SparkConfig(
+          windows = keys(c, "spark.windows").map { k =>
+            val p = ConfigUtil.joinPath("spark", "windows", k)
+            k -> TimeWindow(c.getInt(p + ".startYear"), c.getInt(p + ".endYear"))
+          }.toMap,
+          windowInclusionRule = c.getString("spark.windowInclusionRule"),
+          comparison = WindowComparison(
+            c.getString("spark.comparison.baseline"),
+            c.getString("spark.comparison.target")
+          ),
+          maxSemanticSummaries = c.getInt("spark.maxSemanticSummaries"),
+          summarySplit = SummarySplit(
+            c.getInt("spark.summarySplit.researcher"),
+            c.getInt("spark.summarySplit.community"),
+            c.getInt("spark.summarySplit.path"),
+            c.getInt("spark.summarySplit.work")
+          ),
+          benchmark = BenchmarkConfig(
+            c.getInt("spark.benchmark.pairCount"),
+            c.getInt("spark.benchmark.poolSize"),
+            opt(c, "spark.benchmark.pairsFile")
+          ),
+          labelPropagationMaxSteps = c.getInt("spark.labelPropagation.maxSteps"),
+          diameterSampleSize = c.getInt("spark.diameter.sampleSize"),
+          diameterSeed = c.getLong("spark.diameter.seed"),
+          diameterPercentile = c.getDouble("spark.diameter.percentile"),
+          pathsMaxHops = c.getInt("spark.paths.maxHops"),
+          summariesListSize = c.getInt("spark.summaries.listSize"),
+          checkpointInterval = c.getInt("spark.checkpointInterval"),
+          checkpointDir = c.getString("spark.checkpointDir")
         )
       )
       validate(cfg) match {
@@ -473,6 +568,7 @@ object ConfigLoader {
         ),
       Checks.positive("hadoop.maxSideTableEntries", c.hadoop.maxSideTableEntries),
       c.hadoop.outputBase.toList.flatMap(b => Checks.nonEmpty("hadoop.outputBase", b)),
+      validateSpark(c.spark),
       SourceType.values
         .filter(_ != SourceType.ScholarChain)
         .flatMap { st =>
@@ -485,6 +581,62 @@ object ConfigLoader {
                  else List("datasets." + st.wire + ".maxBytes must be > 0"))
           }
         }
+    )
+  }
+
+  private def validateSpark(k: SparkConfig): List[String] = {
+    val sp = k.summarySplit
+    Checks.all(
+      if (k.windows.isEmpty) List("spark.windows must define at least one window") else Nil,
+      k.windows.toList.sortBy(_._1).flatMap { case (n, w) =>
+        Checks.nested("spark.windows." + n, w)
+      },
+      if (SparkConfig.InclusionRules.contains(k.windowInclusionRule)) Nil
+      else
+        List(
+          "spark.windowInclusionRule must be one of " + SparkConfig.InclusionRules.mkString(", ") +
+            ", was " + k.windowInclusionRule
+        ),
+      List(k.comparison.baseline, k.comparison.target).flatMap { l =>
+        if (k.windows.contains(l)) Nil
+        else List("spark.comparison names window " + l + ", which is not in spark.windows")
+      },
+      if (k.comparison.baseline != k.comparison.target) Nil
+      else List("spark.comparison.baseline and target must differ"),
+      Checks.positive("spark.maxSemanticSummaries", k.maxSemanticSummaries),
+      Checks.nonNegative("spark.summarySplit.researcher", sp.researcher),
+      Checks.nonNegative("spark.summarySplit.community", sp.community),
+      Checks.nonNegative("spark.summarySplit.path", sp.path),
+      Checks.nonNegative("spark.summarySplit.work", sp.work),
+      if (sp.total <= k.maxSemanticSummaries.toLong) Nil
+      else
+        List(
+          "spark.summarySplit sums to " + sp.total + ", above spark.maxSemanticSummaries " +
+            k.maxSemanticSummaries
+        ),
+      Checks.positive("spark.benchmark.pairCount", k.benchmark.pairCount),
+      k.benchmark.pairsFile.toList.flatMap(f => Checks.nonEmpty("spark.benchmark.pairsFile", f)),
+      Checks.positive("spark.labelPropagation.maxSteps", k.labelPropagationMaxSteps),
+      Checks.positive("spark.diameter.sampleSize", k.diameterSampleSize),
+      if (k.diameterPercentile > 0.0 && k.diameterPercentile <= 1.0) Nil
+      else List("spark.diameter.percentile must satisfy 0 < p <= 1, was " + k.diameterPercentile),
+      Checks.positive("spark.paths.maxHops", k.pathsMaxHops),
+      Checks.positive("spark.summaries.listSize", k.summariesListSize),
+      Checks.positive("spark.checkpointInterval", k.checkpointInterval),
+      if (k.benchmark.poolSize >= 2) Nil
+      else List("spark.benchmark.poolSize must be at least 2, was " + k.benchmark.poolSize),
+      if (k.benchmark.poolSize < 2) Nil
+      else {
+        val pool = k.benchmark.poolSize.toLong
+        val pairs = pool * (pool - 1L) / 2L
+        if (pairs >= k.benchmark.pairCount.toLong) Nil
+        else
+          List(
+            "spark.benchmark.poolSize " + pool + " allows only " + pairs +
+              " distinct pairs, below spark.benchmark.pairCount " + k.benchmark.pairCount
+          )
+      },
+      Checks.nonEmpty("spark.checkpointDir", k.checkpointDir)
     )
   }
 }

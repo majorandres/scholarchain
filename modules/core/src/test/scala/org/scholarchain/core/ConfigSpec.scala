@@ -222,6 +222,150 @@ class ConfigSpec extends munit.FunSuite {
     assert(!text.contains("sk-"))
   }
 
+  test("S4 to S7: spark section defaults") {
+    val k = loaded(fullEnv).spark
+    assertEquals(
+      k.windows,
+      Map(
+        "all" -> TimeWindow(1, 9999),
+        "2023" -> TimeWindow(2023, 2023),
+        "2024" -> TimeWindow(2024, 2024)
+      )
+    )
+    assertEquals(k.windowInclusionRule, "publication-year")
+    assertEquals(k.comparison, WindowComparison("2023", "2024"))
+    assertEquals(k.maxSemanticSummaries, 10000)
+    assertEquals(k.summarySplit, SummarySplit(4000, 500, 500, 5000))
+    assertEquals(k.benchmark, BenchmarkConfig(50, 64, None))
+    assertEquals(k.labelPropagationMaxSteps, 10)
+    assertEquals(k.diameterSampleSize, 64)
+    assertEquals(k.diameterSeed, 441L)
+    assertEquals(k.checkpointDir, "modules/spark/target/checkpoints")
+  }
+
+  test("S4 to S7: spark environment overrides") {
+    val k = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES" -> "100",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40",
+        "SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT" -> "5",
+        "SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE" -> "/tmp/pairs.txt",
+        "SCHOLARCHAIN_SPARK_LPA_MAX_STEPS" -> "3",
+        "SCHOLARCHAIN_SPARK_DIAMETER_SAMPLE_SIZE" -> "8",
+        "SCHOLARCHAIN_SPARK_DIAMETER_SEED" -> "7",
+        "SCHOLARCHAIN_SPARK_CHECKPOINT_DIR" -> "s3://test-bucket/ckpt/",
+        "SCHOLARCHAIN_SPARK_COMPARISON_BASELINE" -> "2024",
+        "SCHOLARCHAIN_SPARK_COMPARISON_TARGET" -> "2023"
+      )
+    ).spark
+    assertEquals(k.maxSemanticSummaries, 100)
+    assertEquals(k.summarySplit, SummarySplit(40, 10, 10, 40))
+    assertEquals(k.benchmark, BenchmarkConfig(5, 64, Some("/tmp/pairs.txt")))
+    assertEquals(k.labelPropagationMaxSteps, 3)
+    assertEquals(k.diameterSampleSize, 8)
+    assertEquals(k.diameterSeed, 7L)
+    assertEquals(k.checkpointDir, "s3://test-bucket/ckpt/")
+    assertEquals(k.comparison, WindowComparison("2024", "2023"))
+  }
+
+  test("S7: a summary split above the maximum is rejected; equal to it is accepted") {
+    val ok = Map(
+      "SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES" -> "100",
+      "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
+      "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
+      "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
+      "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40"
+    )
+    assert(load(fullEnv ++ ok).isRight)
+    val over = load(fullEnv ++ ok + ("SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "41"))
+    assert(over.isLeft)
+    assert(over.left.toOption.get.exists(_.contains("spark.summarySplit sums to 101")))
+    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "-1")).isLeft)
+    // the default split (10000) is rejected when only the maximum is lowered
+    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES" -> "9999")).isLeft)
+  }
+
+  test("S4 to S6: invalid spark values are rejected") {
+    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
+    bad("SCHOLARCHAIN_SPARK_WINDOW_INCLUSION_RULE", "any-year")
+    bad("SCHOLARCHAIN_SPARK_COMPARISON_TARGET", "2022")
+    bad("SCHOLARCHAIN_SPARK_COMPARISON_TARGET", "2023")
+    bad("SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT", "0")
+    bad("SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE", " ")
+    bad("SCHOLARCHAIN_SPARK_LPA_MAX_STEPS", "0")
+    bad("SCHOLARCHAIN_SPARK_DIAMETER_SAMPLE_SIZE", "0")
+    bad("SCHOLARCHAIN_SPARK_CHECKPOINT_DIR", " ")
+    val inverted = ConfigFactory
+      .parseString("scholarchain.spark.windows.\"2023\" { startYear = 2024, endYear = 2023 }")
+      .withFallback(ConfigLoader.classpathDefaults())
+    assert(ConfigLoader.load(inverted, ConfigLoader.classpathVersioned(), fullEnv).isLeft)
+  }
+
+  test("P6-05: new spark keys have the decided defaults") {
+    val k = loaded(fullEnv).spark
+    assertEquals(k.diameterPercentile, 0.9)
+    assertEquals(k.pathsMaxHops, 20)
+    assertEquals(k.summariesListSize, 3)
+    assertEquals(k.checkpointInterval, 5)
+    assertEquals(k.benchmark.poolSize, 64)
+    assertEquals(k.benchmark.pairCount, 50)
+  }
+
+  test("P6-05: new spark keys take environment overrides") {
+    val k = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE" -> "1.0",
+        "SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS" -> "7",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE" -> "4",
+        "SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL" -> "2",
+        "SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "100"
+      )
+    ).spark
+    assertEquals(k.diameterPercentile, 1.0)
+    assertEquals(k.pathsMaxHops, 7)
+    assertEquals(k.summariesListSize, 4)
+    assertEquals(k.checkpointInterval, 2)
+    assertEquals(k.benchmark.poolSize, 100)
+  }
+
+  test("P6-05: invalid new spark values are rejected, boundaries accepted") {
+    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
+    def good(k: String, v: String) = assert(load(fullEnv + (k -> v)).isRight, k + "=" + v)
+    bad("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "0")
+    bad("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "-0.1")
+    bad("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "1.01")
+    good("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "1")
+    good("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "0.01")
+    bad("SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS", "0")
+    good("SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS", "1")
+    bad("SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE", "0")
+    good("SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE", "1")
+    bad("SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL", "0")
+    good("SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL", "1")
+    bad("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE", "1")
+    bad("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE", "0")
+  }
+
+  test("P6-05: the benchmark pool must hold at least pairCount distinct pairs") {
+    def env(pool: String, pairs: String) = fullEnv ++ Map(
+      "SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> pool,
+      "SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT" -> pairs
+    )
+    // 10 * 9 / 2 = 45 < 50
+    val small = load(env("10", "50"))
+    assert(small.isLeft)
+    assert(small.left.toOption.get.exists(_.contains("spark.benchmark.poolSize")))
+    // 45 pairs fit exactly in a pool of 10
+    assert(load(env("10", "45")).isRight)
+    assert(load(env("10", "46")).isLeft)
+    // the default pair count 50 needs a pool of at least 11 (55); 10 is too small
+    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "10")).isLeft)
+    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "11")).isRight)
+  }
+
   test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {
     val d = loaded(fullEnv).hadoop
     assertEquals(
