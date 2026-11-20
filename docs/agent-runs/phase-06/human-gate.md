@@ -51,3 +51,5 @@
 - The Phase 12 commit landed during wave 3 and touched no Phase 6 file.
 - On 2026-11-20 the human appended an accepted-commit line to the `human-gate.md` files of phases 00 to 05 and 12, matching each `commit.txt`. These records were already accepted; only the hash line was added. That is the change the orchestrator saw in `git status`.
 - Cleanup (P6-17): the human deletes the run checkpoints. After this commit, `w3-r1/`, `w3-r2/` and `w3-r3/` can go, because their evidence is archived. `w3-r4/out` stays as Phase 7's input.
+
+**Accepted commit (as recorded in commit.txt):** fd6cd14d71faccc50d58b6e2923a3edea649f083
