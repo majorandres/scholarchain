@@ -58,4 +58,7 @@ object Dependencies {
   // Spark DataFrame API. %% resolves to the _2.12 artifact in sparkAnalytics (Scala 2.12.18) and
   // fails to resolve in a Scala 3 project, which is intended. Provided by the EMR runtime.
   val sparkSql = "org.apache.spark" %% "spark-sql" % Versions.spark % Provided
+
+  // Spark GraphX (phase-06 S3). Same Spark version, same _2.12 rule, Provided by the EMR runtime.
+  val sparkGraphx = "org.apache.spark" %% "spark-graphx" % Versions.spark % Provided
 }

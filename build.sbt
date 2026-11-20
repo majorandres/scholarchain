@@ -126,7 +126,7 @@ lazy val sparkAnalytics = (project in file("modules/spark"))
     name := "scholarchain-spark",
     scalaVersion := Versions.scala212,
     crossScalaVersions := Seq(Versions.scala212),
-    libraryDependencies ++= coreDependencies ++ Seq(sparkSql, slf4jApiProvided),
+    libraryDependencies ++= coreDependencies ++ Seq(sparkSql, sparkGraphx, slf4jApiProvided),
     Compile / unmanagedSourceDirectories +=
       (ThisBuild / baseDirectory).value / "modules" / "core" / "src" / "main" / "scala",
     Compile / unmanagedResourceDirectories +=
