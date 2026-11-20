@@ -1,0 +1,1283 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/README.md modules/spark/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/README.md	2026-11-19 22:18:51.815983309 -0600
++++ modules/spark/README.md	2026-11-20 09:07:44.678631664 -0600
+@@ -8,6 +8,9 @@
+ inputs: see "Local run (wave 3)" below for the command that was run and what it showed). Repair-01 changed
+ the algorithm parameters (now read from the configuration), the oversize-work labelling, the community
+ scopes, the benchmark pool and the minor findings; each is marked "(repair-01)" where it appears.
++Repair-02 (P6-13, P6-14) changed the oversize rule to per source work, added the invariant
++`job3.allOversizeWorksWithCoauthors`, made the command line overrides pass core's bounds, and made the
++session test use the session that `Main` builds; each is marked "(repair-02)".
+ 
+ ## Inputs (S1) and run identity (S9)
+ 
+@@ -127,9 +130,13 @@
+ identity resolution count once. Coauthors on a paper = team size - 1. A_r is `T_r / P_r`, computed from
+ integers, so it is reproducible. A node with no work in a window has no row for it.
+ 
+-`oversizeWorkCount` (repair-01, P6-03) is a seventh column that is not a measure: the number of the node's
+-works in the window whose team size exceeds `maxTeamSize` (`hadoop.maxTeamSize`, 50). Hadoop makes no pair
+-for such a work, so it is in no edge. The rule, stated in the manifest `methods.oversizeWorks`:
++`oversizeWorkCount` (repair-01, P6-03; rule changed in repair-02, P6-13) is a seventh column that is not a
++measure: the number of the node's works in the window that are oversize. The rule is per source work, because
++Hadoop J07 and J08 apply the cap to each source work's team: a canonical work is oversize only when **every
++source work it merges** has more than `maxTeamSize` (`hadoop.maxTeamSize`, 50) distinct author positions in
++the J09 author-papers input. Hadoop makes no pair for such a work, so it is in no edge. A canonical work that
++merges two source versions of 30 authors each is not oversize even if it has 55 distinct researcher nodes,
++because Hadoop made pairs for both versions. The rule, stated in the manifest `methods.oversizeWorks`:
+ - C_r, W_r and every graph measure (components, communities, bridges, coreness, paths) leave it out;
+ - T_r, A_r and M_r count it, because they describe the researcher's own works, not the coauthor graph;
+ - a row with `oversizeWorkCount > 0` therefore has coauthor counts that do not include those works, and its
+@@ -139,10 +146,27 @@
+   with no coauthor and nodes whose coauthors were cut by the cap. Job 3 counts the rows with oversize works
+   (`job3.metricRowsWithOversizeWorks[window=…]`).
+ 
+-The team size here is the number of distinct researcher nodes of the canonical work, the same count that T_r
+-and M_r use. Hadoop applied the cap to the source work's author count, which can be larger when two author
+-mentions of one researcher merged. A work in that gap (more source authors than distinct nodes, with the
+-distinct count at or below the cap) made no pair and is not counted as oversize. This is a known limit.
++New invariant (repair-02): `job3.allOversizeWorksWithCoauthors[window=…]`, one key per configured window, is
++the number of researchers whose works in the window are all oversize while C_r > 0. It must be 0, and it
++counts toward `allInvariantsHold`. Job 3 also writes the same number as a counter,
++`job3.researchersAllOversizeWithCoauthors[window=…]`. With `--include-oversize-pairs` the oversize works do
++make pairs, so the check does not apply and the invariant is recorded as 0.
++
++T_r and M_r still use the team size of the canonical work, the number of distinct researcher nodes, so two
++mentions merged by identity resolution count once. That number is not what the oversize label uses. The
++label uses the source works' author positions. A source work with no author-papers row has team 0 and is
++never over the cap.
++
++Known limits of the oversize label (repair-02, P6-13):
++- The cap is read from `hadoop.maxTeamSize`. The J09 `_export-manifest.json` does not record the cap that
++  J08 used. Spark's `hadoop.maxTeamSize` must therefore equal it. If the two differ, the labels are wrong.
++  The invariant above shows it when Spark's cap is the smaller one (an oversize-labelled work that has
++  pairs); it cannot show it when Spark's cap is the larger one.
++- A canonical work that merges a source version over the cap with one that is not is not labelled oversize.
++  The version over the cap made no pair. A researcher whose mention in that work comes only from that
++  version therefore has no coauthor from it, although the work is not labelled and is not in their
++  `oversizeWorkCount`. The label under-reports in that case, and the invariant cannot see it. This follows
++  from the P6-13 rule and is stated, not changed.
+ 
+ ### Job 4 (components)
+ 
+@@ -350,8 +374,9 @@
+ 
+ Community summaries, and the community size in a researcher summary, are of scope `all`. A researcher
+ summary with `oversizeWorkCount > 0` ends with a sentence that says how many works were left out of the
+-coauthor counts and why (a work with more than `maxTeamSize` authors makes no pair; it still counts in
+-publications, coauthor occurrences and the maximum). With `--include-oversize-pairs` the sentence says the
++coauthor counts and why (a work with more than `maxTeamSize` authors in every source version makes no pair;
++it still counts in publications, coauthor occurrences and the maximum). With `--include-oversize-pairs` the
++sentence says the
+ pairs were included instead. A researcher with no oversize work has the same text as before.
+ 
+ The text is a fixed template filled from computed fields and source records only. No model is called. Lists
+@@ -472,8 +497,10 @@
+ 
+ ## Limits (jobs 1 to 4, and the repair-01 additions)
+ 
+-- Oversize pair candidates are excluded by default. Teams larger than `hadoop.maxTeamSize` were not
+-  expanded in the main pair output, so their authors appear in T_r, A_r and M_r (which come from the
++- Oversize pair candidates are excluded by default. Source teams larger than `hadoop.maxTeamSize` were not
++  expanded in the main pair output, and a canonical work is labelled oversize only when all its source
++  works were (repair-02, see "Identity rules" for the rule and its two known limits, including that J09's
++  manifest does not record J08's cap). The authors of such a work appear in T_r, A_r and M_r (which come from the
+   authored table) but not in C_r and W_r (which come from the pair graph). With
+   `--include-oversize-pairs` both agree, at the price of near-cliques from one paper each. This also
+   affects coreness (job 8), the communities, the bridges and the paths, which all use the pair graph.
+@@ -538,7 +565,9 @@
+   --master local[*] --event-log-dir modules/spark/target/event-log \
+   --commit-sha <sha>"
+ # optional overrides of configured values: --effective-diameter-percentile P --max-path-hops N
+-#   --summary-list-size N --checkpoint-interval N (all are in the run ID)
++#   --summary-list-size N --checkpoint-interval N (all are in the run ID). Since repair-02 each is
++#   checked with core's bounds (ConfigLoader.validate on a copy of the configuration) before the
++#   session is built; --shuffle-partitions N must be a positive integer. A bad value stops the launch.
+ ```
+ 
+ The event log directory must exist before the run. The event log holds the stage DAGs, the partition counts
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/CanonicalBuilder.scala modules/spark/src/main/scala/org/scholarchain/spark/CanonicalBuilder.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/CanonicalBuilder.scala	2026-11-19 22:16:06.305939531 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/CanonicalBuilder.scala	2026-11-20 08:58:54.284166570 -0600
+@@ -12,6 +12,10 @@
+   *   - `workMap`: sourceWorkId, workNodeId, matchPath.
+   *   - `researchers`: one row per researcher node, resolved or not.
+   *   - `works`: one row per canonical work.
++  *   - `workOversize`: an internal table, one row per canonical work: workNodeId, sourceWorkCount,
++  *     oversizeSourceCount, oversize. A canonical work is oversize only when every source work it
++  *     merges has more than `maxTeamSize` distinct author positions in the author-papers input,
++  *     which is the quantity Hadoop J07 and J08 cap (P6-13). It is not written to the output.
+   *   - `authored`: one row per (researcher node, canonical work).
+   *   - `venues`, `topics`, `institutions`: de-duplicated by ID.
+   *   - `workTopic`, `affiliations`: validated link tables.
+@@ -22,6 +26,7 @@
+     workMap: DataFrame,
+     researchers: DataFrame,
+     works: DataFrame,
++    workOversize: DataFrame,
+     authored: DataFrame,
+     venues: DataFrame,
+     topics: DataFrame,
+@@ -313,6 +318,30 @@
+       )
+     )
+ 
++    // ---- oversize works (P6-13): per source work, its team is the number of distinct author
++    // positions in the author-papers input, which is what J07 and J08 apply the cap to. A canonical
++    // work is oversize only when every source work it merges is over the cap. A source work with no
++    // author-papers row has team 0, so it is not over the cap.
++    val sourceTeam = in.authorPapers
++      .groupBy("workId")
++      .agg(countDistinct("position").as("sourceTeamSize"))
++    val workOversize = keep(
++      rawWorks
++        .filter(col("workNodeId").isNotNull)
++        .select(col("workNodeId"), col("workId"))
++        .distinct()
++        .join(sourceTeam, Seq("workId"), "left")
++        .groupBy("workNodeId")
++        .agg(
++          count(lit(1)).as("sourceWorkCount"),
++          sum(
++            when(coalesce(col("sourceTeamSize"), lit(0L)) > ctx.params.maxTeamSize.toLong, 1L)
++              .otherwise(0L)
++          ).as("oversizeSourceCount")
++        )
++        .withColumn("oversize", col("oversizeSourceCount") === col("sourceWorkCount"))
++    )
++
+     // ---- venues, topics, institutions
+     val venues = keep(
+       stamp(
+@@ -517,6 +546,7 @@
+       workMap,
+       researchers,
+       works,
++      workOversize,
+       authored,
+       venues,
+       topics,
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/CollaborationMetrics.scala modules/spark/src/main/scala/org/scholarchain/spark/CollaborationMetrics.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/CollaborationMetrics.scala	2026-11-19 22:08:17.854154064 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/CollaborationMetrics.scala	2026-11-20 09:04:36.706708359 -0600
+@@ -15,16 +15,22 @@
+   *     `maxCoauthorWorkIds`: every work that reaches it.
+   *   - `weightedDegree` W_r: the sum of `jointPublicationCount` over the node's edges in the
+   *     window.
+-  *   - `oversizeWorkCount`: the node's works in the window whose team size exceeds
+-  *     `params.maxTeamSize` (`hadoop.maxTeamSize`). Such a work makes no coauthor pair, so it is in
+-  *     no edge: it is left out of C_r and W_r and of every graph measure, but T_r, A_r and M_r
+-  *     count it, because they describe the researcher's own works. The column makes that visible on
+-  *     each row (P6-03). The team size is the distinct researcher nodes of the canonical work, the
+-  *     same count that T_r and M_r use.
++  *   - `oversizeWorkCount`: the node's works in the window that are oversize (P6-13). A canonical
++  *     work is oversize only when every source work it merges has more than `params.maxTeamSize`
++  *     (`hadoop.maxTeamSize`) distinct author positions in the author-papers input, which is what
++  *     Hadoop J07 and J08 cap. Such a work made no coauthor pair, so it is in no edge: it is left
++  *     out of C_r and W_r and of every graph measure, but T_r, A_r and M_r count it, because they
++  *     describe the researcher's own works. The column makes that visible on each row (P6-03). The
++  *     flag is `canon.workOversize`, computed in job 1; it is not the T_r team size below.
+   *
+-  * Team size is the number of distinct researcher nodes of the canonical work (authored edges), so
+-  * a mention merged by identity resolution counts once. Every row carries its window, the metric
+-  * version and the run ID. A node with no work in the window has no row for it.
++  * T_r and M_r use the team size of the canonical work, the number of distinct researcher nodes
++  * (authored edges), so a mention merged by identity resolution counts once. Every row carries its
++  * window, the metric version and the run ID. A node with no work in the window has no row for it.
++  *
++  * Invariant `job3.allOversizeWorksWithCoauthors[window=W]` (P6-13): the number of nodes whose
++  * works in window W are all oversize while C_r > 0. It must be 0, because an oversize work made no
++  * pair. A nonzero value means the cap that Hadoop used differs from `hadoop.maxTeamSize`, or a run
++  * that read the oversize pairs (then the invariant does not apply and is recorded as 0).
+   */
+ object CollaborationMetrics {
+ 
+@@ -46,6 +52,11 @@
+         windows
+       )
+       .join(canon.works.select(col("nodeId").as("workNodeId"), col("teamSize")), Seq("workNodeId"))
++      .join(
++        canon.workOversize.select(col("workNodeId"), col("oversize")),
++        Seq("workNodeId"),
++        "left"
++      )
+       .withColumn("coauthors", col("teamSize") - 1L)
+       .persist(StorageLevel.MEMORY_AND_DISK)
+ 
+@@ -55,7 +66,7 @@
+         count(lit(1)).as("publicationCount"),
+         sum("coauthors").as("totalCoauthorOccurrences"),
+         max("coauthors").as("maxCoauthorsOnOnePaper"),
+-        sum(when(col("teamSize") > ctx.params.maxTeamSize.toLong, 1L).otherwise(0L))
++        sum(when(coalesce(col("oversize"), lit(false)), 1L).otherwise(0L))
+           .as("oversizeWorkCount")
+       )
+     val maxWorks = authoredW
+@@ -137,6 +148,35 @@
+     }
+     // sum of C_r must be twice the edge count and the sum of W_r twice the joint publications
+     report.invariant("job3.handshake.degreeSumsDifferFromEdgeTotals", handshakeFailures)
++
++    // P6-13: no node may have only oversize works and still have a coauthor. One count per window,
++    // written for every configured window (0 when the window has no row). With the oversize pairs
++    // read, an oversize work does make pairs, so the check does not apply and is recorded as 0.
++    val allOversize = allOversizeWithCoauthors(metrics)
++    ctx.windows.foreach { w =>
++      val n = allOversize.getOrElse(w.label, 0L)
++      report.count("job3.researchersAllOversizeWithCoauthors[window=" + w.label + "]", n)
++      report.invariant(
++        "job3.allOversizeWorksWithCoauthors[window=" + w.label + "]",
++        if (ctx.params.includeOversizePairs) 0L else n
++      )
++    }
+     metrics
+   }
++
++  /** Per window, the nodes whose works are all oversize while they have a coauthor. Bounded: one
++    * row per window.
++    */
++  def allOversizeWithCoauthors(metrics: DataFrame): Map[String, Long] =
++    metrics
++      .filter(
++        col("oversizeWorkCount") > 0L &&
++          col("oversizeWorkCount") === col("publicationCount") &&
++          col("distinctCoauthorCount") > 0L
++      )
++      .groupBy("window")
++      .agg(count(lit(1)).as("n"))
++      .collect() // bounded: one row per window
++      .map(r => r.getString(0) -> r.getLong(1))
++      .toMap
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/ComponentsJob.scala modules/spark/src/main/scala/org/scholarchain/spark/ComponentsJob.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/ComponentsJob.scala	2026-11-19 22:08:17.854625398 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/ComponentsJob.scala	2026-11-20 08:59:44.156575759 -0600
+@@ -159,8 +159,8 @@
+         if (!r.isNullAt(7)) report.ratio("job4.largestComponentFraction" + k, r.getDouble(7))
+         report.count("job4.singletons" + k, r.getLong(8))
+       }
+-    // P6-03: the singletons whose works in the window are all oversize (more than maxTeamSize
+-    // authors, so they made no pair). Such a node is a singleton because of the cap, not because it
++    // P6-03: the singletons whose works in the window are all oversize (every source version over
++    // maxTeamSize author positions, so they made no pair; P6-13). Such a node is a singleton because of the cap, not because it
+     // has no coauthor. Only when the node table has the oversize column (job 3's metrics).
+     if (metrics.columns.contains("oversizeWorkCount")) {
+       val onlyOversize = membership
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/MethodLimits.scala modules/spark/src/main/scala/org/scholarchain/spark/MethodLimits.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/MethodLimits.scala	2026-11-19 22:15:31.628252545 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/MethodLimits.scala	2026-11-20 08:59:29.381569534 -0600
+@@ -7,10 +7,30 @@
+   */
+ object MethodLimits {
+ 
++  val OversizeWorks: List[String] = List(
++    "The cap is read from hadoop.maxTeamSize. The J09 _export-manifest.json does not record the " +
++      "cap that Hadoop J08 used, so Spark's hadoop.maxTeamSize must equal it. If they differ the " +
++      "labels are wrong, and the invariant job3.allOversizeWorksWithCoauthors can show it, but " +
++      "only when the Spark cap is the smaller one.",
++    "The team of a source work is its number of distinct author positions in the author-papers " +
++      "input, not the number of researcher nodes of the canonical work (which can be larger " +
++      "after merging, or smaller after identity resolution).",
++    "A canonical work that merges a source version over the cap with one that is not is not " +
++      "labelled oversize. The over the cap version made no pair, so a researcher whose mention " +
++      "is only in that version has no coauthor from that work, although the work is not " +
++      "labelled and their oversizeWorkCount does not count it. The label under-reports in that " +
++      "case; the invariant cannot see it.",
++    "A source work with no author-papers row has a team of 0, so it is never over the cap, and " +
++      "a canonical work that merges it is not oversize."
++  )
++
+   val Components: List[String] = List(
+-    "Edges are unweighted and come from works with at most maxTeamSize authors. A work with more " +
+-      "authors (an oversize work) makes no pair, so a researcher whose works in the window are all " +
+-      "oversize is a singleton (see oversizeWorks and job4.singletonsWithOnlyOversizeWorks).",
++    "Edges are unweighted and come from source works with at most maxTeamSize distinct author " +
++      "positions. A canonical work whose every source work is over that cap (an oversize work) " +
++      "makes no pair, so a researcher whose works in the window are all oversize is a singleton " +
++      "(see oversizeWorks and job4.singletonsWithOnlyOversizeWorks). This holds only while the " +
++      "cap equals the one Hadoop used; the invariant job3.allOversizeWorksWithCoauthors checks " +
++      "it.",
+     "Components are per window and scope. A component ID is the smallest member node ID and is " +
+       "window-local: the same ID in two windows is not the same group.",
+     "An unresolved mention is its own node, so one researcher who stayed unresolved can appear as " +
+@@ -29,8 +49,8 @@
+     "Community IDs are window-local and scope-local. Scope resolved is a second run of the same " +
+       "method on the resolved-only subgraph, not a filter of scope all, so a resolved node can " +
+       "have a different community in the two scopes.",
+-    "A work with more than maxTeamSize authors makes no edge, so it does not influence the " +
+-      "communities (see oversizeWorks)."
++    "An oversize work (every source version over maxTeamSize) makes no edge, so it does not " +
++      "influence the communities (see oversizeWorks)."
+   )
+ 
+   val Bridges: List[String] = List(
+@@ -48,7 +68,7 @@
+   val KCore: List[String] = List(
+     "A paper with n authors gives every pair an edge, so one team is an n-clique and gives its " +
+       "members coreness of at least n - 1: a high coreness can mean one paper.",
+-    "Works with more than maxTeamSize authors (oversize works) make no pairs, so they add no " +
++    "Oversize works (every source version over maxTeamSize) make no pairs, so they add no " +
+       "clique unless include-oversize-pairs is set (see oversizeWorks).",
+     "Edges are unweighted, and coreness is per window and not comparable across windows without " +
+       "the inclusion rule.",
+@@ -86,8 +106,9 @@
+   val SemanticSummaries: List[String] = List(
+     "The selection is of the widest window only, so a researcher active in one year with a low " +
+       "overall weighted degree is not selected.",
+-    "A summary states computed values and does not interpret them. A researcher with works of more " +
+-      "than maxTeamSize authors says how many were left out of the coauthor counts.",
++    "A summary states computed values and does not interpret them. A researcher with oversize " +
++      "works (every source version over maxTeamSize) says how many were left out of the coauthor " +
++      "counts.",
+     "Community summaries and the community size in a researcher summary are of scope all.",
+     "Works of unselected researchers have no summary when the researcher split is below the number " +
+       "of researchers. Paths that job 5 did not find have none."
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala	2026-11-19 22:16:51.494450570 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala	2026-11-20 09:04:36.704369439 -0600
+@@ -3,7 +3,7 @@
+ import org.apache.hadoop.fs.Path
+ import org.apache.spark.sql.functions.col
+ import org.apache.spark.sql.{DataFrame, SaveMode, SparkSession}
+-import org.scholarchain.core.{ConfigLoader, HadoopConfig, SparkConfig}
++import org.scholarchain.core.{ConfigLoader, HadoopConfig, ScholarChainConfig, SparkConfig}
+ 
+ import java.nio.charset.StandardCharsets
+ 
+@@ -144,6 +144,7 @@
+     workMap = Iterative.cp(c.workMap),
+     researchers = Iterative.cp(c.researchers),
+     works = Iterative.cp(c.works),
++    workOversize = Iterative.cp(c.workOversize),
+     authored = Iterative.cp(c.authored),
+     venues = Iterative.cp(c.venues),
+     topics = Iterative.cp(c.topics),
+@@ -350,11 +351,18 @@
+         "maxTeamSize" -> ujson.Num(p.maxTeamSize.toDouble),
+         "column" -> ujson.Str("oversizeWorkCount"),
+         "rule" -> ujson.Str(
+-          "a work with more than maxTeamSize authors (distinct researcher nodes) makes no coauthor " +
+-            "pairs, so it is in no edge" + (if (p.includeOversizePairs)
+-                                              "; this run read the oversize pairs, so such works are in the graph"
+-                                            else "")
++          "a canonical work is oversize only when every source work it merges has more than " +
++            "maxTeamSize distinct author positions in the author-papers input (the quantity that " +
++            "Hadoop J07 and J08 cap); such a work makes no coauthor pairs, so it is in no edge" +
++            (if (p.includeOversizePairs)
++               "; this run read the oversize pairs, so such works are in the graph"
++             else "")
+         ),
++        "capSource" -> ujson.Str(
++          "hadoop.maxTeamSize; the J09 export manifest does not record the cap J08 used"
++        ),
++        "invariant" -> ujson.Str("job3.allOversizeWorksWithCoauthors"),
++        "limits" -> strings(MethodLimits.OversizeWorks),
+         "leftOutOfCoauthorCounts" -> ujson.Arr(
+           ujson.Str("distinctCoauthorCount"),
+           ujson.Str("weightedDegree"),
+@@ -551,9 +559,10 @@
+   * [--summary-list-size N] [--checkpoint-interval N] [--commit-sha SHA] [--master M]
+   * [--event-log-dir D] [--shuffle-partitions N]`. The flags in brackets that name a parameter
+   * override the configured value (`spark.diameter.percentile`, `spark.paths.maxHops`,
+-  * `spark.summaries.listSize`, `spark.checkpointInterval`). Inputs and outputs are URIs, so the
+-  * same command runs locally and on EMR (S11). Configuration comes from `ConfigLoader` (versioned
+-  * files plus `SCHOLARCHAIN_*` environment variables).
++  * `spark.summaries.listSize`, `spark.checkpointInterval`) and are validated with core's bounds
++  * before the session is built ([[Main.resolve]]). Inputs and outputs are URIs, so the same command
++  * runs locally and on EMR (S11). Configuration comes from `ConfigLoader` (versioned files plus
++  * `SCHOLARCHAIN_*` environment variables).
+   */
+ object Main {
+ 
+@@ -588,29 +597,115 @@
+   def checkpointInterval(a: Map[String, String], cfg: SparkConfig): Int =
+     a.get("checkpoint-interval").map(_.toInt).getOrElse(cfg.checkpointInterval)
+ 
+-  def main(args: Array[String]): Unit = {
+-    val a = parse(args.toList)
+-    def required(k: String): String =
+-      a.getOrElse(k, throw new IllegalArgumentException("missing --" + k))
+-    val full = ConfigLoader.loadFromProcessEnvironment()
+-    val cfg = full.spark
+-    // the checkpoint interval is read first: it is a SparkConf setting of the session
+-    val spark = SparkSupport.session(
++  /** The validated settings of one launch: the configured Spark section and the job parameters with
++    * the command line overrides applied.
++    */
++  final case class Launch(cfg: SparkConfig, params: JobParams)
++
++  /** The flags that override a validated configuration value, with the key each one overrides. A
++    * value is checked with core's own bounds (N2, P6-14).
++    */
++  val OverrideFlags: List[(String, String)] = List(
++    "effective-diameter-percentile" -> "spark.diameter.percentile",
++    "max-path-hops" -> "spark.paths.maxHops",
++    "summary-list-size" -> "spark.summaries.listSize",
++    "checkpoint-interval" -> "spark.checkpointInterval"
++  )
++
++  private def number[T](a: Map[String, String], flag: String, kind: String)(
++      f: String => T
++  ): Option[String] =
++    a.get(flag).flatMap { v =>
++      try { f(v); None }
++      catch {
++        case _: NumberFormatException => Some("--" + flag + " must be " + kind + ", was " + v)
++      }
++    }
++
++  /** Applies the command line overrides to the configuration and validates the result with core's
++    * `ConfigLoader.validate`, so the bounds are core's and are not copied here. Returns the launch
++    * settings or every violation. Nothing is built before this succeeds: `main` calls it before the
++    * SparkSession, and so before job 1. `--shuffle-partitions` is a Spark setting, not a core key,
++    * so it only has to be a positive integer.
++    */
++  def resolve(a: Map[String, String], full: ScholarChainConfig): Either[List[String], Launch] = {
++    val parseErrors = List(
++      number(a, "effective-diameter-percentile", "a number")(_.toDouble),
++      number(a, "max-path-hops", "an integer")(_.toInt),
++      number(a, "summary-list-size", "an integer")(_.toInt),
++      number(a, "checkpoint-interval", "an integer")(_.toInt),
++      number(a, "shuffle-partitions", "an integer")(_.toInt)
++    ).flatten
++    if (parseErrors.nonEmpty) Left(parseErrors)
++    else {
++      val p = params(a, full.spark, full.hadoop.maxTeamSize)
++      val candidate = full.copy(
++        spark = full.spark.copy(
++          diameterPercentile = p.effectiveDiameterPercentile,
++          pathsMaxHops = p.maxPathHops,
++          summariesListSize = p.summaryListSize,
++          checkpointInterval = p.checkpointInterval
++        )
++      )
++      val shuffle = a
++        .get("shuffle-partitions")
++        .filter(_.toInt < 1)
++        .map(v => "--shuffle-partitions must be >= 1, was " + v)
++        .toList
++      ConfigLoader.validate(candidate) ++ shuffle match {
++        case Nil => Right(Launch(full.spark, p))
++        case es  => Left(es)
++      }
++    }
++  }
++
++  /** Builds the SparkSession of a launch. The checkpoint interval is the launch's (the override or
++    * the configured value): Spark reads it at SparkContext creation, so it is set here. `extra` is
++    * for local settings of the tests.
++    */
++  def openSession(
++      a: Map[String, String],
++      launch: Launch,
++      extra: Map[String, String] = Map.empty
++  ): SparkSession =
++    SparkSupport.session(
+       "scholarchain-spark-graph",
+       a.get("master"),
+       a.get("event-log-dir"),
+       a.get("shuffle-partitions").map(_.toInt),
+-      checkpointInterval(a, cfg)
++      launch.params.checkpointInterval,
++      extra
+     )
++
++  /** Validates, then opens the session: the one path that `main` and the tests share. A bad
++    * override throws before `open` is called.
++    */
++  def start(
++      a: Map[String, String],
++      full: ScholarChainConfig,
++      open: Launch => SparkSession
++  ): (Launch, SparkSession) = {
++    val launch = resolve(a, full) match {
++      case Right(l) => l
++      case Left(es) => throw new IllegalArgumentException(es.mkString("; "))
++    }
++    (launch, open(launch))
++  }
++
++  def main(args: Array[String]): Unit = {
++    val a = parse(args.toList)
++    def required(k: String): String =
++      a.getOrElse(k, throw new IllegalArgumentException("missing --" + k))
++    val full = ConfigLoader.loadFromProcessEnvironment()
++    val (launch, spark) = start(a, full, openSession(a, _))
+     try {
+-      val jobParams = params(a, cfg, full.hadoop.maxTeamSize)
+       val r = Pipeline.execute(
+         spark,
+-        cfg,
++        launch.cfg,
+         required("j09"),
+         required("er"),
+         required("out"),
+-        jobParams,
++        launch.params,
+         a.get("commit-sha")
+       )
+       println("run " + r.ctx.runId + ", all invariants hold: " + r.report.allInvariantsHold)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala	2026-11-19 22:16:50.627650572 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala	2026-11-20 09:03:04.492817447 -0600
+@@ -42,8 +42,10 @@
+   *     `spark.checkpointInterval`. Spark reads it when the session is created, so [[Main]] reads it
+   *     before it builds the session.
+   *   - `maxTeamSize`: the cap that Hadoop applied when it made the pairs (`hadoop.maxTeamSize`): a
+-  *     work with more authors made no coauthor pair. Job 3 uses it to count the oversize works of
+-  *     each researcher (`oversizeWorkCount`).
++  *     source work with more distinct author positions made no coauthor pair. Job 1 uses it to
++  *     label a canonical work oversize when every source work it merges is over the cap, and job 3
++  *     counts those works per researcher (`oversizeWorkCount`). The J09 export manifest does not
++  *     record the cap that J08 used, so this value must equal it (P6-13).
+   */
+ final case class JobParams(
+     includeOversizePairs: Boolean,
+@@ -242,10 +244,13 @@
+       master: Option[String],
+       eventLogDir: Option[String],
+       shufflePartitions: Option[Int],
+-      checkpointInterval: Int
++      checkpointInterval: Int,
++      extra: Map[String, String] = Map.empty
+   ): SparkSession = {
+     val b = SparkSession.builder().appName(appName)
+     sparkConf(checkpointInterval).foreach { case (k, v) => b.config(k, v) }
++    // `extra` is for local settings (tests); it cannot replace the checkpoint interval
++    (extra -- sparkConf(checkpointInterval).keys).foreach { case (k, v) => b.config(k, v) }
+     master.foreach(m => b.master(m))
+     eventLogDir.foreach { d =>
+       b.config("spark.eventLog.enabled", "true")
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/SemanticSummaries.scala modules/spark/src/main/scala/org/scholarchain/spark/SemanticSummaries.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/main/scala/org/scholarchain/spark/SemanticSummaries.scala	2026-11-19 22:11:58.820617667 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/SemanticSummaries.scala	2026-11-20 09:04:36.705743468 -0600
+@@ -90,10 +90,11 @@
+ 
+   private def ids(items: Column): Column = transform(items, x => x.getField("id"))
+ 
+-  /** The sentence that labels a researcher's oversize works (P6-03), empty when there are none. A
+-    * work with more than `maxTeamSize` authors made no coauthor pair, so the coauthor counts leave
+-    * it out; the sentence says how many works that is and why. With `includeOversizePairs` the
+-    * pairs were read, so the sentence says that instead and claims no exclusion.
++  /** The sentence that labels a researcher's oversize works (P6-03, P6-13), empty when there are
++    * none. A work is oversize when every source version of it has more than `maxTeamSize` authors.
++    * Hadoop made no coauthor pair for such a work, so the coauthor counts leave it out; the
++    * sentence says how many works that is and why. With `includeOversizePairs` the pairs were read,
++    * so the sentence says that instead and claims no exclusion.
+     */
+   private def oversizeNote(ctx: RunContext): Column = {
+     val max = ctx.params.maxTeamSize
+@@ -101,12 +102,15 @@
+       if (ctx.params.includeOversizePairs)
+         " (their pairs were included in the coauthor counts)."
+       else
+-        " (a work that large makes no coauthor pairs, so it adds nothing to the distinct " +
++        " (such a work makes no coauthor pairs, so it adds nothing to the distinct " +
+           "coauthors, the weighted degree or the graph measures; it still counts in " +
+           "publications, coauthor occurrences and the maximum)."
+     val head =
+-      if (ctx.params.includeOversizePairs) " Works with more than " + max + " authors: "
+-      else " Works with more than " + max + " authors left out of the coauthor counts: "
++      if (ctx.params.includeOversizePairs)
++        " Works with more than " + max + " authors in every source version: "
++      else
++        " Works with more than " + max +
++          " authors in every source version, left out of the coauthor counts: "
+     when(
+       col("oversizeWorkCount") > 0L,
+       concat(lit(head), col("oversizeWorkCount").cast("string"), lit(tail))
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala	2026-11-19 22:16:26.801139460 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala	2026-11-20 09:04:37.216032733 -0600
+@@ -411,31 +411,43 @@
+ /** One local Spark session for all specs of the forked test JVM. */
+ object SparkTest {
+ 
++  /** The command line of the test session: the real entry point's own arguments, with a checkpoint
++    * interval that differs from the configured 5, so a regression of the main path to a literal or
++    * to the configured value is visible in the session (S2, N4).
++    */
++  val sessionArgs: Map[String, String] =
++    Map("master" -> "local[2]", "shuffle-partitions" -> "2", "checkpoint-interval" -> "7")
++
++  /** Local settings of the test session, passed as the `extra` of the real session builder. */
++  private val localConf: Map[String, String] = Map(
++    "spark.ui.enabled" -> "false",
++    "spark.default.parallelism" -> "2",
++    // fixture-sized data: plan compilation, not data, is the cost, so keep the plans cheap
++    "spark.sql.adaptive.enabled" -> "false",
++    "spark.sql.codegen.wholeStage" -> "false",
++    // wave 2: the jobs run many small joins. Broadcast joins start one extra Spark job each (and
++    // can nest), which dominates the time on fixture data, so the test session turns them off.
++    // The window table is still broadcast by an explicit hint, and production keeps the default.
++    "spark.sql.autoBroadcastJoinThreshold" -> "-1",
++    // the status store keeps the plan text of every query; the iterative jobs run thousands
++    "spark.sql.ui.retainedExecutions" -> "3",
++    "spark.ui.retainedJobs" -> "10",
++    "spark.ui.retainedStages" -> "10"
++  )
++
++  /** The launch settings and the session, both made by `Main.start`, the function that `Main.main`
++    * calls (S2, N4).
++    */
++  private lazy val started: (Main.Launch, SparkSession) =
++    Main.start(sessionArgs, fullConfig, l => Main.openSession(sessionArgs, l, localConf))
++
++  def launch: Main.Launch = started._1
++
++  /** The full versioned configuration (valid), for tests of the launch path. */
++  def full: ScholarChainConfig = fullConfig
++
+   lazy val spark: SparkSession = {
+-    val s = SparkSession
+-      .builder()
+-      .master("local[2]")
+-      .appName("scholarchain-spark-tests")
+-      .config("spark.ui.enabled", "false")
+-      .config("spark.sql.shuffle.partitions", "2")
+-      .config("spark.default.parallelism", "2")
+-      // fixture-sized data: plan compilation, not data, is the cost, so keep the plans cheap
+-      .config("spark.sql.adaptive.enabled", "false")
+-      .config("spark.sql.codegen.wholeStage", "false")
+-      // wave 2: the jobs run many small joins. Broadcast joins start one extra Spark job each (and
+-      // can nest), which dominates the time on fixture data, so the test session turns them off.
+-      // The window table is still broadcast by an explicit hint, and production keeps the default.
+-      .config("spark.sql.autoBroadcastJoinThreshold", "-1")
+-      // the status store keeps the plan text of every query; the iterative jobs run thousands
+-      .config("spark.sql.ui.retainedExecutions", "3")
+-      .config("spark.ui.retainedJobs", "10")
+-      .config("spark.ui.retainedStages", "10")
+-      .config(
+-        "spark.graphx.pregel.checkpointInterval",
+-        SparkSupport
+-          .sparkConf(fullConfig.spark.checkpointInterval)("spark.graphx.pregel.checkpointInterval")
+-      )
+-      .getOrCreate()
++    val s = started._2
+     s.sparkContext.setLogLevel("ERROR")
+     s
+   }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/MiniFixtures.scala modules/spark/src/test/scala/org/scholarchain/spark/MiniFixtures.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/MiniFixtures.scala	2026-11-19 22:08:18.816484896 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/MiniFixtures.scala	2026-11-20 09:04:37.217054233 -0600
+@@ -54,6 +54,57 @@
+ 
+   def oversizeParts: Parts = parts(oversizeWorks, 3)
+ 
++  /** The oversize fixture, but with the pairs of every team up to 10 authors, as if J08 had used a
++    * larger cap than the Spark run's `maxTeamSize = 3` (the cap mismatch of P6-13). X1 and X2 are
++    * labelled oversize by Spark and still have pairs.
++    */
++  def capMismatchParts: Parts = parts(oversizeWorks, 10)
++
++  // ---- merged works (P6-13, N1) ---------------------------------------------------------------
++
++  /** Works of the merged-work fixture, with the cap `maxTeamSize = 3`. All are in 2024. A source
++    * team is its number of distinct author positions, which is what Hadoop caps.
++    * {{{
++    *   M1a  -> canonical M1   R01 R02 R03       3 positions, pairs R01-R02 R01-R03 R02-R03
++    *   M1b  -> canonical M1   R01 R04 R05       3 positions, pairs R01-R04 R01-R05 R04-R05
++    *   Z1a  -> canonical Z1   R06 R07 R08 R09   4 positions, no pair
++    *   Z1b  -> canonical Z1   R06 R07 R08 R10   4 positions, no pair
++    *   D1   -> canonical D1   R11 R12a R12b R01 4 positions (R12a and R12b are one researcher),
++    *                          3 researcher nodes, no pair
++    * }}}
++    * M1 merges two sources of 3 positions each (5 researcher nodes together): not oversize. Z1
++    * merges two sources of 4 positions: oversize. D1 has one source of 4 positions but 3 nodes:
++    * oversize, because Hadoop counted positions.
++    */
++  val mergedWorks: List[SW] = List(
++    SW(W("M1a"), W("M1"), Some(2024), S1, true, List(mem(1, "M1a"), mem(2, "M1a"), mem(3, "M1a"))),
++    SW(W("M1b"), W("M1"), Some(2024), S1, true, List(mem(1, "M1b"), mem(4, "M1b"), mem(5, "M1b"))),
++    SW(W("Z1a"), W("Z1"), Some(2024), S1, true, (6 to 9).toList.map(mem(_, "Z1a"))),
++    SW(
++      W("Z1b"),
++      W("Z1"),
++      Some(2024),
++      S1,
++      true,
++      List(6, 7, 8, 10).map(mem(_, "Z1b"))
++    ),
++    SW(
++      W("D1"),
++      W("D1"),
++      Some(2024),
++      S1,
++      true,
++      List(
++        mem(11, "D1"),
++        M(mid("R12a-D1"), r(12), "Rae Twelve"),
++        M(mid("R12b-D1"), r(12), "R. Twelve"),
++        mem(1, "D1")
++      )
++    )
++  )
++
++  def mergedParts: Parts = parts(mergedWorks, 3)
++
+   // ---- reject reasons that the main fixture does not reach (finding 11) --------------------
+ 
+   val orcidSubject: String = "orcid:0000-0000-0000-0001"
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/R2OversizeSpec.scala modules/spark/src/test/scala/org/scholarchain/spark/R2OversizeSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/R2OversizeSpec.scala	2026-11-19 22:08:18.814111169 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/R2OversizeSpec.scala	2026-11-20 08:59:58.878296038 -0600
+@@ -133,7 +133,10 @@
+     assertEquals(c("job4.singletonsWithOnlyOversizeWorks[window=2024,scope=resolved]"), 3L)
+   }
+ 
+-  private val note = " Works with more than 3 authors left out of the coauthor counts: "
++  // S2 (P6-13): the sentence names the per-source rule. This head, the two "such a work" tails and
++  // the include-oversize-pairs sentence below are the only expectations of this spec that changed.
++  private val note =
++    " Works with more than 3 authors in every source version, left out of the coauthor counts: "
+ 
+   private def text(nodeId: String): String =
+     rows(
+@@ -150,7 +153,7 @@
+         "Maximum coauthors on one paper: 4. Weighted degree: 0. Component size: 1. " +
+         "Community size: 1. Coreness: 0. Cross-community degree: 0. " +
+         "Participation coefficient: n/a. Top coauthors by joint publications: none." +
+-        note + "2 (a work that large makes no coauthor pairs, so it adds nothing to the " +
++        note + "2 (such a work makes no coauthor pairs, so it adds nothing to the " +
+         "distinct coauthors, the weighted degree or the graph measures; it still counts in " +
+         "publications, coauthor occurrences and the maximum)."
+     )
+@@ -164,7 +167,7 @@
+         "Community size: 3. Coreness: 1. Cross-community degree: 0. " +
+         "Participation coefficient: 0.000. " +
+         "Top coauthors by joint publications: Researcher 05 (1), Researcher 06 (1)." +
+-        note + "2 (a work that large makes no coauthor pairs, so it adds nothing to the " +
++        note + "2 (such a work makes no coauthor pairs, so it adds nothing to the " +
+         "distinct coauthors, the weighted degree or the graph measures; it still counts in " +
+         "publications, coauthor occurrences and the maximum)."
+     )
+@@ -203,7 +206,8 @@
+     assert(!t.contains("left out"), t)
+     assert(
+       t.endsWith(
+-        " Works with more than 3 authors: 2 (their pairs were included in the coauthor counts)."
++        " Works with more than 3 authors in every source version: 2 (their pairs were included " +
++          "in the coauthor counts)."
+       ),
+       t
+     )
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/R4Tools.scala modules/spark/src/test/scala/org/scholarchain/spark/R4Tools.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/R4Tools.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/R4Tools.scala	2026-11-20 10:35:15.301815669 -0600
+@@ -0,0 +1,234 @@
++package org.scholarchain.spark
++
++import org.apache.spark.sql.SparkSession
++
++import java.nio.file.Paths
++
++/** Repair-02 wave S3: the comparisons of the r4 run against r3 that `CompareR3` does not cover.
++  * `CompareR3` itself works for r3 against r4 unchanged, because both runs have the same schemas,
++  * so it applies no projection. This tool reads two output roots and writes bounded results only:
++  * every query is an aggregate or has a LIMIT, and no full table is collected on the driver.
++  *
++  *   - `oversize-*`: the `oversizeWorkCount` of every metrics row, r3 against r4, per window: how
++  *     many rows changed, the direction, whether any other metrics column changed, and whether
++  *     every changed row belongs to a researcher who authored a multi-source canonical work (a work
++  *     node with more than one source work ID);
++  *   - `all-oversize-*`: per window, the researchers whose works are all oversize (for r3 and r4);
++  *   - `resolved-communities-*`: the rows of `scope = resolved` in the four communities tables, r3
++  *     against r4, as multiset differences;
++  *   - `counters.json`: the manifest counters, ratios and invariants key by key, labelled `first`
++  *     (r3) and `second` (r4), with the keys that changed and the keys that are new.
++  *
++  * Args: `<out-first> <out-second> <outDir>`.
++  */
++object R4Hand {
++
++  private def view(spark: SparkSession, run: java.nio.file.Path, t: String, c: String, n: String) =
++    spark.read
++      .option("basePath", run.resolve(t).toString)
++      .parquet(run.resolve(t).resolve(c).toString)
++      .createOrReplaceTempView(n)
++
++  private def keyDiff(a: ujson.Value, b: ujson.Value): ujson.Obj = {
++    val ma = a.objOpt.map(_.toMap).getOrElse(Map.empty[String, ujson.Value])
++    val mb = b.objOpt.map(_.toMap).getOrElse(Map.empty[String, ujson.Value])
++    val changed = (ma.keySet intersect mb.keySet).toList.sorted.filter(k => ma(k) != mb(k))
++    ujson.Obj(
++      "keysFirst" -> ma.size.toDouble,
++      "keysSecond" -> mb.size.toDouble,
++      "equalKeys" -> (ma.keySet intersect mb.keySet).count(k => ma(k) == mb(k)).toDouble,
++      "onlyInFirst" -> ujson.Arr.from(
++        (ma.keySet -- mb.keySet).toList.sorted.map(k => ujson.Obj("key" -> k, "value" -> ma(k)))
++      ),
++      "onlyInSecond" -> ujson.Arr.from(
++        (mb.keySet -- ma.keySet).toList.sorted.map(k => ujson.Obj("key" -> k, "value" -> mb(k)))
++      ),
++      "valueChanged" -> ujson.Arr.from(
++        changed.map(k => ujson.Obj("key" -> k, "first" -> ma(k), "second" -> mb(k)))
++      )
++    )
++  }
++
++  def main(args: Array[String]): Unit = {
++    val spark = SparkSession.builder().appName("r4-hand").master("local[*]").getOrCreate()
++    spark.sparkContext.setLogLevel("WARN")
++    try {
++      val run1 = Wave3Fs.runDir(Paths.get(args(0)))
++      val run2 = Wave3Fs.runDir(Paths.get(args(1)))
++      val outDir = Paths.get(args(2))
++      List(("1", run1), ("2", run2)).foreach { case (s, r) =>
++        view(spark, r, "metrics", "type=collaboration", "m" + s)
++        view(spark, r, "nodes", "type=work", "w" + s)
++        view(spark, r, "edges", "type=authored", "a" + s)
++        view(spark, r, "semantic-summaries", "summaryType=researcher", "s" + s)
++        List("community", "membership", "cross-edges", "summary").foreach { t =>
++          view(spark, r, "communities", "type=" + t, "c" + s + "_" + t.replace("-", "_"))
++        }
++      }
++      // multi-source canonical works, and the researchers who authored one (per window: in-window).
++      spark
++        .sql(
++          "SELECT a.researcherNodeId, a.year FROM a2 a JOIN w2 w ON a.workNodeId = w.nodeId " +
++            "WHERE size(w.sourceWorkIds) > 1"
++        )
++        .createOrReplaceTempView("multi_authors")
++      spark
++        .sql(
++          "SELECT DISTINCT researcherNodeId FROM multi_authors"
++        )
++        .createOrReplaceTempView("multi_authors_any")
++
++      def run(name: String, sql: String): Unit = {
++        val rows = spark.sql(sql).limit(5000).toJSON.collect()
++        Wave3Fs.write(outDir.resolve(name + ".jsonl"), rows.mkString("\n") + "\n")
++        println(name + ": " + rows.length + " rows")
++      }
++
++      val joined =
++        "FROM m1 a JOIN m2 b ON a.window = b.window AND a.nodeId = b.nodeId"
++      run(
++        "metrics-row-counts",
++        "SELECT window, 'first' AS run, count(1) AS rows FROM m1 GROUP BY window UNION ALL " +
++          "SELECT window, 'second', count(1) FROM m2 GROUP BY window ORDER BY window, run"
++      )
++      val stripped = (c: String) => "regexp_replace(" + c + ", ' Works with more than.*$', '')"
++      run(
++        "researcher-summary-trace",
++        "SELECT b.window AS window, count(1) AS joined, " +
++          "sum(CASE WHEN a.text <> b.text THEN 1 ELSE 0 END) AS textDiffers, " +
++          "sum(CASE WHEN " + stripped("a.text") + " <> " + stripped(
++            "b.text"
++          ) + " THEN 1 ELSE 0 END) AS textDiffersBeforeOversizeSentence, " +
++          "sum(CASE WHEN a.text <> b.text AND m.oversizeFirst <> m.oversizeSecond THEN 1 ELSE 0 END) AS differsAndOversizeCountChanged, " +
++          "sum(CASE WHEN a.text <> b.text AND m.oversizeFirst = m.oversizeSecond AND m.oversizeSecond > 0 THEN 1 ELSE 0 END) AS differsOversizeCountUnchangedPositive, " +
++          "sum(CASE WHEN a.text <> b.text AND m.oversizeFirst = m.oversizeSecond AND m.oversizeSecond = 0 THEN 1 ELSE 0 END) AS differsWithNoOversizeAnywhere, " +
++          "sum(CASE WHEN a.text = b.text AND m.oversizeFirst <> m.oversizeSecond THEN 1 ELSE 0 END) AS textEqualButOversizeChanged, " +
++          "sum(CASE WHEN a.text = b.text AND m.oversizeSecond > 0 THEN 1 ELSE 0 END) AS textEqualButOversizePositive, " +
++          "sum(CASE WHEN a.text <> b.text AND m.oversizeFirst > 0 AND m.oversizeSecond = 0 THEN 1 ELSE 0 END) AS sentenceDropped, " +
++          "sum(CASE WHEN a.text <> b.text AND m.oversizeFirst > 0 AND m.oversizeSecond > 0 THEN 1 ELSE 0 END) AS sentenceReworded, " +
++          "sum(CASE WHEN a.text <> b.text AND m.oversizeFirst = 0 AND m.oversizeSecond > 0 THEN 1 ELSE 0 END) AS sentenceAdded, " +
++          "sum(CASE WHEN a.selectionRank <> b.selectionRank THEN 1 ELSE 0 END) AS rankChanged, " +
++          "sum(CASE WHEN a.text = b.text AND a.contentHash <> b.contentHash THEN 1 ELSE 0 END) AS sameTextDifferentHash, " +
++          "sum(CASE WHEN a.text <> b.text AND a.contentHash = b.contentHash THEN 1 ELSE 0 END) AS differentTextSameHash, " +
++          "(SELECT count(1) FROM s1) AS subjectsFirstAllWindows, (SELECT count(1) FROM s2) AS subjectsSecondAllWindows " +
++          "FROM s1 a JOIN s2 b ON a.subjectId = b.subjectId AND a.window = b.window " +
++          "LEFT JOIN (SELECT x.nodeId, x.window, x.oversizeWorkCount AS oversizeFirst, y.oversizeWorkCount AS oversizeSecond " +
++          "FROM m1 x JOIN m2 y ON x.nodeId = y.nodeId AND x.window = y.window) m ON m.nodeId = b.subjectId AND m.window = b.window " +
++          "GROUP BY b.window ORDER BY b.window"
++      )
++      run(
++        "researcher-summary-subjects",
++        "SELECT (SELECT count(1) FROM s1 a LEFT ANTI JOIN s2 b ON a.subjectId = b.subjectId AND a.window = b.window) AS onlyFirst, " +
++          "(SELECT count(1) FROM s2 b LEFT ANTI JOIN s1 a ON a.subjectId = b.subjectId AND a.window = b.window) AS onlySecond"
++      )
++      run(
++        "researcher-summary-samples",
++        "SELECT b.window AS window, b.subjectId AS subjectId, m.oversizeFirst AS oversizeFirst, m.oversizeSecond AS oversizeSecond, " +
++          "a.text AS textFirst, b.text AS textSecond " +
++          "FROM s1 a JOIN s2 b ON a.subjectId = b.subjectId AND a.window = b.window " +
++          "LEFT JOIN (SELECT x.nodeId, x.window, x.oversizeWorkCount AS oversizeFirst, y.oversizeWorkCount AS oversizeSecond " +
++          "FROM m1 x JOIN m2 y ON x.nodeId = y.nodeId AND x.window = y.window) m ON m.nodeId = b.subjectId AND m.window = b.window " +
++          "WHERE a.text <> b.text ORDER BY b.window, b.subjectId LIMIT 6"
++      )
++      run(
++        "oversize-rows-per-window",
++        "SELECT b.window AS window, count(1) AS joinedRows, " +
++          "sum(CASE WHEN a.oversizeWorkCount <> b.oversizeWorkCount THEN 1 ELSE 0 END) AS rowsChanged, " +
++          "sum(CASE WHEN b.oversizeWorkCount < a.oversizeWorkCount THEN 1 ELSE 0 END) AS decreased, " +
++          "sum(CASE WHEN b.oversizeWorkCount > a.oversizeWorkCount THEN 1 ELSE 0 END) AS increased, " +
++          "sum(CASE WHEN b.oversizeWorkCount = 0 AND a.oversizeWorkCount > 0 THEN 1 ELSE 0 END) AS toZero, " +
++          "sum(a.oversizeWorkCount) AS incidencesFirst, sum(b.oversizeWorkCount) AS incidencesSecond, " +
++          "sum(a.oversizeWorkCount - b.oversizeWorkCount) AS netDecrease, " +
++          "max(a.oversizeWorkCount) AS maxFirst, max(b.oversizeWorkCount) AS maxSecond " +
++          joined + " GROUP BY b.window ORDER BY b.window"
++      )
++      run(
++        "metrics-other-columns-changed",
++        "SELECT b.window AS window, count(1) AS joinedRows, " +
++          "sum(CASE WHEN NOT (a.resolved <=> b.resolved AND a.publicationCount <=> b.publicationCount " +
++          "AND a.distinctCoauthorCount <=> b.distinctCoauthorCount AND a.totalCoauthorOccurrences <=> b.totalCoauthorOccurrences " +
++          "AND a.averageCoauthorsPerPaper <=> b.averageCoauthorsPerPaper AND a.maxCoauthorsOnOnePaper <=> b.maxCoauthorsOnOnePaper " +
++          "AND a.maxCoauthorWorkIds <=> b.maxCoauthorWorkIds AND a.weightedDegree <=> b.weightedDegree " +
++          "AND a.windowStart <=> b.windowStart AND a.windowEnd <=> b.windowEnd AND a.metricVersion <=> b.metricVersion) " +
++          "THEN 1 ELSE 0 END) AS rowsWithOtherColumnChanged, " +
++          "sum(CASE WHEN a.metricVersion <> b.metricVersion THEN 1 ELSE 0 END) AS metricVersionChanged, " +
++          "sum(CASE WHEN a.runId <> b.runId THEN 1 ELSE 0 END) AS runIdChanged, " +
++          "min(a.metricVersion) AS metricVersionFirst, max(b.metricVersion) AS metricVersionSecond " +
++          joined + " GROUP BY b.window ORDER BY b.window"
++      )
++      run(
++        "oversize-changed-rows-vs-multi-source-works",
++        "SELECT b.window AS window, count(1) AS changedRows, " +
++          "sum(CASE WHEN m.researcherNodeId IS NOT NULL THEN 1 ELSE 0 END) AS changedRowsAuthoringAnyMultiSourceWork, " +
++          "sum(CASE WHEN m.researcherNodeId IS NULL THEN 1 ELSE 0 END) AS changedRowsWithoutMultiSourceWork, " +
++          "sum(CASE WHEN a.oversizeWorkCount < b.oversizeWorkCount THEN 1 ELSE 0 END) AS changedUpward " +
++          joined + " LEFT JOIN multi_authors_any m ON m.researcherNodeId = b.nodeId " +
++          "WHERE a.oversizeWorkCount <> b.oversizeWorkCount GROUP BY b.window ORDER BY b.window"
++      )
++      run(
++        "oversize-changed-rows-in-window-multi-source",
++        "SELECT t.window AS window, count(1) AS changedRows, " +
++          "sum(CASE WHEN t.inWin > 0 THEN 1 ELSE 0 END) AS changedRowsWithMultiSourceWorkInWindow, " +
++          "sum(CASE WHEN t.inWin = 0 THEN 1 ELSE 0 END) AS changedRowsWithoutInWindow " +
++          "FROM (SELECT b.window AS window, b.nodeId AS nodeId, " +
++          "sum(CASE WHEN ma.year BETWEEN b.windowStart AND b.windowEnd THEN 1 ELSE 0 END) AS inWin " +
++          joined + " LEFT JOIN multi_authors ma ON ma.researcherNodeId = b.nodeId " +
++          "WHERE a.oversizeWorkCount <> b.oversizeWorkCount GROUP BY b.window, b.nodeId) t " +
++          "GROUP BY t.window ORDER BY t.window"
++      )
++      run(
++        "oversize-change-histogram",
++        "SELECT b.window AS window, a.oversizeWorkCount AS first, b.oversizeWorkCount AS second, count(1) AS rows " +
++          joined + " WHERE a.oversizeWorkCount <> b.oversizeWorkCount " +
++          "GROUP BY b.window, a.oversizeWorkCount, b.oversizeWorkCount ORDER BY b.window, rows DESC LIMIT 200"
++      )
++      run(
++        "oversize-change-samples",
++        "SELECT b.window AS window, b.nodeId AS nodeId, b.publicationCount AS publicationCount, " +
++          "a.oversizeWorkCount AS first, b.oversizeWorkCount AS second " +
++          joined + " WHERE a.oversizeWorkCount <> b.oversizeWorkCount ORDER BY b.window, b.nodeId LIMIT 20"
++      )
++      run(
++        "all-oversize-researchers-per-window",
++        "SELECT window, 'first' AS run, count(1) AS metricRows, " +
++          "sum(CASE WHEN oversizeWorkCount > 0 AND oversizeWorkCount = publicationCount THEN 1 ELSE 0 END) AS allWorksOversize, " +
++          "sum(CASE WHEN oversizeWorkCount > 0 AND oversizeWorkCount = publicationCount AND distinctCoauthorCount > 0 THEN 1 ELSE 0 END) AS allWorksOversizeWithCoauthors, " +
++          "sum(CASE WHEN oversizeWorkCount > 0 THEN 1 ELSE 0 END) AS rowsWithOversizeWorks, sum(oversizeWorkCount) AS incidences FROM m1 GROUP BY window " +
++          "UNION ALL " +
++          "SELECT window, 'second', count(1), " +
++          "sum(CASE WHEN oversizeWorkCount > 0 AND oversizeWorkCount = publicationCount THEN 1 ELSE 0 END), " +
++          "sum(CASE WHEN oversizeWorkCount > 0 AND oversizeWorkCount = publicationCount AND distinctCoauthorCount > 0 THEN 1 ELSE 0 END), " +
++          "sum(CASE WHEN oversizeWorkCount > 0 THEN 1 ELSE 0 END), sum(oversizeWorkCount) FROM m2 GROUP BY window ORDER BY window, run"
++      )
++      List("community", "membership", "cross_edges", "summary").foreach { t =>
++        val f = "c1_" + t
++        val s = "c2_" + t
++        val cols = spark.table(f).columns.map(c => "`" + c + "`").mkString(", ")
++        run(
++          "resolved-communities-" + t.replace("_", "-"),
++          "SELECT (SELECT count(1) FROM " + f + " WHERE scope = 'resolved') AS rowsFirst, " +
++            "(SELECT count(1) FROM " + s + " WHERE scope = 'resolved') AS rowsSecond, " +
++            "(SELECT count(1) FROM (SELECT " + cols + " FROM " + f + " WHERE scope = 'resolved' EXCEPT ALL SELECT " + cols + " FROM " + s + " WHERE scope = 'resolved') x) AS onlyInFirst, " +
++            "(SELECT count(1) FROM (SELECT " + cols + " FROM " + s + " WHERE scope = 'resolved' EXCEPT ALL SELECT " + cols + " FROM " + f + " WHERE scope = 'resolved') y) AS onlyInSecond"
++        )
++      }
++      val m1 = ujson.read(Wave3Fs.read(run1.resolve("run-manifest.json")))
++      val m2 = ujson.read(Wave3Fs.read(run2.resolve("run-manifest.json")))
++      def sec(m: ujson.Value, k: String): ujson.Value = m.obj.getOrElse(k, ujson.Null)
++      val result = ujson.Obj(
++        "runIdFirst" -> m1("runId").str,
++        "runIdSecond" -> m2("runId").str,
++        "runIdsEqual" -> (m1("runId").str == m2("runId").str),
++        "allInvariantsHoldFirst" -> sec(m1, "allInvariantsHold"),
++        "allInvariantsHoldSecond" -> sec(m2, "allInvariantsHold"),
++        "counters" -> keyDiff(sec(m1, "counters"), sec(m2, "counters")),
++        "ratios" -> keyDiff(sec(m1, "ratios"), sec(m2, "ratios")),
++        "invariantFailures" -> keyDiff(sec(m1, "invariantFailures"), sec(m2, "invariantFailures")),
++        "inputs" -> keyDiff(sec(m1, "inputs"), sec(m2, "inputs")),
++        "configuration" -> keyDiff(sec(m1, "configuration"), sec(m2, "configuration")),
++        "timingsMillis" -> keyDiff(sec(m1, "timingsMillis"), sec(m2, "timingsMillis"))
++      )
++      Wave3Fs.write(outDir.resolve("manifest-keys.json"), ujson.write(result, indent = 2) + "\n")
++    } finally spark.stop()
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/S2LaunchSpec.scala modules/spark/src/test/scala/org/scholarchain/spark/S2LaunchSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/S2LaunchSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/S2LaunchSpec.scala	2026-11-20 09:04:37.216606397 -0600
+@@ -0,0 +1,120 @@
++package org.scholarchain.spark
++
++/** Repair-02, wave S2, items 2 and 3 (P6-14).
++  *
++  * N2: the command line overrides `--checkpoint-interval`, `--max-path-hops`,
++  * `--effective-diameter-percentile` and `--summary-list-size` go through core's own bounds
++  * (`ConfigLoader.validate` on a copy of the configuration), and `--shuffle-partitions` through a
++  * positivity check. A bad value fails in `Main.resolve`, before any session or job.
++  *
++  * N4: the shared test session is built by `Main.start`, the function `Main.main` calls, from the
++  * arguments in [[SparkTest.sessionArgs]], whose checkpoint interval (7) differs from the
++  * configured one (5).
++  */
++class S2LaunchSpec extends munit.FunSuite {
++
++  private def resolve(args: String*): Either[List[String], Main.Launch] =
++    Main.resolve(Main.parse(args.toList), SparkTest.full)
++
++  private def errors(args: String*): List[String] = resolve(args: _*) match {
++    case Left(es) => es
++    case Right(l) => fail("expected the override to be rejected, got " + l.params)
++  }
++
++  test("N2: --checkpoint-interval 0 and -1 are rejected with core's message") {
++    assert(errors("--checkpoint-interval", "0").exists(_.contains("spark.checkpointInterval")))
++    assert(errors("--checkpoint-interval", "-1").exists(_.contains("spark.checkpointInterval")))
++  }
++
++  test("N2: --max-path-hops 0 is rejected with core's message") {
++    assert(errors("--max-path-hops", "0").exists(_.contains("spark.paths.maxHops")))
++  }
++
++  test("N2: --effective-diameter-percentile 1.5 and 0 are rejected with core's message") {
++    assert(
++      errors("--effective-diameter-percentile", "1.5").exists(
++        _.contains("spark.diameter.percentile")
++      )
++    )
++    assert(
++      errors("--effective-diameter-percentile", "0").exists(
++        _.contains("spark.diameter.percentile")
++      )
++    )
++  }
++
++  test("N2: --summary-list-size 0 is rejected with core's message") {
++    assert(errors("--summary-list-size", "0").exists(_.contains("spark.summaries.listSize")))
++  }
++
++  test("N2: --shuffle-partitions 0 is rejected") {
++    assert(errors("--shuffle-partitions", "0").exists(_.contains("--shuffle-partitions")))
++  }
++
++  test("N2: a value that is not a number is reported with its flag, not as a stack trace") {
++    assert(errors("--max-path-hops", "abc").exists(_.contains("--max-path-hops")))
++    assert(errors("--effective-diameter-percentile", "x").exists(_.contains("percentile")))
++    assert(errors("--checkpoint-interval", "1.5").exists(_.contains("--checkpoint-interval")))
++  }
++
++  test("N2: every bad override is reported, not only the first") {
++    val es =
++      errors("--checkpoint-interval", "0", "--max-path-hops", "0", "--summary-list-size", "0")
++    assert(es.exists(_.contains("spark.checkpointInterval")), es.toString)
++    assert(es.exists(_.contains("spark.paths.maxHops")), es.toString)
++    assert(es.exists(_.contains("spark.summaries.listSize")), es.toString)
++  }
++
++  test("N2: a valid override still works and reaches the job parameters") {
++    val l = resolve(
++      "--checkpoint-interval",
++      "9",
++      "--max-path-hops",
++      "2",
++      "--effective-diameter-percentile",
++      "0.5",
++      "--summary-list-size",
++      "5",
++      "--shuffle-partitions",
++      "4"
++    ) match {
++      case Right(x) => x
++      case Left(es) => fail(es.toString)
++    }
++    assertEquals(l.params.checkpointInterval, 9)
++    assertEquals(l.params.maxPathHops, 2)
++    assertEquals(l.params.effectiveDiameterPercentile, 0.5)
++    assertEquals(l.params.summaryListSize, 5)
++    assertEquals(l.params.maxTeamSize, SparkTest.maxTeamSize)
++    // the configured Spark section is left as it was: the overrides are in the job parameters
++    assertEquals(l.cfg, SparkTest.full.spark)
++    // and with no flag the launch is the configured one
++    assertEquals(
++      resolve().map(_.params),
++      Right(JobParams.fromConfig(SparkTest.full.spark, SparkTest.maxTeamSize, false))
++    )
++  }
++
++  test("N2: a bad override stops Main.start before any session is built") {
++    var built = false
++    val e = intercept[IllegalArgumentException] {
++      Main.start(
++        Main.parse(List("--checkpoint-interval", "0")),
++        SparkTest.full,
++        _ => { built = true; SparkTest.spark }
++      )
++    }
++    assert(e.getMessage.contains("spark.checkpointInterval"), e.getMessage)
++    assert(!built, "the session was built before the override was validated")
++  }
++
++  test("N4: the session of the main path has the overridden checkpoint interval") {
++    // the session was built by Main.start from `--checkpoint-interval 7`; the configured value is 5
++    assertEquals(SparkTest.full.spark.checkpointInterval, 5)
++    assertEquals(SparkTest.launch.params.checkpointInterval, 7)
++    assertEquals(
++      SparkTest.spark.sparkContext.getConf.get("spark.graphx.pregel.checkpointInterval"),
++      "7"
++    )
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala	2026-11-20 09:04:37.217925628 -0600
+@@ -0,0 +1,154 @@
++package org.scholarchain.spark
++
++import org.apache.spark.sql.functions.col
++import org.apache.spark.sql.{DataFrame, Row}
++
++/** Repair-02, wave S2, item 1 (N1, P6-13): a canonical work is oversize only when every source work
++  * it merges has more than `maxTeamSize` distinct author positions, which is what Hadoop J07 and
++  * J08 cap. The cap is 3 here. The fixture is [[MiniFixtures.mergedWorks]]; every expected value
++  * below was counted by hand from its table before the code was written.
++  *
++  * Works (all 2024), team size = distinct researcher nodes of the canonical work:
++  *   - M1 = M1a {R01 R02 R03} + M1b {R01 R04 R05}: sources of 3 positions each, so Hadoop made 6
++  *     pairs. 5 nodes. NOT oversize, and its pairs count in C_r.
++  *   - Z1 = Z1a {R06 R07 R08 R09} + Z1b {R06 R07 R08 R10}: sources of 4 positions each, no pair. 5
++  *     nodes. Oversize.
++  *   - D1 = one source {R11, R12a, R12b, R01}: 4 positions, 3 nodes. No pair. Oversize (positions).
++  *
++  * Edges: R01-R02, R01-R03, R02-R03, R01-R04, R01-R05, R04-R05, each with one joint paper. So R01
++  * has C = 4, R02 to R05 have C = 2, and R06 to R12 are singletons. The windows 2024 and all hold
++  * the same rows; 2023 holds none.
++  */
++class S2OversizeSpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(10, "min")
++
++  private val spark = SparkTest.spark
++
++  private lazy val run =
++    SparkTest.runParts(MiniFixtures.mergedParts, SparkTest.jobParams().copy(maxTeamSize = 3))
++
++  private lazy val mismatch =
++    SparkTest.runParts(MiniFixtures.capMismatchParts, SparkTest.jobParams().copy(maxTeamSize = 3))
++
++  private def r(i: Int): String = Fixture.r(i)
++  private def rows(df: DataFrame): List[Row] = df.collect().toList // fixture-sized
++
++  private case class Mx(p: Long, c: Long, t: Long, a: Double, m: Long, w: Long, os: Long)
++
++  private def metricsOf(window: String): Map[String, Mx] =
++    rows(run.result.metrics.filter(col("window") === window)).map { x =>
++      x.getAs[String]("nodeId") -> Mx(
++        x.getAs[Long]("publicationCount"),
++        x.getAs[Long]("distinctCoauthorCount"),
++        x.getAs[Long]("totalCoauthorOccurrences"),
++        x.getAs[Double]("averageCoauthorsPerPaper"),
++        x.getAs[Long]("maxCoauthorsOnOnePaper"),
++        x.getAs[Long]("weightedDegree"),
++        x.getAs[Long]("oversizeWorkCount")
++      )
++    }.toMap
++
++  // By hand. M1 has 5 nodes, so each of its authors has 4 coauthors on it (T 4, M 4, A 4.0).
++  // R01 is also in D1 (3 nodes, 2 coauthors): P 2, T 4 + 2 = 6, A 3.0, M 4, C 4 (R02 to R05), W 4,
++  // oversize 1 (D1 only; M1 is not oversize). R02 to R05: P 1, T 4, A 4.0, M 4, C 2, W 2, oversize 0
++  // (the old code said 1, because it counted 5 nodes against the cap). R06 to R10 are in Z1 only:
++  // P 1, T 4, A 4.0, M 4, C 0, W 0, oversize 1. R11 and R12 are in D1 only: P 1, T 2, A 2.0, M 2,
++  // C 0, W 0, oversize 1 (the old code said 0: 3 nodes is not above 3).
++  private val expected: Map[String, Mx] =
++    Map(r(1) -> Mx(2, 4, 6, 3.0, 4, 4, 1)) ++
++      (2 to 5).map(i => r(i) -> Mx(1, 2, 4, 4.0, 4, 2, 0)) ++
++      (6 to 10).map(i => r(i) -> Mx(1, 0, 4, 4.0, 4, 0, 1)) ++
++      (11 to 12).map(i => r(i) -> Mx(1, 0, 2, 2.0, 2, 0, 1))
++
++  test("N1: a work merged from two sources of at most 3 authors is not oversize, by hand") {
++    val ws = rows(run.result.canon.works).map(x => x.getAs[String]("nodeId") -> x).toMap
++    val team = Map("M1" -> 5L, "Z1" -> 5L, "D1" -> 3L)
++    team.foreach { case (k, v) => assertEquals(ws(Fixture.W(k)).getAs[Long]("teamSize"), v, k) }
++    assertEquals(metricsOf("all"), expected)
++    assertEquals(metricsOf("2024"), expected)
++    assertEquals(metricsOf("2023"), Map.empty[String, Mx])
++    assertEquals(run.result.metrics.count(), 24L) // 12 + 12 + 0
++  }
++
++  test("N1: the counters of the merged fixture, by hand") {
++    val c = run.result.report.counters
++    // rows with oversizeWorkCount > 0: R01, R06 to R10, R11, R12 = 8 (the old code counted 10)
++    assertEquals(c("job3.metricRowsWithOversizeWorks[window=all]"), 8L)
++    assertEquals(c("job3.metricRowsWithOversizeWorks[window=2024]"), 8L)
++    // singleton components: R06 to R12 = 7, all with only oversize works (the old code said 5)
++    assertEquals(c("job4.singletons[window=all,scope=all]"), 7L)
++    assertEquals(c("job4.singletonsWithOnlyOversizeWorks[window=all,scope=all]"), 7L)
++    assertEquals(c("job4.singletonsWithOnlyOversizeWorks[window=all,scope=resolved]"), 7L)
++    assertEquals(c("job4.singletonsWithOnlyOversizeWorks[window=2024,scope=all]"), 7L)
++    assertEquals(c("job4.singletonsWithOnlyOversizeWorks[window=2023,scope=all]"), 0L)
++  }
++
++  test("N1: the new invariant is written per window and is 0 on the merged fixture") {
++    val f = run.result.report.invariantFailures
++    List("all", "2023", "2024").foreach { w =>
++      assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=" + w + "]"), Some(0L), w)
++    }
++    assert(run.result.report.allInvariantsHold)
++  }
++
++  test("N1: the invariant fires when Spark's cap is smaller than the cap J08 used, by hand") {
++    // X1 (4 authors) and X2 (5) are oversize at cap 3 but have pairs, as if J08 used cap 10. R02,
++    // R03 and R04 are in X1 and X2 only, so all their works are oversize while C_r > 0: 3
++    // researchers in window all. In 2023 (X1, X4) R02 to R04 have only X1: 3. In 2024 (X2, X3, X5)
++    // they have only X2: 3. R01 (X3, X4), R05 (X3) and R06 (X4) have a work that is not oversize.
++    val f = mismatch.result.report.invariantFailures
++    assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=all]"), Some(3L))
++    assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=2023]"), Some(3L))
++    assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=2024]"), Some(3L))
++    assert(!mismatch.result.report.allInvariantsHold)
++  }
++
++  private def text(nodeId: String): String =
++    rows(
++      run.result.summaries
++        .filter(col("summaryType") === "researcher" && col("subjectId") === nodeId)
++    ).head.getAs[String]("text")
++
++  test("N1: the summary labels a work only when every source version is over the cap") {
++    // R02 has only M1, which is not oversize: no sentence (the old code claimed one work left out)
++    assert(!text(r(2)).contains("left out"), text(r(2)))
++    // R06 has only Z1: the sentence says every source version, and counts 1
++    assert(
++      text(r(6)).endsWith(
++        " Works with more than 3 authors in every source version, left out of the coauthor " +
++          "counts: 1 (such a work makes no coauthor pairs, so it adds nothing to the distinct " +
++          "coauthors, the weighted degree or the graph measures; it still counts in " +
++          "publications, coauthor occurrences and the maximum)."
++      ),
++      text(r(6))
++    )
++  }
++
++  test("N1: the manifest states the per-source rule and the known limits") {
++    val m = RunManifestWriter.methods(run.ctx)("oversizeWorks")
++    val rule = m("rule").str
++    assert(rule.contains("every source work"), rule)
++    assert(rule.contains("distinct author positions"), rule)
++    assert(rule.contains("makes no coauthor pairs"), rule)
++    assertEquals(m("invariant").str, "job3.allOversizeWorksWithCoauthors")
++    val limits = m("limits").arr.map(_.str).mkString("\n")
++    assert(limits.contains("_export-manifest.json does not record"), limits)
++    assert(limits.contains("hadoop.maxTeamSize"), limits)
++    assert(limits.contains("over the cap"), limits)
++    val components = RunManifestWriter.methods(run.ctx)("components")("limits").arr.map(_.str)
++    // the singleton limit is now true by the per-source rule, and it says whose cap it is
++    assert(
++      components.exists(l =>
++        l.contains("every source work is over that cap") && l.contains("the one Hadoop used")
++      ),
++      components.mkString("\n")
++    )
++  }
++
++  test("N1: every other invariant holds on the merged fixture") {
++    assertEquals(run.result.report.invariantFailures.filter(_._2 != 0L), Map.empty[String, Long])
++    assert(spark.version.nonEmpty)
++  }
++}

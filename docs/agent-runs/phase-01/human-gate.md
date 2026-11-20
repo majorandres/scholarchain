@@ -193,3 +193,5 @@ probes pass, and the remaining risks below are accepted.
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** efdf605a00c6b9b7c81c802585fc5e1d8a949bde

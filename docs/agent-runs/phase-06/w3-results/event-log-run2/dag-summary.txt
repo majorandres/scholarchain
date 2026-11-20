@@ -1,0 +1,103 @@
+=== pipeline job: job1-canonical  (116 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 20 stages, 2 tasks x 10 stages, 4 tasks x 1 stages, 8 tasks x 5 stages, 10 tasks x 1 stages, 12 tasks x 1 stages, 13 tasks x 1 stages, 200 tasks x 70 stages, 202 tasks x 3 stages, 1812 tasks x 4 stages
+distinct stage task counts: 10, min 1, max 1812
+most frequent stage kinds: count at CanonicalBuilder.scala x65; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x24; collect at CanonicalBuilder.scala x12; checkpoint at Iterative.scala x11; head at CanonicalBuilder.scala x4
+Spark job with the most stages (example DAG; every job is in stages.csv):job 0, callSite , wall 5136 ms, 1 stages, 1 shuffle boundaries, shuffle read 0 B, shuffle write 87185917 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  0 [] head at CanonicalBuilder.scala:62  tasks=1  read=0  write=87185917
+
+=== pipeline job: job2-coauthor-graph  (62 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 12 stages, 3 tasks x 1 stages, 7 tasks x 7 stages, 13 tasks x 11 stages, 200 tasks x 29 stages, 600 tasks x 1 stages
+distinct stage task counts: 6, min 1, max 600
+most frequent stage kinds: count at CoauthorGraphBuilder.scala x28; collect at CoauthorGraphBuilder.scala x18; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x13; checkpoint at Iterative.scala x2
+Spark job with the most stages (example DAG; every job is in stages.csv):job 160, callSite , wall 1904 ms, 1 stages, 1 shuffle boundaries, shuffle read 319059239 B, shuffle write 380337285 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  690 [688 689] collect at CoauthorGraphBuilder.scala:181  tasks=13  read=319059239  write=380337285
+
+=== pipeline job: job3-collaboration-metrics  (20 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 2 stages, 3 tasks x 2 stages, 12 tasks x 1 stages, 13 tasks x 2 stages, 200 tasks x 12 stages, 400 tasks x 1 stages
+distinct stage task counts: 6, min 1, max 400
+most frequent stage kinds: collect at CollaborationMetrics.scala x16; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x3; checkpoint at Iterative.scala x1
+Spark job with the most stages (example DAG; every job is in stages.csv):job 184, callSite , wall 5067 ms, 1 stages, 1 shuffle boundaries, shuffle read 0 B, shuffle write 82210604 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  796 [] collect at CollaborationMetrics.scala:109  tasks=400  read=0  write=82210604
+
+=== pipeline job: job4-components  (212 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 215 stages, 2 tasks x 48 stages, 3 tasks x 43 stages, 4 tasks x 2 stages, 5 tasks x 45 stages, 13 tasks x 19 stages, 200 tasks x 101 stages, 208 tasks x 3 stages
+distinct stage task counts: 8, min 1, max 208
+most frequent stage kinds: mapPartitions at VertexRDDImpl.scala x168; isEmpty at Pregel.scala x123; mapPartitions at GraphImpl.scala x84; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x37; rdd at ComponentsJob.scala x28; collect at ComponentsJob.scala x18
+Spark job with the most stages (example DAG; every job is in stages.csv):job 342, callSite , wall 2993 ms, 6 stages, 5 shuffle boundaries, shuffle read 18397698 B, shuffle write 18397698 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  2408 [2407] map at ComponentsJob.scala:52  tasks=1  read=0  write=761396
+  2409 [] mapPartitions at VertexRDD.scala:356  tasks=200  read=0  write=5522906
+  2410 [2408 2409] mapPartitions at VertexRDDImpl.scala:247  tasks=1  read=0  write=50398
+  2411 [2408 2409] mapPartitions at VertexRDDImpl.scala:247  tasks=1  read=6284302  write=10623552
+  2412 [2410 2411] mapPartitions at GraphImpl.scala:207  tasks=200  read=10673950  write=1439446
+  2413 [2408 2409 2412] isEmpty at Pregel.scala:140  tasks=1  read=1439446  write=0
+
+=== pipeline job: job6-communities  (127 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 13 stages, 12 tasks x 4 stages, 13 tasks x 61 stages, 25 tasks x 1 stages, 26 tasks x 9 stages, 200 tasks x 27 stages, 400 tasks x 12 stages
+distinct stage task counts: 7, min 1, max 400
+most frequent stage kinds: collect at CommunitiesJob.scala x67; checkpoint at Iterative.scala x57; count at CommunitiesJob.scala x3
+Spark job with the most stages (example DAG; every job is in stages.csv):job 514, callSite , wall 6123 ms, 1 stages, 1 shuffle boundaries, shuffle read 302407445 B, shuffle write 340395384 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  3547 [3537 3538 3546] collect at CommunitiesJob.scala:234  tasks=200  read=302407445  write=340395384
+
+=== pipeline job: job7-bridges  (19 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 5 stages, 13 tasks x 2 stages, 200 tasks x 11 stages, 400 tasks x 1 stages
+distinct stage task counts: 4, min 1, max 400
+most frequent stage kinds: collect at BridgesJob.scala x9; count at BridgesJob.scala x9; checkpoint at Iterative.scala x1
+Spark job with the most stages (example DAG; every job is in stages.csv):job 539, callSite , wall 12046 ms, 1 stages, 1 shuffle boundaries, shuffle read 0 B, shuffle write 188103086 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  3682 [] collect at BridgesJob.scala:105  tasks=400  read=0  write=188103086
+
+=== pipeline job: job8-kcore  (3982 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 504 stages, 2 tasks x 40 stages, 3 tasks x 23 stages, 4 tasks x 6 stages, 12 tasks x 4 stages, 13 tasks x 915 stages, 200 tasks x 2486 stages, 400 tasks x 1 stages
+distinct stage task counts: 8, min 1, max 400
+most frequent stage kinds: count at KCoreJob.scala x2196; checkpoint at Iterative.scala x1302; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x474; collect at KCoreJob.scala x7
+Spark job with the most stages (example DAG; every job is in stages.csv):job 560, callSite , wall 1864 ms, 1 stages, 1 shuffle boundaries, shuffle read 203106544 B, shuffle write 196497603 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  3790 [3788 3789] checkpoint at Iterative.scala:21  tasks=13  read=203106544  write=196497603
+
+=== pipeline job: job5-paths  (228 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 65 stages, 2 tasks x 1 stages, 3 tasks x 2 stages, 4 tasks x 1 stages, 5 tasks x 3 stages, 6 tasks x 2 stages, 12 tasks x 3 stages, 13 tasks x 61 stages, 15 tasks x 1 stages, 16 tasks x 3 stages, 20 tasks x 4 stages, 26 tasks x 3 stages, 28 tasks x 1 stages, 34 tasks x 3 stages, 48 tasks x 1 stages, 82 tasks x 1 stages, 100 tasks x 1 stages, 108 tasks x 1 stages, 124 tasks x 1 stages, 137 tasks x 1 stages, 150 tasks x 1 stages, 163 tasks x 1 stages, 176 tasks x 1 stages, 189 tasks x 1 stages, 200 tasks x 21 stages ...
+distinct stage task counts: 32, min 1, max 532
+most frequent stage kinds: checkpoint at Iterative.scala x128; count at PathsJob.scala x63; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x24; head at PathsJob.scala x10; collect at PathsJob.scala x6
+Spark job with the most stages (example DAG; every job is in stages.csv):job 4549, callSite , wall 252 ms, 2 stages, 1 shuffle boundaries, shuffle read 6039 B, shuffle write 6039 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  12185 [] checkpoint at Iterative.scala:21  tasks=208  read=0  write=6039
+  12186 [12185] checkpoint at Iterative.scala:21  tasks=1  read=6039  write=0
+
+=== pipeline job: job9-temporal-comparison  (41 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 7 stages, 3 tasks x 1 stages, 5 tasks x 1 stages, 8 tasks x 2 stages, 11 tasks x 2 stages, 12 tasks x 4 stages, 13 tasks x 1 stages, 200 tasks x 17 stages, 208 tasks x 4 stages, 400 tasks x 2 stages
+distinct stage task counts: 10, min 1, max 400
+most frequent stage kinds: count at TemporalComparison.scala x34; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x2; collect at TemporalComparison.scala x2; head at TemporalComparison.scala x2; checkpoint at Iterative.scala x1
+Spark job with the most stages (example DAG; every job is in stages.csv):job 4769, callSite , wall 16528 ms, 1 stages, 1 shuffle boundaries, shuffle read 0 B, shuffle write 77178124 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  12605 [] count at TemporalComparison.scala:229  tasks=400  read=0  write=77178124
+
+=== pipeline job: job10-semantic-summaries  (62 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 30 stages, 2 tasks x 1 stages, 3 tasks x 1 stages, 4 tasks x 1 stages, 9 tasks x 4 stages, 12 tasks x 1 stages, 13 tasks x 1 stages, 200 tasks x 26 stages, 208 tasks x 1 stages, 400 tasks x 1 stages, 800 tasks x 5 stages
+distinct stage task counts: 11, min 1, max 800
+most frequent stage kinds: collect at SemanticSummaries.scala x46; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x20; count at SemanticSummaries.scala x5; checkpoint at Iterative.scala x1
+Spark job with the most stages (example DAG; every job is in stages.csv):job 4809, callSite , wall 897 ms, 2 stages, 1 shuffle boundaries, shuffle read 15288438 B, shuffle write 15288438 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  12880 [] collect at SemanticSummaries.scala:446  tasks=200  read=0  write=15288438
+  12881 [12880] collect at SemanticSummaries.scala:446  tasks=1  read=15288438  write=0
+
+=== pipeline job: (no group)  (37 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 14 stages, 5 tasks x 1 stages, 11 tasks x 1 stages, 12 tasks x 1 stages, 13 tasks x 3 stages, 200 tasks x 16 stages, 1812 tasks x 1 stages
+distinct stage task counts: 7, min 1, max 1812
+most frequent stage kinds: count at Pipeline.scala x36; $anonfun$withThreadLocalCaptured$1 at FutureTask.java x1
+Spark job with the most stages (example DAG; every job is in stages.csv):job 4903, callSite , wall 750 ms, 1 stages, 1 shuffle boundaries, shuffle read 0 B, shuffle write 177700769 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  13149 [] count at Pipeline.scala:252  tasks=200  read=0  write=177700769
+
+=== pipeline job: job11-exports  (87 Spark jobs)
+stage task-count (partition) histogram: 1 tasks x 31 stages, 200 tasks x 50 stages, 208 tasks x 2 stages, 800 tasks x 2 stages, 1812 tasks x 2 stages
+distinct stage task counts: 5, min 1, max 1812
+most frequent stage kinds: count at Pipeline.scala x58; parquet at Pipeline.scala x25; csv at Exports.scala x4
+Spark job with the most stages (example DAG; every job is in stages.csv):job 4979, callSite , wall 1402 ms, 1 stages, 1 shuffle boundaries, shuffle read 0 B, shuffle write 102072 B
+  stage DAG: stageId [parents] name  tasks  shuffleRead(B) shuffleWrite(B)
+  13252 [] count at Pipeline.scala:220  tasks=1812  read=0  write=102072
+

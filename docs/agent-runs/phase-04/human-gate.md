@@ -138,3 +138,5 @@ Ratification statement: I ratify the Phase 4 ingestion and MapReduce pipeline as
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** eaf54f892ea7545ab2f18d4b9af2968f97a5a67f

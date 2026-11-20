@@ -1,0 +1,463 @@
+diff --git a/modules/core/src/main/resources/scholarchain-defaults.conf b/modules/core/src/main/resources/scholarchain-defaults.conf
+index ecf9606..498d7ca 100644
+--- a/modules/core/src/main/resources/scholarchain-defaults.conf
++++ b/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -49,6 +49,9 @@ scholarchain {
+ 
+   algorithms {
+     # PROVISIONAL bridge and community algorithm parameters.
++    # NOT READ by Phase 6 Spark: algorithms.community.maxIterations (Spark reads
++    # spark.labelPropagation.maxSteps for communities) and algorithms.bridge.maxPathLength (Spark
++    # reads spark.paths.maxHops for path length). Both legacy keys are kept, parsed and validated.
+     bridge { topK = 20, minEdgeWeight = 0.0, maxPathLength = 4 }
+     community { resolution = 1.0, maxIterations = 10, randomSeed = 441 }
+   }
+@@ -89,6 +92,40 @@ scholarchain {
+     skipSameSourcePairs = true
+   }
+ 
++  # Spark stage (Phase 6, S3 to S7). These values were confirmed at the Phase 6 gate (decisions.md
++  # P6-08). Window labels are the keys; "all" is every year.
++  spark {
++    windows {
++      all { startYear = 1, endYear = 9999 }
++      "2023" { startYear = 2023, endYear = 2023 }
++      "2024" { startYear = 2024, endYear = 2024 }
++    }
++    # A work counts in a window when its publication year lies in the inclusive range.
++    windowInclusionRule = "publication-year"
++    comparison { baseline = "2023", target = "2024" }
++    # S3 Vectors holds at most 10000 vectors. The split by type must sum to at most this.
++    maxSemanticSummaries = 10000
++    summarySplit { researcher = 4000, community = 500, path = 500, work = 5000 }
++    # Benchmark path pairs (S5). benchmark.pairsFile is optional and has no default.
++    # poolSize researchers form the pool the pairs are drawn from; poolSize * (poolSize - 1) / 2
++    # must be at least pairCount.
++    benchmark { pairCount = 50, poolSize = 64 }
++    # Label propagation uses DataFrame joins (not Pregel); maxSteps bounds its iterations.
++    labelPropagation { maxSteps = 10 }
++    # Effective diameter: seeded sample of BFS sources (S4). percentile p satisfies 0 < p <= 1.
++    diameter { sampleSize = 64, seed = 441, percentile = 0.9 }
++    # Maximum hops of a path-evidence search.
++    paths { maxHops = 20 }
++    # Number of list items in a semantic summary.
++    summaries { listSize = 3 }
++    # GraphX Pregel's checkpoint interval (spark.graphx.pregel.checkpointInterval). Only job 4
++    # (connected components, GraphX) uses it. Jobs 5, 6 and 8 (BFS paths, label propagation,
++    # k-core) checkpoint every step regardless of this value.
++    checkpointInterval = 5
++    # Iterative-algorithm checkpoint directory. On EMR set an HDFS or S3 URI.
++    checkpointDir = "modules/spark/target/checkpoints"
++  }
++
+   # Caps per source (records, bytes). Source of these values: datasets/dataset-manifest.yaml
+   # (datasets.*.caps).
+   datasets {
+diff --git a/modules/core/src/main/resources/scholarchain.conf b/modules/core/src/main/resources/scholarchain.conf
+index ddd28c7..6dd20eb 100644
+--- a/modules/core/src/main/resources/scholarchain.conf
++++ b/modules/core/src/main/resources/scholarchain.conf
+@@ -86,6 +86,42 @@ scholarchain {
+     outputBase = ${?SCHOLARCHAIN_HADOOP_OUTPUT_BASE}
+   }
+ 
++  spark {
++    windowInclusionRule = ${?SCHOLARCHAIN_SPARK_WINDOW_INCLUSION_RULE}
++    comparison {
++      baseline = ${?SCHOLARCHAIN_SPARK_COMPARISON_BASELINE}
++      target = ${?SCHOLARCHAIN_SPARK_COMPARISON_TARGET}
++    }
++    maxSemanticSummaries = ${?SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES}
++    summarySplit {
++      researcher = ${?SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER}
++      community = ${?SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY}
++      path = ${?SCHOLARCHAIN_SPARK_SUMMARIES_PATH}
++      work = ${?SCHOLARCHAIN_SPARK_SUMMARIES_WORK}
++    }
++    benchmark {
++      pairCount = ${?SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT}
++      poolSize = ${?SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE}
++      pairsFile = ${?SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE}
++    }
++    labelPropagation {
++      maxSteps = ${?SCHOLARCHAIN_SPARK_LPA_MAX_STEPS}
++    }
++    diameter {
++      sampleSize = ${?SCHOLARCHAIN_SPARK_DIAMETER_SAMPLE_SIZE}
++      seed = ${?SCHOLARCHAIN_SPARK_DIAMETER_SEED}
++      percentile = ${?SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE}
++    }
++    paths {
++      maxHops = ${?SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS}
++    }
++    summaries {
++      listSize = ${?SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE}
++    }
++    checkpointInterval = ${?SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL}
++    checkpointDir = ${?SCHOLARCHAIN_SPARK_CHECKPOINT_DIR}
++  }
++
+   datasets {
+     dblp {
+       maxRecords = ${?SCHOLARCHAIN_DATASET_DBLP_MAX_RECORDS}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index a21fd19..39ee101 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -6,6 +6,7 @@ import com.typesafe.config.{
+   ConfigFactory,
+   ConfigRenderOptions,
+   ConfigResolveOptions,
++  ConfigUtil,
+   ConfigValueFactory
+ }
+ 
+@@ -64,7 +65,10 @@ final case class EntityResolutionConfig(
+     maxFamilyNameKeysPerIdGroup: Int
+ )
+ 
++/** `maxPathLength` is not read by Phase 6 Spark; Spark reads `spark.paths.maxHops`. */
+ final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: Int)
++
++/** `maxIterations` is not read by Phase 6 Spark; Spark reads `spark.labelPropagation.maxSteps`. */
+ final case class CommunityConfig(resolution: Double, maxIterations: Int, randomSeed: Long)
+ final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfig)
+ 
+@@ -175,6 +179,65 @@ object HadoopConfig {
+       runSegment(runId) + "/"
+ }
+ 
++/** Summary budget by type (S7). The sum must not exceed [[SparkConfig.maxSemanticSummaries]]. */
++final case class SummarySplit(researcher: Int, community: Int, path: Int, work: Int) {
++  def total: Long = researcher.toLong + community.toLong + path.toLong + work.toLong
++}
++
++/** Window pair compared by the window-comparison job (S6): `baseline` against `target`. */
++final case class WindowComparison(baseline: String, target: String)
++
++/** Benchmark pairs for path evidence (S5): `pairCount` deterministic pairs drawn from a pool of
++  * `poolSize` researchers (so at most poolSize * (poolSize - 1) / 2 distinct pairs), plus an
++  * optional list file.
++  */
++final case class BenchmarkConfig(pairCount: Int, poolSize: Int, pairsFile: Option[String])
++
++/** Spark stage settings (Phase 6, S3 to S7). No default argument values: every value comes from
++  * `scholarchain-defaults.conf`, the versioned file or the environment.
++  *   - windows: label to inclusive year range. The label is carried on every metric and output row.
++  *   - windowInclusionRule: how a work counts in a window; only `publication-year` is supported (a
++  *     work counts in a window when its publication year lies in the inclusive range).
++  *   - comparison: the two window labels compared (both must be in `windows`).
++  *   - maxSemanticSummaries and summarySplit: bound on semantic summaries (S3 Vectors limit).
++  *   - benchmark: path-evidence benchmark pairs.
++  *   - labelPropagationMaxSteps: maximum number of label propagation iterations. LPA is built from
++  *     DataFrame joins and aggregations, not Pregel.
++  *   - diameterSampleSize and diameterSeed: seeded BFS source sample for the effective diameter.
++  *   - diameterPercentile: percentile p, 0 < p <= 1, of sampled shortest-path lengths reported as
++  *     the effective diameter.
++  *   - pathsMaxHops: maximum hops of a path-evidence search.
++  *   - summariesListSize: number of list items (for example top collaborators) in a summary.
++  *   - checkpointInterval: GraphX Pregel's checkpoint interval
++  *     (`spark.graphx.pregel.checkpointInterval`). Only job 4 (connected components, GraphX) uses
++  *     it. Jobs 5, 6 and 8 (BFS paths, label propagation, k-core) checkpoint every step regardless
++  *     of this value.
++  *   - checkpointDir: checkpoint directory of iterative algorithms (a local path, or an HDFS or S3
++  *     URI on EMR).
++  */
++final case class SparkConfig(
++    windows: Map[String, TimeWindow],
++    windowInclusionRule: String,
++    comparison: WindowComparison,
++    maxSemanticSummaries: Int,
++    summarySplit: SummarySplit,
++    benchmark: BenchmarkConfig,
++    labelPropagationMaxSteps: Int,
++    diameterSampleSize: Int,
++    diameterSeed: Long,
++    diameterPercentile: Double,
++    pathsMaxHops: Int,
++    summariesListSize: Int,
++    checkpointInterval: Int,
++    checkpointDir: String
++)
++
++object SparkConfig {
++
++  /** Allowed values of `spark.windowInclusionRule`. */
++  val InclusionRules: List[String] = List("publication-year")
++}
++
+ final case class ScholarChainConfig(
+     configVersion: Int,
+     storage: StorageConfig,
+@@ -184,7 +247,8 @@ final case class ScholarChainConfig(
+     llm: LlmConfig,
+     embedding: EmbeddingConfig,
+     datasets: DatasetsConfig,
+-    hadoop: HadoopConfig
++    hadoop: HadoopConfig,
++    spark: SparkConfig
+ )
+ 
+ /** Configuration loader.
+@@ -388,6 +452,37 @@ object ConfigLoader {
+           c.getInt("hadoop.maxSideTableEntries"),
+           c.getBoolean("hadoop.skipSameWorkPairs"),
+           c.getBoolean("hadoop.skipSameSourcePairs")
++        ),
++        spark = SparkConfig(
++          windows = keys(c, "spark.windows").map { k =>
++            val p = ConfigUtil.joinPath("spark", "windows", k)
++            k -> TimeWindow(c.getInt(p + ".startYear"), c.getInt(p + ".endYear"))
++          }.toMap,
++          windowInclusionRule = c.getString("spark.windowInclusionRule"),
++          comparison = WindowComparison(
++            c.getString("spark.comparison.baseline"),
++            c.getString("spark.comparison.target")
++          ),
++          maxSemanticSummaries = c.getInt("spark.maxSemanticSummaries"),
++          summarySplit = SummarySplit(
++            c.getInt("spark.summarySplit.researcher"),
++            c.getInt("spark.summarySplit.community"),
++            c.getInt("spark.summarySplit.path"),
++            c.getInt("spark.summarySplit.work")
++          ),
++          benchmark = BenchmarkConfig(
++            c.getInt("spark.benchmark.pairCount"),
++            c.getInt("spark.benchmark.poolSize"),
++            opt(c, "spark.benchmark.pairsFile")
++          ),
++          labelPropagationMaxSteps = c.getInt("spark.labelPropagation.maxSteps"),
++          diameterSampleSize = c.getInt("spark.diameter.sampleSize"),
++          diameterSeed = c.getLong("spark.diameter.seed"),
++          diameterPercentile = c.getDouble("spark.diameter.percentile"),
++          pathsMaxHops = c.getInt("spark.paths.maxHops"),
++          summariesListSize = c.getInt("spark.summaries.listSize"),
++          checkpointInterval = c.getInt("spark.checkpointInterval"),
++          checkpointDir = c.getString("spark.checkpointDir")
+         )
+       )
+       validate(cfg) match {
+@@ -473,6 +568,7 @@ object ConfigLoader {
+         ),
+       Checks.positive("hadoop.maxSideTableEntries", c.hadoop.maxSideTableEntries),
+       c.hadoop.outputBase.toList.flatMap(b => Checks.nonEmpty("hadoop.outputBase", b)),
++      validateSpark(c.spark),
+       SourceType.values
+         .filter(_ != SourceType.ScholarChain)
+         .flatMap { st =>
+@@ -487,4 +583,60 @@ object ConfigLoader {
+         }
+     )
+   }
++
++  private def validateSpark(k: SparkConfig): List[String] = {
++    val sp = k.summarySplit
++    Checks.all(
++      if (k.windows.isEmpty) List("spark.windows must define at least one window") else Nil,
++      k.windows.toList.sortBy(_._1).flatMap { case (n, w) =>
++        Checks.nested("spark.windows." + n, w)
++      },
++      if (SparkConfig.InclusionRules.contains(k.windowInclusionRule)) Nil
++      else
++        List(
++          "spark.windowInclusionRule must be one of " + SparkConfig.InclusionRules.mkString(", ") +
++            ", was " + k.windowInclusionRule
++        ),
++      List(k.comparison.baseline, k.comparison.target).flatMap { l =>
++        if (k.windows.contains(l)) Nil
++        else List("spark.comparison names window " + l + ", which is not in spark.windows")
++      },
++      if (k.comparison.baseline != k.comparison.target) Nil
++      else List("spark.comparison.baseline and target must differ"),
++      Checks.positive("spark.maxSemanticSummaries", k.maxSemanticSummaries),
++      Checks.nonNegative("spark.summarySplit.researcher", sp.researcher),
++      Checks.nonNegative("spark.summarySplit.community", sp.community),
++      Checks.nonNegative("spark.summarySplit.path", sp.path),
++      Checks.nonNegative("spark.summarySplit.work", sp.work),
++      if (sp.total <= k.maxSemanticSummaries.toLong) Nil
++      else
++        List(
++          "spark.summarySplit sums to " + sp.total + ", above spark.maxSemanticSummaries " +
++            k.maxSemanticSummaries
++        ),
++      Checks.positive("spark.benchmark.pairCount", k.benchmark.pairCount),
++      k.benchmark.pairsFile.toList.flatMap(f => Checks.nonEmpty("spark.benchmark.pairsFile", f)),
++      Checks.positive("spark.labelPropagation.maxSteps", k.labelPropagationMaxSteps),
++      Checks.positive("spark.diameter.sampleSize", k.diameterSampleSize),
++      if (k.diameterPercentile > 0.0 && k.diameterPercentile <= 1.0) Nil
++      else List("spark.diameter.percentile must satisfy 0 < p <= 1, was " + k.diameterPercentile),
++      Checks.positive("spark.paths.maxHops", k.pathsMaxHops),
++      Checks.positive("spark.summaries.listSize", k.summariesListSize),
++      Checks.positive("spark.checkpointInterval", k.checkpointInterval),
++      if (k.benchmark.poolSize >= 2) Nil
++      else List("spark.benchmark.poolSize must be at least 2, was " + k.benchmark.poolSize),
++      if (k.benchmark.poolSize < 2) Nil
++      else {
++        val pool = k.benchmark.poolSize.toLong
++        val pairs = pool * (pool - 1L) / 2L
++        if (pairs >= k.benchmark.pairCount.toLong) Nil
++        else
++          List(
++            "spark.benchmark.poolSize " + pool + " allows only " + pairs +
++              " distinct pairs, below spark.benchmark.pairCount " + k.benchmark.pairCount
++          )
++      },
++      Checks.nonEmpty("spark.checkpointDir", k.checkpointDir)
++    )
++  }
+ }
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index cb0c869..f3e20d8 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -222,6 +222,150 @@ class ConfigSpec extends munit.FunSuite {
+     assert(!text.contains("sk-"))
+   }
+ 
++  test("S4 to S7: spark section defaults") {
++    val k = loaded(fullEnv).spark
++    assertEquals(
++      k.windows,
++      Map(
++        "all" -> TimeWindow(1, 9999),
++        "2023" -> TimeWindow(2023, 2023),
++        "2024" -> TimeWindow(2024, 2024)
++      )
++    )
++    assertEquals(k.windowInclusionRule, "publication-year")
++    assertEquals(k.comparison, WindowComparison("2023", "2024"))
++    assertEquals(k.maxSemanticSummaries, 10000)
++    assertEquals(k.summarySplit, SummarySplit(4000, 500, 500, 5000))
++    assertEquals(k.benchmark, BenchmarkConfig(50, 64, None))
++    assertEquals(k.labelPropagationMaxSteps, 10)
++    assertEquals(k.diameterSampleSize, 64)
++    assertEquals(k.diameterSeed, 441L)
++    assertEquals(k.checkpointDir, "modules/spark/target/checkpoints")
++  }
++
++  test("S4 to S7: spark environment overrides") {
++    val k = loaded(
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES" -> "100",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40",
++        "SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT" -> "5",
++        "SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE" -> "/tmp/pairs.txt",
++        "SCHOLARCHAIN_SPARK_LPA_MAX_STEPS" -> "3",
++        "SCHOLARCHAIN_SPARK_DIAMETER_SAMPLE_SIZE" -> "8",
++        "SCHOLARCHAIN_SPARK_DIAMETER_SEED" -> "7",
++        "SCHOLARCHAIN_SPARK_CHECKPOINT_DIR" -> "s3://test-bucket/ckpt/",
++        "SCHOLARCHAIN_SPARK_COMPARISON_BASELINE" -> "2024",
++        "SCHOLARCHAIN_SPARK_COMPARISON_TARGET" -> "2023"
++      )
++    ).spark
++    assertEquals(k.maxSemanticSummaries, 100)
++    assertEquals(k.summarySplit, SummarySplit(40, 10, 10, 40))
++    assertEquals(k.benchmark, BenchmarkConfig(5, 64, Some("/tmp/pairs.txt")))
++    assertEquals(k.labelPropagationMaxSteps, 3)
++    assertEquals(k.diameterSampleSize, 8)
++    assertEquals(k.diameterSeed, 7L)
++    assertEquals(k.checkpointDir, "s3://test-bucket/ckpt/")
++    assertEquals(k.comparison, WindowComparison("2024", "2023"))
++  }
++
++  test("S7: a summary split above the maximum is rejected; equal to it is accepted") {
++    val ok = Map(
++      "SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES" -> "100",
++      "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
++      "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
++      "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
++      "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40"
++    )
++    assert(load(fullEnv ++ ok).isRight)
++    val over = load(fullEnv ++ ok + ("SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "41"))
++    assert(over.isLeft)
++    assert(over.left.toOption.get.exists(_.contains("spark.summarySplit sums to 101")))
++    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "-1")).isLeft)
++    // the default split (10000) is rejected when only the maximum is lowered
++    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_MAX_SEMANTIC_SUMMARIES" -> "9999")).isLeft)
++  }
++
++  test("S4 to S6: invalid spark values are rejected") {
++    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
++    bad("SCHOLARCHAIN_SPARK_WINDOW_INCLUSION_RULE", "any-year")
++    bad("SCHOLARCHAIN_SPARK_COMPARISON_TARGET", "2022")
++    bad("SCHOLARCHAIN_SPARK_COMPARISON_TARGET", "2023")
++    bad("SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT", "0")
++    bad("SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE", " ")
++    bad("SCHOLARCHAIN_SPARK_LPA_MAX_STEPS", "0")
++    bad("SCHOLARCHAIN_SPARK_DIAMETER_SAMPLE_SIZE", "0")
++    bad("SCHOLARCHAIN_SPARK_CHECKPOINT_DIR", " ")
++    val inverted = ConfigFactory
++      .parseString("scholarchain.spark.windows.\"2023\" { startYear = 2024, endYear = 2023 }")
++      .withFallback(ConfigLoader.classpathDefaults())
++    assert(ConfigLoader.load(inverted, ConfigLoader.classpathVersioned(), fullEnv).isLeft)
++  }
++
++  test("P6-05: new spark keys have the decided defaults") {
++    val k = loaded(fullEnv).spark
++    assertEquals(k.diameterPercentile, 0.9)
++    assertEquals(k.pathsMaxHops, 20)
++    assertEquals(k.summariesListSize, 3)
++    assertEquals(k.checkpointInterval, 5)
++    assertEquals(k.benchmark.poolSize, 64)
++    assertEquals(k.benchmark.pairCount, 50)
++  }
++
++  test("P6-05: new spark keys take environment overrides") {
++    val k = loaded(
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE" -> "1.0",
++        "SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS" -> "7",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE" -> "4",
++        "SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL" -> "2",
++        "SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "100"
++      )
++    ).spark
++    assertEquals(k.diameterPercentile, 1.0)
++    assertEquals(k.pathsMaxHops, 7)
++    assertEquals(k.summariesListSize, 4)
++    assertEquals(k.checkpointInterval, 2)
++    assertEquals(k.benchmark.poolSize, 100)
++  }
++
++  test("P6-05: invalid new spark values are rejected, boundaries accepted") {
++    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
++    def good(k: String, v: String) = assert(load(fullEnv + (k -> v)).isRight, k + "=" + v)
++    bad("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "0")
++    bad("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "-0.1")
++    bad("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "1.01")
++    good("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "1")
++    good("SCHOLARCHAIN_SPARK_DIAMETER_PERCENTILE", "0.01")
++    bad("SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS", "0")
++    good("SCHOLARCHAIN_SPARK_PATHS_MAX_HOPS", "1")
++    bad("SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE", "0")
++    good("SCHOLARCHAIN_SPARK_SUMMARIES_LIST_SIZE", "1")
++    bad("SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL", "0")
++    good("SCHOLARCHAIN_SPARK_CHECKPOINT_INTERVAL", "1")
++    bad("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE", "1")
++    bad("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE", "0")
++  }
++
++  test("P6-05: the benchmark pool must hold at least pairCount distinct pairs") {
++    def env(pool: String, pairs: String) = fullEnv ++ Map(
++      "SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> pool,
++      "SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT" -> pairs
++    )
++    // 10 * 9 / 2 = 45 < 50
++    val small = load(env("10", "50"))
++    assert(small.isLeft)
++    assert(small.left.toOption.get.exists(_.contains("spark.benchmark.poolSize")))
++    // 45 pairs fit exactly in a pool of 10
++    assert(load(env("10", "45")).isRight)
++    assert(load(env("10", "46")).isLeft)
++    // the default pair count 50 needs a pool of at least 11 (55); 10 is too small
++    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "10")).isLeft)
++    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "11")).isRight)
++  }
++
+   test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {
+     val d = loaded(fullEnv).hadoop
+     assertEquals(

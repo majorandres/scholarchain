@@ -85,3 +85,5 @@ Ratification statement: I ratify the Phase 3 contracts and dataset manifest as c
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** 6f96a96157e6faf599310c2bd75e51bd973dc8df

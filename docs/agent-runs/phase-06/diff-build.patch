@@ -1,0 +1,25 @@
+diff --git a/build.sbt b/build.sbt
+index a87548f..da739f3 100644
+--- a/build.sbt
++++ b/build.sbt
+@@ -126,7 +126,7 @@ lazy val sparkAnalytics = (project in file("modules/spark"))
+     name := "scholarchain-spark",
+     scalaVersion := Versions.scala212,
+     crossScalaVersions := Seq(Versions.scala212),
+-    libraryDependencies ++= coreDependencies ++ Seq(sparkSql, slf4jApiProvided),
++    libraryDependencies ++= coreDependencies ++ Seq(sparkSql, sparkGraphx, slf4jApiProvided),
+     Compile / unmanagedSourceDirectories +=
+       (ThisBuild / baseDirectory).value / "modules" / "core" / "src" / "main" / "scala",
+     Compile / unmanagedResourceDirectories +=
+diff --git a/project/Dependencies.scala b/project/Dependencies.scala
+index 36f3626..244f4c1 100644
+--- a/project/Dependencies.scala
++++ b/project/Dependencies.scala
+@@ -58,4 +58,7 @@ object Dependencies {
+   // Spark DataFrame API. %% resolves to the _2.12 artifact in sparkAnalytics (Scala 2.12.18) and
+   // fails to resolve in a Scala 3 project, which is intended. Provided by the EMR runtime.
+   val sparkSql = "org.apache.spark" %% "spark-sql" % Versions.spark % Provided
++
++  // Spark GraphX (phase-06 S3). Same Spark version, same _2.12 rule, Provided by the EMR runtime.
++  val sparkGraphx = "org.apache.spark" %% "spark-graphx" % Versions.spark % Provided
+ }

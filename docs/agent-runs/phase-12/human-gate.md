@@ -83,3 +83,5 @@ Ratification statement: I ratify the Phase 12 Terraform configuration and script
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** aa5e784cd05f35b8b6040ca55f55c9e97d6f0401

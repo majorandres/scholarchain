@@ -30,3 +30,5 @@ None. The agent file was not hand-edited.
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** 83973f12a83b2fff11fbb7834e258ebd9662fc66

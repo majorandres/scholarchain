@@ -1,0 +1,50 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/core/src/main/resources/scholarchain-defaults.conf modules/core/src/main/resources/scholarchain-defaults.conf
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/core/src/main/resources/scholarchain-defaults.conf	2026-11-19 21:35:27.707472063 -0600
++++ modules/core/src/main/resources/scholarchain-defaults.conf	2026-11-20 08:29:51.671574937 -0600
+@@ -49,6 +49,9 @@
+ 
+   algorithms {
+     # PROVISIONAL bridge and community algorithm parameters.
++    # NOT READ by Phase 6 Spark: algorithms.community.maxIterations (Spark reads
++    # spark.labelPropagation.maxSteps for communities) and algorithms.bridge.maxPathLength (Spark
++    # reads spark.paths.maxHops for path length). Both legacy keys are kept, parsed and validated.
+     bridge { topK = 20, minEdgeWeight = 0.0, maxPathLength = 4 }
+     community { resolution = 1.0, maxIterations = 10, randomSeed = 441 }
+   }
+@@ -115,7 +118,9 @@
+     paths { maxHops = 20 }
+     # Number of list items in a semantic summary.
+     summaries { listSize = 3 }
+-    # Iterations between checkpoints of iterative algorithms.
++    # GraphX Pregel's checkpoint interval (spark.graphx.pregel.checkpointInterval). Only job 4
++    # (connected components, GraphX) uses it. Jobs 5, 6 and 8 (BFS paths, label propagation,
++    # k-core) checkpoint every step regardless of this value.
+     checkpointInterval = 5
+     # Iterative-algorithm checkpoint directory. On EMR set an HDFS or S3 URI.
+     checkpointDir = "modules/spark/target/checkpoints"
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/5e2b4ccd-6f57-49bb-aa65-10e53a6b6b98/scratchpad/pre-r2/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala	2026-11-19 21:35:26.977072065 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Configuration.scala	2026-11-20 08:30:20.855285390 -0600
+@@ -65,7 +65,10 @@
+     maxFamilyNameKeysPerIdGroup: Int
+ )
+ 
++/** `maxPathLength` is not read by Phase 6 Spark; Spark reads `spark.paths.maxHops`. */
+ final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: Int)
++
++/** `maxIterations` is not read by Phase 6 Spark; Spark reads `spark.labelPropagation.maxSteps`. */
+ final case class CommunityConfig(resolution: Double, maxIterations: Int, randomSeed: Long)
+ final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfig)
+ 
+@@ -205,7 +208,10 @@
+   *     the effective diameter.
+   *   - pathsMaxHops: maximum hops of a path-evidence search.
+   *   - summariesListSize: number of list items (for example top collaborators) in a summary.
+-  *   - checkpointInterval: iterations between checkpoints of iterative algorithms.
++  *   - checkpointInterval: GraphX Pregel's checkpoint interval
++  *     (`spark.graphx.pregel.checkpointInterval`). Only job 4 (connected components, GraphX) uses
++  *     it. Jobs 5, 6 and 8 (BFS paths, label propagation, k-core) checkpoint every step regardless
++  *     of this value.
+   *   - checkpointDir: checkpoint directory of iterative algorithms (a local path, or an HDFS or S3
+   *     URI on EMR).
+   */

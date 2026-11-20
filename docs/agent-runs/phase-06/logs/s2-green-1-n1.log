@@ -1,0 +1,71 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 7 Scala sources to /home/majorandres/scholarchain/modules/spark/target/scala-2.12/classes ...
+[info] done compiling
+[info] compiling 5 Scala sources to /home/majorandres/scholarchain/modules/spark/target/scala-2.12/classes ...
+[info] done compiling
+[info] compiling 6 Scala sources to /home/majorandres/scholarchain/modules/spark/target/scala-2.12/test-classes ...
+[info] done compiling
+Using Spark's default log4j profile: org/apache/spark/log4j2-defaults.properties
+26/11/20 09:00:24 WARN Utils: Your hostname, andresMajor resolves to a loopback address: 127.0.1.1; using 10.255.255.254 instead (on interface lo)
+26/11/20 09:00:24 WARN Utils: Set SPARK_LOCAL_IP if you need to bind to another address
+26/11/20 09:00:24 INFO SparkContext: Running Spark version 3.5.8
+26/11/20 09:00:24 INFO SparkContext: OS info Linux, 6.18.58.1-microsoft-standard-WSL2, amd64
+26/11/20 09:00:24 INFO SparkContext: Java version 17.0.21.1
+26/11/20 09:00:24 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/11/20 09:00:24 INFO ResourceUtils: ==============================================================
+26/11/20 09:00:24 INFO ResourceUtils: No custom resources configured for spark.driver.
+26/11/20 09:00:24 INFO ResourceUtils: ==============================================================
+26/11/20 09:00:24 INFO SparkContext: Submitted application: scholarchain-spark-tests
+26/11/20 09:00:24 INFO ResourceProfile: Default ResourceProfile created, executor resources: Map(cores -> name: cores, amount: 1, script: , vendor: , memory -> name: memory, amount: 1024, script: , vendor: , offHeap -> name: offHeap, amount: 0, script: , vendor: ), task resources: Map(cpus -> name: cpus, amount: 1.0)
+26/11/20 09:00:24 INFO ResourceProfile: Limiting resource is cpu
+26/11/20 09:00:24 INFO ResourceProfileManager: Added ResourceProfile id: 0
+26/11/20 09:00:24 INFO SecurityManager: Changing view acls to: majorandres
+26/11/20 09:00:24 INFO SecurityManager: Changing modify acls to: majorandres
+26/11/20 09:00:24 INFO SecurityManager: Changing view acls groups to: 
+26/11/20 09:00:24 INFO SecurityManager: Changing modify acls groups to: 
+26/11/20 09:00:24 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: majorandres; groups with view permissions: EMPTY; users with modify permissions: majorandres; groups with modify permissions: EMPTY
+26/11/20 09:00:24 INFO Utils: Successfully started service 'sparkDriver' on port 45793.
+26/11/20 09:00:24 INFO SparkEnv: Registering MapOutputTracker
+26/11/20 09:00:24 INFO SparkEnv: Registering BlockManagerMaster
+26/11/20 09:00:24 INFO BlockManagerMasterEndpoint: Using org.apache.spark.storage.DefaultTopologyMapper for getting topology information
+26/11/20 09:00:25 INFO BlockManagerMasterEndpoint: BlockManagerMasterEndpoint up
+26/11/20 09:00:25 INFO SparkEnv: Registering BlockManagerMasterHeartbeat
+26/11/20 09:00:25 INFO DiskBlockManager: Created local directory at /tmp/blockmgr-b9f610ef-04fb-46c5-ab42-681ae417a7c4
+26/11/20 09:00:25 INFO MemoryStore: MemoryStore started with capacity 2.1 GiB
+26/11/20 09:00:25 INFO SparkEnv: Registering OutputCommitCoordinator
+26/11/20 09:00:25 INFO Executor: Starting executor ID driver on host 10.255.255.254
+26/11/20 09:00:25 INFO Executor: OS info Linux, 6.18.58.1-microsoft-standard-WSL2, amd64
+26/11/20 09:00:25 INFO Executor: Java version 17.0.21.1
+26/11/20 09:00:25 INFO Executor: Starting executor with user classpath (userClassPathFirst = false): ''
+26/11/20 09:00:25 INFO Executor: Created or updated repl class loader org.apache.spark.util.MutableURLClassLoader@26ca3d60 for default.
+26/11/20 09:00:25 INFO Utils: Successfully started service 'org.apache.spark.network.netty.NettyBlockTransferService' on port 41681.
+26/11/20 09:00:25 INFO NettyBlockTransferService: Server created on 10.255.255.254:41681
+26/11/20 09:00:25 INFO BlockManager: Using org.apache.spark.storage.RandomBlockReplicationPolicy for block replication policy
+26/11/20 09:00:25 INFO BlockManagerMaster: Registering BlockManager BlockManagerId(driver, 10.255.255.254, 41681, None)
+26/11/20 09:00:25 INFO BlockManagerMasterEndpoint: Registering block manager 10.255.255.254:41681 with 2.1 GiB RAM, BlockManagerId(driver, 10.255.255.254, 41681, None)
+26/11/20 09:00:25 INFO BlockManagerMaster: Registered BlockManager BlockManagerId(driver, 10.255.255.254, 41681, None)
+26/11/20 09:00:25 INFO BlockManager: Initialized BlockManager: BlockManagerId(driver, 10.255.255.254, 41681, None)
+Test run [36morg.scholarchain.spark.S2OversizeSpec[0m started
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: the manifest states the per-source rule and the known limits[0m [90m0.019s[0m munit.FailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:141
+140:    val components = RunManifestWriter.methods(run.ctx)("components")("limits").arr.map(_.str)
+[7m141:    assert(!components.exists(_.contains("is a singleton")), components.mkString("\n"))[0m
+142:  }
+Edges are unweighted and come from source works with at most maxTeamSize distinct author positions. A canonical work whose every source work is over that cap (an oversize work) makes no pair, so a researcher whose works in the window are all oversize is a singleton (see oversizeWorks and job4.singletonsWithOnlyOversizeWorks). This holds only while the cap equals the one Hadoop used; the invariant job3.allOversizeWorksWithCoauthors checks it.
+Components are per window and scope. A component ID is the smallest member node ID and is window-local: the same ID in two windows is not the same group.
+An unresolved mention is its own node, so one researcher who stayed unresolved can appear as several nodes. Scope resolved reports the graph without them.
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$33[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m141[0m[1m)[0m
+[32morg.scholarchain.spark.S2OversizeSpec[0m: finished [90m70.802s[0m
+Test run [36morg.scholarchain.spark.S2OversizeSpec[0m finished: [91m1 failed[0m, 0 ignored, 7 total [90m70.807s[0m
+Test run [36morg.scholarchain.spark.R2OversizeSpec[0m started
+[32morg.scholarchain.spark.R2OversizeSpec[0m: finished [90m58.864s[0m
+Test run [36morg.scholarchain.spark.R2OversizeSpec[0m finished: 0 failed, 0 ignored, 10 total [90m58.866s[0m
+[error] Failed: Total 17, Failed 1, Errors 0, Passed 16
+[error] Failed tests:
+[error] 	org.scholarchain.spark.S2OversizeSpec
+[error] (sparkAnalytics / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 150 s (0:02:30.0), completed Nov 20, 2026, 9:02:35 AM

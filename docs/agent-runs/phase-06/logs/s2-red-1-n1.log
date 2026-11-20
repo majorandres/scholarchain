@@ -1,0 +1,241 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/spark/target/scala-2.12/test-classes ...
+[info] done compiling
+Using Spark's default log4j profile: org/apache/spark/log4j2-defaults.properties
+26/11/20 08:57:25 WARN Utils: Your hostname, andresMajor resolves to a loopback address: 127.0.1.1; using 10.255.255.254 instead (on interface lo)
+26/11/20 08:57:25 WARN Utils: Set SPARK_LOCAL_IP if you need to bind to another address
+26/11/20 08:57:25 INFO SparkContext: Running Spark version 3.5.8
+26/11/20 08:57:25 INFO SparkContext: OS info Linux, 6.18.58.1-microsoft-standard-WSL2, amd64
+26/11/20 08:57:25 INFO SparkContext: Java version 17.0.21.1
+26/11/20 08:57:25 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/11/20 08:57:25 INFO ResourceUtils: ==============================================================
+26/11/20 08:57:25 INFO ResourceUtils: No custom resources configured for spark.driver.
+26/11/20 08:57:25 INFO ResourceUtils: ==============================================================
+26/11/20 08:57:25 INFO SparkContext: Submitted application: scholarchain-spark-tests
+26/11/20 08:57:25 INFO ResourceProfile: Default ResourceProfile created, executor resources: Map(cores -> name: cores, amount: 1, script: , vendor: , memory -> name: memory, amount: 1024, script: , vendor: , offHeap -> name: offHeap, amount: 0, script: , vendor: ), task resources: Map(cpus -> name: cpus, amount: 1.0)
+26/11/20 08:57:25 INFO ResourceProfile: Limiting resource is cpu
+26/11/20 08:57:25 INFO ResourceProfileManager: Added ResourceProfile id: 0
+26/11/20 08:57:25 INFO SecurityManager: Changing view acls to: majorandres
+26/11/20 08:57:25 INFO SecurityManager: Changing modify acls to: majorandres
+26/11/20 08:57:25 INFO SecurityManager: Changing view acls groups to: 
+26/11/20 08:57:25 INFO SecurityManager: Changing modify acls groups to: 
+26/11/20 08:57:25 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: majorandres; groups with view permissions: EMPTY; users with modify permissions: majorandres; groups with modify permissions: EMPTY
+26/11/20 08:57:25 INFO Utils: Successfully started service 'sparkDriver' on port 36067.
+26/11/20 08:57:26 INFO SparkEnv: Registering MapOutputTracker
+26/11/20 08:57:26 INFO SparkEnv: Registering BlockManagerMaster
+26/11/20 08:57:26 INFO BlockManagerMasterEndpoint: Using org.apache.spark.storage.DefaultTopologyMapper for getting topology information
+26/11/20 08:57:26 INFO BlockManagerMasterEndpoint: BlockManagerMasterEndpoint up
+26/11/20 08:57:26 INFO SparkEnv: Registering BlockManagerMasterHeartbeat
+26/11/20 08:57:26 INFO DiskBlockManager: Created local directory at /tmp/blockmgr-ce8412c1-f1d2-4349-83c4-ae2911bd322e
+26/11/20 08:57:26 INFO MemoryStore: MemoryStore started with capacity 2.1 GiB
+26/11/20 08:57:26 INFO SparkEnv: Registering OutputCommitCoordinator
+26/11/20 08:57:26 INFO Executor: Starting executor ID driver on host 10.255.255.254
+26/11/20 08:57:26 INFO Executor: OS info Linux, 6.18.58.1-microsoft-standard-WSL2, amd64
+26/11/20 08:57:26 INFO Executor: Java version 17.0.21.1
+26/11/20 08:57:26 INFO Executor: Starting executor with user classpath (userClassPathFirst = false): ''
+26/11/20 08:57:26 INFO Executor: Created or updated repl class loader org.apache.spark.util.MutableURLClassLoader@346e59c7 for default.
+26/11/20 08:57:26 INFO Utils: Successfully started service 'org.apache.spark.network.netty.NettyBlockTransferService' on port 43239.
+26/11/20 08:57:26 INFO NettyBlockTransferService: Server created on 10.255.255.254:43239
+26/11/20 08:57:26 INFO BlockManager: Using org.apache.spark.storage.RandomBlockReplicationPolicy for block replication policy
+26/11/20 08:57:26 INFO BlockManagerMaster: Registering BlockManager BlockManagerId(driver, 10.255.255.254, 43239, None)
+26/11/20 08:57:26 INFO BlockManagerMasterEndpoint: Registering block manager 10.255.255.254:43239 with 2.1 GiB RAM, BlockManagerId(driver, 10.255.255.254, 43239, None)
+26/11/20 08:57:26 INFO BlockManagerMaster: Registered BlockManager BlockManagerId(driver, 10.255.255.254, 43239, None)
+26/11/20 08:57:26 INFO BlockManager: Initialized BlockManager: BlockManagerId(driver, 10.255.255.254, 43239, None)
+Test run [36morg.scholarchain.spark.S2OversizeSpec[0m started
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: a work merged from two sources of at most 3 authors is not oversize, by hand[0m [90m40.408s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:69
+68:    team.foreach { case (k, v) => assertEquals(ws(Fixture.W(k)).getAs[Long]("teamSize"), v, k) }
+[7m69:    assertEquals(metricsOf("all"), expected)[0m
+70:    assertEquals(metricsOf("2024"), expected)
+values are not the same
+[1m=> Obtained[0m
+Map(
+  "dblp:homepages/r/R12" -> Mx(
+    1,
+    0,
+    2,
+    2.0,
+    2,
+    0,
+    0
+  ),
+  "dblp:homepages/r/R07" -> Mx(
+    1,
+    0,
+    4,
+    4.0,
+    4,
+    0,
+    1
+  ),
+  "dblp:homepages/r/R06" -> Mx(
+    1,
+    0,
+    4,
+    4.0,
+    4,
+    0,
+    1
+  ),
+  "dblp:homepages/r/R03" -> Mx(
+    1,
+    2,
+    4,
+    4.0,
+    4,
+    2,
+    1
+  ),
+  "dblp:homepages/r/R02" -> Mx(
+    1,
+    2,
+    4,
+    4.0,
+    4,
+    2,
+    1
+  ),
+  "dblp:homepages/r/R10" -> Mx(
+    1,
+    0,
+    4,
+    4.0,
+    4,
+    0,
+    1
+  ),
+  "dblp:homepages/r/R09" -> Mx(
+    1,
+    0,
+    4,
+    4.0,
+    4,
+    0,
+    1
+  ),
+  "dblp:homepages/r/R04" -> Mx(
+    1,
+    2,
+    4,
+    4.0,
+    4,
+    2,
+    1
+  ),
+  "dblp:homepages/r/R11" -> Mx(
+    1,
+    0,
+    2,
+    2.0,
+    2,
+    0,
+    0
+  ),
+  "dblp:homepages/r/R08" -> Mx(
+    1,
+    0,
+    4,
+    4.0,
+    4,
+    0,
+    1
+  ),
+  "dblp:homepages/r/R01" -> Mx(
+    2,
+    4,
+    6,
+    3.0,
+    4,
+    4,
+    1
+  ),
+  ... -> ...
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+     0,
+[91m-    1[0m
+[92m+    0[0m
+   ),
+     2,
+[91m-    0[0m
+[92m+    1[0m
+   ),
+     2,
+[91m-    0[0m
+[92m+    1[0m
+   ),
+     2,
+[91m-    0[0m
+[92m+    1[0m
+   ),
+     0,
+[91m-    1[0m
+[92m+    0[0m
+   ),
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$1[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m69[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: the counters of the merged fixture, by hand[0m [90m-2.47s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:78
+77:    // rows with oversizeWorkCount > 0: R01, R06 to R10, R11, R12 = 8 (the old code counted 10)
+[7m78:    assertEquals(c("job3.metricRowsWithOversizeWorks[window=all]"), 8L)[0m
+79:    assertEquals(c("job3.metricRowsWithOversizeWorks[window=2024]"), 8L)
+values are not the same
+[1m=> Obtained[0m
+10
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-8[0m
+[92m+10[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$9[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m78[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: the new invariant is written per window and is 0 on the merged fixture[0m [90m0.003s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:91
+90:    List("all", "2023", "2024").foreach { w =>
+[7m91:      assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=" + w + "]"), Some(0L), w)[0m
+92:    }
+all
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  0[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$18[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m91[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$18$adapted[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m90[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m431[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$17[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m90[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: the invariant fires when Spark's cap is smaller than the cap J08 used, by hand[0m [90m29.729s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:102
+101:    val f = mismatch.result.report.invariantFailures
+[7m102:    assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=all]"), Some(3L))[0m
+103:    assertEquals(f.get("job3.allOversizeWorksWithCoauthors[window=2023]"), Some(3L))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  3[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$22[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m102[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: the summary labels a work only when every source version is over the cap[0m [90m0.113s[0m munit.FailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:116 Researcher 02 (resolved) in window all (1-9999). Publications: 1. Distinct coauthors: 2. Coauthor occurrences: 4. Average coauthors per paper: 4.00. Maximum coauthors on one paper: 4. Weighted degree: 2. Component size: 5. Community size: 5. Coreness: 2. Cross-community degree: 0. Participation coefficient: 0.000. Top coauthors by joint publications: Researcher 01 (1), Researcher 03 (1). Works with more than 3 authors left out of the coauthor counts: 1 (a work that large makes no coauthor pairs, so it adds nothing to the distinct coauthors, the weighted degree or the graph measures; it still counts in publications, coauthor occurrences and the maximum).
+115:    // R02 has only M1, which is not oversize: no sentence (the old code claimed one work left out)
+[7m116:    assert(!text(r(2)).contains("left out"), text(r(2)))[0m
+117:    // R06 has only Z1: the sentence says every source version, and counts 1
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$28[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m116[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.spark.S2OversizeSpec[0m.[91mN1: the manifest states the per-source rule and the known limits[0m [90m0.006s[0m munit.FailException: modules/spark/src/test/scala/org/scholarchain/spark/S2OversizeSpec.scala:132 a work with more than maxTeamSize authors (distinct researcher nodes) makes no coauthor pairs, so it is in no edge
+131:    val rule = m("rule").str
+[7m132:    assert(rule.contains("every source work"), rule)[0m
+133:    assert(rule.contains("distinct author positions"), rule)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.spark.S2OversizeSpec.$anonfun$new$33[0m[1m([0m[1mS2OversizeSpec.scala[0m:[1m132[0m[1m)[0m
+[32morg.scholarchain.spark.S2OversizeSpec[0m: finished [90m67.809s[0m
+Test run [36morg.scholarchain.spark.S2OversizeSpec[0m finished: [91m6 failed[0m, 0 ignored, 7 total [90m67.815s[0m
+[error] Failed: Total 7, Failed 6, Errors 0, Passed 1
+[error] Failed tests:
+[error] 	org.scholarchain.spark.S2OversizeSpec
+[error] (sparkAnalytics / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 78 s (0:01:18.0), completed Nov 20, 2026, 8:58:35 AM

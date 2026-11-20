@@ -99,3 +99,5 @@ Ratification statement: I ratify the Phase 5 entity resolution and gold-set eval
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** 20673c393901cb35a5f6572fcdbcbffe07aec62b

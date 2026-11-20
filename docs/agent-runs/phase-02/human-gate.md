@@ -63,3 +63,5 @@ Ratification statement: I ratify the Phase 2 build as committed with this record
 
 ## Accepted commit
 See commit.txt.
+
+**Accepted commit (as recorded in commit.txt):** 06dbb2c87eee785704a0cd683deb251a5e80c355
