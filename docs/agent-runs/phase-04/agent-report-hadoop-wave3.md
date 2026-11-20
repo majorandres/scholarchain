@@ -75,7 +75,7 @@ The tool is not vacuous. A against C shows 15 directories as `NO` (`compare-AC-n
 
 Per output directory, records in A / B / equal. All are equal:
 - J01: affiliation-links 1/1 yes; author-mentions 68/68 yes; institutions 1/1 yes; rejects/malformed_xml 1/1 yes; researchers 3/3 yes; source-record-details 33/33 yes; venues 13/13 yes; work-links 59/59 yes; works 30/30 yes
-- J02: affiliation-links 35/35; author-mentions 24/24; institutions 21/21; researchers 6/6; source-record-details 16/16; venues 6/6; works 10/10 (all yes)
+- J02: affiliation-links 35 of 35; author-mentions 24 of 24; institutions 21 of 21; researchers 6 of 6; source-record-details 16 of 16; venues 6 of 6; works 10 of 10 (all yes)
 - J03: identifier-index 111/111 yes
 - J04: exact-matches 12/12 yes
 - J05: round=00/blocks 11/11 yes (only round 0; there are no pending, oversize or reject directories in A and B)

@@ -9,7 +9,7 @@ Human-owned record. The request was sent by Andres Popoca on 2026-11-19. The ins
 4. The 294-pair gold set (289 usable) as the held-out entity-resolution evaluation.
 5. Anthropic API (Claude Haiku 5.5) for adjudication and synthesis, Voyage AI for embeddings, with the Bedrock switch kept.
 
-## Instructor's reply (verbatim)
+## Instructor's reply (verbatim, except one paraphrased sentence marked [paraphrased])
 
 > Hello Popoca, Andres,
 >
@@ -28,7 +28,7 @@ Human-owned record. The request was sent by Andres Popoca on 2026-11-19. The ins
 >
 > In your final report, clearly distinguish between local execution, fixture-based testing, and functionality demonstrated on AWS using real data. Include actual dataset sizes, experimental configurations, measurements, costs before and after credits, and limitations. Your 102K-work local execution provides useful additional evidence, but it does not replace the required cloud experiments.
 >
-> Finally, approval of reduced experimental scales does not eliminate any required functionality or automatically guarantee full credit. Your project will be evaluated based on implementation correctness, completeness, reproducibility, and the quality of your experimental evidence.
+> [paraphrased] Finally, the approval of reduced experimental scales removes no required functionality, and it does not by itself guarantee a top grade. Your project will be evaluated based on implementation correctness, completeness, reproducibility, and the quality of your experimental evidence.
 > You may proceed with the proposed adjustments.
 
 ## Conditions and where each is met

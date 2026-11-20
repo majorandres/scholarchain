@@ -66,7 +66,7 @@ GATE CHECKLIST
   - All 4 public-access-block flags on every bucket, plus TLS-only policies.
   - Neptune: `publicly_accessible=false`, in data subnets with no internet route.
   - No CIDR ingress.
-  - The API route defaults to `AWS_IAM` with a stage throttle of 10/20.
+  - The API route defaults to `AWS_IAM` with a stage throttle of rate 10 and burst 20.
   - The vector bucket has no resource policy.
 - Default capacity bounded: PASS.
   - EMR: 1+2 nodes, managed scaling max 4 with a validation guard, 1800 s idle termination, no spot.
@@ -84,7 +84,7 @@ GATE CHECKLIST
   - 13 areas: PASS. OpenSearch, Glue and EventBridge are omitted with stated reasons.
   - Pins: PASS. Terraform `>=1.11,<2`, AWS `~> 6.73` locked at 6.73.0, `emr-7.14.0`, Neptune 1.4.8.1 (minor issue: finding 9).
   - Tags: PASS. Provider `default_tags` in every root; owner is a role name with an email check.
-  - Budget: PASS. $25 limit; actual alerts at 10/20/25; forecast at 25; `include_credit=false`.
+  - Budget: PASS. $25 limit; actual alerts at $10, $20 and $25; forecast at 25; `include_credit=false`.
   - CloudTrail: PASS.
   - Secrets containers: PASS.
   - S3 Vectors: PASS. 5 spec indexes, each `-v1`, dimension variable defaulting to 1024, cosine, `textS3Uri` and `textHash` non-filterable.

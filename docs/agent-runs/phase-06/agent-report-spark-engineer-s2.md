@@ -131,13 +131,13 @@ Gate: `sbt -batch check` passed after my last file change, log modules/spark/tar
 - The log does not label which line belongs to which project. I did not map them.
 - The spark specs ran, with these results:
   - S2OversizeSpec 7/7
-  - S2LaunchSpec 10/10
-  - R2OversizeSpec 10/10
-  - R2ConfigSpec 5/5
-  - R2MinorSpec 9/9
-  - R2SnapshotSpec 4/4
-  - R2CommunitiesSpec 8/8
-  - Wave1Spec 20/20
+  - S2LaunchSpec 10 of 10
+  - R2OversizeSpec 10 of 10
+  - R2ConfigSpec 5 of 5
+  - R2MinorSpec 9 of 9
+  - R2SnapshotSpec 4 of 4
+  - R2CommunitiesSpec 8 of 8
+  - Wave1Spec 20 of 20
   - Wave2Spec 23/23
   - RunSpec 17/17
 - Marker line: "Test marker updated after 9 passing test tasks".

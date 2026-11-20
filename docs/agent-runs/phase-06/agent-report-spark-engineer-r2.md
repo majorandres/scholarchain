@@ -44,7 +44,7 @@ REPAIR ITEMS: finding, files, red log and cause, green result
 3. P6-03 / finding 2 (oversize works)
 - Files: CollaborationMetrics.scala (`oversizeWorkCount`, read from `params.maxTeamSize`, which comes from `hadoop.maxTeamSize`), SemanticSummaries.scala, ComponentsJob.scala, Pipeline.scala (`methods.oversizeWorks`), R2OversizeSpec, MiniFixtures. I chose the separate small fixture, so wave-1 and wave-2 expectations stay stable.
 - Red: r2-red-3-oversize.log. 8 of 10 failed: "oversizeWorkCount does not exist", the counters and manifest key are missing, and the summary text differs.
-- Green: R2OversizeSpec 10/10 on the first run (r2-green-3-oversize.log). The hand-computed values matched.
+- Green: R2OversizeSpec 10 of 10 on the first run (r2-green-3-oversize.log). The hand-computed values matched.
 
 4. P6-04 / finding 3 (resolved-scope communities)
 - Files: CommunitiesJob.scala, BridgesJob.scala, TemporalComparison.scala, SemanticSummaries.scala (each filters scope all explicitly), Pipeline.scala (partitioned by window and scope), Exports.scala (LoadManifest key columns), README.
