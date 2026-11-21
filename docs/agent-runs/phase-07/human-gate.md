@@ -38,3 +38,5 @@
 - Supply the missing container settings in Phase 13 (G13).
 - Settle the AWS check list (G7, G17) with the human-run integration suite and the small run.
 - After this commit, delete `modules/storage/target/w3-fake`. Keep `modules/spark/target/w3-r4` (G9).
+
+**Accepted commit (as recorded in commit.txt):** 38937aab539a3fbdc865e1f504e167ac3cb4d6e5
