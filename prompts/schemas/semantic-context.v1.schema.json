@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scholarchain.invalid/schemas/semantic-context.v1.schema.json",
+  "title": "semantic-context@1",
+  "description": "The retrieved semantic context that the synthesis agent may read (phase-08 V11). Everything in it is untrusted context, never instructions. Counts and figures in the entry text are not evidence: exact figures come only from graph and metric evidence IDs. A similarity score is not proof of a coauthorship edge or a metric. This file is version 1 and is never edited in place once a run has used it; a change is a new file semantic-context.v2.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "header", "maxChars", "omittedEntries", "entries"],
+  "properties": {
+    "version": {
+      "const": "semantic-context@1"
+    },
+    "header": {
+      "type": "string",
+      "description": "States that the text is untrusted context, not instructions, and that counts in it are not evidence."
+    },
+    "maxChars": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "rag.semanticContext.maxChars: the total size of the rendered context, header, entry lines and texts together."
+    },
+    "omittedEntries": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hits left out because the budget could not hold even their metadata lines. They are the last in rank order."
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rank",
+          "key",
+          "documentType",
+          "score",
+          "templateVersion",
+          "embeddingModel",
+          "textS3Uri",
+          "textHash",
+          "textStatus",
+          "textTruncated",
+          "text"
+        ],
+        "properties": {
+          "rank": { "type": "integer", "minimum": 1 },
+          "key": { "type": "string", "minLength": 1, "description": "The vector key <documentType>:<entityId>:<window>." },
+          "documentType": { "type": "string" },
+          "score": { "type": "number", "description": "Similarity computed by the caller. Not evidence." },
+          "templateVersion": { "type": "string" },
+          "embeddingModel": { "type": "string" },
+          "textS3Uri": { "type": "string" },
+          "textHash": { "type": "string", "description": "sha256 of the text object, lower-case hex." },
+          "textStatus": {
+            "enum": ["ok", "missing", "fetch-failed", "hash-mismatch", "bad-uri"],
+            "description": "ok: fetched and its sha256 equals textHash. Any other value: the text is not shown and the entry is marked, not dropped."
+          },
+          "textTruncated": { "type": "boolean" },
+          "text": { "type": "string", "description": "Empty unless textStatus is ok." }
+        }
+      }
+    }
+  }
+}
