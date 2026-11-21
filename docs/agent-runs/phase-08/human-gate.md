@@ -40,3 +40,5 @@
   - the AWS API MCP server (V-H15);
   - the re-review minors (V-H17).
 - **Keep until the Phase 9 gate:** `modules/storage/target/w3-fake-r1`, `modules/rag/target/w3-store` and `modules/spark/target/w3-r4`.
+
+**Accepted commit (as recorded in commit.txt):** 850fbb0b017ba9dd77b46aa03843e8d1ffbfaf97
