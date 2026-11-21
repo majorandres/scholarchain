@@ -72,7 +72,7 @@ compression, partitioning and output paths come out the same.
 
 | Topic | Rule |
 |---|---|
-| Output path | `<base>/<job>/snapshot=<snapshot>/run=<run segment>/`, built with core's `HadoopConfig.jobOutputPath` from the real run ID. The run segment is `HadoopConfig.runSegment(runId)` (`sc-run-v1-<hex>`: no `:`, which Hadoop's path code would read as a scheme); `HadoopConfig.runIdFromSegment` goes back. The run ID inside every record's provenance is unchanged. `<base>` is `scholarchain.hadoop.outputBase` (env `SCHOLARCHAIN_HADOOP_OUTPUT_BASE`) or `s3://<storage.dataBucket>/<storage.prefixes.hadoop>` (`HadoopConfig.resolvedOutputBase`). Locally it is a directory under `target/` or `/tmp`. No bucket name is written in code. |
+| Output path | `<base>/<job>/snapshot=<snapshot>/run=<run segment>/`, built with core's `HadoopConfig.jobOutputPath` from the real run ID. The run segment is `HadoopConfig.runSegment(runId)` (`sc-run-v1-<hex>`: no `:`, which Hadoop's path code would read as a scheme); `HadoopConfig.runIdFromSegment` goes back. The run ID inside every record's provenance is unchanged. `<base>` is `scholarchain.hadoop.outputBase` (env `SCHOLARCHAIN_HADOOP_OUTPUT_BASE`) or `s3://<storage.buckets.curated>/<storage.prefixes.hadoop>` (`HadoopConfig.resolvedOutputBase`). Locally it is a directory under `target/` or `/tmp`. No bucket name is written in code. |
 | Output format | JSON lines (core's uPickle wire format), one gzip file per task per output directory: `<dir>/part-r-NNNNN.gz` (reducer), `<dir>/part-m-NNNNN.gz` (mapper side outputs such as rejects and oversize pairs). |
 | Map-output compression | `DefaultCodec` (pure Java zlib, no native library). |
 | Partitioner | `NaturalKeyPartitioner` in every job: FNV-1a (stable across JVMs) of the key text before the first U+0000, modulo the number of reducers. |
@@ -91,9 +91,9 @@ compression, partitioning and output paths come out the same.
 
 S3 prefixes are configuration keys, never literals. Raw input prefix: `scholarchain.storage.prefixes.raw`
 (env `SCHOLARCHAIN_PREFIX_RAW`). Hadoop output prefix: `scholarchain.storage.prefixes.hadoop` (env
-`SCHOLARCHAIN_PREFIX_HADOOP`). Both are below `scholarchain.storage.dataBucket` (env
-`SCHOLARCHAIN_DATA_BUCKET`). In the tables, `<hadoop prefix>/<job dir>/` stands for
-`s3://<dataBucket>/<hadoop prefix>/<job>/snapshot=<s>/run=<r>/`. A job's input is the output directory of an
+`SCHOLARCHAIN_PREFIX_HADOOP`). Both are below `scholarchain.storage.buckets.curated` (env
+`SCHOLARCHAIN_BUCKET_CURATED`). In the tables, `<hadoop prefix>/<job dir>/` stands for
+`s3://<curated bucket>/<hadoop prefix>/<job>/snapshot=<s>/run=<r>/`. A job's input is the output directory of an
 earlier job, given as a path on the command line.
 
 ## Per-job contracts (H7)
