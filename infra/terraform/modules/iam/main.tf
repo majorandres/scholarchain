@@ -298,6 +298,21 @@ data "aws_iam_policy_document" "loader" {
     resources = ["${var.bucket_arns["rag"]}/*"]
   }
 
+  # Phase 7 decision G1: the loader writes its run manifest and the evidence objects under the graph
+  # prefix, and its reject lists under the reports prefix. Create-only in the code (If-None-Match),
+  # and no s3:DeleteObject. IAM itself does not stop an overwrite under these prefixes.
+  statement {
+    sid       = "WriteGraphPrefix"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.bucket_arns["graph"]}/${var.loader_write_prefixes.graph}*"]
+  }
+
+  statement {
+    sid       = "ReadWriteReportsPrefix"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${var.bucket_arns["reports"]}/${var.loader_write_prefixes.reports}*"]
+  }
+
   # Only the tables the loader loads (var.loader_writable_tables). The runtime audit tables
   # (EvidenceBundle, QuerySession) are written by the api only, so a loader bug cannot tamper with them.
   dynamic "statement" {

@@ -412,8 +412,12 @@ with `bash scripts/plan.sh ...` or `chmod +x scripts/*.sh` once.
   assumed and need human confirmation (see above).
 - The application's configuration contract (`modules/core`) names a single `dataBucket` plus
   prefixes, while this stack creates seven purpose buckets (spec: "buckets or prefixes"). The tasks
-  get one environment variable per bucket, and `SCHOLARCHAIN_DATA_BUCKET` points at the curated
-  bucket. Phases 7 and 10 settle how the application uses them.
+  get one environment variable per bucket (`SCHOLARCHAIN_BUCKET_{RAW,CURATED,GRAPH,RAG,ARTIFACTS,LOGS,REPORTS}`),
+  plus `SCHOLARCHAIN_VECTOR_BUCKET`, `SCHOLARCHAIN_TABLE_PREFIX`, `SCHOLARCHAIN_AWS_REGION` and, when
+  the runtime is enabled, `SCHOLARCHAIN_NEPTUNE_ENDPOINT`, `SCHOLARCHAIN_NEPTUNE_PORT` and
+  `SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN` (Phase 7 names; `SCHOLARCHAIN_DATA_BUCKET` and
+  `SCHOLARCHAIN_DYNAMODB_TABLE_*` are gone). The model IDs, the embedding dimension and the secret IDs
+  the application requires are not set by Terraform yet (open item).
 - DynamoDB table keys, queue names, service shapes and environment variable names are assumptions
   taken from the spec, held in variables so Phases 7 to 10 change values, not structure.
 - `expiration_date` is `2026-12-31` in the tfvars files; adjust it to the real course end date.

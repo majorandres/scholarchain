@@ -217,21 +217,26 @@ module "neptune" {
 locals {
   common_environment = merge(
     {
-      SCHOLARCHAIN_AWS_REGION           = var.region
-      SCHOLARCHAIN_DATA_BUCKET          = module.data_lake.bucket_names["curated"]
-      SCHOLARCHAIN_VECTOR_BUCKET        = module.s3_vectors.vector_bucket_name
-      SCHOLARCHAIN_BUCKET_RAW           = module.data_lake.bucket_names["raw"]
-      SCHOLARCHAIN_BUCKET_CURATED       = module.data_lake.bucket_names["curated"]
-      SCHOLARCHAIN_BUCKET_GRAPH         = module.data_lake.bucket_names["graph"]
-      SCHOLARCHAIN_BUCKET_RAG           = module.data_lake.bucket_names["rag"]
-      SCHOLARCHAIN_BUCKET_REPORTS       = local.bucket_names["reports"]
-      SCHOLARCHAIN_DYNAMODB_TABLE_RUNS  = module.dynamodb.table_names["RunLedger"]
-      SCHOLARCHAIN_DYNAMODB_TABLE_QUERY = module.dynamodb.table_names["QuerySession"]
+      # Phase 7 names. Every key that modules/core scholarchain.conf (lines 9-30) leaves without a
+      # default is set here: region, the seven buckets, the vector bucket, the table prefix
+      # (tables are "<name_prefix>-<logical name>", see modules/dynamodb), and (below, when the
+      # runtime is enabled) the Neptune endpoint and bulk-load role ARN.
+      SCHOLARCHAIN_AWS_REGION       = var.region
+      SCHOLARCHAIN_VECTOR_BUCKET    = module.s3_vectors.vector_bucket_name
+      SCHOLARCHAIN_TABLE_PREFIX     = module.foundation.name_prefix
+      SCHOLARCHAIN_BUCKET_RAW       = module.data_lake.bucket_names["raw"]
+      SCHOLARCHAIN_BUCKET_CURATED   = module.data_lake.bucket_names["curated"]
+      SCHOLARCHAIN_BUCKET_GRAPH     = module.data_lake.bucket_names["graph"]
+      SCHOLARCHAIN_BUCKET_RAG       = module.data_lake.bucket_names["rag"]
+      SCHOLARCHAIN_BUCKET_ARTIFACTS = local.bucket_names["artifacts"]
+      SCHOLARCHAIN_BUCKET_LOGS      = local.bucket_names["logs"]
+      SCHOLARCHAIN_BUCKET_REPORTS   = local.bucket_names["reports"]
     },
     { for k, url in module.messaging.queue_urls : "SCHOLARCHAIN_QUEUE_URL_${upper(replace(k, "-", "_"))}" => url },
     var.runtime_enabled ? {
-      SCHOLARCHAIN_NEPTUNE_ENDPOINT = module.neptune[0].cluster_endpoint
-      SCHOLARCHAIN_NEPTUNE_PORT     = tostring(module.neptune[0].port)
+      SCHOLARCHAIN_NEPTUNE_ENDPOINT      = module.neptune[0].cluster_endpoint
+      SCHOLARCHAIN_NEPTUNE_PORT          = tostring(module.neptune[0].port)
+      SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN = module.neptune[0].bulk_load_role_arn
     } : {}
   )
 }

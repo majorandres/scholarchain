@@ -103,6 +103,23 @@ variable "loader_writable_tables" {
   default     = ["RunLedger", "EntityLinkCache", "ArtifactRegistry"]
 }
 
+variable "loader_write_prefixes" {
+  description = "Object-key prefixes the loader task may write: graph in the graph bucket (s3:PutObject), reports in the reports bucket (s3:GetObject and s3:PutObject). Each ends in / and does not start with /."
+  type = object({
+    graph   = optional(string, "graph/")
+    reports = optional(string, "reports/")
+  })
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for p in [var.loader_write_prefixes.graph, var.loader_write_prefixes.reports] :
+      endswith(p, "/") && !startswith(p, "/")
+    ])
+    error_message = "Each loader write prefix must end with / and must not start with /."
+  }
+}
+
 variable "deployment_trusted_principal_arns" {
   description = "IAM principals allowed to assume the deployment role. Empty means the account root (any principal in the account that is itself allowed sts:AssumeRole). Prefer listing the human's role or user."
   type        = list(string)
