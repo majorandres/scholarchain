@@ -127,30 +127,122 @@ object VerificationStatus extends WireEnum[VerificationStatus]("VerificationStat
   protected def members: List[VerificationStatus] = List(Supported, Weakened, Unsupported, Removed)
 }
 
-/** Graph node type. */
-sealed trait NodeType extends WireValue
+/** Graph node type. `wire` is the frozen Phase 3 to 6 string. `graphLabel` is the label of the
+  * vertex in the Neptune graph model (Phase 7, L6).
+  */
+sealed trait NodeType extends WireValue {
+  def graphLabel: String
+}
 object NodeType extends WireEnum[NodeType]("NodeType") {
-  case object ResearcherNode extends NodeType { val wire = "RESEARCHER" }
-  case object WorkNode extends NodeType { val wire = "WORK" }
-  case object VenueNode extends NodeType { val wire = "VENUE" }
-  case object InstitutionNode extends NodeType { val wire = "INSTITUTION" }
-  case object TopicNode extends NodeType { val wire = "TOPIC" }
+  case object ResearcherNode extends NodeType {
+    val wire = "RESEARCHER"
+    val graphLabel = "Researcher"
+  }
+  case object WorkNode extends NodeType {
+    val wire = "WORK"
+    val graphLabel = "Work"
+  }
+  case object VenueNode extends NodeType {
+    val wire = "VENUE"
+    val graphLabel = "Venue"
+  }
+  case object InstitutionNode extends NodeType {
+    val wire = "INSTITUTION"
+    val graphLabel = "Institution"
+  }
+  case object TopicNode extends NodeType {
+    val wire = "TOPIC"
+    val graphLabel = "Topic"
+  }
+
+  /** An author mention (linked to a researcher by a RESOLVES_TO edge). Added in Phase 7. */
+  case object AuthorMentionNode extends NodeType {
+    val wire = "AUTHOR_MENTION"
+    val graphLabel = "AuthorMention"
+  }
+
+  /** One vertex per loaded run, carrying the run and input identifiers (the run guard). Its node ID
+    * is the run ID. Added in Phase 7.
+    */
+  case object DatasetSnapshotNode extends NodeType {
+    val wire = "DATASET_SNAPSHOT"
+    val graphLabel = "DatasetSnapshot"
+  }
 
   protected def members: List[NodeType] =
-    List(ResearcherNode, WorkNode, VenueNode, InstitutionNode, TopicNode)
+    List(
+      ResearcherNode,
+      WorkNode,
+      VenueNode,
+      InstitutionNode,
+      TopicNode,
+      AuthorMentionNode,
+      DatasetSnapshotNode
+    )
+
+  def fromGraphLabel(s: String): Option[NodeType] = values.find(_.graphLabel == s)
 }
 
-/** Graph edge type. */
-sealed trait EdgeType extends WireValue
+/** Graph edge type. `wire` is the frozen Phase 3 to 6 string. `graphLabel` is the relationship
+  * label in the Neptune graph model (Phase 7, L6). `sourceType` and `targetType` are the node types
+  * at the two ends in the Neptune model; they are informational and not validated on [[GraphEdge]].
+  * The Phase 6 export wrote AUTHORED_BY from the work to the researcher, while the Neptune AUTHORED
+  * runs from the researcher to the work. SUPPORTED_BY (to TextChunk) is Phase 8 and is not defined
+  * here.
+  */
+sealed trait EdgeType extends WireValue {
+  def graphLabel: String
+  def sourceType: NodeType
+  def targetType: NodeType
+}
 object EdgeType extends WireEnum[EdgeType]("EdgeType") {
-  case object Coauthor extends EdgeType { val wire = "COAUTHOR" }
-  case object AuthoredBy extends EdgeType { val wire = "AUTHORED_BY" }
-  case object PublishedIn extends EdgeType { val wire = "PUBLISHED_IN" }
-  case object AffiliatedWith extends EdgeType { val wire = "AFFILIATED_WITH" }
-  case object HasTopic extends EdgeType { val wire = "HAS_TOPIC" }
+  case object Coauthor extends EdgeType {
+    val wire = "COAUTHOR"
+    val graphLabel = "COAUTHORED_WITH"
+    def sourceType: NodeType = NodeType.ResearcherNode
+    def targetType: NodeType = NodeType.ResearcherNode
+  }
+  case object AuthoredBy extends EdgeType {
+    val wire = "AUTHORED_BY"
+    val graphLabel = "AUTHORED"
+    def sourceType: NodeType = NodeType.ResearcherNode
+    def targetType: NodeType = NodeType.WorkNode
+  }
+  case object PublishedIn extends EdgeType {
+    val wire = "PUBLISHED_IN"
+    val graphLabel = "PUBLISHED_IN"
+    def sourceType: NodeType = NodeType.WorkNode
+    def targetType: NodeType = NodeType.VenueNode
+  }
+  case object AffiliatedWith extends EdgeType {
+    val wire = "AFFILIATED_WITH"
+    val graphLabel = "AFFILIATED_WITH"
+    def sourceType: NodeType = NodeType.ResearcherNode
+    def targetType: NodeType = NodeType.InstitutionNode
+  }
+  case object HasTopic extends EdgeType {
+    val wire = "HAS_TOPIC"
+    val graphLabel = "HAS_TOPIC"
+    def sourceType: NodeType = NodeType.WorkNode
+    def targetType: NodeType = NodeType.TopicNode
+  }
+  case object ResolvesTo extends EdgeType {
+    val wire = "RESOLVES_TO"
+    val graphLabel = "RESOLVES_TO"
+    def sourceType: NodeType = NodeType.AuthorMentionNode
+    def targetType: NodeType = NodeType.ResearcherNode
+  }
+  case object DerivedFrom extends EdgeType {
+    val wire = "DERIVED_FROM"
+    val graphLabel = "DERIVED_FROM"
+    def sourceType: NodeType = NodeType.WorkNode
+    def targetType: NodeType = NodeType.DatasetSnapshotNode
+  }
 
   protected def members: List[EdgeType] =
-    List(Coauthor, AuthoredBy, PublishedIn, AffiliatedWith, HasTopic)
+    List(Coauthor, AuthoredBy, PublishedIn, AffiliatedWith, HasTopic, ResolvesTo, DerivedFrom)
+
+  def fromGraphLabel(s: String): Option[EdgeType] = values.find(_.graphLabel == s)
 }
 
 /** How an entity got its canonical ID in entity resolution (Phase 5, E6 and E8). Wire strings are

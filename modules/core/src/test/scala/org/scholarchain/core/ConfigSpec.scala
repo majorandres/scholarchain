@@ -8,11 +8,17 @@ class ConfigSpec extends munit.FunSuite {
   // Obviously fake values, supplied only through the injected map.
   private val fullEnv: Map[String, String] = Map(
     "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
-    "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
+    "SCHOLARCHAIN_BUCKET_RAW" -> "test-raw-bucket",
+    "SCHOLARCHAIN_BUCKET_CURATED" -> "test-data-bucket",
+    "SCHOLARCHAIN_BUCKET_GRAPH" -> "test-graph-bucket",
+    "SCHOLARCHAIN_BUCKET_RAG" -> "test-rag-bucket",
+    "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "test-artifacts-bucket",
+    "SCHOLARCHAIN_BUCKET_LOGS" -> "test-logs-bucket",
+    "SCHOLARCHAIN_BUCKET_REPORTS" -> "test-reports-bucket",
     "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
-    "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
+    "SCHOLARCHAIN_TABLE_PREFIX" -> "test-prefix",
     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
-    "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
+    "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/test-load-role",
     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
     "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
@@ -32,7 +38,7 @@ class ConfigSpec extends munit.FunSuite {
     val c = loaded(fullEnv)
     assertEquals(c.configVersion, SchemaVersions.Config)
     assertEquals(c.storage.region, "test-region-1")
-    assertEquals(c.storage.dataBucket, "test-data-bucket")
+    assertEquals(c.storage.buckets.curated, "test-data-bucket")
     assertEquals(c.storage.neptuneEndpoint, "neptune.test.invalid")
     assertEquals(c.storage.neptunePort, 8182)
     assertEquals(c.storage.prefixes.raw, "raw/")
@@ -110,25 +116,31 @@ class ConfigSpec extends munit.FunSuite {
 
   test("the process environment and system properties are not consulted") {
     val before = load(fullEnv)
-    System.setProperty("scholarchain.storage.dataBucket", "from-system-property")
+    System.setProperty("scholarchain.storage.buckets.curated", "from-system-property")
     try {
       assertEquals(load(fullEnv), before)
       // the real environment lacks the required variables, so an empty injected map must fail
       assert(load(Map.empty).isLeft)
-    } finally System.clearProperty("scholarchain.storage.dataBucket")
+    } finally System.clearProperty("scholarchain.storage.buckets.curated")
   }
 
   test("a missing required value fails and names the key") {
-    val missing = fullEnv - "SCHOLARCHAIN_DATA_BUCKET"
+    val missing = fullEnv - "SCHOLARCHAIN_BUCKET_CURATED"
     val result = load(missing)
     assert(result.isLeft)
-    assert(result.left.getOrElse(Nil).exists(_.contains("dataBucket")), result.toString)
+    assert(result.left.getOrElse(Nil).exists(_.contains("buckets")), result.toString)
     Map(
       "SCHOLARCHAIN_AWS_REGION" -> "region",
+      "SCHOLARCHAIN_BUCKET_RAW" -> "buckets",
+      "SCHOLARCHAIN_BUCKET_GRAPH" -> "buckets",
+      "SCHOLARCHAIN_BUCKET_RAG" -> "buckets",
+      "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "buckets",
+      "SCHOLARCHAIN_BUCKET_LOGS" -> "buckets",
+      "SCHOLARCHAIN_BUCKET_REPORTS" -> "buckets",
       "SCHOLARCHAIN_VECTOR_BUCKET" -> "vectorBucket",
-      "SCHOLARCHAIN_VECTOR_INDEX" -> "vectorIndex",
+      "SCHOLARCHAIN_TABLE_PREFIX" -> "tablePrefix",
       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
-      "SCHOLARCHAIN_DYNAMODB_TABLE" -> "dynamoTable",
+      "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "neptuneLoadRoleArn",
       "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
       "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
       "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
@@ -210,7 +222,10 @@ class ConfigSpec extends munit.FunSuite {
       )
     assertEquals(hash(fullEnv), hash(fullEnv))
     assert(Ids.isContentHash(hash(fullEnv)))
-    assertNotEquals(hash(fullEnv), hash(fullEnv + ("SCHOLARCHAIN_DATA_BUCKET" -> "other-bucket")))
+    assertNotEquals(
+      hash(fullEnv),
+      hash(fullEnv + ("SCHOLARCHAIN_BUCKET_CURATED" -> "other-bucket"))
+    )
   }
 
   test("no secret value is configurable: only secret IDs are") {
@@ -235,7 +250,8 @@ class ConfigSpec extends munit.FunSuite {
     assertEquals(k.windowInclusionRule, "publication-year")
     assertEquals(k.comparison, WindowComparison("2023", "2024"))
     assertEquals(k.maxSemanticSummaries, 10000)
-    assertEquals(k.summarySplit, SummarySplit(4000, 500, 500, 5000))
+    assertEquals(k.summarySplit, SummarySplit(4000, 500, 500, 4000, 1000))
+    assertEquals(k.summarySplit.total, k.maxSemanticSummaries.toLong)
     assertEquals(k.benchmark, BenchmarkConfig(50, 64, None))
     assertEquals(k.labelPropagationMaxSteps, 10)
     assertEquals(k.diameterSampleSize, 64)
@@ -250,7 +266,8 @@ class ConfigSpec extends munit.FunSuite {
         "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
         "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
         "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
-        "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "30",
+        "SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION" -> "10",
         "SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT" -> "5",
         "SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE" -> "/tmp/pairs.txt",
         "SCHOLARCHAIN_SPARK_LPA_MAX_STEPS" -> "3",
@@ -262,7 +279,7 @@ class ConfigSpec extends munit.FunSuite {
       )
     ).spark
     assertEquals(k.maxSemanticSummaries, 100)
-    assertEquals(k.summarySplit, SummarySplit(40, 10, 10, 40))
+    assertEquals(k.summarySplit, SummarySplit(40, 10, 10, 30, 10))
     assertEquals(k.benchmark, BenchmarkConfig(5, 64, Some("/tmp/pairs.txt")))
     assertEquals(k.labelPropagationMaxSteps, 3)
     assertEquals(k.diameterSampleSize, 8)
@@ -277,10 +294,11 @@ class ConfigSpec extends munit.FunSuite {
       "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
       "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
       "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
-      "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40"
+      "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "30",
+      "SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION" -> "10"
     )
     assert(load(fullEnv ++ ok).isRight)
-    val over = load(fullEnv ++ ok + ("SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "41"))
+    val over = load(fullEnv ++ ok + ("SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION" -> "11"))
     assert(over.isLeft)
     assert(over.left.toOption.get.exists(_.contains("spark.summarySplit sums to 101")))
     assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "-1")).isLeft)
@@ -364,6 +382,167 @@ class ConfigSpec extends munit.FunSuite {
     // the default pair count 50 needs a pool of at least 11 (55); 10 is too small
     assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "10")).isLeft)
     assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "11")).isRight)
+  }
+
+  test("P7 L4: storage defaults: vector indexes, tables, batch, retry, Neptune loader") {
+    val s = loaded(fullEnv).storage
+    assertEquals(
+      s.buckets,
+      BucketsConfig(
+        "test-raw-bucket",
+        "test-data-bucket",
+        "test-graph-bucket",
+        "test-rag-bucket",
+        "test-artifacts-bucket",
+        "test-logs-bucket",
+        "test-reports-bucket"
+      )
+    )
+    assertEquals(s.vectorBucket, "test-vector-bucket")
+    assertEquals(
+      s.vectorIndexes,
+      VectorIndexesConfig(
+        "researcher-profile-v1",
+        "collaboration-community-v1",
+        "paper-abstract-v1",
+        "collaboration-path-v1",
+        "topic-institution-summary-v1"
+      )
+    )
+    assertEquals(
+      s.tables,
+      TableNamesConfig(
+        "RunLedger",
+        "EntityLinkCache",
+        "QuerySession",
+        "EvidenceBundle",
+        "ArtifactRegistry"
+      )
+    )
+    assertEquals(s.neptuneLoadRoleArn, "arn:aws:iam::000000000000:role/test-load-role")
+    assertEquals(s.batch, BatchConfig(500, 25, 100))
+    assertEquals(s.load, LoadConfig(200, 1000, 1000, 100000))
+    assertEquals(s.prefixes.reports, "reports/")
+    assertEquals(s.retry, RetryConfig(5, 200L, 10000L))
+    assertEquals(s.neptune, NeptuneLoaderConfig("MEDIUM", 3600, 10))
+  }
+
+  test("P7 L4: a full table name is <tablePrefix>-<logical name>, as Terraform names it") {
+    val s = loaded(fullEnv).storage
+    assertEquals(s.runLedgerTable, "test-prefix-RunLedger")
+    assertEquals(s.entityLinkCacheTable, "test-prefix-EntityLinkCache")
+    assertEquals(s.querySessionTable, "test-prefix-QuerySession")
+    assertEquals(s.evidenceBundleTable, "test-prefix-EvidenceBundle")
+    assertEquals(s.artifactRegistryTable, "test-prefix-ArtifactRegistry")
+    assertEquals(StorageConfig.tableName("p", "X"), "p-X")
+  }
+
+  test("P7 L4: the removed single-name storage keys are gone") {
+    val resolved = ConfigLoader.resolve(
+      ConfigLoader.classpathDefaults(),
+      ConfigLoader.classpathVersioned(),
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_DATA_BUCKET" -> "old",
+        "SCHOLARCHAIN_VECTOR_INDEX" -> "old",
+        "SCHOLARCHAIN_DYNAMODB_TABLE" -> "old"
+      )
+    )
+    List("dataBucket", "vectorIndex", "dynamoTable").foreach { k =>
+      assert(!resolved.hasPath("scholarchain.storage." + k), k)
+    }
+  }
+
+  test("P7 L4: storage overrides take effect") {
+    val s = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_VECTOR_INDEX_PATH" -> "p-v2",
+        "SCHOLARCHAIN_BATCH_S3_VECTORS_PUT" -> "100",
+        "SCHOLARCHAIN_BATCH_DYNAMO_WRITE" -> "10",
+        "SCHOLARCHAIN_RETRY_MAX_ATTEMPTS" -> "3",
+        "SCHOLARCHAIN_RETRY_BASE_DELAY_MS" -> "50",
+        "SCHOLARCHAIN_RETRY_MAX_DELAY_MS" -> "50",
+        "SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM" -> "LOW",
+        "SCHOLARCHAIN_NEPTUNE_LOAD_TIMEOUT_SECONDS" -> "60",
+        "SCHOLARCHAIN_NEPTUNE_POLL_INTERVAL_SECONDS" -> "5"
+      )
+    ).storage
+    assertEquals(s.vectorIndexes.path, "p-v2")
+    assertEquals(s.batch, BatchConfig(100, 10, 100))
+    assertEquals(s.retry, RetryConfig(3, 50L, 50L))
+    assertEquals(s.neptune, NeptuneLoaderConfig("LOW", 60, 5))
+  }
+
+  test("P7 L4: batch sizes are validated against the service maximums (500 and 25)") {
+    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
+    def good(k: String, v: String) = assert(load(fullEnv + (k -> v)).isRight, k + "=" + v)
+    good("SCHOLARCHAIN_BATCH_S3_VECTORS_PUT", "500")
+    bad("SCHOLARCHAIN_BATCH_S3_VECTORS_PUT", "501")
+    bad("SCHOLARCHAIN_BATCH_S3_VECTORS_PUT", "0")
+    good("SCHOLARCHAIN_BATCH_DYNAMO_WRITE", "25")
+    bad("SCHOLARCHAIN_BATCH_DYNAMO_WRITE", "26")
+    bad("SCHOLARCHAIN_BATCH_DYNAMO_WRITE", "0")
+  }
+
+  test("P7 repair 01: storage.load, storage.batch.getVectors and prefixes.reports are validated") {
+    def withKey(path: String, v: Int) = {
+      val over = ConfigFactory
+        .parseString("scholarchain." + path + " = " + v)
+        .withFallback(ConfigLoader.classpathDefaults())
+      ConfigLoader.load(over, ConfigLoader.classpathVersioned(), fullEnv)
+    }
+    def good(path: String, v: Int) =
+      assert(withKey(path, v).isRight, path + "=" + v)
+    def bad(path: String, v: Int) = withKey(path, v) match {
+      case Right(_) => fail(path + "=" + v + " should be rejected")
+      case Left(es) =>
+        assert(es.exists(_.contains(path)), es.toString)
+    }
+    good("storage.batch.getVectors", 1)
+    good("storage.batch.getVectors", 100)
+    bad("storage.batch.getVectors", 0)
+    bad("storage.batch.getVectors", 101)
+    good("storage.load.verifySample", 1)
+    bad("storage.load.verifySample", 0)
+    good("storage.load.ledgerPageSize", 1000)
+    bad("storage.load.ledgerPageSize", 0)
+    bad("storage.load.ledgerPageSize", 1001)
+    good("storage.load.entityLinkChunkSize", 100000)
+    bad("storage.load.entityLinkChunkSize", 0)
+    bad("storage.load.entityLinkChunkSize", 100001)
+    good("storage.load.rejectListCap", 1)
+    bad("storage.load.rejectListCap", 0)
+  }
+
+  test("P7 L4/L6: retry and Neptune loader settings are validated") {
+    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
+    bad("SCHOLARCHAIN_RETRY_MAX_ATTEMPTS", "0")
+    bad("SCHOLARCHAIN_RETRY_BASE_DELAY_MS", "0")
+    bad("SCHOLARCHAIN_RETRY_MAX_DELAY_MS", "100") // below the 200 ms base
+    StorageConfig.LoaderParallelism.foreach { p =>
+      assert(load(fullEnv + ("SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM" -> p)).isRight, p)
+    }
+    bad("SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM", "medium")
+    bad("SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM", "EXTREME")
+    bad("SCHOLARCHAIN_NEPTUNE_POLL_INTERVAL_SECONDS", "0")
+    bad("SCHOLARCHAIN_NEPTUNE_LOAD_TIMEOUT_SECONDS", "5") // below the 10 s poll interval
+  }
+
+  test("P7 L6: spark.exports defaults, overrides and validation") {
+    val k = loaded(fullEnv).spark
+    assertEquals(k.supportingWorkIdsInline, 10)
+    assertEquals(k.evidenceShards, 1024)
+    val o = loaded(
+      fullEnv ++ Map(
+        "SCHOLARCHAIN_SPARK_EXPORTS_SUPPORTING_WORK_IDS_INLINE" -> "3",
+        "SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS" -> "8"
+      )
+    ).spark
+    assertEquals(o.supportingWorkIdsInline, 3)
+    assertEquals(o.evidenceShards, 8)
+    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
+    bad("SCHOLARCHAIN_SPARK_EXPORTS_SUPPORTING_WORK_IDS_INLINE", "0")
+    bad("SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS", "0")
+    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS" -> "1")).isRight)
   }
 
   test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {

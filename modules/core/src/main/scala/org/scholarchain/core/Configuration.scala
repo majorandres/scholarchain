@@ -36,19 +36,118 @@ final case class StoragePrefixes(
     graph: String,
     metrics: String,
     evidence: String,
-    runs: String
+    runs: String,
+    reports: String
 )
 
+/** Loader settings (Phase 7 repair 01). `verifySample` is the number of COAUTHORED_WITH edges
+  * sampled after a Neptune load; `ledgerPageSize` the RunLedger read page size;
+  * `entityLinkChunkSize` the assignment items handed to the table per chunk; `rejectListCap` the
+  * most reject lines written to one reject file.
+  */
+final case class LoadConfig(
+    verifySample: Int,
+    ledgerPageSize: Int,
+    entityLinkChunkSize: Int,
+    rejectListCap: Int
+)
+
+/** The seven purpose buckets (Phase 12 Terraform `data_lake`). Names come from the environment. */
+final case class BucketsConfig(
+    raw: String,
+    curated: String,
+    graph: String,
+    rag: String,
+    artifacts: String,
+    logs: String,
+    reports: String
+)
+
+/** Names of the five S3 Vectors indexes inside `storage.vectorBucket`. */
+final case class VectorIndexesConfig(
+    researcherProfile: String,
+    community: String,
+    paperAbstract: String,
+    path: String,
+    topicInstitution: String
+)
+
+/** Logical DynamoDB table names: the keys of Terraform's `tables` variable. A full table name is
+  * `<storage.tablePrefix>-<logical name>` (see [[StorageConfig.tableName]]).
+  */
+final case class TableNamesConfig(
+    runLedger: String,
+    entityLinkCache: String,
+    querySession: String,
+    evidenceBundle: String,
+    artifactRegistry: String
+)
+
+/** Batch sizes, validated against the service maximums. */
+final case class BatchConfig(s3VectorsPut: Int, dynamoWrite: Int, getVectors: Int)
+
+/** Retry policy for transient errors: exponential backoff with jitter from `baseDelayMs`, capped at
+  * `maxDelayMs`, at most `maxAttempts` attempts in total.
+  */
+final case class RetryConfig(maxAttempts: Int, baseDelayMs: Long, maxDelayMs: Long)
+
+/** Neptune bulk loader settings: `loaderParallelism` is the StartLoaderJob `parallelism` value; the
+  * load-status wait is bounded by `loadTimeoutSeconds`, polling every `pollIntervalSeconds`.
+  */
+final case class NeptuneLoaderConfig(
+    loaderParallelism: String,
+    loadTimeoutSeconds: Int,
+    pollIntervalSeconds: Int
+)
+
+object StorageConfig {
+
+  /** Service maximums (AWS documentation, fetched 2026-11-19). */
+  val MaxS3VectorsPut: Int = 500
+  val MaxDynamoWrite: Int = 25
+
+  /** GetVectors keys per call. The service limit is unverified (decision G7); 100 is the safe
+    * bound.
+    */
+  val MaxGetVectors: Int = 100
+
+  /** Bounds of the `storage.load` block. */
+  val MaxLedgerPageSize: Int = 1000
+  val MaxEntityLinkChunkSize: Int = 100000
+
+  /** Allowed Neptune loader `parallelism` values. */
+  val LoaderParallelism: List[String] = List("LOW", "MEDIUM", "HIGH", "OVERSUBSCRIBE")
+
+  /** Full DynamoDB table name, as Terraform names it: `<prefix>-<logical name>`. */
+  def tableName(prefix: String, logical: String): String = prefix + "-" + logical
+}
+
+/** Storage settings (Phase 7, L4). `dataBucket`, `vectorIndex` and `dynamoTable` were replaced by
+  * [[BucketsConfig]], [[VectorIndexesConfig]] and `tablePrefix` plus [[TableNamesConfig]].
+  */
 final case class StorageConfig(
     region: String,
-    dataBucket: String,
+    buckets: BucketsConfig,
     vectorBucket: String,
-    vectorIndex: String,
+    vectorIndexes: VectorIndexesConfig,
+    tablePrefix: String,
+    tables: TableNamesConfig,
     neptuneEndpoint: String,
     neptunePort: Int,
-    dynamoTable: String,
-    prefixes: StoragePrefixes
-)
+    neptuneLoadRoleArn: String,
+    batch: BatchConfig,
+    retry: RetryConfig,
+    neptune: NeptuneLoaderConfig,
+    prefixes: StoragePrefixes,
+    load: LoadConfig
+) {
+  def tableName(logical: String): String = StorageConfig.tableName(tablePrefix, logical)
+  def runLedgerTable: String = tableName(tables.runLedger)
+  def entityLinkCacheTable: String = tableName(tables.entityLinkCache)
+  def querySessionTable: String = tableName(tables.querySession)
+  def evidenceBundleTable: String = tableName(tables.evidenceBundle)
+  def artifactRegistryTable: String = tableName(tables.artifactRegistry)
+}
 
 final case class GraphConfig(
     policyVersion: String,
@@ -145,7 +244,7 @@ object HadoopConfig {
     */
   def resolvedOutputBase(h: HadoopConfig, s: StorageConfig): String = {
     val base = h.outputBase.getOrElse(
-      "s3://" + s.dataBucket + "/" + s.prefixes.hadoop.stripPrefix("/")
+      "s3://" + s.buckets.curated + "/" + s.prefixes.hadoop.stripPrefix("/")
     )
     base.reverse.dropWhile(_ == '/').reverse
   }
@@ -180,8 +279,15 @@ object HadoopConfig {
 }
 
 /** Summary budget by type (S7). The sum must not exceed [[SparkConfig.maxSemanticSummaries]]. */
-final case class SummarySplit(researcher: Int, community: Int, path: Int, work: Int) {
-  def total: Long = researcher.toLong + community.toLong + path.toLong + work.toLong
+final case class SummarySplit(
+    researcher: Int,
+    community: Int,
+    path: Int,
+    work: Int,
+    topicInstitution: Int
+) {
+  def total: Long =
+    researcher.toLong + community.toLong + path.toLong + work.toLong + topicInstitution.toLong
 }
 
 /** Window pair compared by the window-comparison job (S6): `baseline` against `target`. */
@@ -214,6 +320,10 @@ final case class BenchmarkConfig(pairCount: Int, poolSize: Int, pairsFile: Optio
   *     of this value.
   *   - checkpointDir: checkpoint directory of iterative algorithms (a local path, or an HDFS or S3
   *     URI on EMR).
+  *   - supportingWorkIdsInline: `k`, the number of supporting work IDs kept inline (sorted, joined
+  *     by `;`) on a COAUTHORED_WITH edge (Phase 7, L6). Export parameter, not a metric definition.
+  *   - evidenceShards: number of sharded JSONL objects that hold the full supporting-work lists
+  *     (Phase 7, L6). Export parameter, not a metric definition.
   */
 final case class SparkConfig(
     windows: Map[String, TimeWindow],
@@ -229,7 +339,9 @@ final case class SparkConfig(
     pathsMaxHops: Int,
     summariesListSize: Int,
     checkpointInterval: Int,
-    checkpointDir: String
+    checkpointDir: String,
+    supportingWorkIdsInline: Int,
+    evidenceShards: Int
 )
 
 object SparkConfig {
@@ -382,12 +494,49 @@ object ConfigLoader {
         configVersion = c.getInt("configVersion"),
         storage = StorageConfig(
           region = c.getString("storage.region"),
-          dataBucket = c.getString("storage.dataBucket"),
+          buckets = BucketsConfig(
+            c.getString("storage.buckets.raw"),
+            c.getString("storage.buckets.curated"),
+            c.getString("storage.buckets.graph"),
+            c.getString("storage.buckets.rag"),
+            c.getString("storage.buckets.artifacts"),
+            c.getString("storage.buckets.logs"),
+            c.getString("storage.buckets.reports")
+          ),
           vectorBucket = c.getString("storage.vectorBucket"),
-          vectorIndex = c.getString("storage.vectorIndex"),
+          vectorIndexes = VectorIndexesConfig(
+            c.getString("storage.vectorIndexes.researcherProfile"),
+            c.getString("storage.vectorIndexes.community"),
+            c.getString("storage.vectorIndexes.paperAbstract"),
+            c.getString("storage.vectorIndexes.path"),
+            c.getString("storage.vectorIndexes.topicInstitution")
+          ),
+          tablePrefix = c.getString("storage.tablePrefix"),
+          tables = TableNamesConfig(
+            c.getString("storage.tables.runLedger"),
+            c.getString("storage.tables.entityLinkCache"),
+            c.getString("storage.tables.querySession"),
+            c.getString("storage.tables.evidenceBundle"),
+            c.getString("storage.tables.artifactRegistry")
+          ),
           neptuneEndpoint = c.getString("storage.neptuneEndpoint"),
           neptunePort = c.getInt("storage.neptunePort"),
-          dynamoTable = c.getString("storage.dynamoTable"),
+          neptuneLoadRoleArn = c.getString("storage.neptuneLoadRoleArn"),
+          batch = BatchConfig(
+            c.getInt("storage.batch.s3VectorsPut"),
+            c.getInt("storage.batch.dynamoWrite"),
+            c.getInt("storage.batch.getVectors")
+          ),
+          retry = RetryConfig(
+            c.getInt("storage.retry.maxAttempts"),
+            c.getLong("storage.retry.baseDelayMs"),
+            c.getLong("storage.retry.maxDelayMs")
+          ),
+          neptune = NeptuneLoaderConfig(
+            c.getString("storage.neptune.loaderParallelism"),
+            c.getInt("storage.neptune.loadTimeoutSeconds"),
+            c.getInt("storage.neptune.pollIntervalSeconds")
+          ),
           prefixes = StoragePrefixes(
             pre.getString("raw"),
             pre.getString("hadoop"),
@@ -395,7 +544,14 @@ object ConfigLoader {
             pre.getString("graph"),
             pre.getString("metrics"),
             pre.getString("evidence"),
-            pre.getString("runs")
+            pre.getString("runs"),
+            pre.getString("reports")
+          ),
+          load = LoadConfig(
+            c.getInt("storage.load.verifySample"),
+            c.getInt("storage.load.ledgerPageSize"),
+            c.getInt("storage.load.entityLinkChunkSize"),
+            c.getInt("storage.load.rejectListCap")
           )
         ),
         graph = GraphConfig(
@@ -468,7 +624,8 @@ object ConfigLoader {
             c.getInt("spark.summarySplit.researcher"),
             c.getInt("spark.summarySplit.community"),
             c.getInt("spark.summarySplit.path"),
-            c.getInt("spark.summarySplit.work")
+            c.getInt("spark.summarySplit.work"),
+            c.getInt("spark.summarySplit.topicInstitution")
           ),
           benchmark = BenchmarkConfig(
             c.getInt("spark.benchmark.pairCount"),
@@ -482,7 +639,9 @@ object ConfigLoader {
           pathsMaxHops = c.getInt("spark.paths.maxHops"),
           summariesListSize = c.getInt("spark.summaries.listSize"),
           checkpointInterval = c.getInt("spark.checkpointInterval"),
-          checkpointDir = c.getString("spark.checkpointDir")
+          checkpointDir = c.getString("spark.checkpointDir"),
+          supportingWorkIdsInline = c.getInt("spark.exports.supportingWorkIdsInline"),
+          evidenceShards = c.getInt("spark.exports.evidenceShards")
         )
       )
       validate(cfg) match {
@@ -501,12 +660,78 @@ object ConfigLoader {
       if (SchemaVersions.SupportedConfig.contains(c.configVersion)) Nil
       else List("unsupported configVersion " + c.configVersion),
       Checks.nonEmpty("storage.region", s.region),
-      Checks.nonEmpty("storage.dataBucket", s.dataBucket),
+      Checks.nonEmpty("storage.buckets.raw", s.buckets.raw),
+      Checks.nonEmpty("storage.buckets.curated", s.buckets.curated),
+      Checks.nonEmpty("storage.buckets.graph", s.buckets.graph),
+      Checks.nonEmpty("storage.buckets.rag", s.buckets.rag),
+      Checks.nonEmpty("storage.buckets.artifacts", s.buckets.artifacts),
+      Checks.nonEmpty("storage.buckets.logs", s.buckets.logs),
+      Checks.nonEmpty("storage.buckets.reports", s.buckets.reports),
       Checks.nonEmpty("storage.vectorBucket", s.vectorBucket),
-      Checks.nonEmpty("storage.vectorIndex", s.vectorIndex),
+      Checks.nonEmpty("storage.vectorIndexes.researcherProfile", s.vectorIndexes.researcherProfile),
+      Checks.nonEmpty("storage.vectorIndexes.community", s.vectorIndexes.community),
+      Checks.nonEmpty("storage.vectorIndexes.paperAbstract", s.vectorIndexes.paperAbstract),
+      Checks.nonEmpty("storage.vectorIndexes.path", s.vectorIndexes.path),
+      Checks.nonEmpty("storage.vectorIndexes.topicInstitution", s.vectorIndexes.topicInstitution),
+      Checks.nonEmpty("storage.tablePrefix", s.tablePrefix),
+      Checks.nonEmpty("storage.tables.runLedger", s.tables.runLedger),
+      Checks.nonEmpty("storage.tables.entityLinkCache", s.tables.entityLinkCache),
+      Checks.nonEmpty("storage.tables.querySession", s.tables.querySession),
+      Checks.nonEmpty("storage.tables.evidenceBundle", s.tables.evidenceBundle),
+      Checks.nonEmpty("storage.tables.artifactRegistry", s.tables.artifactRegistry),
       Checks.nonEmpty("storage.neptuneEndpoint", s.neptuneEndpoint),
-      Checks.nonEmpty("storage.dynamoTable", s.dynamoTable),
+      Checks.nonEmpty("storage.neptuneLoadRoleArn", s.neptuneLoadRoleArn),
       Checks.positive("storage.neptunePort", s.neptunePort),
+      if (s.batch.s3VectorsPut >= 1 && s.batch.s3VectorsPut <= StorageConfig.MaxS3VectorsPut) Nil
+      else
+        List(
+          "storage.batch.s3VectorsPut must be between 1 and " + StorageConfig.MaxS3VectorsPut +
+            ", was " + s.batch.s3VectorsPut
+        ),
+      if (s.batch.dynamoWrite >= 1 && s.batch.dynamoWrite <= StorageConfig.MaxDynamoWrite) Nil
+      else
+        List(
+          "storage.batch.dynamoWrite must be between 1 and " + StorageConfig.MaxDynamoWrite +
+            ", was " + s.batch.dynamoWrite
+        ),
+      if (s.batch.getVectors >= 1 && s.batch.getVectors <= StorageConfig.MaxGetVectors) Nil
+      else
+        List(
+          "storage.batch.getVectors must be between 1 and " + StorageConfig.MaxGetVectors +
+            ", was " + s.batch.getVectors
+        ),
+      Checks.positive("storage.load.verifySample", s.load.verifySample),
+      if (s.load.ledgerPageSize >= 1 && s.load.ledgerPageSize <= StorageConfig.MaxLedgerPageSize)
+        Nil
+      else
+        List(
+          "storage.load.ledgerPageSize must be between 1 and " + StorageConfig.MaxLedgerPageSize +
+            ", was " + s.load.ledgerPageSize
+        ),
+      if (
+        s.load.entityLinkChunkSize >= 1 &&
+        s.load.entityLinkChunkSize <= StorageConfig.MaxEntityLinkChunkSize
+      ) Nil
+      else
+        List(
+          "storage.load.entityLinkChunkSize must be between 1 and " +
+            StorageConfig.MaxEntityLinkChunkSize + ", was " + s.load.entityLinkChunkSize
+        ),
+      Checks.positive("storage.load.rejectListCap", s.load.rejectListCap),
+      Checks.positive("storage.retry.maxAttempts", s.retry.maxAttempts),
+      if (s.retry.baseDelayMs >= 1L) Nil else List("storage.retry.baseDelayMs must be >= 1"),
+      if (s.retry.maxDelayMs >= s.retry.baseDelayMs) Nil
+      else List("storage.retry.maxDelayMs must be >= storage.retry.baseDelayMs"),
+      if (StorageConfig.LoaderParallelism.contains(s.neptune.loaderParallelism)) Nil
+      else
+        List(
+          "storage.neptune.loaderParallelism must be one of " +
+            StorageConfig.LoaderParallelism.mkString(", ") + ", was " + s.neptune.loaderParallelism
+        ),
+      Checks.positive("storage.neptune.pollIntervalSeconds", s.neptune.pollIntervalSeconds),
+      if (s.neptune.loadTimeoutSeconds >= s.neptune.pollIntervalSeconds) Nil
+      else
+        List("storage.neptune.loadTimeoutSeconds must be >= storage.neptune.pollIntervalSeconds"),
       Checks.nonEmpty("graph.policyVersion", c.graph.policyVersion),
       Checks.nonEmpty("graph.metricVersion", c.graph.metricVersion),
       if (c.graph.windows.isEmpty) List("graph.windows must define at least one window") else Nil,
@@ -608,6 +833,9 @@ object ConfigLoader {
       Checks.nonNegative("spark.summarySplit.community", sp.community),
       Checks.nonNegative("spark.summarySplit.path", sp.path),
       Checks.nonNegative("spark.summarySplit.work", sp.work),
+      Checks.nonNegative("spark.summarySplit.topicInstitution", sp.topicInstitution),
+      Checks.positive("spark.exports.supportingWorkIdsInline", k.supportingWorkIdsInline),
+      Checks.positive("spark.exports.evidenceShards", k.evidenceShards),
       if (sp.total <= k.maxSemanticSummaries.toLong) Nil
       else
         List(

@@ -568,11 +568,13 @@ object Ids {
     }
 
   def isNodeId(t: NodeType, id: String): Boolean = t match {
-    case NodeType.ResearcherNode  => isResearcherId(id)
-    case NodeType.WorkNode        => isWorkId(id)
-    case NodeType.VenueNode       => isVenueId(id)
-    case NodeType.InstitutionNode => isInstitutionId(id)
-    case NodeType.TopicNode       => isTopicId(id)
+    case NodeType.ResearcherNode      => isResearcherId(id)
+    case NodeType.WorkNode            => isWorkId(id)
+    case NodeType.VenueNode           => isVenueId(id)
+    case NodeType.InstitutionNode     => isInstitutionId(id)
+    case NodeType.TopicNode           => isTopicId(id)
+    case NodeType.AuthorMentionNode   => isMentionId(id)
+    case NodeType.DatasetSnapshotNode => isRunId(id)
   }
 
   def isAnyNodeId(id: String): Boolean = NodeType.values.exists(t => isNodeId(t, id))

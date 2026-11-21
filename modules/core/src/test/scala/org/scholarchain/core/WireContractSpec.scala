@@ -145,12 +145,67 @@ class WireContractSpec extends munit.FunSuite {
     )
     assertEquals(
       NodeType.values.map(_.wire),
-      List("RESEARCHER", "WORK", "VENUE", "INSTITUTION", "TOPIC")
+      List(
+        "RESEARCHER",
+        "WORK",
+        "VENUE",
+        "INSTITUTION",
+        "TOPIC",
+        "AUTHOR_MENTION",
+        "DATASET_SNAPSHOT"
+      )
+    )
+    assertEquals(
+      NodeType.values.map(_.graphLabel),
+      List(
+        "Researcher",
+        "Work",
+        "Venue",
+        "Institution",
+        "Topic",
+        "AuthorMention",
+        "DatasetSnapshot"
+      )
     )
     assertEquals(EntityKind.values.map(_.wire), List("WORK", "MENTION", "RESEARCHER"))
     assertEquals(
       EdgeType.values.map(_.wire),
-      List("COAUTHOR", "AUTHORED_BY", "PUBLISHED_IN", "AFFILIATED_WITH", "HAS_TOPIC")
+      List(
+        "COAUTHOR",
+        "AUTHORED_BY",
+        "PUBLISHED_IN",
+        "AFFILIATED_WITH",
+        "HAS_TOPIC",
+        "RESOLVES_TO",
+        "DERIVED_FROM"
+      )
+    )
+    assertEquals(
+      EdgeType.values.map(_.graphLabel),
+      List(
+        "COAUTHORED_WITH",
+        "AUTHORED",
+        "PUBLISHED_IN",
+        "AFFILIATED_WITH",
+        "HAS_TOPIC",
+        "RESOLVES_TO",
+        "DERIVED_FROM"
+      )
+    )
+    assertEquals(EdgeType.fromGraphLabel("AUTHORED"), Some(EdgeType.AuthoredBy))
+    assertEquals(NodeType.fromGraphLabel("DatasetSnapshot"), Some(NodeType.DatasetSnapshotNode))
+    assertEquals(EdgeType.fromGraphLabel("SUPPORTED_BY"), None)
+    assertEquals(
+      (EdgeType.AuthoredBy.sourceType, EdgeType.AuthoredBy.targetType),
+      (NodeType.ResearcherNode, NodeType.WorkNode)
+    )
+    assertEquals(
+      (EdgeType.ResolvesTo.sourceType, EdgeType.ResolvesTo.targetType),
+      (NodeType.AuthorMentionNode, NodeType.ResearcherNode)
+    )
+    assertEquals(
+      (EdgeType.DerivedFrom.sourceType, EdgeType.DerivedFrom.targetType),
+      (NodeType.WorkNode, NodeType.DatasetSnapshotNode)
     )
   }
 
@@ -193,5 +248,13 @@ class WireContractSpec extends munit.FunSuite {
     val text = resource("WorkRecord").getOrElse(fail("missing WorkRecord example"))
     val renamed = text.replace("\"title\"", "\"name\"")
     assert(Wire.read[WorkRecord](renamed).isLeft)
+  }
+
+  test("P7 L6: node IDs of the new node types are recognised") {
+    assert(Ids.isNodeId(NodeType.AuthorMentionNode, Samples.MentionIds.head))
+    assert(!Ids.isNodeId(NodeType.AuthorMentionNode, Samples.RunId))
+    assert(Ids.isNodeId(NodeType.DatasetSnapshotNode, Samples.RunId))
+    assert(!Ids.isNodeId(NodeType.DatasetSnapshotNode, Samples.MentionIds.head))
+    assert(Ids.isAnyNodeId(Samples.RunId))
   }
 }
