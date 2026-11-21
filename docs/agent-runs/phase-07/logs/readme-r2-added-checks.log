@@ -1,0 +1,75 @@
+$ grep -n '^## Reproducing the agentic workflow$' README.md
+150:## Reproducing the agentic workflow
+exit=0
+
+$ grep -nE '[0-9]{12}' README.md
+(no output)
+exit=1
+
+$ grep -nE 'phase-0[89]' README.md
+(no output)
+exit=1
+
+$ grep -nE 'Illustrative.*rag-engineer|rag-engineer.*Illustrative' README.md
+(no output)
+exit=1
+
+$ grep -nE 'hook test cases [0-9]|TOTAL [0-9]' README.md   (hard-coded hook count)
+(no output)
+exit=1
+
+$ grep -n 'terraform validate' README.md
+140:| `infra-engineer` (`claude-sonnet-5-5`) | Terraform, operational scripts, optional workflows. Never applies. | `infra/terraform/**`, `scripts/**`, `.github/workflows/**` | Read, Grep, Glob, Write, Edit, Bash | Terraform; AWS CLI and the `scholarchain-ro` profile for read-only plans | Archived (`docs/agent-runs/phase-12/prompt.md`): "Use the infra-engineer agent to create the ScholarChain AWS infrastructure under infra/terraform and the approved operational scripts under scripts" | `terraform fmt -check -recursive` in `infra/terraform`; `terraform init -backend=false` then `terraform validate` per root; `bash -n` and `shellcheck` on `scripts/*.sh` | contract fields, then `Plan summary` (checksum, add, change, destroy counts, stateful replacements, IAM changes, high-cost resources, or "plan not run"), `Environment variables` (names only), `Human approval points` (`.claude/agents/infra-engineer.md`) |
+exit=0
+
+$ grep -n 'git add -N' README.md
+263:1. Files changed. Summarize your replay and compare it with the accepted change, excluding the human's evidence directory. Agents never commit, so every file the build-engineer creates is untracked, and `git diff` cannot see untracked files. Before the comparison, run `git add -N .` in the replay branch. That marks new files as intent-to-add: it stages no content and commits nothing. Then:
+267:   git add -N .                                                                                     # replay branch, after the work
+272:   Replayed: the first command only, in this checkout. The `git add -N .`, the second diff and the `git status` cross-check were not replayed, because they need the replay branch. Observed for the first command:
+exit=0
+
+$ grep -n '/status' README.md
+76:| Claude Code | only for the agentic workflow in section 4 and the exercise in section 5, not for the build or the tests. Signed in, with access to `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5` | `docs/agents.md` (model pins); check with `/status` inside `claude` |
+158:3. **Sign in to Claude Code, then configure environment variables and read-only access only.** Every agent and the bounded exercise need Claude Code signed in, with access to the pinned models `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5` (`docs/agents.md`, model pins). Either a subscription login or `ANTHROPIC_API_KEY` works. Check by starting `claude` and running `/status` (not replayed, see step 4). `ANTHROPIC_API_KEY` is not needed for the build or the tests. For the exercise it is needed only when no subscription login is used. Never place secret values in the repository. `.claude/settings.json` sets `AWS_PROFILE=scholarchain-ro` for every session. The other variables and accounts are in section 7. The bounded exercise in section 5 needs no AWS access.
+369:| `claude` (Claude Code) | every agent session and the exercise in section 5; signed in, with access to the pinned models | `claude --version` (not replayed: the guard blocks it inside an agent session, class X1); `/status` inside `claude` |
+exit=0
+
+$ grep -n 'tfstate' README.md
+58:- Cloud state: the human applied only the Terraform bootstrap stack, on 2026-11-19, with the admin profile. It is one S3 state bucket named by the pattern `scholarchain-tfstate-<account-id>` (`infra/terraform/bootstrap/main.tf`, `state_bucket_name`; `infra/terraform/README.md`), with 7 resources added, 0 changed, 0 destroyed, and `prevent_destroy` set (`docs/agent-runs/phase-12/human-gate.md`, "What was applied"). No other resource is applied. No pipeline has run on AWS, and there is no Neptune load and no embedding or S3 Vectors ingestion. Phase 12 also recorded two plan checksums that were signed and not applied (same file).
+exit=0
+
+$ grep -niE 'junio|/mnt/c|Users/' README.md   (personal path)
+(no output)
+exit=1
+
+DR2: docs/agent-runs paths cited in README.md
+  tracked   docs/agent-runs/README.md
+  tracked   docs/agent-runs/phase-00/toolchain-versions.txt
+  tracked   docs/agent-runs/phase-01/commit.txt
+  tracked   docs/agent-runs/phase-01/prompt.md
+  tracked   docs/agent-runs/phase-01/toolchain-versions.txt
+  tracked   docs/agent-runs/phase-02/
+  tracked   docs/agent-runs/phase-02/agent-report.md
+  tracked   docs/agent-runs/phase-02/commit.txt
+  tracked   docs/agent-runs/phase-02/decisions.md
+  tracked   docs/agent-runs/phase-02/human-gate.md
+  tracked   docs/agent-runs/phase-02/prompt.md
+  tracked   docs/agent-runs/phase-03/prompt.md
+  tracked   docs/agent-runs/phase-03/reconciliation.md
+  tracked   docs/agent-runs/phase-04/prompt.md
+  tracked   docs/agent-runs/phase-04/repair-01-orchestrator-notes.md
+  tracked   docs/agent-runs/phase-05/human-gate.md
+  tracked   docs/agent-runs/phase-05/prompt.md
+  tracked   docs/agent-runs/phase-06/human-gate.md
+  tracked   docs/agent-runs/phase-06/prompt.md
+  phase-07  docs/agent-runs/phase-07/human-gate.md
+  phase-07  docs/agent-runs/phase-07/prompt.md
+  phase-07  docs/agent-runs/phase-07/readme-prompt.md
+  tracked   docs/agent-runs/phase-12/decisions.md
+  tracked   docs/agent-runs/phase-12/human-gate.md
+  tracked   docs/agent-runs/phase-12/prompt.md
+  pattern   docs/agent-runs/phase-NN/
+  pattern   docs/agent-runs/phase-NN/human-gate.md
+  pattern   docs/agent-runs/phase-NN/prompt.md
+  pattern   docs/agent-runs/phase-NN/review-report.md
+DR2 violations: none

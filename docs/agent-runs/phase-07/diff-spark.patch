@@ -1,0 +1,3275 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/README.md modules/spark/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/README.md	2026-11-20 09:07:44.000000000 -0600
++++ modules/spark/README.md	2026-11-20 16:01:45.356406779 -0600
+@@ -160,8 +160,10 @@
+ Known limits of the oversize label (repair-02, P6-13):
+ - The cap is read from `hadoop.maxTeamSize`. The J09 `_export-manifest.json` does not record the cap that
+   J08 used. Spark's `hadoop.maxTeamSize` must therefore equal it. If the two differ, the labels are wrong.
+-  The invariant above shows it when Spark's cap is the smaller one (an oversize-labelled work that has
+-  pairs); it cannot show it when Spark's cap is the larger one.
++  The invariant above *can* reveal a mismatch, and it does not always: it shows one when Spark's cap is the
++  smaller one (an oversize-labelled work that has pairs), and it cannot show one when Spark's cap is the
++  larger one. A run with zero violations therefore does not prove that the two caps are equal (Phase 6
++  gate, F3).
+ - A canonical work that merges a source version over the cap with one that is not is not labelled oversize.
+   The version over the cap made no pair. A researcher whose mention in that work comes only from that
+   version therefore has no coauthor from it, although the work is not labelled and is not in their
+@@ -362,8 +364,11 @@
+ 
+ ### Job 10 (semantic summaries, S7)
+ 
+-Four types, bounded by `cfg.spark.summarySplit` (default 4000, 500, 500, 5000; the sum must not exceed
+-`cfg.spark.maxSemanticSummaries`, 10000, because S3 Vectors holds at most 10k vectors):
++Four types, bounded by `cfg.spark.summarySplit` (Phase 7 default 4000, 500, 500, 4000 and a fifth field
++`topicInstitution` = 1000; the r4 run used 4000, 500, 500, 5000; the sum must not exceed
++`cfg.spark.maxSemanticSummaries`, 10000, because S3 Vectors holds at most 10k vectors). Job 10 reads
++`researcher`, `community`, `path` and `work` only and ignores `topicInstitution`: the Phase 6 summary text
++stays Phase 6 evidence and nothing loads it. The fifth field is part of the run ID (see "Job 12"):
+ 
+ | Type | Selection (deterministic) |
+ |---|---|
+@@ -424,6 +429,106 @@
+ table. `missingTables` names any table that a store expects and that was not written. The loaders are
+ Phase 7; nothing is loaded by this run.
+ 
++Legacy (Phase 7): the `neptune/` CSV above is the Phase 6 export, kept as written. Its coauthor edge has a
++`supportingWorkIds:String[]` column, which Neptune cannot load as an edge property (P6-02, L6). It is
++superseded by job 12, whose `load-manifest.json` (schema 2) does not list it. Job 11 still writes it; dropping
++it from the pipeline is a separate decision (it is about 1 GB on r4).
++
++### Job 12 (exports-only job, Phase 7 L6 and L9)
++
++`org.scholarchain.spark.ExportsMain --run <run root> [--er <ER output>] [--rows-per-file N] [--master M]
++[--shuffle-partitions N] [--event-log-dir D]` reads an existing Phase 6 run's Parquet and writes, under
++`<run root>/export/`, without recomputing a graph or a metric. The run ID is the Phase 6 run ID, read from
++`run-manifest.json` and never recomputed, so the accepted run keeps its identity. The export parameters
++change no metric, so `SparkVersions.Metric` stays `spark-metrics-v1` and they are not in the run ID
++(F1: a change to a metric definition bumps the version, with a test that the run ID changes).
++
++```text
++export/neptune/vertices/<Label>-<nnnnn>.csv     Researcher Work Venue Institution Topic AuthorMention DatasetSnapshot
++export/neptune/edges/<LABEL>-<nnnnn>.csv        AUTHORED COAUTHORED_WITH PUBLISHED_IN AFFILIATED_WITH HAS_TOPIC
++                                                RESOLVES_TO DERIVED_FROM
++export/evidence/coauthor/shard=<nnnn>.jsonl     full supporting-work list of every coauthor edge
++export/semantic-units/<documentType>.jsonl      the five document types
++export/export-report.json                       counters, invariants, timings (differs from run to run)
++load-manifest.phase6.json                       the Phase 6 manifest, byte for byte
++load-manifest.json                              schemaVersion 2
++```
++
++The job refuses to run when `export/` or `load-manifest.phase6.json` exists, and when `load-manifest.json`
++is not schema 1 or names another run. No Phase 6 file is changed except `load-manifest.json`, after its backup
++is written and checked by SHA-256.
++
++Neptune CSV (Gremlin format, L14): vertex properties are declared `name:Type(single)`; edge properties have no
++cardinality; no property anywhere is an array or a set (a test fails on any `[` or `]` in a header, or any value
++that is a list). A list that Phase 6 wrote as `String[]` is one string with the items joined by `;` (a `;`
++inside an item becomes `,`). Labels follow core's `graphLabel`. `AUTHORED` runs from the researcher to the work.
++`~id` values are the Spark IDs: the node IDs of the Phase 6 tables, the job 2 edge IDs for `COAUTHORED_WITH`
++(one edge per pair per window, the window is a property and is hashed into the ID), the run ID for the
++`DatasetSnapshot` vertex, and `StableIds.graphEdgeId` (type, endpoints, graph version) for the other edges.
++Files are written by the executors with deterministic names: rows go to a file by hash of the ID, sorted by ID in
++the file, `--rows-per-file` rows per file on average (default 500,000, a layout parameter recorded in the
++manifest; there is no configuration key for it). Equal inputs give byte-identical files (tested).
++
++The coauthor edge (L6 fix): `supportingWorkIds:String` is the first `k` IDs in sorted order joined by `;`
++(`k` = `cfg.spark.exports.supportingWorkIdsInline`), `supportingWorkCount:Int` is the number of all of them,
++`evidencePointer:String` is `export/evidence/coauthor/shard=<nnnn>.jsonl#<edge ID>` (relative to the run root).
++The shard is the first 8 bytes of the SHA-256 of the edge ID, as an unsigned number, modulo
++`cfg.spark.exports.evidenceShards`. A shard file has one line per edge, `{"edgeId","window","src","dst",
++"supportingWorkIds":[all, sorted]}`, sorted by edge ID. `jointPublicationCount`, `firstCollaborationYear` and
++`lastCollaborationYear` are kept. A shard is sorted in memory by one task, so the shard count must make a shard
++small (1,024 shards: about 2,500 edges each on r4).
++
++Researcher metrics are on the `Researcher` vertex, one property per metric per window, `<metric>_<window label>`
++(for example `publicationCount_2023`): P_r, C_r, T_r, A_r, M_r, W_r, `oversizeWorkCount`, the bridge measures,
++`coreness`, and the component and community (scope `all`) ID and size. A researcher with no work in a window has
++no value for it (absent, not zero). There is no ResearcherMetricCache table, because the vertex already answers
++a runtime lookup of one researcher's metrics in one openCypher query and the metrics are immutable per run, so a
++second store would be a second source of truth with no access pattern of its own. M_r's list of works is not a
++property (it is a list); it is in the researcher unit.
++
++Labels with no data are not written and are listed in `notExported` of the manifest with the reason: a label
++whose Phase 6 table is missing or empty, `AuthorMention` and `RESOLVES_TO` when the ER output of the run is not
++usable, and `SUPPORTED_BY` (needs `TextChunk` nodes, Phase 8). Phase 6 wrote no mention table, so the mention
++vertices come from the ER assignments that the run read (`inputs.erDir`, checked against `inputs.erRunId`) with the
++job 1 rule: an accepting match path resolves a mention to its canonical ID. A mention that is not resolved is
++already a `Researcher` vertex under its own ID, so it has no `AuthorMention` vertex and no edge (counted:
++`export.mentions.notExportedBecauseTheyAreTheirOwnResearcherVertex`), because Neptune vertex IDs are global.
++
++Counted invariants (must be 0): vertex IDs unique across all vertex files; edge IDs unique across all edge files;
++every edge endpoint is a vertex of the label that the edge type says (`export.edgeEndpointsMissing[label=…]`);
++`supportingWorkCount` equals `jointPublicationCount`; the inline list is the first `k` IDs; no work ID contains
++`;`; the evidence lines equal the coauthor edges; CSV rows written equal table rows; the tables read have the
++row counts of the run manifest; every semantic unit key is unique; every ID a unit names exists as a vertex; unit
++counts are within the split.
++
++Semantic units (L9): one JSON line per unit with `documentType`, `entityId`, `window`, `windowStartYear`,
++`windowEndYear`, the filter fields that apply, `runId`, `graphVersion`, `metricVersion` and `fields` (computed
++values and source records). No rendered text. The vector key is `<documentType>:<entityId>:<window>`. The
++document types are the index names without `-v1`:
++
++| documentType | entity | filters | selection (widest window; ties by ID) | limit |
++|---|---|---|---|---|
++| `researcher-profile` | researcher | `researcherId`, `communityId` | weighted degree W_r descending | `summarySplit.researcher` |
++| `collaboration-community` | community (scope `all`) | `communityId` | size descending | `community` |
++| `paper-abstract` | work | `workId`, `year`, `venueId`, `source` (array) | most selected researchers as authors | `work` |
++| `collaboration-path` | benchmark pair | `startResearcherId`, `endResearcherId`, `pathLength` | found paths, hops descending | `path` |
++| `topic-institution-summary` | topic or institution | `topicId` or `institutionId` | see below | `topicInstitution` |
++
++Topics are ranked by their number of works in the window, institutions by their number of researchers with a
++work in the window; the two rankings are interleaved by rank (topic 1, institution 1, topic 2, …) and the first
++`topicInstitution` are kept, so the code chooses no ratio between the kinds. Lists are cut at the run's
++`summaryListSize` (from the run manifest), inline work IDs at `supportingWorkIdsInline`, and each cut list is
++followed by its uncut total. An absent list means none. The Phase 6 data has no abstract text, so a
++`paper-abstract` unit carries the title, venue, team size, authors and topics. A researcher's profile has the
++metrics of every window the researcher is in. Limits: only the widest window is selected; a topic or institution
++counts a researcher by authorship of a work in the window, not by affiliation date; communities are the job 6
++label-propagation communities, which may not have converged.
++
++Run ID and the fifth split field: `RunContext.configText` now hashes all five `summarySplit` fields
++(`researcher,community,path,work,topicInstitution`). A new Phase 6 run with the Phase 7 defaults has a different
++run ID from r4 for that reason alone (the work split also moved from 5000 to 4000). Job 10 ignores
++`topicInstitution`. The r4 run ID `sc-run:v1:08187dc4…8231` is unchanged and is read, not derived, by job 12.
++
+ ## Partitioning and shuffle boundaries (jobs 1 to 11)
+ 
+ Inputs are gzip JSON files (ER wrote one gzip file; J09 wrote several parts per table), and a gzip file is
+@@ -547,11 +652,17 @@
+ 
+ ```text
+ export SCHOLARCHAIN_AWS_REGION=…            # names only; values are placeholders for a local run
+-export SCHOLARCHAIN_DATA_BUCKET=…           # ConfigLoader requires these although a local run uses none:
+-export SCHOLARCHAIN_VECTOR_BUCKET=…         # REGION, DATA_BUCKET, VECTOR_BUCKET, VECTOR_INDEX, NEPTUNE_ENDPOINT,
+-export SCHOLARCHAIN_VECTOR_INDEX=…          # DYNAMODB_TABLE, LLM_SYNTHESIS_MODEL_ID, ANTHROPIC_SECRET_ID,
+-export SCHOLARCHAIN_NEPTUNE_ENDPOINT=…      # EMBEDDING_MODEL_ID, EMBEDDING_DIMENSION, VOYAGE_SECRET_ID
+-export SCHOLARCHAIN_DYNAMODB_TABLE=…        # (the last two secret IDs are names of secrets, not secret values)
++export SCHOLARCHAIN_BUCKET_RAW=…            # ConfigLoader requires these although a local run uses none (Phase 7, L4):
++export SCHOLARCHAIN_BUCKET_CURATED=…        # BUCKET_RAW, _CURATED, _GRAPH, _RAG, _ARTIFACTS, _LOGS, _REPORTS,
++export SCHOLARCHAIN_BUCKET_GRAPH=…          # VECTOR_BUCKET, TABLE_PREFIX, NEPTUNE_ENDPOINT, NEPTUNE_LOAD_ROLE_ARN,
++export SCHOLARCHAIN_BUCKET_RAG=…            # LLM_SYNTHESIS_MODEL_ID, ANTHROPIC_SECRET_ID, EMBEDDING_MODEL_ID,
++export SCHOLARCHAIN_BUCKET_ARTIFACTS=…      # EMBEDDING_DIMENSION, VOYAGE_SECRET_ID (the two secret IDs are names of
++export SCHOLARCHAIN_BUCKET_LOGS=…           # secrets, not secret values). The removed names SCHOLARCHAIN_DATA_BUCKET,
++export SCHOLARCHAIN_BUCKET_REPORTS=…        # SCHOLARCHAIN_VECTOR_INDEX and SCHOLARCHAIN_DYNAMODB_TABLE are not read.
++export SCHOLARCHAIN_VECTOR_BUCKET=…
++export SCHOLARCHAIN_TABLE_PREFIX=…
++export SCHOLARCHAIN_NEPTUNE_ENDPOINT=…
++export SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN=…
+ export SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID=…
+ export SCHOLARCHAIN_ANTHROPIC_SECRET_ID=…
+ export SCHOLARCHAIN_EMBEDDING_MODEL_ID=…
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportIo.scala modules/spark/src/main/scala/org/scholarchain/spark/ExportIo.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportIo.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/ExportIo.scala	2026-11-20 15:52:44.856782476 -0600
+@@ -0,0 +1,196 @@
++package org.scholarchain.spark
++
++import org.apache.hadoop.fs.{ChecksumFileSystem, FileSystem, Path}
++import org.apache.spark.Partitioner
++import org.apache.spark.rdd.RDD
++import org.apache.spark.sql.functions._
++import org.apache.spark.sql.{DataFrame, SparkSession}
++import org.apache.spark.util.SerializableConfiguration
++import org.scholarchain.core.{ByteOrder, Hashing}
++
++import java.io.{BufferedOutputStream, OutputStream}
++import java.nio.charset.StandardCharsets
++import java.security.MessageDigest
++
++/** One file written by the exports job: its path relative to the run root, the number of data rows
++  * (the CSV header is not a row), its size and the SHA-256 of its bytes.
++  */
++final case class ExportedFile(path: String, rows: Long, bytes: Long, sha256: String)
++
++/** Maps a shard number to a file name: `<dir>/<prefix><number padded to width><suffix>`. */
++final case class ShardNaming(dir: String, prefix: String, width: Int, suffix: String) {
++  def relPath(shard: Int): String = dir + "/" + prefix + pad(shard) + suffix
++  private def pad(i: Int): String = {
++    val s = i.toString
++    ("0" * math.max(0, width - s.length)) + s
++  }
++}
++
++/** Sends key `k` to partition `k`. Keys are shard numbers below `parts`. */
++private[spark] final class ShardPartitioner(val parts: Int) extends Partitioner {
++  override def numPartitions: Int = parts
++  override def getPartition(key: Any): Int = key.asInstanceOf[Int]
++  override def equals(other: Any): Boolean = other match {
++    case p: ShardPartitioner => p.parts == parts
++    case _                   => false
++  }
++  override def hashCode: Int = parts
++}
++
++/** A file that is written line by line on an executor. The SHA-256 and the size are computed while
++  * writing, so no second pass reads the bytes again.
++  */
++private[spark] final class HashedLines(out: OutputStream) {
++  private val md = MessageDigest.getInstance("SHA-256")
++  private val buf = new BufferedOutputStream(out, 1 << 16)
++  private var size = 0L
++
++  def line(s: String): Unit = {
++    val b = (s + "\n").getBytes(StandardCharsets.UTF_8)
++    md.update(b)
++    buf.write(b)
++    size += b.length
++  }
++
++  /** Closes the file. Returns its size and SHA-256 (hex). */
++  def close(): (Long, String) = {
++    buf.close()
++    (size, md.digest().map(b => "%02x".format(b & 0xff)).mkString)
++  }
++}
++
++/** Writers of the exports job (Phase 7, L6). Files are written by the executors with the Hadoop
++  * file system API, with deterministic names and byte-identical content for equal input: rows are
++  * placed by a hash of their ID, sorted inside the file, and written with one fixed CSV dialect.
++  * The driver only collects one small record per file.
++  */
++object ExportIo {
++
++  /** The shard of an edge: the first 8 bytes of the SHA-256 of its ID, as an unsigned number,
++    * modulo the shard count. Deterministic across machines and runs.
++    */
++  def shardOf(id: String, shards: Int): Int = {
++    require(shards >= 1, "shards must be >= 1")
++    val hex = Hashing.sha256Hex(id.getBytes(StandardCharsets.UTF_8)).take(16)
++    java.lang.Long.remainderUnsigned(java.lang.Long.parseUnsignedLong(hex, 16), shards.toLong).toInt
++  }
++
++  /** RFC 4180 quoting: a field with a comma, a quote, a line break or a leading or trailing space
++    * is quoted, and quotes inside are doubled. A null is an empty field, which Neptune reads as no
++    * property.
++    */
++  def csvField(s: String): String =
++    if (s == null) ""
++    else if (
++      s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 ||
++      (s.nonEmpty && (s.head == ' ' || s.last == ' '))
++    ) "\"" + s.replace("\"", "\"\"") + "\""
++    else s
++
++  def csvLine(values: Seq[String]): String = values.map(csvField).mkString(",")
++
++  private def rawFs(p: Path, conf: org.apache.hadoop.conf.Configuration): FileSystem =
++    p.getFileSystem(conf) match {
++      case c: ChecksumFileSystem => c.getRawFileSystem // no `.crc` side files on a local disk
++      case other                 => other
++    }
++
++  private def openFile(
++      root: String,
++      rel: String,
++      conf: SerializableConfiguration
++  ): HashedLines = {
++    val p = new Path(root + "/" + rel)
++    val fs = rawFs(p, conf.value)
++    new HashedLines(fs.create(p, true))
++  }
++
++  /** The number of CSV files for `rows` rows. */
++  def fileCount(rows: Long, rowsPerFile: Int): Int =
++    math.max(1L, (rows + rowsPerFile - 1) / rowsPerFile).toInt
++
++  /** Writes `df` as CSV files `<relDir>/<base>-<nnnnn>.csv` under `runRoot`. The first column of
++    * `df` is the row ID. Every value is written as a string with line breaks replaced by a space.
++    * Rows are placed in a file by a hash of the ID and sorted by ID within the file, so the files
++    * are the same for the same data. A file that would have no rows is not written. `header` has
++    * one entry per column of `df`. Nothing but a record per file reaches the driver.
++    */
++  def writeCsv(
++      spark: SparkSession,
++      df: DataFrame,
++      header: Seq[String],
++      runRoot: String,
++      relDir: String,
++      base: String,
++      rowsPerFile: Int,
++      rows: Long
++  ): List[ExportedFile] = {
++    require(df.columns.length == header.length, "header and columns differ in number")
++    require(rowsPerFile >= 1, "rowsPerFile must be >= 1")
++    val cols = df.columns.toList
++    val idCol = cols.head
++    val cleaned = df.select(
++      cols.map(c => regexp_replace(col(c).cast("string"), "[\\r\\n]+", " ").as(c)): _*
++    )
++    val n = fileCount(rows, rowsPerFile)
++    val laidOut = cleaned.repartition(n, col(idCol)).sortWithinPartitions(col(idCol))
++    val conf = new SerializableConfiguration(spark.sparkContext.hadoopConfiguration)
++    val headerLine = csvLine(header)
++    val width = 5
++    val width0 = width
++    laidOut.rdd
++      .mapPartitionsWithIndex { (idx, it) =>
++        if (!it.hasNext) Iterator.empty
++        else {
++          val rel = relDir + "/" + base + "-" + ("0" * math.max(0, width0 - idx.toString.length)) +
++            idx + ".csv"
++          val f = openFile(runRoot, rel, conf)
++          f.line(headerLine)
++          var count = 0L
++          while (it.hasNext) {
++            val r = it.next()
++            f.line(
++              csvLine((0 until r.length).map(i => if (r.isNullAt(i)) null else r.getString(i)))
++            )
++            count += 1
++          }
++          val (size, sha) = f.close()
++          Iterator(ExportedFile(rel, count, size, sha))
++        }
++      }
++      .collect()
++      .toList
++      .sortBy(_.path)
++  }
++
++  /** Writes JSON lines. `lines` holds (shard, (sort key, line)). Shard `s` goes to the file
++    * `naming(s)` (a path relative to the run root) and its lines are sorted by sort key in byte
++    * order. `parts` is the number of shards. Every shard is held in memory by one task, so it must
++    * be small (the exports job sizes the shard count for that).
++    */
++  def writeShardedLines(
++      spark: SparkSession,
++      lines: RDD[(Int, (String, String))],
++      parts: Int,
++      runRoot: String,
++      naming: Int => String
++  ): List[ExportedFile] = {
++    val conf = new SerializableConfiguration(spark.sparkContext.hadoopConfiguration)
++    lines
++      .partitionBy(new ShardPartitioner(parts))
++      .mapPartitionsWithIndex { (idx, it) =>
++        if (!it.hasNext) Iterator.empty
++        else {
++          val sorted = it.map(_._2).toArray.sortBy(_._1)(ByteOrder.ordering)
++          val rel = naming(idx)
++          val f = openFile(runRoot, rel, conf)
++          sorted.foreach(kv => f.line(kv._2))
++          val (size, sha) = f.close()
++          Iterator(ExportedFile(rel, sorted.length.toLong, size, sha))
++        }
++      }
++      .collect()
++      .toList
++      .sortBy(_.path)
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala	2026-11-20 15:55:17.468732648 -0600
+@@ -0,0 +1,820 @@
++package org.scholarchain.spark
++
++import org.apache.hadoop.fs.{FileUtil, Path}
++import org.apache.spark.sql.functions._
++import org.apache.spark.sql.{DataFrame, SparkSession}
++import org.apache.spark.storage.StorageLevel
++import org.scholarchain.core.{ConfigLoader, Hashing, HadoopConfig, SparkConfig, SummarySplit}
++
++import java.nio.charset.StandardCharsets
++
++/** Parameters of the exports job. They change only the exports, never a metric, so they are not
++  * part of the Phase 6 run ID and `SparkVersions.Metric` stays as it is.
++  *
++  * `supportingWorkIdsInline` and `evidenceShards` and the summary split are the configured values
++  * (`scholarchain.spark.exports.*`, `summarySplit`). `csvRowsPerFile` is a layout parameter of the
++  * CSV files (rows per file, so the Neptune loader gets files it can read in parallel); it is a
++  * command line flag, recorded in the manifest.
++  */
++final case class ExportParams(
++    supportingWorkIdsInline: Int,
++    evidenceShards: Int,
++    summarySplit: SummarySplit,
++    maxSemanticSummaries: Int,
++    csvRowsPerFile: Int
++)
++
++object ExportParams {
++
++  /** Label of the layout of the exports (file names, columns, selection rules). */
++  val ExportVersion: String = "spark-exports-v1"
++
++  /** Manifest schema version of the exports (`load-manifest.json`). The Phase 6 manifest is 1. */
++  val ManifestSchemaVersion: Int = 2
++
++  /** The default of `--rows-per-file`. */
++  val DefaultCsvRowsPerFile: Int = 500000
++
++  def fromConfig(cfg: SparkConfig, csvRowsPerFile: Int): ExportParams =
++    ExportParams(
++      cfg.supportingWorkIdsInline,
++      cfg.evidenceShards,
++      cfg.summarySplit,
++      cfg.maxSemanticSummaries,
++      csvRowsPerFile
++    )
++
++  /** The violations of the bounds, empty when the parameters are valid. */
++  def violations(p: ExportParams): List[String] =
++    List(
++      if (p.supportingWorkIdsInline < 1) Some("supportingWorkIdsInline must be >= 1") else None,
++      if (p.evidenceShards < 1) Some("evidenceShards must be >= 1") else None,
++      if (p.csvRowsPerFile < 1) Some("rows per file must be >= 1") else None,
++      if (p.summarySplit.total > p.maxSemanticSummaries)
++        Some("the summary split exceeds maxSemanticSummaries")
++      else None
++    ).flatten
++}
++
++/** What the exports job knows about the Phase 6 run it exports, all read from that run's
++  * `run-manifest.json`. The run ID is the Phase 6 run ID, read and never recomputed.
++  */
++final case class RunInfo(
++    root: String,
++    runId: String,
++    graphVersion: String,
++    metricVersion: String,
++    commitSha: Option[String],
++    datasetSnapshot: String,
++    j09RunId: String,
++    j09ExportManifestSha256: String,
++    erDir: String,
++    erRunId: String,
++    erPolicyVersion: String,
++    adjudicationCacheSha256: String,
++    adjudicationCachePath: String,
++    windows: List[WindowSpec],
++    summaryListSize: Int,
++    outputRows: Map[String, Long]
++)
++
++object RunInfo {
++
++  def read(spark: SparkSession, root: String): RunInfo = {
++    val m = ujson.read(Inputs.readSmallText(spark, root + "/run-manifest.json"))
++    val i = m("inputs")
++    val cfg = m("configuration")
++    val windows = cfg("windows").arr.toList.map { w =>
++      WindowSpec(w("label").str, w("startYear").num.toInt, w("endYear").num.toInt)
++    }
++    val info = RunInfo(
++      root = root,
++      runId = m("runId").str,
++      graphVersion = m("graphVersion").str,
++      metricVersion = m("metricVersion").str,
++      commitSha = m("commitSha") match {
++        case ujson.Str(s) => Some(s)
++        case _            => None
++      },
++      datasetSnapshot = i("datasetSnapshot").str,
++      j09RunId = i("j09RunId").str,
++      j09ExportManifestSha256 = i("j09ExportManifestSha256").str,
++      erDir = i("erDir").str,
++      erRunId = i("erRunId").str,
++      erPolicyVersion = i("erPolicyVersion").str,
++      adjudicationCacheSha256 = i("adjudicationCacheSha256").str,
++      adjudicationCachePath = i("adjudicationCachePath").str,
++      windows = windows.sortBy(_.label)(org.scholarchain.core.ByteOrder.ordering),
++      summaryListSize = cfg("summaryListSize").num.toInt,
++      outputRows = m("outputs").arr.toList.map(o => o("name").str -> o("rows").num.toLong).toMap
++    )
++    require(
++      info.windows.forall(_.label.matches(ExportTables.WindowLabelRe)),
++      "a window label is not usable in a property name: " + info.windows.map(_.label)
++    )
++    info
++  }
++
++  /** The window with the widest year range, the smallest label among equals (as job 5 and 10). */
++  def widest(info: RunInfo): WindowSpec =
++    info.windows.reduceLeft((a, b) =>
++      if (b.endYear - b.startYear > a.endYear - a.startYear) b else a
++    )
++}
++
++/** The result of one export: the manifest, the report and the files written. */
++final case class ExportResult(
++    manifest: ujson.Value,
++    report: RunReport,
++    files: List[(String, String, String, ExportedFile)]
++)
++
++/** The exports-only job (Phase 7, L6 and L9). It reads an existing Phase 6 run's Parquet and
++  * writes, under `<run root>/export/`, without recomputing any graph or metric:
++  *
++  *   - `neptune/vertices/<Label>-<nnnnn>.csv` and `neptune/edges/<LABEL>-<nnnnn>.csv`: Gremlin CSV,
++  *     see [[ExportTables]];
++  *   - `evidence/coauthor/shard=<nnnn>.jsonl`: the full supporting-work list of every coauthor
++  *     edge, one line per edge, sharded by a hash of the edge ID and sorted by edge ID in a shard;
++  *   - `semantic-units/<documentType>.jsonl`: the semantic units, see [[SemanticUnits]];
++  *   - `export-report.json`: counters, invariants, timings (the one file that differs from run to
++  *     run).
++  *
++  * It then copies the Phase 6 `load-manifest.json` byte for byte to `load-manifest.phase6.json`,
++  * and writes a new `load-manifest.json` (schema version 2) that lists, per store and file, the
++  * path relative to the run root, the format (CSV or JSONL), the row count and the SHA-256. No
++  * Phase 6 table is changed, and the run ID is the Phase 6 run ID. The job refuses to run when
++  * `export/` or the backup already exists.
++  *
++  * Nothing large reaches the driver: files are written by the executors, and the driver collects
++  * one record per file and a few counts.
++  */
++object ExportJob {
++
++  val ExportDir = "export"
++  val BackupName = "load-manifest.phase6.json"
++  val ManifestName = "load-manifest.json"
++
++  private def fsOf(spark: SparkSession, p: Path) =
++    p.getFileSystem(spark.sparkContext.hadoopConfiguration)
++
++  private def sha256Of(spark: SparkSession, uri: String): String = {
++    val p = new Path(uri)
++    val in = fsOf(spark, p).open(p)
++    try {
++      val md = java.security.MessageDigest.getInstance("SHA-256")
++      val buf = new Array[Byte](1 << 16)
++      var n = in.read(buf)
++      while (n >= 0) { md.update(buf, 0, n); n = in.read(buf) }
++      md.digest().map(b => "%02x".format(b & 0xff)).mkString
++    } finally in.close()
++  }
++
++  /** Reads one Parquet table of the run, or None when the run manifest has no such output. A
++    * partition column (`window`, `scope`) is cast to string, because Spark infers a number from a
++    * label such as `2023`.
++    */
++  private def readTable(spark: SparkSession, info: RunInfo, name: String): Option[DataFrame] =
++    if (!info.outputRows.contains(name)) None
++    else {
++      val raw = spark.read.parquet(info.root + "/" + name)
++      val withWindow =
++        if (raw.columns.contains("window")) raw.withColumn("window", col("window").cast("string"))
++        else raw
++      Some(
++        if (withWindow.columns.contains("scope"))
++          withWindow.withColumn("scope", col("scope").cast("string"))
++        else withWindow
++      )
++    }
++
++  /** The resolved author mentions of the ER assignments that the run read (`inputs.erDir`), as
++    * (mentionId, researcherId, matchPath, clusterSize). Phase 6 wrote no mention table, so this is
++    * the one place the exports read an input of Phase 6 instead of its output. It applies the rule
++    * of job 1 (an accepting match path resolves a mention, so its researcher is the canonical ID).
++    * A mention that is not resolved is its own researcher vertex (same ID), so it is not a vertex
++    * of its own: it is counted. Returns the reason instead when the assignments cannot be used.
++    */
++  private def readMentions(
++      spark: SparkSession,
++      info: RunInfo,
++      erDir: String,
++      report: RunReport
++  ): Either[String, DataFrame] = {
++    val summaryPath = new Path(erDir + "/summary.json")
++    val assignmentsPath = new Path(erDir + "/assignments")
++    val fs = fsOf(spark, summaryPath)
++    if (!fs.exists(summaryPath) || !fs.exists(assignmentsPath))
++      Left("the ER output of the run is not at " + erDir + " (no summary.json or assignments/)")
++    else {
++      val erRun = ujson.read(Inputs.readSmallText(spark, erDir + "/summary.json"))("runId").str
++      if (erRun != info.erRunId)
++        Left(
++          "the ER output at " + erDir + " has run ID " + erRun + ", the run read " + info.erRunId
++        )
++      else {
++        val a = Inputs
++          .read(spark, erDir + "/assignments", Schemas.assignments)
++          .filter(col("entityId").startsWith(CanonicalBuilder.MentionPrefix))
++          .groupBy("entityId")
++          .agg(min(struct(col("canonicalId"), col("matchPath"), col("clusterSize"))).as("a"))
++          .select(
++            col("entityId").as("mentionId"),
++            col("a.canonicalId").as("researcherId"),
++            col("a.matchPath").as("matchPath"),
++            col("a.clusterSize").as("clusterSize")
++          )
++          .persist(StorageLevel.MEMORY_AND_DISK)
++        val total = a.count()
++        val resolved = a
++          .filter(
++            coalesce(col("matchPath").isin(CanonicalBuilder.AcceptingPaths: _*), lit(false)) &&
++              col("researcherId") =!= col("mentionId")
++          )
++          .persist(StorageLevel.MEMORY_AND_DISK)
++        val n = resolved.count()
++        report.count("export.mentions.inAssignments", total)
++        report.count("export.mentions.exported", n)
++        report.count("export.mentions.notExportedBecauseTheyAreTheirOwnResearcherVertex", total - n)
++        Right(resolved)
++      }
++    }
++  }
++
++  private def stringArr(xs: Seq[String]): ujson.Value = ujson.Arr.from(xs.map(ujson.Str(_)))
++
++  private def fileJson(
++      kind: String,
++      label: String,
++      format: String,
++      f: ExportedFile
++  ): ujson.Value =
++    ujson.Obj(
++      "path" -> ujson.Str(f.path),
++      "format" -> ujson.Str(format),
++      "kind" -> ujson.Str(kind),
++      "label" -> ujson.Str(label),
++      "rows" -> ujson.Num(f.rows.toDouble),
++      "bytes" -> ujson.Num(f.bytes.toDouble),
++      "sha256" -> ujson.Str(f.sha256)
++    )
++
++  /** The mandatory tables of the run; the exports cannot be made without them. */
++  private val Mandatory: List[String] = List(
++    "nodes/type=researcher",
++    "nodes/type=work",
++    "edges/type=authored",
++    "edges/type=coauthored-with",
++    "metrics/type=collaboration",
++    "metrics/type=bridge",
++    "metrics/type=kcore",
++    "components/type=membership",
++    "communities/type=membership",
++    "communities/type=community",
++    "path-evidence/type=pair",
++    "path-evidence/type=step",
++    "metrics/type=temporal-comparison"
++  )
++
++  /** Runs the exports on the Phase 6 run at `root` (a path or URI of `run=<segment>`). */
++  def run(
++      spark: SparkSession,
++      root0: String,
++      params: ExportParams,
++      erOverride: Option[String] = None
++  ): ExportResult = {
++    val root = root0.reverse.dropWhile(_ == '/').reverse
++    val bad = ExportParams.violations(params)
++    require(bad.isEmpty, "bad export parameters: " + bad.mkString("; "))
++    val report = new RunReport
++    val info = RunInfo.read(spark, root)
++    val rootPath = new Path(root)
++    val fs = fsOf(spark, rootPath)
++    require(
++      !fs.exists(new Path(root + "/" + ExportDir)),
++      "the exports of this run already exist: " + root + "/" + ExportDir
++    )
++    require(
++      !fs.exists(new Path(root + "/" + BackupName)),
++      "the Phase 6 manifest backup already exists: " + root + "/" + BackupName
++    )
++    val phase6Manifest = ujson.read(Inputs.readSmallText(spark, root + "/" + ManifestName))
++    require(
++      phase6Manifest("schemaVersion").num.toInt == 1,
++      "load-manifest.json is not a Phase 6 manifest (schemaVersion 1)"
++    )
++    require(
++      phase6Manifest("runId").str == info.runId,
++      "load-manifest.json names another run than run-manifest.json"
++    )
++    report.invariant(
++      "export.runRootDoesNotMatchRunId",
++      if (rootPath.getName == "run=" + HadoopConfig.runSegment(info.runId)) 0L else 1L
++    )
++    val w = RunInfo.widest(info)
++
++    val absent: Map[String, String] =
++      ExportTables.OptionalDdl.keys
++        .filter(n => !info.outputRows.contains(n))
++        .map(n => n -> "the run manifest has no output table")
++        .toMap
++    val missingMandatory = Mandatory.filterNot(info.outputRows.contains)
++    require(missingMandatory.isEmpty, "the run lacks tables: " + missingMandatory.mkString(", "))
++
++    def table(name: String): DataFrame =
++      readTable(spark, info, name).getOrElse(
++        ExportTables.emptyTable(spark, ExportTables.OptionalDdl(name))
++      )
++    val collab = table("metrics/type=collaboration")
++    val bridge = table("metrics/type=bridge")
++    val kcore = table("metrics/type=kcore")
++    val comp = table("components/type=membership")
++    val comm = table("communities/type=membership")
++    val persisted = scala.collection.mutable.ListBuffer.empty[DataFrame]
++    def keep(df: DataFrame): DataFrame = {
++      persisted += df; df.persist(StorageLevel.MEMORY_AND_DISK)
++    }
++    val wide = keep(ExportTables.wideMetrics(collab, bridge, kcore, comp, comm, info.windows))
++    val tables = RunTables(
++      researchers = table("nodes/type=researcher"),
++      works = table("nodes/type=work"),
++      venues = table("nodes/type=venue"),
++      topics = table("nodes/type=topic"),
++      institutions = table("nodes/type=institution"),
++      authored = table("edges/type=authored"),
++      workTopic = table("edges/type=has-topic"),
++      affiliations = table("edges/type=affiliated-with"),
++      collab = collab,
++      compMembership = comp,
++      commMembership = comm,
++      communities = table("communities/type=community"),
++      coEdges = table("edges/type=coauthored-with"),
++      pairs = table("path-evidence/type=pair"),
++      steps = table("path-evidence/type=step"),
++      comparison = table("metrics/type=temporal-comparison"),
++      wide = wide
++    )
++
++    // the tables read have the row counts that the run manifest recorded
++    val readCounts = List(
++      "nodes/type=researcher" -> tables.researchers,
++      "nodes/type=work" -> tables.works,
++      "edges/type=authored" -> tables.authored,
++      "edges/type=coauthored-with" -> tables.coEdges,
++      "metrics/type=collaboration" -> collab,
++      "path-evidence/type=pair" -> tables.pairs
++    ) ++ List(
++      "nodes/type=venue" -> tables.venues,
++      "nodes/type=topic" -> tables.topics,
++      "nodes/type=institution" -> tables.institutions,
++      "edges/type=has-topic" -> tables.workTopic,
++      "edges/type=affiliated-with" -> tables.affiliations
++    ).filter(x => info.outputRows.contains(x._1))
++    report.invariant(
++      "export.inputTableRowsDifferFromRunManifest",
++      readCounts.count { case (n, df) => df.count() != info.outputRows(n) }.toLong
++    )
++
++    val mentions = report.timed("export-mentions")(
++      readMentions(spark, info, erOverride.getOrElse(info.erDir), report)
++    )
++    val built = report.timed("export-build")(
++      ExportTables.build(
++        spark,
++        tables,
++        info,
++        params,
++        ExportDir + "/evidence/coauthor",
++        mentions,
++        absent,
++        report
++      )
++    )
++    val csvTables = built.tables.map(t => t -> keep(t.df))
++
++    // ---- counts per label
++    val rowCounts = report.timed("export-count")(
++      csvTables.map { case (t, df) => t.kind -> t.label -> df.count() }.toMap
++    )
++    rowCounts.toList.sortBy(_._1.toString).foreach { case ((kind, label), n) =>
++      report.count(
++        "export." + (if (kind == ExportTables.Vertex) "vertices" else "edges") +
++          "[label=" + label + "]",
++        n
++      )
++    }
++
++    // ---- invariants on the tables (counted, never dropped)
++    report.timed("export-invariants") {
++      val vertices = csvTables.filter(_._1.isVertex)
++      val edges = csvTables.filterNot(_._1.isVertex)
++      val vertexIds = vertices.map { case (t, df) => t.label -> df.select(col("_id")) }.toMap
++      val allVertexRows = vertices.map(x => rowCounts((x._1.kind, x._1.label))).sum
++      val allVertexIds = vertices.map(_._2.select(col("_id"))).reduceLeft(_ unionByName _)
++      report.invariant(
++        "export.vertexIdsDuplicatedAcrossFiles",
++        allVertexRows - allVertexIds.distinct().count()
++      )
++      val allEdgeRows = edges.map(x => rowCounts((x._1.kind, x._1.label))).sum
++      val allEdgeIds = edges.map(_._2.select(col("_id"))).reduceLeft(_ unionByName _)
++      report.invariant(
++        "export.edgeIdsDuplicatedAcrossFiles",
++        allEdgeRows - allEdgeIds.distinct().count()
++      )
++      edges.foreach { case (t, df) =>
++        val et = org.scholarchain.core.EdgeType.fromGraphLabel(t.label).get
++        def dangling(side: String, nodeLabel: String): Long =
++          vertexIds.get(nodeLabel) match {
++            case None      => rowCounts((t.kind, t.label))
++            case Some(ids) =>
++              df.select(col(side))
++                .join(ids, col(side) === col("_id"), "left_anti")
++                .count()
++          }
++        report.invariant(
++          "export.edgeEndpointsMissing[label=" + t.label + "]",
++          dangling("_from", et.sourceType.graphLabel) + dangling("_to", et.targetType.graphLabel)
++        )
++      }
++      val co = csvTables.find(_._1.label == "COAUTHORED_WITH").get._2
++      val k = params.supportingWorkIdsInline
++      report.invariant(
++        "export.coauthor.supportingWorkCountDiffersFromJointPublicationCount",
++        co.filter(col("supportingWorkCount") =!= col("jointPublicationCount")).count()
++      )
++      report.invariant(
++        "export.coauthor.inlineIdsNotFirstKOfSupportingWorks",
++        co.filter(
++          size(split(col("supportingWorkIds"), ";")) =!=
++            least(col("supportingWorkCount"), lit(k))
++        ).count()
++      )
++      report.invariant(
++        "export.coauthor.edgesWithoutEvidencePointer",
++        co.filter(col("evidencePointer").isNull || !col("evidencePointer").contains("#")).count()
++      )
++      report.invariant(
++        "export.coauthor.workIdsContainingTheListSeparator",
++        tables.coEdges
++          .filter(exists(col("supportingWorkIds"), x => x.contains(";")))
++          .count()
++      )
++      report.invariant(
++        "export.coauthor.edgesDifferFromPhase6Table",
++        math.abs(
++          rowCounts(("edge", "COAUTHORED_WITH")) - info.outputRows("edges/type=coauthored-with")
++        )
++      )
++    }
++
++    // ---- write the CSV files: vertices, then edges
++    val csvFiles = report.timed("export-csv") {
++      csvTables.map { case (t, df) =>
++        val dir = ExportDir + "/neptune/" + (if (t.isVertex) "vertices" else "edges")
++        val files = ExportIo.writeCsv(
++          spark,
++          df,
++          t.header,
++          root,
++          dir,
++          t.label,
++          params.csvRowsPerFile,
++          rowCounts((t.kind, t.label))
++        )
++        (t, files)
++      }
++    }
++    report.invariant(
++      "export.csvRowsWrittenDifferFromTableRows",
++      csvFiles.map { case (t, fs) =>
++        math.abs(fs.map(_.rows).sum - rowCounts((t.kind, t.label)))
++      }.sum
++    )
++    csvFiles.foreach { case (t, fs) =>
++      report.count("export.files[label=" + t.label + "]", fs.size.toLong)
++    }
++
++    // ---- write the evidence shards
++    val evidenceNaming =
++      ExportTables.evidenceNaming(ExportDir + "/evidence/coauthor", params.evidenceShards)
++    val evidenceFiles = report.timed("export-evidence") {
++      val lines = built.evidence.get.rdd.map(r => (r.getInt(0), (r.getString(1), r.getString(2))))
++      ExportIo.writeShardedLines(
++        spark,
++        lines,
++        params.evidenceShards,
++        root,
++        evidenceNaming.relPath
++      )
++    }
++    report.count("export.evidence.files", evidenceFiles.size.toLong)
++    report.invariant(
++      "export.evidence.linesDifferFromCoauthorEdges",
++      math.abs(evidenceFiles.map(_.rows).sum - rowCounts(("edge", "COAUTHORED_WITH")))
++    )
++
++    // ---- semantic units
++    val common = SemanticUnits.Common(
++      runId = info.runId,
++      graphVersion = info.graphVersion,
++      metricVersion = info.metricVersion,
++      window = w,
++      listSize = info.summaryListSize,
++      inlineWorkIds = params.supportingWorkIdsInline,
++      researcherLimit = params.summarySplit.researcher,
++      communityLimit = params.summarySplit.community,
++      pathLimit = params.summarySplit.path,
++      workLimit = params.summarySplit.work,
++      topicInstitutionLimit = params.summarySplit.topicInstitution,
++      windows = info.windows
++    )
++    val unitSets = report.timed("export-units-build")(SemanticUnits.build(tables, common))
++    val unitFiles = report.timed("export-units") {
++      unitSets.map { u =>
++        val df = keep(u.lines)
++        val lines = df.rdd.map(r => (0, (r.getString(0), r.getString(1))))
++        val rel = ExportDir + "/semantic-units/" + u.documentType + ".jsonl"
++        // one file per document type: at most `split` lines
++        (u, ExportIo.writeShardedLines(spark, lines, 1, root, (_: Int) => rel))
++      }
++    }
++    val unitRows = unitFiles.map { case (u, fs) => u.documentType -> fs.map(_.rows).sum }.toMap
++    SemanticUnits.DocumentTypes.foreach(d =>
++      report.count("export.units[type=" + d + "]", unitRows.getOrElse(d, 0L))
++    )
++    val unitTotal = unitRows.values.sum
++    report.count("export.units.total", unitTotal)
++    val limits = Map(
++      SemanticUnits.ResearcherProfile -> params.summarySplit.researcher,
++      SemanticUnits.CollaborationCommunity -> params.summarySplit.community,
++      SemanticUnits.PaperAbstract -> params.summarySplit.work,
++      SemanticUnits.CollaborationPath -> params.summarySplit.path,
++      SemanticUnits.TopicInstitutionSummary -> params.summarySplit.topicInstitution
++    )
++    report.invariant(
++      "export.units.overTypeBound",
++      limits.map { case (d, m) => math.max(0L, unitRows.getOrElse(d, 0L) - m) }.sum
++    )
++    report.invariant(
++      "export.units.overTotalBound",
++      math.max(0L, unitTotal - params.maxSemanticSummaries)
++    )
++    report.timed("export-units-invariants") {
++      val keys = unitSets
++        .map(_.lines.select(col("key")))
++        .reduceLeft(_ unionByName _)
++      report.invariant(
++        "export.units.duplicateVectorKeys",
++        unitTotal - keys.distinct().count()
++      )
++      val vertexIdsOf = csvTables
++        .filter(_._1.isVertex)
++        .map { case (t, df) => t.label -> df.select(col("_id")) }
++        .toMap
++      def missingRefs(u: UnitSet, column: String, label: String): Long = {
++        val refs = u.units.select(col(column).as("ref")).filter(col("ref").isNotNull)
++        vertexIdsOf.get(label) match {
++          case None      => refs.count()
++          case Some(ids) => refs.join(ids, col("ref") === col("_id"), "left_anti").count()
++        }
++      }
++      report.invariant(
++        "export.units.referencedIdsWithoutVertex",
++        unitSets.flatMap(u => u.vertexRefs.map { case (c, l) => missingRefs(u, c, l) }).sum
++      )
++      unitSets.foreach(u =>
++        u.looseRefs.foreach { case (c, l) =>
++          report.count(
++            "export.units.idsWithoutVertex[type=" + u.documentType + ",column=" + c + "]",
++            missingRefs(u, c, l)
++          )
++        }
++      )
++      report.invariant(
++        "export.units.withoutFields",
++        unitSets.map(u => u.units.filter(col("fields").isNull).count()).sum
++      )
++    }
++
++    // ---- the manifest
++    val fileRows: List[(String, String, String, ExportedFile)] =
++      csvFiles.flatMap { case (t, fs) => fs.map(f => (t.kind, t.label, "CSV", f)) } ++
++        evidenceFiles.map(f => ("evidence", "coauthor", "JSONL", f)) ++
++        unitFiles.flatMap { case (u, fs) =>
++          fs.map(f => ("semantic-unit", u.documentType, "JSONL", f))
++        }
++    val phase6Sha = sha256Of(spark, root + "/" + ManifestName)
++    val manifest = manifestJson(
++      info,
++      params,
++      w,
++      csvFiles.map(x => (x._1, x._2)),
++      evidenceFiles,
++      unitFiles,
++      built,
++      report,
++      phase6Sha
++    )
++
++    // ---- the report file and the manifests; the Phase 6 manifest is saved before it is replaced
++    val reportJson = ujson.Obj(
++      "runId" -> ujson.Str(info.runId),
++      "exportVersion" -> ujson.Str(ExportParams.ExportVersion),
++      "sparkVersion" -> ujson.Str(spark.version),
++      "counters" -> countersJson(report),
++      "invariantFailures" -> invariantsJson(report),
++      "allInvariantsHold" -> ujson.Bool(report.allInvariantsHold),
++      "timingsMillis" -> ujson.Obj.from(
++        report.timingsMillis.toList.sortBy(_._1).map { case (k, v) => k -> ujson.Num(v.toDouble) }
++      )
++    )
++    RunManifestWriter.write(spark, root + "/" + ExportDir + "/export-report.json", reportJson)
++    val backupPath = new Path(root + "/" + BackupName)
++    FileUtil.copy(
++      fs,
++      new Path(root + "/" + ManifestName),
++      fs,
++      backupPath,
++      false,
++      false,
++      spark.sparkContext.hadoopConfiguration
++    )
++    require(
++      sha256Of(spark, root + "/" + BackupName) == phase6Sha,
++      "the Phase 6 manifest backup differs from the original"
++    )
++    val out = fs.create(new Path(root + "/" + ManifestName), true)
++    try out.write(ujson.write(manifest, indent = 2).getBytes(StandardCharsets.UTF_8))
++    finally out.close()
++    persisted.foreach(_.unpersist())
++    csvTables.foreach(_._2.unpersist())
++    ExportResult(manifest, report, fileRows)
++  }
++
++  private def countersJson(report: RunReport): ujson.Value =
++    ujson.Obj.from(report.counters.toList.sortBy(_._1).map { case (k, v) =>
++      k -> ujson.Num(v.toDouble)
++    })
++
++  private def invariantsJson(report: RunReport): ujson.Value =
++    ujson.Obj.from(
++      report.invariantFailures.toList.sortBy(_._1).map { case (k, v) => k -> ujson.Num(v.toDouble) }
++    )
++
++  private def manifestJson(
++      info: RunInfo,
++      params: ExportParams,
++      widest: WindowSpec,
++      csv: List[(ExportTable, List[ExportedFile])],
++      evidence: List[ExportedFile],
++      units: List[(UnitSet, List[ExportedFile])],
++      built: BuiltTables,
++      report: RunReport,
++      phase6Sha: String
++  ): ujson.Value = {
++    val neptuneFiles = csv.flatMap { case (t, fs) =>
++      fs.map(f => fileJson(t.kind, t.label, "CSV", f))
++    }
++    val labels = csv.map { case (t, fs) =>
++      t.label -> ujson.Obj(
++        "kind" -> ujson.Str(t.kind),
++        "rows" -> ujson.Num(fs.map(_.rows).sum.toDouble),
++        "files" -> ujson.Num(fs.size.toDouble),
++        "header" -> stringArr(t.header)
++      )
++    }
++    ujson.Obj(
++      "schemaVersion" -> ujson.Num(ExportParams.ManifestSchemaVersion.toDouble),
++      "runId" -> ujson.Str(info.runId),
++      "derivedFromRunId" -> ujson.Str(info.runId),
++      "exportVersion" -> ujson.Str(ExportParams.ExportVersion),
++      "graphVersion" -> ujson.Str(info.graphVersion),
++      "metricVersion" -> ujson.Str(info.metricVersion),
++      "datasetSnapshot" -> ujson.Str(info.datasetSnapshot),
++      "note" -> ujson.Str(
++        "Lists what each store loads. Paths are relative to the run root. Formats are CSV and " +
++          "JSONL only. The Phase 6 manifest (schemaVersion 1) is saved as " + BackupName +
++          ". Nothing was loaded by this job."
++      ),
++      "phase6Manifest" -> ujson.Obj(
++        "path" -> ujson.Str(BackupName),
++        "sha256" -> ujson.Str(phase6Sha),
++        "schemaVersion" -> ujson.Num(1)
++      ),
++      "exportParameters" -> ujson.Obj(
++        "supportingWorkIdsInline" -> ujson.Num(params.supportingWorkIdsInline.toDouble),
++        "evidenceShards" -> ujson.Num(params.evidenceShards.toDouble),
++        "csvRowsPerFile" -> ujson.Num(params.csvRowsPerFile.toDouble),
++        "maxSemanticSummaries" -> ujson.Num(params.maxSemanticSummaries.toDouble),
++        "summarySplit" -> ujson.Obj(
++          "researcher" -> ujson.Num(params.summarySplit.researcher.toDouble),
++          "community" -> ujson.Num(params.summarySplit.community.toDouble),
++          "path" -> ujson.Num(params.summarySplit.path.toDouble),
++          "work" -> ujson.Num(params.summarySplit.work.toDouble),
++          "topicInstitution" -> ujson.Num(params.summarySplit.topicInstitution.toDouble)
++        ),
++        "summaryListSize" -> ujson.Num(info.summaryListSize.toDouble),
++        "unitWindow" -> ujson.Str(widest.label),
++        "evidencePointerFormat" -> ujson.Str("<path relative to the run root>#<edge ID>")
++      ),
++      "windows" -> ujson.Arr.from(
++        info.windows.map(w =>
++          ujson.Obj(
++            "label" -> ujson.Str(w.label),
++            "startYear" -> ujson.Num(w.startYear.toDouble),
++            "endYear" -> ujson.Num(w.endYear.toDouble)
++          )
++        )
++      ),
++      "stores" -> ujson.Obj(
++        "neptune" -> ujson.Obj(
++          "format" -> ujson.Str("gremlin-csv"),
++          "loadOrder" -> stringArr(List("vertices", "edges")),
++          "files" -> ujson.Arr.from(neptuneFiles)
++        ),
++        "dynamodb" -> ujson.Obj(
++          "files" -> ujson.Arr(),
++          "note" -> ujson.Str(
++            "Spark writes no file for DynamoDB. EntityLinkCache loads the Phase 5 assignments " +
++              "(L1) and ArtifactRegistry lists the files of this manifest."
++          )
++        ),
++        "s3" -> ujson.Obj(
++          "files" -> ujson.Arr.from(evidence.map(f => fileJson("evidence", "coauthor", "JSONL", f)))
++        ),
++        "s3Vectors" -> ujson.Obj(
++          "note" -> ujson.Str(
++            "Semantic units, not rendered text. Phase 8 renders the text, stores it in S3 and " +
++              "embeds it. Vector key: <documentType>:<entityId>:<window>."
++          ),
++          "files" -> ujson.Arr.from(
++            units.flatMap { case (u, fs) =>
++              fs.map(f => fileJson("semantic-unit", u.documentType, "JSONL", f))
++            }
++          )
++        )
++      ),
++      "labels" -> ujson.Obj.from(labels),
++      "notExported" -> ujson.Arr.from(
++        built.notExported
++          .sortBy(_.label)
++          .map(n =>
++            ujson.Obj(
++              "label" -> ujson.Str(n.label),
++              "kind" -> ujson.Str(n.kind),
++              "reason" -> ujson.Str(n.reason),
++              "evidence" -> ujson.Str(n.evidence)
++            )
++          ) ++ List(
++          ujson.Obj(
++            "label" -> ujson.Str("SUPPORTED_BY"),
++            "kind" -> ujson.Str(ExportTables.Edge),
++            "reason" -> ujson.Str("needs TextChunk nodes, which Phase 8 creates"),
++            "evidence" -> ujson.Str("Phase 7 decision L6")
++          )
++        )
++      ),
++      "counters" -> countersJson(report),
++      "invariantFailures" -> invariantsJson(report),
++      "allInvariantsHold" -> ujson.Bool(report.allInvariantsHold),
++      "exportReport" -> ujson.Str(ExportDir + "/export-report.json")
++    )
++  }
++}
++
++/** Command line entry point of the exports job: `spark-submit --class
++  * org.scholarchain.spark.ExportsMain <jar> --run URI [--er URI] [--rows-per-file N] [--master M]
++  * [--shuffle-partitions N] [--event-log-dir D]`. `--run` is the Phase 6 run root
++  * (`.../run=sc-run-v1-...`). `--er` overrides the ER output recorded in the run manifest. The
++  * configured values come from `ConfigLoader` (versioned files plus `SCHOLARCHAIN_*` variables).
++  */
++object ExportsMain {
++
++  def main(args: Array[String]): Unit = {
++    val a = Main.parse(args.toList)
++    def required(k: String): String =
++      a.getOrElse(k, throw new IllegalArgumentException("missing --" + k))
++    val full = ConfigLoader.loadFromProcessEnvironment()
++    val params = ExportParams.fromConfig(
++      full.spark,
++      a.get("rows-per-file").map(_.toInt).getOrElse(ExportParams.DefaultCsvRowsPerFile)
++    )
++    val spark = SparkSupport.session(
++      "scholarchain-spark-exports",
++      a.get("master"),
++      a.get("event-log-dir"),
++      a.get("shuffle-partitions").map(_.toInt),
++      full.spark.checkpointInterval
++    )
++    try {
++      val t0 = System.nanoTime()
++      val r = ExportJob.run(spark, required("run"), params, a.get("er"))
++      println(
++        "exports of run " + r
++          .manifest("runId")
++          .str + ": " + r.files.size + " files, all invariants hold: " +
++          r.report.allInvariantsHold + ", " + (System.nanoTime() - t0) / 1000000L + " ms"
++      )
++    } finally spark.stop()
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala	2026-11-20 15:49:39.756701537 -0600
+@@ -0,0 +1,562 @@
++package org.scholarchain.spark
++
++import org.apache.spark.sql.expressions.UserDefinedFunction
++import org.apache.spark.sql.functions._
++import org.apache.spark.sql.types.StructType
++import org.apache.spark.sql.{Column, DataFrame, Row, SparkSession}
++import org.scholarchain.core.{EdgeType, NodeType, StableIds}
++
++/** A property column of a Gremlin CSV file: the column of the table and its Neptune type. */
++final case class Prop(name: String, typ: String)
++
++/** One CSV file group of the exports job. `df` has the ID first (`_id`; edges: `_id`, `_from`,
++  * `_to`, then `_label`; vertices: `_id`, `_label`), then one column per property. `header` is the
++  * Gremlin header, in the same order.
++  */
++final case class ExportTable(kind: String, label: String, df: DataFrame, header: Seq[String]) {
++  def isVertex: Boolean = kind == ExportTables.Vertex
++}
++
++/** A label that is not exported, with the reason and the evidence for it. Nothing is invented: a
++  * label with no data in the run has no file and one of these records.
++  */
++final case class NotExported(label: String, kind: String, reason: String, evidence: String)
++
++/** The result of [[ExportTables.build]]. `evidence` has one row per coauthor edge: `shard`,
++  * `edgeId`, `json` (the line of the evidence shard).
++  */
++final case class BuiltTables(
++    tables: List[ExportTable],
++    evidence: Option[DataFrame],
++    notExported: List[NotExported]
++)
++
++/** The graph tables of the exports job: Neptune Gremlin CSV for each vertex and edge label (Phase
++  * 7, L6).
++  *
++  * Rules of the format (Neptune bulk-load, Gremlin CSV): every file has a header row; vertex
++  * properties are declared `name:Type(single)`; edge properties are single by definition. No
++  * property is an array or a set: a list that Phase 6 wrote as `String[]` is one string with the
++  * items joined by `;` (an item's own `;` is replaced by `,`). Rows with the same `~id` would apply
++  * to one element, so every ID is written once. `~id` values are the Spark output stable IDs: the
++  * node IDs of the Phase 6 tables, the coauthor edge IDs of job 2, the run ID for the snapshot
++  * vertex, and `StableIds.graphEdgeId` for the other edges.
++  *
++  * Labels follow core's `graphLabel`. `AUTHORED` runs from the researcher to the work (Phase 6
++  * wrote `AUTHORED_BY` the other way). `SUPPORTED_BY` is not here: it needs `TextChunk` nodes of
++  * Phase 8.
++  */
++object ExportTables {
++
++  val Vertex = "vertex"
++  val Edge = "edge"
++
++  /** Researcher metrics written as one property per metric per window: `<name>_<window label>`.
++    * Each is a Phase 6 value of scope `all`; a researcher with no work in a window has no value for
++    * it (absent, not zero).
++    */
++  val WindowMetricProps: List[(String, String)] = List(
++    "publicationCount" -> "Long", // P_r
++    "distinctCoauthorCount" -> "Long", // C_r
++    "totalCoauthorOccurrences" -> "Long", // T_r
++    "averageCoauthorsPerPaper" -> "Double", // A_r
++    "maxCoauthorsOnOnePaper" -> "Long", // M_r
++    "weightedDegree" -> "Long", // W_r
++    "oversizeWorkCount" -> "Long",
++    "crossCommunityDegree" -> "Long",
++    "externalCommunitiesTouched" -> "Long",
++    "participationCoefficient" -> "Double",
++    "coreness" -> "Int",
++    "componentId" -> "String",
++    "componentSize" -> "Long",
++    "communityId" -> "String",
++    "communitySize" -> "Long"
++  )
++
++  /** A window label becomes part of a property name, so it must be plain. */
++  val WindowLabelRe: String = "^[A-Za-z0-9_]+$"
++
++  private def joinList(c: Column): Column =
++    concat_ws(";", transform(c, x => regexp_replace(x, ";", ",")))
++
++  private def edgeId(et: EdgeType, version: String): UserDefinedFunction =
++    udf((from: String, to: String) => StableIds.graphEdgeId(et, true, from, to, version, None, Nil))
++
++  private def vertex(label: String, df: DataFrame, props: Seq[Prop]): ExportTable = {
++    val out = df.select(
++      (col("_id") :: lit(label).as("_label") :: props.map(p => col(p.name)).toList): _*
++    )
++    ExportTable(
++      Vertex,
++      label,
++      out,
++      "~id" :: "~label" :: props.map(p => p.name + ":" + p.typ + "(single)").toList
++    )
++  }
++
++  private def edge(label: String, df: DataFrame, props: Seq[Prop]): ExportTable = {
++    val out = df.select(
++      (col("_id") :: col("_from") :: col("_to") :: lit(label).as("_label") ::
++        props.map(p => col(p.name)).toList): _*
++    )
++    ExportTable(
++      Edge,
++      label,
++      out,
++      "~id" :: "~from" :: "~to" :: "~label" :: props.map(p => p.name + ":" + p.typ).toList
++    )
++  }
++
++  private val Version = List(Prop("graphVersion", "String"), Prop("runId", "String"))
++
++  /** Researcher metrics of every window on one row per node: `<metric>_<label>` columns. Built from
++    * the job 3, 7 and 8 tables and the scope `all` membership of jobs 4 and 6.
++    */
++  def wideMetrics(
++      collab: DataFrame,
++      bridge: DataFrame,
++      kcore: DataFrame,
++      comp: DataFrame,
++      comm: DataFrame,
++      windows: List[WindowSpec]
++  ): DataFrame = {
++    def frame(w: WindowSpec): DataFrame = {
++      val inW = col("window") === w.label
++      val inScope = inW && col("scope") === ComponentsJob.ScopeAll
++      val c = collab
++        .filter(inW)
++        .select(
++          col("nodeId"),
++          col("publicationCount"),
++          col("distinctCoauthorCount"),
++          col("totalCoauthorOccurrences"),
++          col("averageCoauthorsPerPaper"),
++          col("maxCoauthorsOnOnePaper"),
++          col("weightedDegree"),
++          col("oversizeWorkCount")
++        )
++      val b = bridge
++        .filter(inW)
++        .select(
++          "nodeId",
++          "crossCommunityDegree",
++          "externalCommunitiesTouched",
++          "participationCoefficient"
++        )
++      val k = kcore.filter(inW).select("nodeId", "coreness")
++      val cp = comp.filter(inScope).select("nodeId", "componentId", "componentSize")
++      val cm = comm.filter(inScope).select("nodeId", "communityId", "communitySize")
++      val joined = c
++        .join(b, Seq("nodeId"), "left")
++        .join(k, Seq("nodeId"), "left")
++        .join(cp, Seq("nodeId"), "left")
++        .join(cm, Seq("nodeId"), "left")
++      joined.select(
++        col("nodeId") :: WindowMetricProps.map { case (n, _) =>
++          col(n).as(n + "_" + w.label)
++        }: _*
++      )
++    }
++    windows
++      .map(frame)
++      .reduceLeft((a, b) => a.join(b, Seq("nodeId"), "full_outer"))
++  }
++
++  /** Property list of the Researcher vertex: the fixed ones, then each window's metrics in window
++    * order.
++    */
++  def researcherProps(windows: List[WindowSpec]): List[Prop] =
++    List(
++      Prop("displayName", "String"),
++      Prop("resolved", "Bool"),
++      Prop("mentionCount", "Long"),
++      Prop("hasResearcherRecord", "Bool"),
++      Prop("externalIds", "String")
++    ) ++ Version ++ windows.flatMap(w =>
++      WindowMetricProps.map { case (n, t) => Prop(n + "_" + w.label, t) }
++    )
++
++  /** The evidence line of one coauthor edge: every supporting work ID, sorted. */
++  private def evidenceJson: Column =
++    to_json(
++      struct(
++        col("edgeId"),
++        col("window"),
++        col("nodeA").as("src"),
++        col("nodeB").as("dst"),
++        col("allIds").as("supportingWorkIds")
++      )
++    )
++
++  /** Where the evidence of one shard is written, relative to the run root. */
++  def evidenceNaming(dir: String, shards: Int): ShardNaming =
++    ShardNaming(dir, "shard=", math.max(4, (shards - 1).toString.length), ".jsonl")
++
++  /** The Neptune tables of a run. `mentions` is the table of resolved author mentions (`mentionId`,
++    * `researcherId`, `matchPath`, `clusterSize`) or the reason there is none.
++    */
++  def build(
++      spark: SparkSession,
++      t: RunTables,
++      info: RunInfo,
++      params: ExportParams,
++      evidenceDir: String,
++      mentions: Either[String, DataFrame],
++      absentTables: Map[String, String],
++      report: RunReport
++  ): BuiltTables = {
++    val gv = lit(info.graphVersion).as("graphVersion")
++    val rid = lit(info.runId).as("runId")
++    val version = info.graphVersion
++    val windows = info.windows
++
++    def missing(
++        label: String,
++        kind: String,
++        table: String,
++        df: DataFrame
++    ): Option[NotExported] =
++      absentTables
++        .get(table)
++        .map(r => NotExported(label, kind, r, table))
++        .orElse(
++          if (df.isEmpty)
++            Some(NotExported(label, kind, "the run's table has no rows", table))
++          else None
++        )
++
++    // ---- vertices
++    val researchers = vertex(
++      "Researcher",
++      t.researchers
++        .join(t.wide, Seq("nodeId"), "left")
++        .select(
++          List(
++            col("nodeId").as("_id"),
++            col("displayName"),
++            col("resolved"),
++            col("mentionCount"),
++            col("hasResearcherRecord"),
++            joinList(col("externalIds")).as("externalIds"),
++            gv,
++            rid
++          ) ++ windows
++            .flatMap(w => WindowMetricProps.map { case (n, _) => col(n + "_" + w.label) }): _*
++        ),
++      researcherProps(windows)
++    )
++    val works = vertex(
++      "Work",
++      t.works.select(
++        col("nodeId").as("_id"),
++        col("title"),
++        col("year"),
++        col("yearConflict"),
++        col("venueId"),
++        col("workType"),
++        col("teamSize"),
++        joinList(col("sourceWorkIds")).as("sourceWorkIds"),
++        joinList(col("sourceDatasets")).as("sourceDatasets"),
++        gv,
++        rid
++      ),
++      List(
++        Prop("title", "String"),
++        Prop("year", "Int"),
++        Prop("yearConflict", "Bool"),
++        Prop("venueId", "String"),
++        Prop("workType", "String"),
++        Prop("teamSize", "Long"),
++        Prop("sourceWorkIds", "String"),
++        Prop("sourceDatasets", "String")
++      ) ++ Version
++    )
++    val venues = vertex(
++      "Venue",
++      t.venues.select(
++        col("nodeId").as("_id"),
++        col("name"),
++        col("venueType"),
++        joinList(col("sourceDatasets")).as("sourceDatasets"),
++        gv,
++        rid
++      ),
++      List(Prop("name", "String"), Prop("venueType", "String"), Prop("sourceDatasets", "String")) ++
++        Version
++    )
++    val institutions = vertex(
++      "Institution",
++      t.institutions.select(
++        col("nodeId").as("_id"),
++        col("name"),
++        col("country"),
++        joinList(col("sourceDatasets")).as("sourceDatasets"),
++        gv,
++        rid
++      ),
++      List(
++        Prop("name", "String"),
++        Prop("country", "String"),
++        Prop("sourceDatasets", "String")
++      ) ++ Version
++    )
++    // the topic's text is `name` here, as for venues and institutions, so no property is called
++    // `label` (the Gremlin element label)
++    val topics = vertex(
++      "Topic",
++      t.topics.select(
++        col("nodeId").as("_id"),
++        col("label").as("name"),
++        joinList(col("sourceDatasets")).as("sourceDatasets"),
++        gv,
++        rid
++      ),
++      List(Prop("name", "String"), Prop("sourceDatasets", "String")) ++ Version
++    )
++    import spark.implicits._
++    val snapshot = vertex(
++      "DatasetSnapshot",
++      Seq(
++        (
++          info.runId,
++          info.datasetSnapshot,
++          info.j09RunId,
++          info.j09ExportManifestSha256,
++          info.erRunId,
++          info.erPolicyVersion,
++          info.adjudicationCacheSha256,
++          info.adjudicationCachePath,
++          info.graphVersion,
++          info.metricVersion,
++          ExportParams.ExportVersion
++        )
++      ).toDF(
++        "_id",
++        "datasetSnapshot",
++        "j09RunId",
++        "j09ExportManifestSha256",
++        "erRunId",
++        "erPolicyVersion",
++        "adjudicationCacheSha256",
++        "adjudicationCachePath",
++        "graphVersion",
++        "metricVersion",
++        "exportVersion"
++      ).withColumn("runId", col("_id")),
++      List(
++        "datasetSnapshot",
++        "j09RunId",
++        "j09ExportManifestSha256",
++        "erRunId",
++        "erPolicyVersion",
++        "adjudicationCacheSha256",
++        "adjudicationCachePath",
++        "graphVersion",
++        "metricVersion",
++        "exportVersion",
++        "runId"
++      ).map(Prop(_, "String"))
++    )
++    val mentionTables = mentions.right.toOption.map { m =>
++      val mv = vertex(
++        "AuthorMention",
++        m.select(
++          col("mentionId").as("_id"),
++          col("matchPath"),
++          col("clusterSize"),
++          gv,
++          rid
++        ),
++        List(Prop("matchPath", "String"), Prop("clusterSize", "Int")) ++ Version
++      )
++      val me = edge(
++        "RESOLVES_TO",
++        m.select(
++          edgeId(EdgeType.ResolvesTo, version)(col("mentionId"), col("researcherId")).as("_id"),
++          col("mentionId").as("_from"),
++          col("researcherId").as("_to"),
++          col("matchPath"),
++          gv,
++          rid
++        ),
++        List(Prop("matchPath", "String")) ++ Version
++      )
++      (mv, me)
++    }
++
++    // ---- edges
++    val authored = edge(
++      "AUTHORED",
++      t.authored.select(
++        edgeId(EdgeType.AuthoredBy, version)(col("researcherNodeId"), col("workNodeId"))
++          .as("_id"),
++        col("researcherNodeId").as("_from"),
++        col("workNodeId").as("_to"),
++        col("position"),
++        col("year"),
++        col("mentionCount"),
++        col("resolved"),
++        gv,
++        rid
++      ),
++      List(
++        Prop("position", "Int"),
++        Prop("year", "Int"),
++        Prop("mentionCount", "Long"),
++        Prop("resolved", "Bool")
++      ) ++ Version
++    )
++    val worksWithVenue = t.works.filter(col("venueId").isNotNull)
++    val publishedInDf = worksWithVenue
++      .join(t.venues.select(col("nodeId").as("venueId")), Seq("venueId"))
++    report.count(
++      "export.publishedIn.worksWithVenueIdNotInVenueTable",
++      worksWithVenue.count() - publishedInDf.count()
++    )
++    val publishedIn = edge(
++      "PUBLISHED_IN",
++      publishedInDf.select(
++        edgeId(EdgeType.PublishedIn, version)(col("nodeId"), col("venueId")).as("_id"),
++        col("nodeId").as("_from"),
++        col("venueId").as("_to"),
++        gv,
++        rid
++      ),
++      Version
++    )
++    val affiliated = edge(
++      "AFFILIATED_WITH",
++      t.affiliations.select(
++        edgeId(EdgeType.AffiliatedWith, version)(col("nodeId"), col("institutionId")).as("_id"),
++        col("nodeId").as("_from"),
++        col("institutionId").as("_to"),
++        col("affiliationRecordCount"),
++        gv,
++        rid
++      ),
++      List(Prop("affiliationRecordCount", "Long")) ++ Version
++    )
++    val hasTopic = edge(
++      "HAS_TOPIC",
++      t.workTopic.select(
++        edgeId(EdgeType.HasTopic, version)(col("workNodeId"), col("topicId")).as("_id"),
++        col("workNodeId").as("_from"),
++        col("topicId").as("_to"),
++        col("score"),
++        col("sourceLinkCount"),
++        gv,
++        rid
++      ),
++      List(Prop("score", "Double"), Prop("sourceLinkCount", "Long")) ++ Version
++    )
++    val derivedFrom = edge(
++      "DERIVED_FROM",
++      t.works.select(
++        edgeId(EdgeType.DerivedFrom, version)(col("nodeId"), lit(info.runId)).as("_id"),
++        col("nodeId").as("_from"),
++        lit(info.runId).as("_to"),
++        gv,
++        rid
++      ),
++      Version
++    )
++
++    // ---- coauthor edges (the L6 fix) and their evidence
++    val k = params.supportingWorkIdsInline
++    val shards = params.evidenceShards
++    val shardUdf = udf((id: String) => ExportIo.shardOf(id, shards))
++    val naming = evidenceNaming(evidenceDir, shards)
++    val co = t.coEdges
++      .withColumn("allIds", sort_array(col("supportingWorkIds")))
++      .withColumn("shard", shardUdf(col("edgeId")))
++    val coauthor = edge(
++      "COAUTHORED_WITH",
++      co.select(
++        col("edgeId").as("_id"),
++        col("nodeA").as("_from"),
++        col("nodeB").as("_to"),
++        col("window"),
++        col("windowStart"),
++        col("windowEnd"),
++        col("jointPublicationCount"),
++        col("firstCollaborationYear"),
++        col("lastCollaborationYear"),
++        concat_ws(";", slice(col("allIds"), 1, k)).as("supportingWorkIds"),
++        size(col("allIds")).as("supportingWorkCount"),
++        concat(
++          udf((s: Int) => naming.relPath(s)).apply(col("shard")),
++          lit("#"),
++          col("edgeId")
++        ).as("evidencePointer"),
++        col("bothResolved"),
++        gv,
++        rid
++      ),
++      List(
++        Prop("window", "String"),
++        Prop("windowStart", "Int"),
++        Prop("windowEnd", "Int"),
++        Prop("jointPublicationCount", "Long"),
++        Prop("firstCollaborationYear", "Int"),
++        Prop("lastCollaborationYear", "Int"),
++        Prop("supportingWorkIds", "String"),
++        Prop("supportingWorkCount", "Int"),
++        Prop("evidencePointer", "String"),
++        Prop("bothResolved", "Bool")
++      ) ++ Version
++    )
++    val evidence = co.select(col("shard"), col("edgeId"), evidenceJson.as("json"))
++
++    // ---- which labels have data
++    val checks: List[(ExportTable, Option[NotExported])] = List(
++      (researchers, None),
++      (works, None),
++      (venues, missing("Venue", Vertex, "nodes/type=venue", t.venues)),
++      (institutions, missing("Institution", Vertex, "nodes/type=institution", t.institutions)),
++      (topics, missing("Topic", Vertex, "nodes/type=topic", t.topics)),
++      (snapshot, None),
++      (authored, None),
++      (coauthor, None),
++      (publishedIn, missing("PUBLISHED_IN", Edge, "nodes/type=venue", publishedInDf)),
++      (
++        affiliated,
++        missing("AFFILIATED_WITH", Edge, "edges/type=affiliated-with", t.affiliations)
++      ),
++      (hasTopic, missing("HAS_TOPIC", Edge, "edges/type=has-topic", t.workTopic)),
++      (derivedFrom, None)
++    )
++    val mentionNot: List[NotExported] = mentions.left.toOption.toList.flatMap(r =>
++      List(
++        NotExported("AuthorMention", Vertex, r, info.erDir + "/assignments"),
++        NotExported("RESOLVES_TO", Edge, r, info.erDir + "/assignments")
++      )
++    )
++    val kept = checks.filter(_._2.isEmpty).map(_._1) ++
++      mentionTables.toList.flatMap { case (v, e) => List(v, e) }
++    val ordered = kept.sortBy(x =>
++      (if (x.isVertex) 0 else 1, x.label)
++    ) // vertices first, then edges, each by label
++    BuiltTables(ordered, Some(evidence), checks.flatMap(_._2) ++ mentionNot)
++  }
++
++  /** An empty table with the given DDL schema (an optional Phase 6 table that the run lacks). */
++  def emptyTable(spark: SparkSession, ddl: String): DataFrame =
++    spark.createDataFrame(spark.sparkContext.emptyRDD[Row], StructType.fromDDL(ddl))
++
++  /** Schemas of the optional tables, so the exports can be built when a run lacks one. */
++  val OptionalDdl: Map[String, String] = Map(
++    "nodes/type=venue" ->
++      "nodeId string, nodeType string, name string, venueType string, sourceDatasets array<string>, graphVersion string, runId string",
++    "nodes/type=topic" ->
++      "nodeId string, nodeType string, label string, sourceDatasets array<string>, graphVersion string, runId string",
++    "nodes/type=institution" ->
++      "nodeId string, nodeType string, name string, country string, sourceDatasets array<string>, graphVersion string, runId string",
++    "edges/type=has-topic" ->
++      "workNodeId string, topicId string, score double, sourceLinkCount bigint, graphVersion string, runId string",
++    "edges/type=affiliated-with" ->
++      "nodeId string, institutionId string, affiliationRecordCount bigint, graphVersion string, runId string"
++  )
++
++  /** Label of a vertex file, for the endpoint check. */
++  def nodeLabels: List[String] = NodeType.values.map(_.graphLabel)
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala	2026-11-20 09:04:36.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/Pipeline.scala	2026-11-20 15:39:50.125567133 -0600
+@@ -504,7 +504,8 @@
+           "researcher" -> ujson.Num(cfg.summarySplit.researcher.toDouble),
+           "community" -> ujson.Num(cfg.summarySplit.community.toDouble),
+           "path" -> ujson.Num(cfg.summarySplit.path.toDouble),
+-          "work" -> ujson.Num(cfg.summarySplit.work.toDouble)
++          "work" -> ujson.Num(cfg.summarySplit.work.toDouble),
++          "topicInstitution" -> ujson.Num(cfg.summarySplit.topicInstitution.toDouble)
+         ),
+         "includeOversizePairs" -> ujson.Bool(ctx.params.includeOversizePairs),
+         "effectiveDiameterPercentile" -> ujson.Num(ctx.params.effectiveDiameterPercentile),
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala	2026-11-20 09:03:04.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/RunContext.scala	2026-11-20 15:39:49.677312318 -0600
+@@ -131,7 +131,8 @@
+         cfg.summarySplit.researcher,
+         cfg.summarySplit.community,
+         cfg.summarySplit.path,
+-        cfg.summarySplit.work
++        cfg.summarySplit.work,
++        cfg.summarySplit.topicInstitution
+       ).mkString(","),
+       "benchmark=" + List(
+         cfg.benchmark.pairCount.toString,
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/SemanticUnits.scala modules/spark/src/main/scala/org/scholarchain/spark/SemanticUnits.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/SemanticUnits.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/SemanticUnits.scala	2026-11-20 15:55:16.962732629 -0600
+@@ -0,0 +1,769 @@
++package org.scholarchain.spark
++
++import org.apache.spark.sql.expressions.Window
++import org.apache.spark.sql.functions._
++import org.apache.spark.sql.{Column, DataFrame}
++import org.apache.spark.storage.StorageLevel
++
++/** The tables of a Phase 6 run that the semantic units are computed from, read from its Parquet.
++  * Every window-partitioned table carries `window` (and `scope`) as a string column.
++  */
++final case class RunTables(
++    researchers: DataFrame,
++    works: DataFrame,
++    venues: DataFrame,
++    topics: DataFrame,
++    institutions: DataFrame,
++    authored: DataFrame,
++    workTopic: DataFrame,
++    affiliations: DataFrame,
++    collab: DataFrame,
++    compMembership: DataFrame,
++    commMembership: DataFrame,
++    communities: DataFrame,
++    coEdges: DataFrame,
++    pairs: DataFrame,
++    steps: DataFrame,
++    comparison: DataFrame,
++    wide: DataFrame
++)
++
++/** One document type's units: a flat table with `entityId`, the filter columns and `fields` (a
++  * struct), plus the columns that name a vertex, for the integrity check.
++  *
++  * @param filters
++  *   the filter columns in output order
++  * @param vertexRefs
++  *   (column, vertex label) pairs: the ID in the column must be a vertex of that label
++  * @param looseRefs
++  *   the same, for IDs that may be absent from the vertices; they are counted, not an invariant
++  */
++final case class UnitSet(
++    documentType: String,
++    units: DataFrame,
++    filters: List[String],
++    vertexRefs: List[(String, String)],
++    looseRefs: List[(String, String)] = Nil
++) {
++
++  /** Common columns, in the order of the JSON line. */
++  def jsonColumns: List[String] =
++    List("documentType", "entityId", "window", "windowStartYear", "windowEndYear") ++ filters ++
++      List("runId", "graphVersion", "metricVersion", "fields")
++
++  /** (vector key, JSON line). The key is `<documentType>:<entityId>:<window>` (L9). */
++  def lines: DataFrame =
++    units.select(
++      concat_ws(
++        ":",
++        col("documentType"),
++        col("entityId"),
++        col("window")
++      ).as("key"),
++      to_json(struct(jsonColumns.map(c => col(c)): _*)).as("json")
++    )
++}
++
++/** Semantic units for the vector indexes (Phase 7, L9).
++  *
++  * A unit is one line of JSON: `documentType`, `entityId`, `window`, the filter fields that apply,
++  * the run ID and the versions, and `fields`: the computed values and source records that a text is
++  * rendered from later (Phase 8, by templates). A unit holds no rendered text and no number that is
++  * not in a Phase 6 table.
++  *
++  * Five document types, one per vector index. All are selected in the widest window (`all` by
++  * default), like the Phase 6 summaries; each is bounded by `cfg.spark.summarySplit`, and the sum
++  * of the splits by `cfg.spark.maxSemanticSummaries` (A5, S3 Vectors holds at most 10,000 vectors):
++  *
++  *   - `researcher-profile` (researcher): the researchers with the largest weighted degree W_r,
++  *     ties by smaller node ID. `fields.windowMetrics` has P, C, T, A, M, W and the coreness,
++  *     bridge, component and community values of every window the researcher is in (a window with
++  *     no work is absent, not zero), kept separate. Also the top coauthors, topics, institutions
++  *     and most recent works, and the baseline against target comparison of job 9.
++  *   - `collaboration-community` (community): the communities of scope `all` with the most members,
++  *     ties by smaller community ID. Fields: size, resolved members, edges, top members by W_r, top
++  *     topics and institutions of the members.
++  *   - `paper-abstract` (work): the works in the window with the most selected researchers as
++  *     authors, ties by smaller work ID. The Phase 6 data holds no abstract text, so the fields are
++  *     the title, venue, team size, authors and topics; the document type keeps the index name.
++  *   - `collaboration-path` (path): the longest found paths of job 5, ties by smaller node IDs.
++  *     Fields: the researchers on the path and each hop with its supporting works.
++  *   - `topic-institution-summary` (topic or institution): every topic is ranked by its number of
++  *     works in the window and every institution by its number of researchers with a work in the
++  *     window. The two rankings are interleaved by rank (rank 1 topic, rank 1 institution, rank 2
++  *     topic, ...) and the first `topicInstitution` entries are kept, so no ratio between the two
++  *     kinds is chosen by this code. Fields: size, top researchers, top communities, most recent
++  *     works, and for an institution its top topics.
++  *
++  * Lists are cut at the run's `summaryListSize`, inline work IDs at
++  * `cfg.spark.supportingWorkIdsInline`, and each cut list is followed by its uncut total, so a cut
++  * is visible. An absent list means none.
++  *
++  * Limits: (1) only the widest window is selected, so a researcher, topic or institution that is
++  * active in one year but small overall is not selected, although the researcher's other windows
++  * are in `fields.windowMetrics`. (2) A topic or institution counts a researcher by authorship of a
++  * work in the window, not by the affiliation date. (3) Communities are the label-propagation
++  * communities of job 6, which may not have converged (README).
++  */
++object SemanticUnits {
++
++  val ResearcherProfile = "researcher-profile"
++  val CollaborationCommunity = "collaboration-community"
++  val PaperAbstract = "paper-abstract"
++  val CollaborationPath = "collaboration-path"
++  val TopicInstitutionSummary = "topic-institution-summary"
++
++  /** In output order. The vector index of a type is `<documentType>-v1` by default. */
++  val DocumentTypes: List[String] = List(
++    ResearcherProfile,
++    CollaborationCommunity,
++    PaperAbstract,
++    CollaborationPath,
++    TopicInstitutionSummary
++  )
++
++  /** What the units need to know about the run. */
++  final case class Common(
++      runId: String,
++      graphVersion: String,
++      metricVersion: String,
++      window: WindowSpec,
++      listSize: Int,
++      inlineWorkIds: Int,
++      researcherLimit: Int,
++      communityLimit: Int,
++      pathLimit: Int,
++      workLimit: Int,
++      topicInstitutionLimit: Int,
++      windows: List[WindowSpec]
++  )
++
++  private def keep(df: DataFrame): DataFrame = df.persist(StorageLevel.MEMORY_AND_DISK)
++
++  /** For each `key`, the first `limit` rows by `order` as a sorted array `name` of `item`, and the
++    * uncut count `name`Total. `order` must be a total order (end with an ID).
++    */
++  private def topN(
++      df: DataFrame,
++      key: String,
++      order: Seq[Column],
++      item: Column,
++      limit: Int,
++      name: String
++  ): DataFrame = {
++    val byKey = Window.partitionBy(key)
++    df.withColumn("_rk", row_number().over(byKey.orderBy(order: _*)))
++      .withColumn("_total", count(lit(1)).over(byKey))
++      .filter(col("_rk") <= limit)
++      .groupBy(key)
++      .agg(
++        sort_array(collect_list(struct(col("_rk").as("rk"), item.as("v")))).as("_items"),
++        max("_total").as(name + "Total")
++      )
++      .select(
++        col(key),
++        transform(col("_items"), x => x.getField("v")).as(name),
++        col(name + "Total")
++      )
++  }
++
++  private def names(t: RunTables, idCol: String, nameCol: String): DataFrame =
++    t.researchers.select(col("nodeId").as(idCol), col("displayName").as(nameCol))
++
++  private def inYears(c: Common, yearCol: String = "year"): Column =
++    col(yearCol) >= c.window.startYear && col(yearCol) <= c.window.endYear
++
++  private def finish(
++      c: Common,
++      docType: String,
++      df: DataFrame,
++      filters: List[String],
++      refs: List[(String, String)],
++      loose: List[(String, String)] = Nil
++  ): UnitSet = {
++    val flat = df.select(
++      List(
++        lit(docType).as("documentType"),
++        col("entityId"),
++        lit(c.window.label).as("window"),
++        lit(c.window.startYear).as("windowStartYear"),
++        lit(c.window.endYear).as("windowEndYear")
++      ) ++ filters.map(f => col(f)) ++ List(
++        lit(c.runId).as("runId"),
++        lit(c.graphVersion).as("graphVersion"),
++        lit(c.metricVersion).as("metricVersion"),
++        col("fields")
++      ): _*
++    )
++    UnitSet(docType, flat, filters, refs, loose)
++  }
++
++  /** The researchers of the researcher-profile units, with their rank. Also the author set that the
++    * paper units select works from.
++    */
++  def selectResearchers(t: RunTables, c: Common): DataFrame = {
++    val order = Seq(col("weightedDegree").desc, col("nodeId"))
++    keep(
++      t.collab
++        .filter(col("window") === c.window.label)
++        .orderBy(order: _*)
++        .limit(c.researcherLimit)
++        .withColumn("selectionRank", row_number().over(Window.orderBy(order: _*)))
++        .select("nodeId", "selectionRank", "maxCoauthorWorkIds")
++    )
++  }
++
++  def researcherUnits(t: RunTables, c: Common, sel: DataFrame): UnitSet = {
++    val w = c.window.label
++    val k = c.listSize
++    val ew = t.coEdges
++      .filter(col("window") === w)
++      .select("nodeA", "nodeB", "jointPublicationCount")
++    val directed = ew
++      .select(col("nodeA").as("nodeId"), col("nodeB").as("co"), col("jointPublicationCount"))
++      .unionByName(
++        ew.select(col("nodeB").as("nodeId"), col("nodeA").as("co"), col("jointPublicationCount"))
++      )
++    val coauthors = topN(
++      directed.join(sel.select("nodeId"), "nodeId").join(names(t, "co", "coName"), "co"),
++      "nodeId",
++      Seq(col("jointPublicationCount").desc, col("co")),
++      struct(
++        col("co").as("researcherId"),
++        col("coName").as("displayName"),
++        col("jointPublicationCount")
++      ),
++      k,
++      "topCoauthors"
++    )
++    val authoredInW = t.authored
++      .filter(inYears(c))
++      .select(col("researcherNodeId").as("nodeId"), col("workNodeId"), col("year"))
++      .join(sel.select("nodeId"), "nodeId")
++    val topics = topN(
++      authoredInW
++        .join(t.workTopic.select("workNodeId", "topicId"), "workNodeId")
++        .groupBy("nodeId", "topicId")
++        .agg(countDistinct("workNodeId").as("workCount"))
++        .join(t.topics.select(col("nodeId").as("topicId"), col("label")), "topicId"),
++      "nodeId",
++      Seq(col("workCount").desc, col("topicId")),
++      struct(col("topicId"), col("label"), col("workCount")),
++      k,
++      "topTopics"
++    )
++    val institutions = topN(
++      t.affiliations
++        .select("nodeId", "institutionId", "affiliationRecordCount")
++        .join(sel.select("nodeId"), "nodeId")
++        .join(
++          t.institutions.select(col("nodeId").as("institutionId"), col("name"), col("country")),
++          "institutionId"
++        ),
++      "nodeId",
++      Seq(col("affiliationRecordCount").desc, col("institutionId")),
++      struct(col("institutionId"), col("name"), col("country"), col("affiliationRecordCount")),
++      k,
++      "institutions"
++    )
++    val works = topN(
++      authoredInW.join(
++        t.works.select(col("nodeId").as("workNodeId"), col("title")),
++        "workNodeId"
++      ),
++      "nodeId",
++      Seq(col("year").desc, col("workNodeId")),
++      struct(col("workNodeId").as("workId"), col("title"), col("year")),
++      k,
++      "recentWorks"
++    )
++    val comparison = t.comparison
++      .join(sel.select("nodeId"), "nodeId")
++      .select(
++        col("nodeId"),
++        struct(
++          col("baselineWindow"),
++          col("targetWindow"),
++          col("presence"),
++          col("publicationCountDelta"),
++          col("distinctCoauthorCountDelta"),
++          col("totalCoauthorOccurrencesDelta"),
++          col("averageCoauthorsPerPaperDelta"),
++          col("maxCoauthorsOnOnePaperDelta"),
++          col("weightedDegreeDelta"),
++          col("coauthorsRetained"),
++          col("coauthorsGained"),
++          col("coauthorsLost")
++        ).as("comparison")
++      )
++    val windowMetrics = filter(
++      array(
++        c.windows.map(_.label).map { label =>
++          struct(
++            lit(label).as("window") +:
++              ExportTables.WindowMetricProps.map { case (n, _) =>
++                col(n + "_" + label).as(n)
++              }: _*
++          )
++        }: _*
++      ),
++      x => x.getField("publicationCount").isNotNull
++    )
++    val rows = sel
++      .join(t.researchers.select("nodeId", "displayName", "resolved"), "nodeId")
++      .join(t.wide, Seq("nodeId"), "left")
++      .join(coauthors, Seq("nodeId"), "left")
++      .join(topics, Seq("nodeId"), "left")
++      .join(institutions, Seq("nodeId"), "left")
++      .join(works, Seq("nodeId"), "left")
++      .join(comparison, Seq("nodeId"), "left")
++      .select(
++        col("nodeId").as("entityId"),
++        col("nodeId").as("researcherId"),
++        col("communityId_" + w).as("communityId"),
++        struct(
++          col("displayName"),
++          col("resolved"),
++          col("selectionRank"),
++          windowMetrics.as("windowMetrics"),
++          slice(col("maxCoauthorWorkIds"), 1, c.inlineWorkIds).as("maxCoauthorWorkIds"),
++          size(col("maxCoauthorWorkIds")).as("maxCoauthorWorkCount"),
++          col("topCoauthors"),
++          col("topCoauthorsTotal"),
++          col("topTopics"),
++          col("topTopicsTotal"),
++          col("institutions"),
++          col("institutionsTotal"),
++          col("recentWorks"),
++          col("recentWorksTotal"),
++          col("comparison")
++        ).as("fields")
++      )
++    finish(
++      c,
++      ResearcherProfile,
++      rows,
++      List("researcherId", "communityId"),
++      List(("researcherId", "Researcher"), ("communityId", "Researcher"))
++    )
++  }
++
++  def communityUnits(t: RunTables, c: Common): UnitSet = {
++    val w = c.window.label
++    val k = c.listSize
++    val inScope = col("window") === w && col("scope") === ComponentsJob.ScopeAll
++    val order = Seq(col("communitySize").desc, col("communityId"))
++    val comms = keep(
++      t.communities
++        .filter(inScope)
++        .orderBy(order: _*)
++        .limit(c.communityLimit)
++        .withColumn("selectionRank", row_number().over(Window.orderBy(order: _*)))
++    )
++    val members = t.commMembership
++      .filter(inScope)
++      .select("communityId", "nodeId")
++      .join(comms.select("communityId"), "communityId")
++    val topMembers = topN(
++      members
++        .join(
++          t.collab.filter(col("window") === w).select("nodeId", "weightedDegree"),
++          "nodeId"
++        )
++        .join(names(t, "nodeId", "displayName"), "nodeId"),
++      "communityId",
++      Seq(col("weightedDegree").desc, col("nodeId")),
++      struct(col("nodeId").as("researcherId"), col("displayName"), col("weightedDegree")),
++      k,
++      "topMembers"
++    )
++    val topics = topN(
++      members
++        .join(
++          t.authored
++            .filter(inYears(c))
++            .select(col("researcherNodeId").as("nodeId"), col("workNodeId")),
++          "nodeId"
++        )
++        .join(t.workTopic.select("workNodeId", "topicId"), "workNodeId")
++        .groupBy("communityId", "topicId")
++        .agg(countDistinct("workNodeId").as("workCount"))
++        .join(t.topics.select(col("nodeId").as("topicId"), col("label")), "topicId"),
++      "communityId",
++      Seq(col("workCount").desc, col("topicId")),
++      struct(col("topicId"), col("label"), col("workCount")),
++      k,
++      "topTopics"
++    )
++    val institutions = topN(
++      members
++        .join(t.affiliations.select("nodeId", "institutionId"), "nodeId")
++        .groupBy("communityId", "institutionId")
++        .agg(countDistinct("nodeId").as("researcherCount"))
++        .join(
++          t.institutions.select(col("nodeId").as("institutionId"), col("name"), col("country")),
++          "institutionId"
++        ),
++      "communityId",
++      Seq(col("researcherCount").desc, col("institutionId")),
++      struct(col("institutionId"), col("name"), col("country"), col("researcherCount")),
++      k,
++      "topInstitutions"
++    )
++    val rows = comms
++      .join(names(t, "communityId", "anchorName"), "communityId")
++      .join(topMembers, Seq("communityId"), "left")
++      .join(topics, Seq("communityId"), "left")
++      .join(institutions, Seq("communityId"), "left")
++      .select(
++        col("communityId").as("entityId"),
++        col("communityId"),
++        struct(
++          col("selectionRank"),
++          col("communitySize"),
++          col("resolvedMembers"),
++          col("internalEdges"),
++          col("crossEdges"),
++          col("communityId").as("anchorResearcherId"),
++          col("anchorName"),
++          col("topMembers"),
++          col("topMembersTotal"),
++          col("topTopics"),
++          col("topTopicsTotal"),
++          col("topInstitutions"),
++          col("topInstitutionsTotal")
++        ).as("fields")
++      )
++    finish(
++      c,
++      CollaborationCommunity,
++      rows,
++      List("communityId"),
++      List(("communityId", "Researcher"))
++    )
++  }
++
++  def paperUnits(t: RunTables, c: Common, sel: DataFrame): UnitSet = {
++    val k = c.listSize
++    val order = Seq(col("selectedAuthors").desc, col("workNodeId"))
++    val selWorks = keep(
++      t.authored
++        .filter(inYears(c))
++        .join(sel.select(col("nodeId").as("researcherNodeId")), "researcherNodeId")
++        .groupBy("workNodeId")
++        .agg(count(lit(1)).as("selectedAuthors"))
++        .orderBy(order: _*)
++        .limit(c.workLimit)
++        .withColumn("selectionRank", row_number().over(Window.orderBy(order: _*)))
++    )
++    val authors = topN(
++      t.authored
++        .select("workNodeId", "researcherNodeId", "position")
++        .join(selWorks.select("workNodeId"), "workNodeId")
++        .join(names(t, "researcherNodeId", "displayName"), "researcherNodeId"),
++      "workNodeId",
++      Seq(col("position"), col("researcherNodeId")),
++      struct(col("researcherNodeId").as("researcherId"), col("displayName"), col("position")),
++      k,
++      "authors"
++    )
++    val topics = topN(
++      t.workTopic
++        .select("workNodeId", "topicId")
++        .join(selWorks.select("workNodeId"), "workNodeId")
++        .join(t.topics.select(col("nodeId").as("topicId"), col("label")), "topicId"),
++      "workNodeId",
++      Seq(col("topicId")),
++      struct(col("topicId"), col("label")),
++      k,
++      "topics"
++    )
++    val rows = selWorks
++      .join(t.works, selWorks("workNodeId") === t.works("nodeId"))
++      .join(
++        t.venues.select(col("nodeId").as("venueId"), col("name").as("venueName")),
++        Seq("venueId"),
++        "left"
++      )
++      .join(authors, Seq("workNodeId"), "left")
++      .join(topics, Seq("workNodeId"), "left")
++      .select(
++        col("workNodeId").as("entityId"),
++        col("workNodeId").as("workId"),
++        col("year"),
++        col("venueId"),
++        col("sourceDatasets").as("source"),
++        struct(
++          col("selectionRank"),
++          col("title"),
++          col("year"),
++          col("yearConflict"),
++          col("venueId"),
++          col("venueName"),
++          col("workType"),
++          col("teamSize"),
++          col("selectedAuthors"),
++          slice(col("sourceWorkIds"), 1, c.inlineWorkIds).as("sourceWorkIds"),
++          size(col("sourceWorkIds")).as("sourceWorkCount"),
++          col("sourceDatasets"),
++          col("authors"),
++          col("authorsTotal"),
++          col("topics"),
++          col("topicsTotal")
++        ).as("fields")
++      )
++    finish(
++      c,
++      PaperAbstract,
++      rows,
++      List("workId", "year", "venueId", "source"),
++      List(("workId", "Work")),
++      // a work's venue may be missing from the venue table (job 1 counts it), so its venueId is a
++      // property of the unit, not a reference that must resolve
++      List(("venueId", "Venue"))
++    )
++  }
++
++  def pathUnits(t: RunTables, c: Common): UnitSet = {
++    val order = Seq(col("hopDistance").desc, col("nodeA"), col("nodeB"))
++    val sp = keep(
++      t.pairs
++        .filter(col("status") === PathsJob.StatusFound)
++        .orderBy(order: _*)
++        .limit(c.pathLimit)
++        .withColumn("selectionRank", row_number().over(Window.orderBy(order: _*)))
++        .select("pairId", "nodeA", "nodeB", "hopDistance", "pathNodeIds", "selectionRank")
++    )
++    val hops = t.steps
++      .join(sp.select("pairId"), "pairId")
++      .groupBy("pairId")
++      .agg(
++        sort_array(
++          collect_list(
++            struct(
++              col("stepIndex"),
++              col("fromNodeId").as("fromResearcherId"),
++              col("toNodeId").as("toResearcherId"),
++              col("jointPublicationCount"),
++              col("firstCollaborationYear"),
++              col("lastCollaborationYear"),
++              size(col("supportingWorkIds")).as("supportingWorkCount"),
++              slice(sort_array(col("supportingWorkIds")), 1, c.inlineWorkIds)
++                .as("supportingWorkIds")
++            )
++          )
++        ).as("hops")
++      )
++    val onPath = sp
++      .select(col("pairId"), posexplode(col("pathNodeIds")).as(Seq("pos", "nodeId")))
++      .join(names(t, "nodeId", "displayName"), "nodeId")
++      .groupBy("pairId")
++      .agg(
++        sort_array(
++          collect_list(
++            struct(col("pos"), col("nodeId").as("researcherId"), col("displayName"))
++          )
++        ).as("researchers")
++      )
++    val rows = sp
++      .join(hops, "pairId")
++      .join(onPath, "pairId")
++      .select(
++        col("pairId").as("entityId"),
++        col("nodeA").as("startResearcherId"),
++        col("nodeB").as("endResearcherId"),
++        col("hopDistance").as("pathLength"),
++        struct(
++          col("selectionRank"),
++          col("hopDistance"),
++          transform(
++            col("researchers"),
++            x => struct(x.getField("researcherId"), x.getField("displayName"))
++          )
++            .as("researchers"),
++          col("hops")
++        ).as("fields")
++      )
++    finish(
++      c,
++      CollaborationPath,
++      rows,
++      List("startResearcherId", "endResearcherId", "pathLength"),
++      List(("startResearcherId", "Researcher"), ("endResearcherId", "Researcher"))
++    )
++  }
++
++  def topicInstitutionUnits(t: RunTables, c: Common): UnitSet = {
++    val w = c.window.label
++    val k = c.listSize
++    val authoredInW = t.authored
++      .filter(inYears(c))
++      .select(col("researcherNodeId"), col("workNodeId"))
++    val topicMem = authoredInW
++      .join(t.workTopic.select("workNodeId", "topicId"), "workNodeId")
++      .select(
++        col("topicId").as("entityId"),
++        lit("topic").as("kind"),
++        col("researcherNodeId"),
++        col("workNodeId")
++      )
++    val instMem = t.affiliations
++      .select(col("nodeId").as("researcherNodeId"), col("institutionId"))
++      .distinct()
++      .join(authoredInW, "researcherNodeId")
++      .select(
++        col("institutionId").as("entityId"),
++        lit("institution").as("kind"),
++        col("researcherNodeId"),
++        col("workNodeId")
++      )
++    val mem = topicMem.unionByName(instMem)
++    // topics first among equal ranks ("topic" sorts after "institution", so descending)
++    val cand = keep(
++      mem
++        .groupBy("entityId", "kind")
++        .agg(
++          countDistinct("workNodeId").as("workCount"),
++          countDistinct("researcherNodeId").as("researcherCount")
++        )
++        .withColumn(
++          "score",
++          when(col("kind") === "topic", col("workCount")).otherwise(col("researcherCount"))
++        )
++        .withColumn(
++          "rank",
++          row_number().over(
++            Window.partitionBy("kind").orderBy(col("score").desc, col("entityId"))
++          )
++        )
++        .orderBy(col("rank"), col("kind").desc, col("entityId"))
++        .limit(c.topicInstitutionLimit)
++        .withColumn(
++          "selectionRank",
++          row_number().over(Window.orderBy(col("rank"), col("kind").desc, col("entityId")))
++        )
++    )
++    val selMem = mem.join(cand.select("entityId", "kind"), Seq("entityId", "kind"))
++    val meta = t.topics
++      .select(
++        col("nodeId").as("entityId"),
++        lit("topic").as("kind"),
++        col("label").as("name"),
++        lit(null).cast("string").as("country")
++      )
++      .unionByName(
++        t.institutions.select(
++          col("nodeId").as("entityId"),
++          lit("institution").as("kind"),
++          col("name"),
++          col("country")
++        )
++      )
++    val researchers = topN(
++      selMem
++        .groupBy("entityId", "researcherNodeId")
++        .agg(countDistinct("workNodeId").as("workCount"))
++        .join(names(t, "researcherNodeId", "displayName"), "researcherNodeId"),
++      "entityId",
++      Seq(col("workCount").desc, col("researcherNodeId")),
++      struct(col("researcherNodeId").as("researcherId"), col("displayName"), col("workCount")),
++      k,
++      "topResearchers"
++    )
++    val communities = topN(
++      selMem
++        .select("entityId", "researcherNodeId")
++        .distinct()
++        .join(
++          t.commMembership
++            .filter(col("window") === w && col("scope") === ComponentsJob.ScopeAll)
++            .select(col("nodeId").as("researcherNodeId"), col("communityId")),
++          "researcherNodeId"
++        )
++        .groupBy("entityId", "communityId")
++        .agg(count(lit(1)).as("researcherCount")),
++      "entityId",
++      Seq(col("researcherCount").desc, col("communityId")),
++      struct(col("communityId"), col("researcherCount")),
++      k,
++      "topCommunities"
++    )
++    val works = topN(
++      selMem
++        .select("entityId", "workNodeId")
++        .distinct()
++        .join(
++          t.works.select(col("nodeId").as("workNodeId"), col("title"), col("year")),
++          "workNodeId"
++        ),
++      "entityId",
++      Seq(col("year").desc, col("workNodeId")),
++      struct(col("workNodeId").as("workId"), col("title"), col("year")),
++      k,
++      "recentWorks"
++    )
++    val instTopics = topN(
++      selMem
++        .filter(col("kind") === "institution")
++        .select("entityId", "workNodeId")
++        .distinct()
++        .join(t.workTopic.select("workNodeId", "topicId"), "workNodeId")
++        .groupBy("entityId", "topicId")
++        .agg(count(lit(1)).as("workCount"))
++        .join(t.topics.select(col("nodeId").as("topicId"), col("label")), "topicId"),
++      "entityId",
++      Seq(col("workCount").desc, col("topicId")),
++      struct(col("topicId"), col("label"), col("workCount")),
++      k,
++      "topTopics"
++    )
++    val rows = cand
++      .join(meta, Seq("entityId", "kind"))
++      .join(researchers, Seq("entityId"), "left")
++      .join(communities, Seq("entityId"), "left")
++      .join(works, Seq("entityId"), "left")
++      .join(instTopics, Seq("entityId"), "left")
++      .select(
++        col("entityId"),
++        when(col("kind") === "topic", col("entityId")).as("topicId"),
++        when(col("kind") === "institution", col("entityId")).as("institutionId"),
++        struct(
++          col("selectionRank"),
++          col("kind"),
++          col("name"),
++          col("country"),
++          col("workCount"),
++          col("researcherCount"),
++          col("topResearchers"),
++          col("topResearchersTotal"),
++          col("topCommunities"),
++          col("topCommunitiesTotal"),
++          col("recentWorks"),
++          col("recentWorksTotal"),
++          col("topTopics"),
++          col("topTopicsTotal")
++        ).as("fields")
++      )
++    finish(
++      c,
++      TopicInstitutionSummary,
++      rows,
++      List("topicId", "institutionId"),
++      List(("topicId", "Topic"), ("institutionId", "Institution"))
++    )
++  }
++
++  /** The five unit sets of the run. The selected researchers are persisted while the units are
++    * built; the caller unpersists nothing (the session ends with the job).
++    */
++  def build(t: RunTables, c: Common): List[UnitSet] = {
++    val sel = selectResearchers(t, c)
++    List(
++      researcherUnits(t, c, sel),
++      communityUnits(t, c),
++      paperUnits(t, c, sel),
++      pathUnits(t, c),
++      topicInstitutionUnits(t, c)
++    )
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala	2026-11-20 16:55:57.979893525 -0600
+@@ -0,0 +1,660 @@
++package org.scholarchain.spark
++
++import org.scholarchain.core._
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path, StandardCopyOption}
++import java.security.MessageDigest
++import scala.collection.JavaConverters._
++
++/** The exports-only job (Phase 7, L6 and L9) on the hand-checkable fixture. Expected values are
++  * counted by hand from the fixture table in `Fixture.scala` and from the wave 1 and 2 specs (the
++  * Phase 6 tables the exports read).
++  */
++class ExportSpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(20, "min")
++
++  private val spark = SparkTest.spark
++  // Its own pipeline run, not `SparkTest.default`: `GraphOutputs.write` adds invariants and timings
++  // to the run's report, which other suites running at the same time read.
++  private val run = SparkTest.runFixture()
++  private val runId = run.ctx.runId
++
++  /** k = 1, so the inline list is visibly cut; 8 shards; 3 rows per file, so every label with more
++    * than 3 rows has several files.
++    */
++  private val params = ExportParams(
++    supportingWorkIdsInline = 1,
++    evidenceShards = 8,
++    summarySplit = SparkTest.sparkConfig("target/unused").summarySplit,
++    maxSemanticSummaries = 10000,
++    csvRowsPerFile = 3
++  )
++
++  // ---- helpers --------------------------------------------------------------------------------
++
++  private def sha(bytes: Array[Byte]): String =
++    MessageDigest.getInstance("SHA-256").digest(bytes).map(b => "%02x".format(b & 0xff)).mkString
++
++  private def readBytes(p: Path): Array[Byte] = Files.readAllBytes(p)
++  private def readText(p: Path): String = new String(readBytes(p), StandardCharsets.UTF_8)
++
++  /** RFC 4180 parser for one file: rows of fields. */
++  private def parseCsv(text: String): List[List[String]] = {
++    val rows = scala.collection.mutable.ListBuffer.empty[List[String]]
++    var row = scala.collection.mutable.ListBuffer.empty[String]
++    val f = new StringBuilder
++    var quoted = false
++    var i = 0
++    while (i < text.length) {
++      val c = text.charAt(i)
++      if (quoted) {
++        if (c == '"' && i + 1 < text.length && text.charAt(i + 1) == '"') { f.append('"'); i += 1 }
++        else if (c == '"') quoted = false
++        else f.append(c)
++      } else if (c == '"') quoted = true
++      else if (c == ',') { row += f.toString; f.clear() }
++      else if (c == '\n') {
++        row += f.toString; f.clear()
++        rows += row.toList; row = scala.collection.mutable.ListBuffer.empty[String]
++      } else f.append(c)
++      i += 1
++    }
++    rows.toList
++  }
++
++  private def files(root: Path, sub: String): List[Path] = {
++    val d = root.resolve(sub)
++    if (!Files.exists(d)) Nil
++    else Files.list(d).iterator().asScala.toList.filter(Files.isRegularFile(_)).sortBy(_.toString)
++  }
++
++  /** The rows (header excluded) of every CSV file of a label, as maps from header name. */
++  private def csvRows(root: Path, sub: String, label: String): List[Map[String, String]] =
++    files(root, sub).filter(_.getFileName.toString.startsWith(label + "-")).flatMap { f =>
++      val all = parseCsv(readText(f))
++      val header = all.head
++      all.tail.map(r => header.zip(r).toMap)
++    }
++
++  private def headerOf(root: Path, sub: String, label: String): List[String] =
++    parseCsv(
++      readText(files(root, sub).find(_.getFileName.toString.startsWith(label + "-")).get)
++    ).head
++
++  private def copyTree(src: Path, dst: Path): Unit =
++    Files.walk(src).iterator().asScala.foreach { p =>
++      val t = dst.resolve(src.relativize(p).toString)
++      if (Files.isDirectory(p)) Files.createDirectories(t)
++      else Files.copy(p, t, StandardCopyOption.COPY_ATTRIBUTES)
++    }
++
++  /** Relative path to SHA-256 of every file under `root` except those under `skipDir`. */
++  private def snapshot(root: Path, skip: String => Boolean): Map[String, String] =
++    Files
++      .walk(root)
++      .iterator()
++      .asScala
++      .filter(p => Files.isRegularFile(p) && !p.getFileName.toString.endsWith(".crc"))
++      .map(p => root.relativize(p).toString -> p)
++      .filterNot(x => skip(x._1))
++      .map { case (rel, p) => rel -> sha(readBytes(p)) }
++      .toMap
++
++  private def jsonLines(p: Path): List[ujson.Value] =
++    readText(p).split("\n").toList.filter(_.nonEmpty).map(ujson.read(_))
++
++  // ---- the Phase 6 run root that the exports read ---------------------------------------------
++
++  /** A fresh copy of the same Phase 6 run root (written once by the pipeline). */
++  private lazy val phase6Root: Path = {
++    val out = Fixture.tempDir("sc-export-p6-")
++    GraphOutputs.write(spark, run.result, out.toString, None)
++    out.resolve("run=" + HadoopConfig.runSegment(runId))
++  }
++
++  private def freshCopy(): Path = {
++    val dst = Fixture.tempDir("sc-export-copy-").resolve("run=" + HadoopConfig.runSegment(runId))
++    Files.createDirectories(dst)
++    copyTree(phase6Root, dst)
++    dst
++  }
++
++  private lazy val originalManifest: Array[Byte] = readBytes(
++    phase6Root.resolve("load-manifest.json")
++  )
++  private lazy val phase6Before: Map[String, String] = {
++    originalManifest // read before the first export touches it
++    snapshot(phase6Root, _ => false)
++  }
++
++  /** The first export, on its own copy. */
++  private lazy val rootA: Path = freshCopy()
++  private lazy val resultA: ExportResult = {
++    phase6Before
++    ExportJob.run(spark, rootA.toString, params)
++  }
++  private def exported: Path = { resultA; rootA }
++
++  private def manifest(root: Path): ujson.Value =
++    ujson.read(readText(root.resolve("load-manifest.json")))
++
++  private val R1 = Fixture.r(1)
++  private val R2 = Fixture.r(2)
++  private val W01 = Fixture.W("W01")
++  private val W02 = Fixture.W("W02")
++
++  /** SHA-256 of the edge ID, first 8 bytes as an unsigned number, modulo the shard count: written
++    * out again here with BigInt, so the check does not use the code under test.
++    */
++  private def shardByHand(id: String, shards: Int): Int =
++    (BigInt(sha(id.getBytes(StandardCharsets.UTF_8)).take(16), 16) mod BigInt(shards)).toInt
++
++  // ---- pure parts -----------------------------------------------------------------------------
++
++  test("L6: the evidence shard of an edge is the hash of its ID modulo the shard count") {
++    List("a", "sc-gedge:v1:" + ("0" * 64), R1 + R2).foreach(id =>
++      List(1, 8, 1024).foreach(n => assertEquals(ExportIo.shardOf(id, n), shardByHand(id, n)))
++    )
++    assertEquals(ExportIo.shardOf("anything", 1), 0)
++    // the shard file name is zero-padded to four digits at least, wider for more than 10,000
++    val n4 = ExportTables.evidenceNaming("d", 1024)
++    assertEquals(n4.relPath(42), "d/shard=0042.jsonl")
++    assertEquals(ExportTables.evidenceNaming("d", 20000).relPath(7), "d/shard=00007.jsonl")
++  }
++
++  test("L14: a CSV field is quoted by RFC 4180, a null is an empty field") {
++    assertEquals(ExportIo.csvField("plain"), "plain")
++    assertEquals(ExportIo.csvField("a,b"), "\"a,b\"")
++    assertEquals(ExportIo.csvField("say \"x\""), "\"say \"\"x\"\"\"")
++    assertEquals(ExportIo.csvField(" lead"), "\" lead\"")
++    assertEquals(ExportIo.csvField(null), "")
++    assertEquals(ExportIo.csvLine(List("a", null, "b,c")), "a,,\"b,c\"")
++  }
++
++  test("export parameters are validated") {
++    assertEquals(ExportParams.violations(params), Nil)
++    assert(ExportParams.violations(params.copy(supportingWorkIdsInline = 0)).nonEmpty)
++    assert(ExportParams.violations(params.copy(evidenceShards = 0)).nonEmpty)
++    assert(ExportParams.violations(params.copy(csvRowsPerFile = 0)).nonEmpty)
++    assert(ExportParams.violations(params.copy(maxSemanticSummaries = 100)).nonEmpty)
++  }
++
++  test("F1: the metric version is unchanged, and the split is in the run ID") {
++    assertEquals(SparkVersions.Metric, "spark-metrics-v1")
++    val cfg = SparkTest.sparkConfig("target/unused")
++    val base = RunContext.deriveRunId(TestIds.identity, cfg, SparkTest.jobParams())
++    val other = cfg.copy(summarySplit = cfg.summarySplit.copy(topicInstitution = 999))
++    // the fifth split field is part of the configuration that the run ID hashes
++    assertNotEquals(RunContext.deriveRunId(TestIds.identity, other, SparkTest.jobParams()), base)
++    // the export parameters are not: they change no metric
++    assertEquals(
++      RunContext.deriveRunId(
++        TestIds.identity,
++        cfg.copy(supportingWorkIdsInline = 3, evidenceShards = 5),
++        SparkTest.jobParams()
++      ),
++      base
++    )
++  }
++
++  // ---- the export of the fixture ---------------------------------------------------------------
++
++  test("every invariant of the export holds, and the counts are the hand-counted ones") {
++    val r = resultA.report
++    assert(r.allInvariantsHold, r.invariantFailures.filter(_._2 != 0L).toString)
++    assert(r.invariantFailures.size >= 15, r.invariantFailures.keys.toString)
++    val c = r.counters
++    // 13 researcher nodes (R01 to R12 and U1), 10 works, 2 venues, 2 topics, 2 institutions
++    assertEquals(c("export.vertices[label=Researcher]"), 13L)
++    assertEquals(c("export.vertices[label=Work]"), 10L)
++    assertEquals(c("export.vertices[label=Venue]"), 2L)
++    assertEquals(c("export.vertices[label=Topic]"), 2L)
++    assertEquals(c("export.vertices[label=Institution]"), 2L)
++    assertEquals(c("export.vertices[label=DatasetSnapshot]"), 1L)
++    // 25 assigned mentions, U1's is its own researcher vertex, so 24 AuthorMention vertices
++    assertEquals(c("export.mentions.inAssignments"), 25L)
++    assertEquals(c("export.vertices[label=AuthorMention]"), 24L)
++    assertEquals(c("export.mentions.notExportedBecauseTheyAreTheirOwnResearcherVertex"), 1L)
++    assertEquals(c("export.edges[label=RESOLVES_TO]"), 24L)
++    // 21 authorships (RunSpec), 10 works with a venue of which 1 (S404) is not in the venue table
++    assertEquals(c("export.edges[label=AUTHORED]"), 21L)
++    assertEquals(c("export.edges[label=PUBLISHED_IN]"), 9L)
++    assertEquals(c("export.publishedIn.worksWithVenueIdNotInVenueTable"), 1L)
++    // the same work's paper unit names a venue that is not a vertex: counted, not an invariant
++    assertEquals(c("export.units.idsWithoutVertex[type=paper-abstract,column=venueId]"), 1L)
++    assertEquals(c("export.edges[label=DERIVED_FROM]"), 10L)
++    // 11 + 7 + 5 coauthor edges in the windows all, 2023 and 2024
++    assertEquals(c("export.edges[label=COAUTHORED_WITH]"), 23L)
++    // links: W01 T1 T2, W02 T1, W03 T1 (and the merged W3) are 4 work to topic links; T9 is a reject
++    assertEquals(c("export.edges[label=HAS_TOPIC]"), 4L)
++    assertEquals(c("export.edges[label=AFFILIATED_WITH]"), 2L)
++  }
++
++  test("L6: the Neptune CSV has no array or set property in any header, and vertices are single") {
++    val root = exported
++    val all = files(root, "export/neptune/vertices") ++ files(root, "export/neptune/edges")
++    assert(all.nonEmpty)
++    all.foreach { f =>
++      val header = parseCsv(readText(f)).head
++      assert(!header.exists(h => h.contains("[") || h.contains("]")), f + " " + header)
++      val isVertex = f.toString.contains("/vertices/")
++      val props = header.filterNot(_.startsWith("~"))
++      if (isVertex) assert(props.forall(_.endsWith("(single)")), f + " " + props)
++      else assert(!props.exists(_.contains("(")), f + " " + props)
++      // and no value is a list
++      parseCsv(readText(f)).tail.foreach(r =>
++        assert(!r.exists(v => v.startsWith("[") && v.endsWith("]")), f + " " + r)
++      )
++    }
++    // the test has teeth: the Phase 6 file in the same run root does have a String[] header
++    val legacy = files(root, "neptune/edges/coauthor").map(readText).mkString
++    assert(legacy.contains("supportingWorkIds:String[]"), legacy.take(200))
++    assert(legacy.contains("String[]") && legacy.contains("[]"))
++  }
++
++  test("L6: the hand-checked coauthor edge R01-R02 in window all") {
++    val root = exported
++    val rows = csvRows(root, "export/neptune/edges", "COAUTHORED_WITH")
++    assertEquals(rows.size, 23)
++    // one edge per pair per window: no (from, to, window) twice, and window counts 11, 7, 5
++    assertEquals(rows.map(r => (r("~from"), r("~to"), r("window:String"))).distinct.size, 23)
++    assertEquals(
++      rows.groupBy(_("window:String")).mapValues(_.size).toMap,
++      Map("all" -> 11, "2023" -> 7, "2024" -> 5)
++    )
++    val edgeId = StableIds.coauthorEdgeId(R1, R2, TimeWindow(1, 9999), "spark-graph-v1")
++    val e = rows.find(_("~id") == edgeId).get
++    val shard = shardByHand(edgeId, 8)
++    assertEquals(e("~from"), R1)
++    assertEquals(e("~to"), R2)
++    assertEquals(e("~label"), "COAUTHORED_WITH")
++    assertEquals(e("window:String"), "all")
++    assertEquals(e("windowStart:Int"), "1")
++    assertEquals(e("windowEnd:Int"), "9999")
++    assertEquals(e("jointPublicationCount:Long"), "2")
++    assertEquals(e("firstCollaborationYear:Int"), "2023")
++    assertEquals(e("lastCollaborationYear:Int"), "2024")
++    // k = 1: the inline list is the first ID in sorted order, the count is 2
++    assertEquals(e("supportingWorkIds:String"), W01)
++    assertEquals(e("supportingWorkCount:Int"), "2")
++    assertEquals(
++      e("evidencePointer:String"),
++      "export/evidence/coauthor/shard=%04d.jsonl#%s".format(shard, edgeId)
++    )
++    assertEquals(e("bothResolved:Bool"), "true")
++    assertEquals(e("runId:String"), runId)
++    // the shard line has both works, sorted, and the window
++    val line = readText(root.resolve("export/evidence/coauthor/shard=%04d.jsonl".format(shard)))
++      .split("\n")
++      .find(_.contains(edgeId))
++      .get
++    assertEquals(
++      line,
++      "{\"edgeId\":\"" + edgeId + "\",\"window\":\"all\",\"src\":\"" + R1 + "\",\"dst\":\"" + R2 +
++        "\",\"supportingWorkIds\":[\"" + W01 + "\",\"" + W02 + "\"]}"
++    )
++    // the same pair in window 2023 is another edge with one work (W01), so inline is complete
++    val e23 = rows.find(r => r("~from") == R1 && r("~to") == R2 && r("window:String") == "2023").get
++    assertNotEquals(e23("~id"), edgeId)
++    assertEquals(e23("supportingWorkIds:String"), W01)
++    assertEquals(e23("supportingWorkCount:Int"), "1")
++  }
++
++  test("L6: every coauthor pointer resolves to a line that lists the inline IDs and the count") {
++    val root = exported
++    val rows = csvRows(root, "export/neptune/edges", "COAUTHORED_WITH")
++    val lineIds: Map[String, ujson.Value] =
++      files(root, "export/evidence/coauthor")
++        .flatMap(f => jsonLines(f))
++        .map(j => j("edgeId").str -> j)
++        .toMap
++    assertEquals(lineIds.size, 23)
++    rows.foreach { r =>
++      val Array(file, id) = r("evidencePointer:String").split("#", 2)
++      assertEquals(id, r("~id"))
++      assert(Files.exists(root.resolve(file)), file)
++      assert(readText(root.resolve(file)).contains("\"edgeId\":\"" + id + "\""))
++      val all = lineIds(id)("supportingWorkIds").arr.map(_.str).toList
++      assertEquals(all, all.sorted)
++      assertEquals(all.size.toString, r("supportingWorkCount:Int"))
++      assertEquals(all.take(1).mkString(";"), r("supportingWorkIds:String"))
++      assertEquals(all.size.toString, r("jointPublicationCount:Long"))
++    }
++    // within a shard the lines are sorted by edge ID
++    files(root, "export/evidence/coauthor").foreach { f =>
++      val ids = jsonLines(f).map(_("edgeId").str)
++      assertEquals(ids, ids.sorted)
++    }
++  }
++
++  test("L6: researcher metrics are on the vertex, one property per metric per window") {
++    val root = exported
++    val header = headerOf(root, "export/neptune/vertices", "Researcher")
++    assertEquals(
++      header.take(10),
++      List(
++        "~id",
++        "~label",
++        "displayName:String(single)",
++        "resolved:Bool(single)",
++        "mentionCount:Long(single)",
++        "hasResearcherRecord:Bool(single)",
++        "externalIds:String(single)",
++        "graphVersion:String(single)",
++        "runId:String(single)",
++        "publicationCount_2023:Long(single)"
++      )
++    )
++    // 9 fixed columns plus 15 metrics in each of the three windows
++    assertEquals(header.size, 2 + 7 + 45)
++    val rows = csvRows(root, "export/neptune/vertices", "Researcher").map(r => r("~id") -> r).toMap
++    assertEquals(rows.size, 13)
++    val r1 = rows(R1)
++    assertEquals(r1("~label"), "Researcher")
++    assertEquals(r1("displayName:String(single)"), "Researcher 01")
++    assertEquals(r1("mentionCount:Long(single)"), "3")
++    // R01 (wave 1 and 2 hand counts): 2023 P1 C2 T2 A2.0 M2 W2; 2024 P1 C1 T1 A1.0 M1 W1;
++    // all P2 C2 T3 A1.5 M2 W3; coreness 2 (2023), 1 (2024), 2 (all); component and community 6
++    def p(n: String, w: String): String =
++      r1(n + "_" + w + ":" + (ExportTables.WindowMetricProps.toMap.apply(n)) + "(single)")
++    assertEquals(
++      List(
++        "publicationCount",
++        "distinctCoauthorCount",
++        "totalCoauthorOccurrences",
++        "averageCoauthorsPerPaper",
++        "maxCoauthorsOnOnePaper",
++        "weightedDegree"
++      ).map(p(_, "2023")),
++      List("1", "2", "2", "2.0", "2", "2")
++    )
++    assertEquals(
++      List(
++        "publicationCount",
++        "distinctCoauthorCount",
++        "totalCoauthorOccurrences",
++        "averageCoauthorsPerPaper",
++        "maxCoauthorsOnOnePaper",
++        "weightedDegree"
++      ).map(p(_, "2024")),
++      List("1", "1", "1", "1.0", "1", "1")
++    )
++    assertEquals(
++      List(
++        "publicationCount",
++        "distinctCoauthorCount",
++        "totalCoauthorOccurrences",
++        "averageCoauthorsPerPaper",
++        "maxCoauthorsOnOnePaper",
++        "weightedDegree"
++      ).map(p(_, "all")),
++      List("2", "2", "3", "1.5", "2", "3")
++    )
++    assertEquals(
++      List(p("coreness", "2023"), p("coreness", "2024"), p("coreness", "all")),
++      List("2", "1", "2")
++    )
++    assertEquals(p("componentSize", "all"), "6")
++    assertEquals(p("communitySize", "all"), "6")
++    // R11 has one solo paper in 2023 and none in 2024: no value for 2024 (absent, not zero)
++    val r11 = rows(Fixture.r(11))
++    assertEquals(r11("publicationCount_2023:Long(single)"), "1")
++    assertEquals(r11("publicationCount_2024:Long(single)"), "")
++    assertEquals(r11("distinctCoauthorCount_2023:Long(single)"), "0")
++  }
++
++  test("L6: the snapshot vertex carries the run and input identities; DERIVED_FROM points to it") {
++    val root = exported
++    val v = csvRows(root, "export/neptune/vertices", "DatasetSnapshot")
++    assertEquals(v.size, 1)
++    val s = v.head
++    // the ID is the run ID: the Phase 6 run, not recomputed
++    assertEquals(s("~id"), runId)
++    assert(Ids.isNodeId(NodeType.DatasetSnapshotNode, s("~id")))
++    assertEquals(s("runId:String(single)"), runId)
++    assertEquals(s("j09RunId:String(single)"), Fixture.J09RunId)
++    assertEquals(s("erRunId:String(single)"), run.ctx.identity.erRunId)
++    assertEquals(s("adjudicationCacheSha256:String(single)"), Fixture.CacheSha)
++    assertEquals(s("adjudicationCachePath:String(single)"), "cache.jsonl")
++    assertEquals(s("datasetSnapshot:String(single)"), "fixture")
++    assertEquals(s("metricVersion:String(single)"), "spark-metrics-v1")
++    val d = csvRows(root, "export/neptune/edges", "DERIVED_FROM")
++    assertEquals(d.size, 10)
++    assert(d.forall(_("~to") == runId))
++    assertEquals(d.map(_("~from")).toSet.size, 10)
++  }
++
++  test("L6: author mentions resolve to researchers; an unresolved mention is its own researcher") {
++    val root = exported
++    val m = csvRows(root, "export/neptune/vertices", "AuthorMention")
++    assertEquals(m.size, 24)
++    assert(!m.exists(_("~id") == Fixture.U1Mention))
++    val e = csvRows(root, "export/neptune/edges", "RESOLVES_TO")
++    // R01 has three mentions (W01, W02, GHOSTW), all resolved to R01
++    val toR1 = e.filter(_("~to") == R1).map(_("~from")).toSet
++    assertEquals(
++      toR1,
++      Set(Fixture.mid("R01-W01"), Fixture.mid("R01-W02"), Fixture.mid("R01-GHOSTW"))
++    )
++    // R12's two mentions in W08 were accepted by the probabilistic path
++    assertEquals(
++      e.filter(_("~to") == Fixture.r(12)).map(x => x("~from") -> x("matchPath:String")).toMap,
++      Map(Fixture.mid("R12a-W08") -> "probabilistic", Fixture.mid("R12b-W08") -> "probabilistic")
++    )
++    // U1 is a Researcher vertex under its mention ID
++    val rs = csvRows(root, "export/neptune/vertices", "Researcher")
++    assertEquals(
++      rs.find(_("~id") == Fixture.U1Mention).map(_("resolved:Bool(single)")),
++      Some("false")
++    )
++  }
++
++  test("L6: the other vertices and edges carry the Phase 6 IDs and properties") {
++    val root = exported
++    val w = csvRows(root, "export/neptune/vertices", "Work").map(r => r("~id") -> r).toMap
++    assertEquals(w(W01)("title:String(single)"), "Title of " + W01)
++    assertEquals(w(W01)("year:Int(single)"), "2023")
++    assertEquals(w(W01)("venueId:String(single)"), "openalex:S1")
++    // W03 merges the DBLP and OpenAlex records: both source IDs, joined by ';', one string
++    assertEquals(
++      w(Fixture.W("W03"))("sourceWorkIds:String(single)"),
++      Fixture.W("W03") + ";openalex:W3"
++    )
++    val t = csvRows(root, "export/neptune/vertices", "Topic")
++      .map(r => r("~id") -> r("name:String(single)"))
++      .toMap
++    assertEquals(t, Map("openalex:T1" -> "Topic One", "openalex:T2" -> "Topic Two"))
++    // AUTHORED runs from the researcher to the work; R01 authored W01 at position 0
++    val a = csvRows(root, "export/neptune/edges", "AUTHORED")
++    assertEquals(a.size, 21)
++    val r1w1 = a.find(r => r("~from") == R1 && r("~to") == W01).get
++    assertEquals(r1w1("position:Int"), "0")
++    assertEquals(
++      r1w1("~id"),
++      StableIds.graphEdgeId(EdgeType.AuthoredBy, true, R1, W01, "spark-graph-v1", None, Nil)
++    )
++    // PUBLISHED_IN: W06's venue is not in the venue table, so it has no edge (and is counted)
++    val p = csvRows(root, "export/neptune/edges", "PUBLISHED_IN")
++    assertEquals(p.size, 9)
++    assert(!p.exists(_("~from") == Fixture.W("W06")))
++    assert(p.exists(r => r("~from") == W01 && r("~to") == "openalex:S1"))
++    val h = csvRows(root, "export/neptune/edges", "HAS_TOPIC")
++    assertEquals(
++      h.map(r => (r("~from"), r("~to"))).toSet,
++      Set(
++        (W01, "openalex:T1"),
++        (W01, "openalex:T2"),
++        (W02, "openalex:T1"),
++        (Fixture.W("W03"), "openalex:T1")
++      )
++    )
++    val af = csvRows(root, "export/neptune/edges", "AFFILIATED_WITH")
++    assertEquals(
++      af.map(r => (r("~from"), r("~to"), r("affiliationRecordCount:Long"))).toSet,
++      Set((R1, "openalex:I1", "2"), (R2, "openalex:I2", "1"))
++    )
++  }
++
++  test("L9: the semantic units, counted by hand, in five files") {
++    val root = exported
++    val c = resultA.report.counters
++    // researchers 13, communities 4, paths 15, works 9 (W10 has no year), topics and institutions
++    // 2 + 2 (as the Phase 6 summaries: wave 2)
++    assertEquals(c("export.units[type=researcher-profile]"), 13L)
++    assertEquals(c("export.units[type=collaboration-community]"), 4L)
++    assertEquals(c("export.units[type=collaboration-path]"), 15L)
++    assertEquals(c("export.units[type=paper-abstract]"), 9L)
++    assertEquals(c("export.units[type=topic-institution-summary]"), 4L)
++    assertEquals(c("export.units.total"), 45L)
++    SemanticUnits.DocumentTypes.foreach(d =>
++      assert(Files.exists(root.resolve("export/semantic-units/" + d + ".jsonl")), d)
++    )
++  }
++
++  test("L9: the researcher unit of R01 holds metrics, coauthors and no rendered text") {
++    val root = exported
++    val u = jsonLines(root.resolve("export/semantic-units/researcher-profile.jsonl"))
++      .map(j => j("entityId").str -> j)
++      .toMap
++    val j = u(R1)
++    assertEquals(j("documentType").str, "researcher-profile")
++    assertEquals(j("window").str, "all")
++    assertEquals(j("windowStartYear").num.toInt, 1)
++    assertEquals(j("windowEndYear").num.toInt, 9999)
++    assertEquals(j("researcherId").str, R1)
++    assertEquals(j("communityId").str, R1)
++    assertEquals(j("runId").str, runId)
++    assertEquals(j("metricVersion").str, "spark-metrics-v1")
++    val f = j("fields")
++    assert(!f.obj.contains("text"))
++    val wm = f("windowMetrics").arr.map(x => x("window").str -> x).toMap
++    assertEquals(wm.keySet, Set("2023", "2024", "all"))
++    assertEquals(wm("all")("publicationCount").num.toLong, 2L)
++    assertEquals(wm("all")("distinctCoauthorCount").num.toLong, 2L)
++    assertEquals(wm("all")("totalCoauthorOccurrences").num.toLong, 3L)
++    assertEquals(wm("all")("averageCoauthorsPerPaper").num, 1.5)
++    assertEquals(wm("all")("maxCoauthorsOnOnePaper").num.toLong, 2L)
++    assertEquals(wm("all")("weightedDegree").num.toLong, 3L)
++    assertEquals(wm("all")("coreness").num.toInt, 2)
++    assertEquals(wm("2024")("publicationCount").num.toLong, 1L)
++    // top coauthors: R02 (2 joint publications), R03 (1); total 2
++    assertEquals(
++      f("topCoauthors").arr
++        .map(x => (x("researcherId").str, x("jointPublicationCount").num.toLong))
++        .toList,
++      List((R2, 2L), (Fixture.r(3), 1L))
++    )
++    assertEquals(f("topCoauthorsTotal").num.toInt, 2)
++    // R11 is in 2023 only: the 2024 window is absent, not zero
++    val r11 = u(Fixture.r(11))("fields")("windowMetrics").arr.map(_("window").str).toList
++    assertEquals(r11, List("2023", "all"))
++  }
++
++  test("L9: the topic and institution units are interleaved by rank, topics first") {
++    val root = exported
++    val u = jsonLines(root.resolve("export/semantic-units/topic-institution-summary.jsonl"))
++    val byRank = u.map(j => j("fields")("selectionRank").num.toInt -> j).toMap
++    // topic T1 (3 works) ranks 1, institution I1 (1 researcher, ID before I2) ranks 2, T2 is 3, I2 is 4
++    assertEquals(
++      byRank.map { case (k, j) => k -> j("entityId").str },
++      Map(1 -> "openalex:T1", 2 -> "openalex:I1", 3 -> "openalex:T2", 4 -> "openalex:I2")
++    )
++    val t1 = byRank(1)
++    assertEquals(t1("topicId").str, "openalex:T1")
++    assert(!t1.obj.contains("institutionId"))
++    assertEquals(t1("fields")("workCount").num.toInt, 3)
++    // authors of W01, W02, W03 with a node: R01 R02 R03 R04
++    assertEquals(t1("fields")("researcherCount").num.toInt, 4)
++    val i1 = byRank(2)
++    assertEquals(i1("institutionId").str, "openalex:I1")
++    assertEquals(i1("fields")("researcherCount").num.toInt, 1)
++    assertEquals(i1("fields")("workCount").num.toInt, 2)
++  }
++
++  test("L8, L2: the manifest has schema 2, CSV and JSONL files with correct rows and hashes") {
++    val root = exported
++    val m = manifest(root)
++    assertEquals(m("schemaVersion").num.toInt, 2)
++    assertEquals(m("runId").str, runId)
++    assertEquals(m("derivedFromRunId").str, runId)
++    assertEquals(m("exportParameters")("supportingWorkIdsInline").num.toInt, 1)
++    assertEquals(m("exportParameters")("evidenceShards").num.toInt, 8)
++    assertEquals(m("exportParameters")("summarySplit")("topicInstitution").num.toInt, 1000)
++    val listed = m("stores").obj.values.flatMap(_.obj.get("files").toList).flatMap(_.arr).toList
++    assert(listed.nonEmpty)
++    // formats are CSV or JSONL only, and no Parquet or legacy file is listed
++    assertEquals(listed.map(_("format").str).toSet, Set("CSV", "JSONL"))
++    assert(
++      listed.forall(f => !f("path").str.startsWith("neptune/")),
++      "the legacy CSV must not be listed"
++    )
++    assert(listed.forall(f => f("path").str.startsWith("export/")))
++    listed.foreach { f =>
++      val p = root.resolve(f("path").str)
++      assertEquals(sha(readBytes(p)), f("sha256").str, f("path").str)
++      assertEquals(Files.size(p), f("bytes").num.toLong)
++      val lines = readText(p).split("\n").count(_.nonEmpty).toLong
++      val expected = if (f("format").str == "CSV") lines - 1 else lines
++      assertEquals(f("rows").num.toLong, expected, f("path").str)
++    }
++    // every file under export/ (except the report) is listed
++    val onDisk =
++      snapshot(root, rel => !rel.startsWith("export/") || rel == "export/export-report.json").keySet
++    assertEquals(listed.map(_("path").str).toSet, onDisk)
++    // SUPPORTED_BY is stated as not exported (Phase 8)
++    assert(m("notExported").arr.exists(_("label").str == "SUPPORTED_BY"))
++    assertEquals(m("allInvariantsHold").bool, true)
++    // multi-file labels: 13 researchers at 3 per file are in several files
++    assert(listed.count(f => f("label").str == "Researcher") >= 2)
++  }
++
++  test("L6: the Phase 6 manifest is saved byte for byte and no Phase 6 file changed") {
++    val root = exported
++    assertEquals(
++      readBytes(root.resolve("load-manifest.phase6.json")).toList,
++      originalManifest.toList
++    )
++    assertEquals(ujson.read(originalManifest)("schemaVersion").num.toInt, 1)
++    val m = manifest(root)
++    assertEquals(m("phase6Manifest")("sha256").str, sha(originalManifest))
++    // nothing outside export/ and the two manifests differs from before, including run-manifest.json
++    val after = snapshot(root, rel => rel.startsWith("export/") || rel.startsWith("load-manifest"))
++    val before = phase6Before.filterNot(x => x._1.startsWith("load-manifest"))
++    assertEquals(after, before)
++  }
++
++  test("a second export of a copy of the same run is byte-identical") {
++    val rootB = freshCopy()
++    ExportJob.run(spark, rootB.toString, params)
++    val skip = (rel: String) => rel == "export/export-report.json"
++    val a = snapshot(exported, skip)
++    val b = snapshot(rootB, skip)
++    assert(a.keySet.exists(_.startsWith("export/neptune/")))
++    assertEquals(a.keySet, b.keySet)
++    assertEquals(a, b)
++  }
++
++  test("the job refuses to export a run twice") {
++    val ex = intercept[IllegalArgumentException](ExportJob.run(spark, exported.toString, params))
++    assert(ex.getMessage.contains("already exist"), ex.getMessage)
++  }
++
++  test("a label without data is not exported and says why (no ER output, no mention rows)") {
++    val root = freshCopy()
++    val r = ExportJob.run(spark, root.toString, params, Some("/nonexistent/er"))
++    val m = manifest(root)
++    val ne = m("notExported").arr.map(x => x("label").str -> x).toMap
++    assert(ne.contains("AuthorMention") && ne.contains("RESOLVES_TO"))
++    assert(ne("AuthorMention")("reason").str.contains("/nonexistent/er"))
++    assert(!m("labels").obj.contains("AuthorMention"))
++    assert(
++      files(root, "export/neptune/vertices").forall(
++        !_.getFileName.toString.startsWith("AuthorMention")
++      )
++    )
++    assert(r.report.allInvariantsHold, r.report.invariantFailures.filter(_._2 != 0L).toString)
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala	2026-11-20 09:04:37.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/Fixture.scala	2026-11-20 15:39:44.076042735 -0600
+@@ -454,11 +454,17 @@
+ 
+   private val fullEnv: Map[String, String] = Map(
+     "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
+-    "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
++    "SCHOLARCHAIN_BUCKET_RAW" -> "test-raw-bucket",
++    "SCHOLARCHAIN_BUCKET_CURATED" -> "test-curated-bucket",
++    "SCHOLARCHAIN_BUCKET_GRAPH" -> "test-graph-bucket",
++    "SCHOLARCHAIN_BUCKET_RAG" -> "test-rag-bucket",
++    "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "test-artifacts-bucket",
++    "SCHOLARCHAIN_BUCKET_LOGS" -> "test-logs-bucket",
++    "SCHOLARCHAIN_BUCKET_REPORTS" -> "test-reports-bucket",
+     "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
+-    "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
++    "SCHOLARCHAIN_TABLE_PREFIX" -> "test-prefix",
+     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
+-    "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
++    "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/test-neptune-load",
+     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
+     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
+     "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/RunSpec.scala modules/spark/src/test/scala/org/scholarchain/spark/RunSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/RunSpec.scala	2026-11-19 22:17:16.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/RunSpec.scala	2026-11-20 15:55:33.145941037 -0600
+@@ -304,7 +304,13 @@
+     buf.toList
+   }
+ 
+-  test("S8: the Neptune CSV is in Gremlin format, with typed headers and the counted rows") {
++  // Phase 7 (L6, P6-02): this is the Phase 6 export, kept as written. Its coauthor edge has the
++  // `supportingWorkIds:String[]` column that Neptune cannot load as an edge property, and its
++  // vertex files have `String[]`. It is superseded by the exports job (`ExportSpec`), whose
++  // `load-manifest.json` (schema 2) does not list these files. What changed in this test is that
++  // it pins the array column as legacy; the exports have none.
++  test("S8 (legacy Phase 6 export): the Neptune CSV has typed headers and the counted rows") {
++    val legacyEdgeHeader = "supportingWorkIds:String[]"
+     val (outA, a, _, _) = twoRuns
+     val root = outA.resolve("run=" + HadoopConfig.runSegment(a.ctx.runId))
+     val researchers = csvLines(root.resolve("neptune/vertices/researcher"))
+@@ -329,6 +335,7 @@
+     assert(
+       co.exists(_.startsWith("~id,~from,~to,~label,window:String,windowStart:Int,windowEnd:Int"))
+     )
++    assert(co.exists(_.contains(legacyEdgeHeader)), "the legacy file keeps its array column")
+     assertEquals(co.count(!_.startsWith("~id")), 23) // 11 + 7 + 5 edges
+     assert(co.filter(!_.startsWith("~id")).forall(_.contains(",COAUTHOR,")))
+     // R01-R02 in window all: 2 joint publications, years 2023 and 2024, works W01 and W02
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/Wave2Spec.scala modules/spark/src/test/scala/org/scholarchain/spark/Wave2Spec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/Wave2Spec.scala	2026-11-19 22:17:26.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/Wave2Spec.scala	2026-11-20 15:39:49.236719977 -0600
+@@ -838,7 +838,7 @@
+   }
+ 
+   test("job 10: the split bounds each type, and the selection is deterministic") {
+-    val c2 = fctx.copy(cfg = fctx.cfg.copy(summarySplit = SummarySplit(2, 1, 1, 2)))
++    val c2 = fctx.copy(cfg = fctx.cfg.copy(summarySplit = SummarySplit(2, 1, 1, 2, 1)))
+     val rep = new RunReport
+     val res = run.result
+     def build() = SemanticSummaries.build(

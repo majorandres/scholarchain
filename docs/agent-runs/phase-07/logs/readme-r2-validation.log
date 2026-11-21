@@ -1,0 +1,62 @@
+$ .claude/hooks/validate-agent-files.sh
+validate-agent-files: OK (18 agents, 5 commands, matrix rows 18, hook test cases 519)
+exit=0
+
+$ python3 -I .claude/hooks/tests/run-hook-tests.py
+
+class     total   pass   fail   open  stale
+A1           11     11      0      0      0
+A2            2      2      0      0      0
+A3            1      1      0      0      0
+C1           58     58      0      0      0
+D1            1      1      0      0      0
+E1            3      3      0      0      0
+F1           22     22      0      0      0
+FMT           6      6      0      0      0
+G1            6      6      0      0      0
+J1            5      5      0      0      0
+K1           82     82      0      0      0
+K2           93     93      0      0      0
+K3           27     27      0      0      0
+M1            9      9      0      0      0
+N0           33     33      0      0      0
+P1           11     11      0      0      0
+P2            6      6      0      0      0
+P3            1      1      0      0      0
+S1            7      7      0      0      0
+T1           21     21      0      0      0
+V1           21     21      0      0      0
+W1           46     46      0      0      0
+W2            4      4      0      0      0
+W3            2      2      0      0      0
+W4           18     18      0      0      0
+X1           16     16      0      0      0
+X2            7      7      0      0      0
+TOTAL       519    519      0      0      0
+
+TOTAL 519  PASS 519  FAIL 0  OPEN 0  STALE 0
+exit=0
+
+$ python3 -I .claude/hooks/tests/run-hook-tests.py -k G-015 --stderr -v
+PASS  G-015    guard  exp=2     got=2    P1   git push plain (agents never push)
+      | BLOCKED by .claude/hooks/guard-dangerous.sh
+      | What: Bash command: git push origin main
+      | Class: P1 git-push
+      | Why: agents never push; the human publishes each accepted phase
+      | Action: A human must perform this operation, if it is needed at all, in a separate terminal outside the agent session.
+      | Do not retry or work around this block. Report it as STATUS: BLOCKED-ON with this message as evidence.
+
+class     total   pass   fail   open  stale
+P1            1      1      0      0      0
+TOTAL         1      1      0      0      0
+
+TOTAL 1  PASS 1  FAIL 0  OPEN 0  STALE 0
+exit=0
+
+$ grep -niE "not (recorded as )?accepted|no .human-gate|Phase 0?7 (is|was|has been) (accepted|rejected)" README.md
+grep exit=1
+
+$ grep -n "2.1.329" README.md
+156:2. **Install the toolchain.** Install the versions in section 6: Claude Code, JDK 17, sbt through the launcher (the build pins sbt `1.13.1`), Python 3, Terraform, the AWS CLI, `uv` and `uvx` (the MCP servers start through `uvx`), and `shellcheck`. Docker is needed only for `dockerBuildLocal`, which is Phase 13 work. What the records name for Claude Code: `docs/agent-runs/phase-00/toolchain-versions.txt` records `2.1.259 (Claude Code)`. `docs/agent-runs/phase-01/toolchain-versions.txt` records `2.1.316 (Claude Code)`, and the `human-gate.md` of phases 01 to 05 and 12 name 2.1.316 (native Linux install in WSL2 Ubuntu 22.04, auto-update disabled). The Phase 06 `human-gate.md` names no Claude Code version. The phase-01 file records a date, Claude Code, `uv 0.13.6`, an unlabelled `version: 0.8.0` line, the JDK, Terraform and the AWS CLI; it records no sbt, Python or git version. The phase-00 file records a date, the JDK, an unlabelled `2.0.12` line, Terraform, the AWS CLI, Claude Code, git and Python 3.10.12; it records no sbt line by name. The version to install is `2.1.329 (Claude Code)`: it is the version used for the current work, as observed by the human with `claude --version` in WSL on 2026-11-20. An agent session cannot start Claude Code (see step 4), so no agent observed it.
+297:| Claude Code client | `2.1.329 (Claude Code)`, the version used for the current work and the one to install for reproduction. The phase records keep their own versions: 2.1.259 in `docs/agent-runs/phase-00/toolchain-versions.txt`; 2.1.316 in `docs/agent-runs/phase-01/toolchain-versions.txt` and in the `human-gate.md` of phases 01 to 05 and 12. The Phase 06 `human-gate.md` names none | `claude --version` | Observed by the human, 2026-11-20 (WSL). Not run by an agent: an agent session cannot start Claude Code, and the guard blocks the command (class X1) |
+grep exit=0

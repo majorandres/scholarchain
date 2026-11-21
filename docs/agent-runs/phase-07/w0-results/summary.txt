@@ -1,0 +1,56 @@
+Phase 7 wave 0, spark-engineer: exports-only job on the accepted Phase 6 run r4
+run root: modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231
+run ID (read from run-manifest.json, not recomputed): sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231
+metric version: spark-metrics-v1 (unchanged), graph version spark-graph-v1, export version spark-exports-v1
+windows: 2023 (2023-2023), 2024 (2024-2024), all (1-9999); unit window: all
+command: sbt "sparkAnalytics/Test/runMain org.scholarchain.spark.ExportsMain --run <run root> --master local[*] --shuffle-partitions 48"
+         with -Xmx9g, host 12 CPUs, 15 GiB RAM, local placeholders for the required SCHOLARCHAIN_* variables
+result:  1051 files, all invariants hold: true, 260486 ms in the job (sbt total 244 s)
+
+schemaVersion 2, derivedFromRunId == runId: true
+exportParameters {"supportingWorkIdsInline": 10, "evidenceShards": 1024, "csvRowsPerFile": 500000, "maxSemanticSummaries": 10000, "summarySplit": {"researcher": 4000, "community": 500, "path": 500, "work": 4000, "topicInstitution": 1000}, "summaryListSize": 3, "unitWindow": "all"}
+phase6Manifest path load-manifest.phase6.json, sha256 59f1b5b60f748401e702354929cec0c227901ef3348c04ec5d7af92052bc60ad (equals sha256sum of the saved file and 20,889 bytes as before)
+
+rows per label (kind, rows, files)
+AuthorMention      vertex 837066   files=2
+DatasetSnapshot    vertex 1        files=1
+Institution        vertex 34676    files=1
+Researcher         vertex 241088   files=1
+Topic              vertex 1728     files=1
+Venue              vertex 654      files=1
+Work               vertex 101964   files=1
+AFFILIATED_WITH    edge   280736   files=1
+AUTHORED           edge   575629   files=2
+COAUTHORED_WITH    edge   2600504  files=6
+DERIVED_FROM       edge   101964   files=1
+HAS_TOPIC          edge   227637   files=1
+PUBLISHED_IN       edge   101964   files=1
+RESOLVES_TO        edge   837066   files=2
+(vertices 1,217,177 rows; edges 4,725,500 rows; the Phase 6 tables' counts are the Phase 6 table rows: researcher 241,088, work 101,964,
+venue 654, topic 1,728, institution 34,676, authored 575,629, has-topic 227,637, affiliated-with 280,736,
+coauthored-with 2,600,504)
+
+notExported: SUPPORTED_BY only (Phase 8: needs TextChunk nodes). Every other label had data.
+mentions: 888,493 mention entities in the ER assignments; 837,066 resolved to a canonical researcher (AuthorMention
+vertex + RESOLVES_TO edge); 51,427 unresolved mentions are their own Researcher vertex (same ID), so no mention vertex
+(51,427 = job1.researchers.unresolved of the Phase 6 run).
+
+stores and files (neptune 22 CSV files, 2,007,602,490 bytes, 5,942,677 data rows (headers not counted);
+ s3 evidence 1,024 JSONL shards, 638,929,525 bytes, 2,600,504 lines; s3Vectors 5 JSONL files, 22,782,920 bytes, 9,550 units;
+ dynamodb 0 files)
+export/ total 2.5 GB; 1,051 files listed; all sha256, byte sizes and row counts re-verified outside the job (python):
+0 mismatches, 0 unlisted files, no file listed under neptune/ (the legacy CSV), formats CSV and JSONL only.
+
+semantic units: researcher-profile 4000, collaboration-community 500, paper-abstract 4000, collaboration-path 50
+(found benchmark paths; limit 500), topic-institution-summary 1000; total 9550 (<= 10,000; A5)
+
+invariants: 23 reported, all 0 (see load-manifest.v2.json, invariantFailures)
+
+independent trace check (python, seed 441): 5,000 random COAUTHORED_WITH edges: pointer resolves to a line with the
+same edge ID, inline IDs are the first 10 of the sorted list, supportingWorkCount = jointPublicationCount = list size,
+and both researchers have an AUTHORED edge to every listed work: 0 failures. 2,600,504 distinct coauthor edge IDs.
+Largest supporting-work list: 65 works (inline: 10).
+
+timings (ms): export-mentions 10189, export-build 2634, export-count 72925 (all tables computed and persisted),
+export-invariants 19964, export-csv 55699, export-evidence 26389, export-units-build 1678, export-units 51650,
+export-units-invariants 9843

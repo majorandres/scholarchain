@@ -1,0 +1,322 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 7 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[warn] -- [E129] Potential Issue Warning: /home/majorandres/scholarchain/modules/storage/src/main/scala/org/scholarchain/storage/LoadManifest.scala:149:4 
+[warn] 149 |    () // MUT-D
+[warn]     |    ^^
+[warn]     |    A pure expression does nothing in statement position
+[warn]     |
+[warn]     | longer explanation available when compiling with `-explain`
+[warn] one warning found
+[info] done compiling
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.AwsStoresContractSuite[0m started
+[33m==> i [0m[33morg.scholarchain.storage.AwsStoresContractSuite[0m[33m ignored[0m [90m0.0s[0m
+Test run [36morg.scholarchain.storage.AwsStoresContractSuite[0m finished: 0 failed, [33m1 ignored[0m, 0 total [90m0.056s[0m
+Test run [36morg.scholarchain.storage.CsvAndRulesSpec[0m started
+[32morg.scholarchain.storage.CsvAndRulesSpec[0m: finished [90m0.151s[0m
+Test run [36morg.scholarchain.storage.CsvAndRulesSpec[0m finished: 0 failed, 0 ignored, 7 total [90m0.177s[0m
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+Test run [36morg.scholarchain.storage.RetryAndSerializationSpec[0m started
+[32morg.scholarchain.storage.RetryAndSerializationSpec[0m: finished [90m0.293s[0m
+Test run [36morg.scholarchain.storage.RetryAndSerializationSpec[0m finished: 0 failed, 0 ignored, 14 total [90m0.319s[0m
+Test run [36morg.scholarchain.storage.GraphAndFileFakeSpec[0m started
+[32morg.scholarchain.storage.GraphAndFileFakeSpec[0m: finished [90m0.14s[0m
+Test run [36morg.scholarchain.storage.GraphAndFileFakeSpec[0m finished: 0 failed, 0 ignored, 14 total [90m0.141s[0m
+Test run [36morg.scholarchain.storage.VectorStoreSpec[0m started
+[32morg.scholarchain.storage.VectorStoreSpec[0m: finished [90m0.516s[0m
+Test run [36morg.scholarchain.storage.VectorStoreSpec[0m finished: 0 failed, 0 ignored, 18 total [90m0.54s[0m
+Test run [36morg.scholarchain.storage.FileGraphSpec[0m started
+[32morg.scholarchain.storage.FileGraphSpec[0m: finished [90m0.527s[0m
+Test run [36morg.scholarchain.storage.FileGraphSpec[0m finished: 0 failed, 0 ignored, 9 total [90m0.553s[0m
+Test run [36morg.scholarchain.storage.InMemoryStoresContractSuite[0m started
+[32morg.scholarchain.storage.InMemoryStoresContractSuite[0m: finished [90m0.547s[0m
+Test run [36morg.scholarchain.storage.InMemoryStoresContractSuite[0m finished: 0 failed, 0 ignored, 25 total [90m0.573s[0m
+Test run [36morg.scholarchain.storage.FileBackedStoresContractSuite[0m started
+[32morg.scholarchain.storage.FileBackedStoresContractSuite[0m: finished [90m0.565s[0m
+Test run [36morg.scholarchain.storage.FileBackedStoresContractSuite[0m finished: 0 failed, 0 ignored, 25 total [90m0.59s[0m
+Test run [36morg.scholarchain.storage.NeptuneLoaderSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.NeptuneLoaderSpec[0m.[91ma ledger stage that exists is never overwritten by a second job[0m [90m0.027s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/NeptuneLoaderSpec.scala:347 assertion failed
+346:    val again = run().runJob("r", "s", GraphLoadKind.Vertices, "s3://b/k/")
+[7m347:    assert(!again.ok && again.message.get.contains("already exists"))[0m
+348:    assertEquals(led.get("r", "s").get.status, RunStatus.Succeeded)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.NeptuneLoaderSpec.$init$$$anonfun$9[0m[1m([0m[1mNeptuneLoaderSpec.scala[0m:[1m347[0m[1m)[0m
+[32morg.scholarchain.storage.NeptuneLoaderSpec[0m: finished [90m0.412s[0m
+Test run [36morg.scholarchain.storage.NeptuneLoaderSpec[0m finished: [91m1 failed[0m, 0 ignored, 16 total [90m0.413s[0m
+Test run [36morg.scholarchain.storage.AwsAdapterSpec[0m started
+[32morg.scholarchain.storage.AwsAdapterSpec[0m: finished [90m0.607s[0m
+Test run [36morg.scholarchain.storage.AwsAdapterSpec[0m finished: 0 failed, 0 ignored, 18 total [90m0.63s[0m
+Test run [36morg.scholarchain.storage.S3VectorsAdapterSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.S3VectorsAdapterSpec[0m.[91mfinding 11: GetVectors requests carry at most storage.batch.getVectors keys[0m [90m0.227s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala:121
+120:    assertEquals(store.put(Index, vs, None).written.size, 5)
+[7m121:    assertEquals(svc.gets.toList.map(_.keys().size()), List(2, 2, 1))[0m
+122:    // the default configuration keeps one call for five keys
+values are not the same
+[1m=> Obtained[0m
+List(
+  5
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  2,[0m
+[91m-  2,[0m
+[91m-  1[0m
+[92m+  5[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.S3VectorsAdapterSpec.$init$$$anonfun$1[0m[1m([0m[1mS3VectorsAdapterSpec.scala[0m:[1m121[0m[1m)[0m
+[32morg.scholarchain.storage.S3VectorsAdapterSpec[0m: finished [90m0.5s[0m
+Test run [36morg.scholarchain.storage.S3VectorsAdapterSpec[0m finished: [91m1 failed[0m, 0 ignored, 16 total [90m0.5s[0m
+Test run [36morg.scholarchain.storage.CypherReaderSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.CypherReaderSpec[0m.[91mone constant template per hop count, bounded by the configured maximum[0m [90m0.002s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala:290 MATCH (a:Researcher)-[r1:COAUTHORED_WITH*1..1]-(b:Researcher) WHERE id(a) = $fromId AND id(b) = $toId AND r1.window = $window RETURN [id(a), id(b)] AS researcherIds, [id(r1)] AS edgeIds LIMIT 1
+289:    (1 to 4).foreach { h =>
+[7m290:      assert(!texts(h - 1).contains("*"), texts(h - 1))[0m
+291:      assert(!texts(h - 1).contains("ORDER BY"), texts(h - 1))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$6$$anonfun$2[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m290[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.Range.foreach[0m[90m([0m[90mRange.scala[0m:[90m256[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$6[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m289[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.CypherReaderSpec[0m.[91mfinding 9: the path search goes by increasing depth and stops at the first hop count with a result[0m [90m0.005s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala:324
+323:    )
+[7m324:    assertEquals(pathQueries(ex), expected("R1", "R4", "all", 3))[0m
+325:    // a neighbour: one query only
+values are not the same
+[1m=> Obtained[0m
+List(
+  "MATCH (a:Researcher)-[r1:COAUTHORED_WITH*1..4]-(n1:Researcher)-[r2:COAUTHORED_WITH*1..4]-(n2:Researcher)-[r3:COAUTHORED_WITH*1..4]-(n3:Researcher)-[r4:COAUTHORED_WITH*1..4]-(b:Researcher) WHERE id(a) = $fromId AND id(b) = $toId AND r1.window = $window AND r2.window = $window AND r3.window = $window AND r4.window = $window RETURN [id(a), id(n1), id(n2), id(n3), id(b)] AS researcherIds, [id(r1), id(r2), id(r3), id(r4)] AS edgeIds LIMIT 1"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "MATCH (a:Researcher)-[r1:COAUTHORED_WITH*1..1]-(b:Researcher) WHERE id(a) = $fromId AND id(b) = $toId AND r1.window = $window RETURN [id(a), id(b)] AS researcherIds, [id(r1)] AS edgeIds LIMIT 1",[0m
+[91m-  "MATCH (a:Researcher)-[r1:COAUTHORED_WITH*1..2]-(n1:Researcher)-[r2:COAUTHORED_WITH*1..2]-(b:Researcher) WHERE id(a) = $fromId AND id(b) = $toId AND r1.window = $window AND r2.window = $window RETURN [id(a), id(n1), id(b)] AS researcherIds, [id(r1), id(r2)] AS edgeIds LIMIT 1",[0m
+[91m-  "MATCH (a:Researcher)-[r1:COAUTHORED_WITH*1..3]-(n1:Researcher)-[r2:COAUTHORED_WITH*1..3]-(n2:Researcher)-[r3:COAUTHORED_WITH*1..3]-(b:Researcher) WHERE id(a) = $fromId AND id(b) = $toId AND r1.window = $window AND r2.window = $window AND r3.window = $window RETURN [id(a), id(n1), id(n2), id(b)] AS researcherIds, [id(r1), id(r2), id(r3)] AS edgeIds LIMIT 1"[0m
+[92m+  "MATCH (a:Researcher)-[r1:COAUTHORED_WITH*1..4]-(n1:Researcher)-[r2:COAUTHORED_WITH*1..4]-(n2:Researcher)-[r3:COAUTHORED_WITH*1..4]-(n3:Researcher)-[r4:COAUTHORED_WITH*1..4]-(b:Researcher) WHERE id(a) = $fromId AND id(b) = $toId AND r1.window = $window AND r2.window = $window AND r3.window = $window AND r4.window = $window RETURN [id(a), id(n1), id(n2), id(n3), id(b)] AS researcherIds, [id(r1), id(r2), id(r3), id(r4)] AS edgeIds LIMIT 1"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$7[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m324[0m[1m)[0m
+[32morg.scholarchain.storage.CypherReaderSpec[0m: finished [90m0.782s[0m
+Test run [36morg.scholarchain.storage.CypherReaderSpec[0m finished: [91m2 failed[0m, 0 ignored, 10 total [90m0.782s[0m
+Test run [36morg.scholarchain.storage.RepairR1Spec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 1: Spark's run-manifest.json at the same root is left alone, the loader writes its own[0m [90m0.22s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:115
+114:    )
+[7m115:    assertEquals(r.load(fx, "s3"), 0, r.text)[0m
+116:    val mine = r.objects.get("fake-graph", "graph/" + seg + "/loader-run-manifest.json")
+manifest ok: run sc-run:v1:fixture-run-1; 12 files checked
+load#s3#evidence: FAILED - the loader run manifest graph/run=sc-run-v1-fixture-run-1/run-manifest.json already holds different content (sha256 5b64a0954c53, attempted 62b5cf8aa712); nothing was overwritten conflicts=1 skipped=0 written=2
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-0[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$1[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m115[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 1: a conflicting loader-run-manifest.json makes the stage FAILED[0m [90m0.08s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:138
+137:    )
+[7m138:    assertEquals(r.load(fx, "s3"), 1, r.text)[0m
+139:    assert(r.text.contains("loader run manifest") && r.text.contains("different content"), r.text)
+manifest ok: run sc-run:v1:fixture-run-1; 12 files checked
+load#s3#evidence: LOADED conflicts=0 skipped=0 written=2
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$2[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m138[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 2: attempt 1 SUCCEEDED and attempt 2 FAILED, a plain load is REFUSED (exit not 0)[0m [90m0.082s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:166
+165:    seedAttempts(r, fx.runId, "load#s3#evidence", List(RunStatus.Succeeded, RunStatus.Failed))
+[7m166:    assertEquals(r.load(fx, "s3"), 1, r.text)[0m
+167:    assert(
+manifest ok: run sc-run:v1:fixture-run-1; 12 files checked
+load#s3#evidence: SKIPPED - already SUCCEEDED in the RunLedger
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$3[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m166[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 2 and 11: more ledger records than storage.load.ledgerPageSize are refused, never reused[0m [90m0.05s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:197
+196:    List("a#1", "a#2", "a#3").foreach(s => led.start(fx.runId, s, Map.empty))
+[7m197:    assertEquals(r.load(fx, "s3"), 1, r.text)[0m
+198:    assert(r.text.contains("REFUSED") && r.text.contains("ledgerPageSize"), r.text)
+manifest ok: run sc-run:v1:fixture-run-1; 12 files checked
+load#s3#evidence: LOADED conflicts=0 skipped=0 written=2
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$5[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m197[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 3: the graph and reports prefixes come from configuration, with / handled in one place[0m [90m0.045s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:228
+227:      )
+[7m228:    )[0m
+229:    val plan = new ListBuffer[String]
+values are not the same
+[1m=> Obtained[0m
+List(
+  "graph/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/shard=0000.jsonl",
+  "graph/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/shard=0001.jsonl",
+  "graph/run=sc-run-v1-fixture-run-1/run-manifest.json"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "evidence-root/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/shard=0000.jsonl",[0m
+[91m-  "evidence-root/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/shard=0001.jsonl",[0m
+[91m-  "evidence-root/run=sc-run-v1-fixture-run-1/loader-run-manifest.json"[0m
+[92m+  "graph/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/shard=0000.jsonl",[0m
+[92m+  "graph/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/shard=0001.jsonl",[0m
+[92m+  "graph/run=sc-run-v1-fixture-run-1/run-manifest.json"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$6[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m228[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 5: plan and load refuse a manifest whose invariants did not all hold, naming the keys[0m [90m0.028s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:281
+280:        name + ": " + plan.mkString("\n")
+[7m281:      )[0m
+282:      assert(plan.mkString("\n").contains(expected), name + ": " + plan.mkString("\n"))
+false: manifest ok: run sc-run:v1:fixture-run-1, export spark-exports-v1, graph spark-graph-v1, metric spark-metrics-v1, snapshot dblp.fixture
+files checked: 12 of 12, problems 0
+store s3: 2 evidence objects (516 bytes) to test-graph-bucket under graph/run=sc-run-v1-fixture-run-1/export/evidence/coauthor/..., plus graph/run=sc-run-v1-fixture-run-1/loader-run-manifest.json; semantic text objects are Phase 8
+store dynamodb:
+  ArtifactRegistry: 13 items (artifact_id = relative path, version = run ID, 12 files and load-manifest.json)
+  EntityLinkCache: 3 items from file:///tmp/repair-r1-14201517631529748717-er/er-policy-v2/assignments/, ER run sc-run:v1:fixture-er-1 (equals DatasetSnapshot.erRunId)
+  RunLedger: one record per stage: load#s3#evidence, load#dynamodb#artifacts, load#dynamodb#entity-links, load#neptune#vertices, load#neptune#edges, load#neptune#verify
+store neptune: vertices job then edges job, format=csv, updateSingleCardinalityProperties=TRUE, failOnError=TRUE, queueRequest=TRUE, parallelism=MEDIUM, wait at most 3600 s
+  source file:///tmp/repair-r1-14201517631529748717/export/neptune/vertices/
+    vertex DatasetSnapshot: 1 rows in 1 file(s)
+    vertex Researcher: 5 rows in 1 file(s)
+    vertex Work: 4 rows in 1 file(s)
+  source file:///tmp/repair-r1-14201517631529748717/export/neptune/edges/
+    edge AUTHORED: 10 rows in 1 file(s)
+    edge COAUTHORED_WITH: 5 rows in 1 file(s)
+  verification: counts by label equal the manifest, then a seeded sample of COAUTHORED_WITH edges is traced to AUTHORED edges
+  not exported (Phase 8): SUPPORTED_BY
+store s3 vectors: not loaded in Phase 7. Semantic units for Phase 8: researcher-profile=1, collaboration-community=1, paper-abstract=1, collaboration-path=1, topic-institution-summary=1
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$7$$anonfun$1[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m281[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$7[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m270[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 6: a stray CSV under a Neptune prefix is REFUSED before StartLoaderJob[0m [90m0.049s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:303
+302:    val r = new Run
+[7m303:    assertEquals(r.load(fx, All), 1, r.text)[0m
+304:    assert(
+manifest ok: run sc-run:v1:fixture-run-1; 12 files checked
+load#s3#evidence: LOADED conflicts=0 skipped=0 written=2
+load#dynamodb#artifacts: LOADED conflicts=0 unchanged=0 written=13
+load#dynamodb#entity-links: LOADED assignments=3 rejected=0 rejectsListed=0 rejectsOmitted=0 written=3
+verification: counts 5/5 equal, edges sampled 5, checked 5, failures 0 (seed 122872121264439309)
+load#neptune#vertices: LOADED - load fake-load-1 totalRecords=10
+load#neptune#edges: LOADED - load fake-load-2 totalRecords=16
+load#neptune#verify: LOADED edgesChecked=5 edgesSampled=5 failures=0 labelsChecked=5
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$8[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m303[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 7: two loaders on one run: the second is refused, its stage body never runs[0m [90m0.026s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:418 assertion failed
+417:      .load(options(fx, "s3"))
+[7m418:    assert(!out.ok)[0m
+419:    assertEquals(out.exitCode, 1)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$12[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m418[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 7: a stage left RUNNING by another loader is refused, and the Neptune runner refuses a foreign start[0m [90m0.031s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:465 NeptuneJobOutcome(s,Some(L-1),true,1,None)
+464:    val foreign = runner.runJob("run", "s", GraphLoadKind.Vertices, "s3://b/k/", Some("loader-A"))
+[7m465:    assert(!foreign.ok && foreign.message.get.contains("already exists"), foreign.toString)[0m
+466:    assertEquals(starts, 0)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$13[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m465[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 7: a FinishResult that is not a success makes the stage FAILED, never LOADED[0m [90m0.027s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:484 assertion failed
+483:    val out = new LoadService(withLedger(base, ledger), _ => ()).load(options(fx, "s3"))
+[7m484:    assert(!out.ok)[0m
+485:    val s = stageOf(out, "load#s3#evidence")
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$14[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m484[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 8: the reject list is capped from configuration, ends with a truncation line and counts both[0m [90m0.05s[0m java.util.NoSuchElementException: None.get
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m627[0m[90m)[0m
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m626[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$16[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m509[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 8: any reject fails the stage, names the file and fails the EntityLinkCache guard[0m [90m0.04s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:533
+532:      r.env.ports.runLedger.get(EntityLinkCacheGuard.LedgerRunId, EntityLinkCacheGuard.Stage).get
+[7m533:    assertEquals(guard.status, RunStatus.Failed)[0m
+534:    assert(guard.error.get.contains("rejected-entity-links"), guard.toString)
+values are not the same
+[1m=> Obtained[0m
+Succeeded()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Failed()[0m
+[92m+Succeeded()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$17[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m533[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 8: a reload writes its own reject file; a conflicting reject file is a FAILED stage[0m [90m0.024s[0m java.util.NoSuchElementException: None.get
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m627[0m[90m)[0m
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m626[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$18[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m559[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 11: the verification sample comes from storage.load.verifySample[0m [90m0.043s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:606
+605:    assertEquals(r.load(fx, All), 0, r.text)
+[7m606:    assert(r.text.contains("edges sampled 2,"), r.text)[0m
+607:    // --sample still overrides
+manifest ok: run sc-run:v1:fixture-run-1; 12 files checked
+load#s3#evidence: LOADED conflicts=0 skipped=0 written=2
+load#dynamodb#artifacts: LOADED conflicts=0 unchanged=0 written=13
+load#dynamodb#entity-links: LOADED assignments=3 rejected=0 rejectsListed=0 rejectsOmitted=0 written=3
+verification: counts 5/5 equal, edges sampled 5, checked 5, failures 0 (seed 122872121264439309)
+load#neptune#vertices: LOADED - load fake-load-1 totalRecords=10
+load#neptune#edges: LOADED - load fake-load-2 totalRecords=15
+load#neptune#verify: LOADED edgesChecked=5 edgesSampled=5 failures=0 labelsChecked=5
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$20[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m606[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 11: the entity-link chunk size comes from storage.load.entityLinkChunkSize[0m [90m0.026s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:631
+630:    assert(out.ok, out.toString)
+[7m631:    assertEquals(sizes.toList, List(1, 1, 1)) // three assignments, one per chunk[0m
+632:  }
+values are not the same
+[1m=> Obtained[0m
+List(
+  3
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  1,[0m
+[91m-  1,[0m
+[91m-  1[0m
+[92m+  3[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$21[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m631[0m[1m)[0m
+[32morg.scholarchain.storage.RepairR1Spec[0m: finished [90m1.046s[0m
+Test run [36morg.scholarchain.storage.RepairR1Spec[0m finished: [91m15 failed[0m, 0 ignored, 21 total [90m1.046s[0m
+Test run [36morg.scholarchain.storage.LoadServiceSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.LoadServiceSpec[0m.[91mload on the fakes: evidence objects, artifacts, entity links, graph, verification, ledger[0m [90m0.083s[0m java.util.NoSuchElementException: None.get
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m627[0m[90m)[0m
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m626[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.LoadServiceSpec.$init$$$anonfun$4[0m[1m([0m[1mLoadServiceSpec.scala[0m:[1m184[0m[1m)[0m
+[32morg.scholarchain.storage.LoadServiceSpec[0m: finished [90m1.325s[0m
+Test run [36morg.scholarchain.storage.LoadServiceSpec[0m finished: [91m1 failed[0m, 0 ignored, 17 total [90m1.325s[0m
+scale smoke: 550000 rows in 0.8 s
+Test run [36morg.scholarchain.storage.StreamingAndFileSpec[0m started
+[32morg.scholarchain.storage.StreamingAndFileSpec[0m: finished [90m-5.298s[0m
+Test run [36morg.scholarchain.storage.StreamingAndFileSpec[0m finished: 0 failed, 0 ignored, 7 total [90m-5.274s[0m
+[error] Failed: Total 217, Failed 20, Errors 0, Passed 197, Ignored 1
+[error] Failed tests:
+[error] 	org.scholarchain.storage.CypherReaderSpec
+[error] 	org.scholarchain.storage.NeptuneLoaderSpec
+[error] 	org.scholarchain.storage.RepairR1Spec
+[error] 	org.scholarchain.storage.S3VectorsAdapterSpec
+[error] 	org.scholarchain.storage.LoadServiceSpec
+[error] (storage / Test / test) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 16 s, completed Nov 20, 2026, 10:10:09 PM

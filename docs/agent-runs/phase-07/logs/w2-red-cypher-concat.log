@@ -1,0 +1,39 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.CypherReaderSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.CypherReaderSpec[0m.[91mthe reader answers like the graph it asks, through constant texts and parameters only[0m [90m0.207s[0m java.lang.IllegalStateException: a query text that is not a template: MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) WHERE id(e) = 'sc-edge:v1:r1-r2-all' RETURN id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, e.jointPublicationCount AS jointPublicationCount, e.firstCollaborationYear AS firstCollaborationYear, e.lastCollaborationYear AS lastCollaborationYear, e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, e.evidencePointer AS evidencePointer
+[1m    at [0m[1morg.scholarchain.storage.TemplateStubExecutor.run[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m92[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.rows[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m33[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.coauthorEdge[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m87[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$2[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m144[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.CypherReaderSpec[0m.[91mno query text ever contains a caller value; hostile values only reach the parameters[0m [90m0.008s[0m java.lang.IllegalStateException: a query text that is not a template: MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) WHERE id(e) = 'x' OR 1=1 //' RETURN id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, e.jointPublicationCount AS jointPublicationCount, e.firstCollaborationYear AS firstCollaborationYear, e.lastCollaborationYear AS lastCollaborationYear, e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, e.evidencePointer AS evidencePointer
+[1m    at [0m[1morg.scholarchain.storage.TemplateStubExecutor.run[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m92[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.rows[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m33[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.coauthorEdge[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m87[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m221[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$3[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m219[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.CypherReaderSpec[0m.[91mExecuteOpenCypherQuery: constant text, caller values only in the parameters string[0m [90m0.069s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala:354
+353:    assert(sent.head.parameters() == null) // no parameters: the field is not sent
+[7m354:    assertEquals(sent(1).openCypherQuery(), CypherTemplates.CoauthorEdgeById)[0m
+355:    assertEquals(ujson.read(sent(1).parameters()).obj("edgeId").str, evil)
+values are not the same
+[1m=> Obtained[0m
+MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) WHERE id(e) = 'R1' }) DETACH DELETE (n //' RETURN id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, e.jointPublicationCount AS jointPublicationCount, e.firstCollaborationYear AS firstCollaborationYear, e.lastCollaborationYear AS lastCollaborationYear, e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, e.evidencePointer AS evidencePointer
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) WHERE id(e) = $edgeId RETURN id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, e.jointPublicationCount AS jointPublicationCount, e.firstCollaborationYear AS firstCollaborationYear, e.lastCollaborationYear AS lastCollaborationYear, e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, e.evidencePointer AS evidencePointer[0m
+[92m+MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) WHERE id(e) = 'R1' }) DETACH DELETE (n //' RETURN id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, e.jointPublicationCount AS jointPublicationCount, e.firstCollaborationYear AS firstCollaborationYear, e.lastCollaborationYear AS lastCollaborationYear, e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, e.evidencePointer AS evidencePointer[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$8[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m354[0m[1m)[0m
+[32morg.scholarchain.storage.CypherReaderSpec[0m: finished [90m0.359s[0m
+Test run [36morg.scholarchain.storage.CypherReaderSpec[0m finished: [91m3 failed[0m, 0 ignored, 9 total [90m0.384s[0m
+[error] Failed: Total 9, Failed 3, Errors 0, Passed 6
+[error] Failed tests:
+[error] 	org.scholarchain.storage.CypherReaderSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 7 s, completed Nov 20, 2026, 6:42:41 PM

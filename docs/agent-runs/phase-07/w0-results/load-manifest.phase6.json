@@ -1,0 +1,532 @@
+{
+  "schemaVersion": 1,
+  "runId": "sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231",
+  "graphVersion": "spark-graph-v1",
+  "metricVersion": "spark-metrics-v1",
+  "runRoot": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231",
+  "note": "Lists what each store will load. The loaders are Phase 7; nothing was loaded by this run.",
+  "stores": {
+    "neptune": {
+      "format": "gremlin-csv",
+      "tables": [
+        {
+          "table": "neptune/vertices/researcher",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/vertices/researcher",
+          "format": "csv",
+          "rows": 241088,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [
+            "~id"
+          ],
+          "purpose": "vertex file, load first"
+        },
+        {
+          "table": "neptune/vertices/work",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/vertices/work",
+          "format": "csv",
+          "rows": 101964,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [
+            "~id"
+          ],
+          "purpose": "vertex file, load first"
+        },
+        {
+          "table": "neptune/edges/authored-by",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/edges/authored-by",
+          "format": "csv",
+          "rows": 575629,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [
+            "~id"
+          ],
+          "purpose": "edge file, load after the vertices"
+        },
+        {
+          "table": "neptune/edges/coauthor",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/edges/coauthor",
+          "format": "csv",
+          "rows": 2600504,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [
+            "~id"
+          ],
+          "purpose": "edge file, load after the vertices"
+        }
+      ]
+    },
+    "dynamodb": {
+      "format": "parquet",
+      "tables": [
+        {
+          "table": "metrics/type=collaboration",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=collaboration",
+          "format": "parquet",
+          "rows": 533910,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [
+            "nodeId",
+            "window"
+          ],
+          "purpose": "P, C, T, A, M, W per node and window"
+        },
+        {
+          "table": "metrics/type=bridge",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=bridge",
+          "format": "parquet",
+          "rows": 533910,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [
+            "nodeId",
+            "window"
+          ],
+          "purpose": "bridge measures per node and window"
+        },
+        {
+          "table": "metrics/type=kcore",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=kcore",
+          "format": "parquet",
+          "rows": 533910,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [
+            "nodeId",
+            "window"
+          ],
+          "purpose": "coreness per node and window"
+        },
+        {
+          "table": "metrics/type=temporal-comparison",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=temporal-comparison",
+          "format": "parquet",
+          "rows": 234591,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [
+            "nodeId",
+            "baselineWindow",
+            "targetWindow"
+          ],
+          "purpose": "baseline against target per node"
+        },
+        {
+          "table": "components/type=membership",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/components/type=membership",
+          "format": "parquet",
+          "rows": 966459,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [
+            "nodeId",
+            "window",
+            "scope"
+          ],
+          "purpose": "component of a node"
+        },
+        {
+          "table": "communities/type=membership",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/communities/type=membership",
+          "format": "parquet",
+          "rows": 966459,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [
+            "nodeId",
+            "window",
+            "scope"
+          ],
+          "purpose": "community of a node, for scope all and scope resolved"
+        },
+        {
+          "table": "communities/type=community",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/communities/type=community",
+          "format": "parquet",
+          "rows": 135654,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [
+            "communityId",
+            "window",
+            "scope"
+          ],
+          "purpose": "community size and edges, for scope all and scope resolved"
+        },
+        {
+          "table": "path-evidence/type=pair",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/path-evidence/type=pair",
+          "format": "parquet",
+          "rows": 50,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [
+            "pairId"
+          ],
+          "purpose": "benchmark path per pair"
+        }
+      ]
+    },
+    "s3Vectors": {
+      "format": "parquet",
+      "tables": [
+        {
+          "table": "semantic-summaries",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/semantic-summaries",
+          "format": "parquet",
+          "rows": 9550,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "summaryType"
+          ],
+          "keyColumns": [
+            "summaryId"
+          ],
+          "purpose": "text (column `text`) to embed; `contentHash`, `sourceIds` and the window go in vector metadata"
+        }
+      ]
+    },
+    "s3": {
+      "format": "parquet and csv",
+      "tables": [
+        {
+          "table": "nodes/type=researcher",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/nodes/type=researcher",
+          "format": "parquet",
+          "rows": 241088,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "nodes/type=work",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/nodes/type=work",
+          "format": "parquet",
+          "rows": 101964,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "nodes/type=venue",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/nodes/type=venue",
+          "format": "parquet",
+          "rows": 654,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "nodes/type=topic",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/nodes/type=topic",
+          "format": "parquet",
+          "rows": 1728,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "nodes/type=institution",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/nodes/type=institution",
+          "format": "parquet",
+          "rows": 34676,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "edges/type=authored",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/edges/type=authored",
+          "format": "parquet",
+          "rows": 575629,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "edges/type=has-topic",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/edges/type=has-topic",
+          "format": "parquet",
+          "rows": 227637,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "edges/type=affiliated-with",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/edges/type=affiliated-with",
+          "format": "parquet",
+          "rows": 280736,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "edges/type=coauthored-with",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/edges/type=coauthored-with",
+          "format": "parquet",
+          "rows": 2600504,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "metrics/type=collaboration",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=collaboration",
+          "format": "parquet",
+          "rows": 533910,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "components/type=membership",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/components/type=membership",
+          "format": "parquet",
+          "rows": 966459,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "components/type=component",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/components/type=component",
+          "format": "parquet",
+          "rows": 41649,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "components/type=summary",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/components/type=summary",
+          "format": "parquet",
+          "rows": 6,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "communities/type=membership",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/communities/type=membership",
+          "format": "parquet",
+          "rows": 966459,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "communities/type=community",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/communities/type=community",
+          "format": "parquet",
+          "rows": 135654,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "communities/type=cross-edges",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/communities/type=cross-edges",
+          "format": "parquet",
+          "rows": 1694610,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window",
+            "scope"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "communities/type=summary",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/communities/type=summary",
+          "format": "parquet",
+          "rows": 6,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "metrics/type=bridge",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=bridge",
+          "format": "parquet",
+          "rows": 533910,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "metrics/type=kcore",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=kcore",
+          "format": "parquet",
+          "rows": 533910,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "window"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "metrics/type=temporal-comparison",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/metrics/type=temporal-comparison",
+          "format": "parquet",
+          "rows": 234591,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "path-evidence/type=pair",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/path-evidence/type=pair",
+          "format": "parquet",
+          "rows": 50,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "path-evidence/type=step",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/path-evidence/type=step",
+          "format": "parquet",
+          "rows": 270,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "path-evidence/type=diameter",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/path-evidence/type=diameter",
+          "format": "parquet",
+          "rows": 1,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "semantic-summaries",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/semantic-summaries",
+          "format": "parquet",
+          "rows": 9550,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "summaryType"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "rejects",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/rejects",
+          "format": "parquet",
+          "rows": 3966,
+          "schemaVersion": 1,
+          "partitionedBy": [
+            "stage"
+          ],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "neptune/vertices/researcher",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/vertices/researcher",
+          "format": "csv",
+          "rows": 241088,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "neptune/vertices/work",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/vertices/work",
+          "format": "csv",
+          "rows": 101964,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "neptune/edges/authored-by",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/edges/authored-by",
+          "format": "csv",
+          "rows": 575629,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        },
+        {
+          "table": "neptune/edges/coauthor",
+          "path": "/home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/neptune/edges/coauthor",
+          "format": "csv",
+          "rows": 2600504,
+          "schemaVersion": 1,
+          "partitionedBy": [],
+          "keyColumns": [],
+          "purpose": "stored as written"
+        }
+      ]
+    }
+  },
+  "missingTables": []
+}

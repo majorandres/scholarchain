@@ -1,0 +1,124 @@
+diff --git a/datasets/dataset-manifest.yaml b/datasets/dataset-manifest.yaml
+index d3cde60..f1fbabc 100644
+--- a/datasets/dataset-manifest.yaml
++++ b/datasets/dataset-manifest.yaml
+@@ -28,11 +28,11 @@ sample_mode:
+     SCHOLARCHAIN_CONTACT_EMAIL: "optional; adds the Crossref mailto parameter; never printed or logged"
+     OPENALEX_API_KEY: "optional secret, read only by fetch_enrichment.py (tier-main fetch, phase 5); only checked for set or not set; never printed, logged or written"
+     SCHOLARCHAIN_OPENALEX_API_KEY: "optional secret (CLAUDE.md Security invariants); sent as a bearer header; never printed or logged"
+-    SCHOLARCHAIN_DATA_BUCKET: "name only; core's bucket variable (modules/core scholarchain.conf, key scholarchain.storage.dataBucket); used only in printed `aws s3 cp` commands; never run, its value is never printed when unset"
++    SCHOLARCHAIN_BUCKET_RAW: "name only; core's raw-snapshot bucket variable (modules/core scholarchain.conf, key scholarchain.storage.buckets.raw; replaces the removed single data bucket key); used only in printed `aws s3 cp` commands; never run, its value is never printed when unset"
+     SCHOLARCHAIN_PREFIX_RAW: "name only; core's raw prefix variable (key scholarchain.storage.prefixes.raw), default `raw/`; used in printed `aws s3 cp` commands"
+ 
+ s3_layout:
+-  raw: "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
++  raw: "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix><source>/<snapshot label>/ where <raw prefix> is SCHOLARCHAIN_PREFIX_RAW, default raw/ (core key scholarchain.storage.prefixes.raw). Samples use the same raw prefix with their sample snapshot labels; there is no separate samples prefix."
+   status: PROJECT-CHOSEN
+   sample_snapshot_labels: "dblp-synthetic-sample.2026-11-11 (PROJECT-CHOSEN label), dblp-real-sample.2026-11-11 (PROJECT-CHOSEN label), openalex-api.2026-11-11, crossref-api.2026-11-11, orcid-public-api-v3.0.2026-11-11"
+   tier_main_snapshot_labels: "openalex-api.tier-main.v1, crossref-api.tier-main.v1, orcid-public-api-v3.0.tier-main.v1 (decision E4 of phase 5; verbatim labels for provenance.snapshot, P4-3). Each dataset's tier_main_snapshot block holds the retrieval date, counts and sha256, PENDING until the human's fetch writes datasets/raw/fetch-receipt.json."
+@@ -82,10 +82,10 @@ datasets:
+       status: MEASURED
+       measured_by: "bytes: dblp_stream.sha256_file during every script run (equal to the human's P3-19 sizes); record counts: python3 -B datasets/scripts/count_dblp_venues.py on 2026-11-11, one pass, datasets/raw/dblp/2026-11-01/venue-counts-v2/dump_facts.json (13,073,341 records read in 236.2 s)"
+     s3_prefixes:
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp-2026-11-01.xml.gz, dblp-2023-06-28.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp.xml.2026-11-01/subsets/<tier>/dblp-<tier>.xml.bz2   (subset tiers cut by datasets/scripts/make_dblp_subsets.py after the human approves the venue list; human upload; not cut yet)"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>dblp/dblp-real-sample.2026-11-11/   (committed real sample; the label is PROJECT-CHOSEN)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp-2026-11-01.xml.gz, dblp-2023-06-28.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp.xml.2026-11-01/subsets/<tier>/dblp-<tier>.xml.bz2   (subset tiers cut by datasets/scripts/make_dblp_subsets.py after the human approves the venue list; human upload; not cut yet)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp-real-sample.2026-11-11/   (committed real sample; the label is PROJECT-CHOSEN)"
+     checksums:
+       value:
+         dblp-2026-11-01.xml.gz:
+@@ -181,9 +181,9 @@ datasets:
+       status: MEASURED
+       measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/openalex/works_sample.jsonl"
+     s3_prefixes:
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/<snapshot-label>/"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/openalex-api.2026-11-11/   (committed sample)"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>openalex/openalex-api.tier-main.v1/   (tier-main enrichment, works.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>openalex/<snapshot-label>/"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>openalex/openalex-api.2026-11-11/   (committed sample)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>openalex/openalex-api.tier-main.v1/   (tier-main enrichment, works.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
+     checksums:
+       value:
+         full_pull: "no upstream checksum exists for API responses (UNVERIFIED); record the sha256 of each stored batch file in the run manifest"
+@@ -276,9 +276,9 @@ datasets:
+       status: MEASURED
+       measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/crossref/works_sample.jsonl"
+     s3_prefixes:
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/<snapshot-label>/"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/crossref-api.2026-11-11/   (committed sample)"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>crossref/crossref-api.tier-main.v1/   (tier-main enrichment, works.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>crossref/<snapshot-label>/"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>crossref/crossref-api.2026-11-11/   (committed sample)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>crossref/crossref-api.tier-main.v1/   (tier-main enrichment, works.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
+     checksums:
+       value:
+         full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
+@@ -381,9 +381,9 @@ datasets:
+       status: MEASURED
+       measured_by: "datasets/raw/logs/requests.jsonl (bytes column) and wc -c on datasets/samples/orcid/records_sample.jsonl"
+     s3_prefixes:
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/<snapshot-label>/"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/orcid-public-api-v3.0.2026-11-11/   (committed sample)"
+-      - "s3://${SCHOLARCHAIN_DATA_BUCKET}/<raw prefix>orcid/orcid-public-api-v3.0.tier-main.v1/   (tier-main enrichment, records.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>orcid/<snapshot-label>/"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>orcid/orcid-public-api-v3.0.2026-11-11/   (committed sample)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>orcid/orcid-public-api-v3.0.tier-main.v1/   (tier-main enrichment, records.jsonl.gz; human upload after the A1 fetch; not uploaded by any script)"
+     checksums:
+       value:
+         full_pull: "no upstream checksum exists for API responses (UNVERIFIED)"
+diff --git a/datasets/scripts/download_dblp.sh b/datasets/scripts/download_dblp.sh
+index f88c614..7e721dd 100644
+--- a/datasets/scripts/download_dblp.sh
++++ b/datasets/scripts/download_dblp.sh
+@@ -51,21 +51,21 @@ while [ $# -gt 0 ]; do
+   shift
+ done
+ 
+-# The bucket is core's SCHOLARCHAIN_DATA_BUCKET and the raw prefix is SCHOLARCHAIN_PREFIX_RAW (default raw/).
+-# When the bucket variable is unset the placeholder text ${SCHOLARCHAIN_DATA_BUCKET} is printed literally and
++# The bucket is core's raw bucket SCHOLARCHAIN_BUCKET_RAW and the raw prefix is SCHOLARCHAIN_PREFIX_RAW (default raw/).
++# When the bucket variable is unset the placeholder text ${SCHOLARCHAIN_BUCKET_RAW} is printed literally and
+ # the human substitutes it. A value is printed only if the human set one. Commands are printed, never run.
+ # shellcheck disable=SC2016
+ print_plan() {
+   local bucket prefix
+-  bucket="${SCHOLARCHAIN_DATA_BUCKET:-}"
+-  [ -n "${bucket}" ] || bucket='${SCHOLARCHAIN_DATA_BUCKET}'
++  bucket="${SCHOLARCHAIN_BUCKET_RAW:-}"
++  [ -n "${bucket}" ] || bucket='${SCHOLARCHAIN_BUCKET_RAW}'
+   prefix="${SCHOLARCHAIN_PREFIX_RAW:-raw/}"
+   case "${prefix}" in */) ;; *) prefix="${prefix}/" ;; esac
+   local base="s3://${bucket}/${prefix}"
+   printf 'Snapshot label : %s (DROPS DOI 10.4230/dblp.xml.2026-11-01)\n' "${SNAPSHOT}"
+   printf 'Destination    : %s (gitignored)\n' "${DEST}"
+   printf 'Default mode   : plan only, nothing downloaded.\n'
+-  printf 'Upload (human, admin profile, separate terminal; bucket from SCHOLARCHAIN_DATA_BUCKET, raw prefix from SCHOLARCHAIN_PREFIX_RAW, default raw/):\n'
++  printf 'Upload (human, admin profile, separate terminal; bucket from SCHOLARCHAIN_BUCKET_RAW, raw prefix from SCHOLARCHAIN_PREFIX_RAW, default raw/):\n'
+   printf '  aws s3 cp %s/dblp.xml.gz %sdblp/%s/dblp.xml.gz\n' "${DEST}" "${base}" "${SNAPSHOT}"
+   printf '  aws s3 cp %s/dblp.dtd %sdblp/%s/dblp.dtd\n' "${DEST}" "${base}" "${SNAPSHOT}"
+   printf '  aws s3 cp datasets/samples/dblp/dblp_synthetic_sample.xml %sdblp/dblp-synthetic-sample.2026-11-11/dblp_synthetic_sample.xml\n' "${base}"
+diff --git a/datasets/scripts/validate_manifest.py b/datasets/scripts/validate_manifest.py
+index 3276400..79fd90e 100644
+--- a/datasets/scripts/validate_manifest.py
++++ b/datasets/scripts/validate_manifest.py
+@@ -228,10 +228,12 @@ def main():
+         return 1
+     mtext = mpath.read_text(encoding="utf-8")
+     old_var = "SCHOLARCHAIN_" + "RAW" + "_BUCKET"  # split so that a repository grep for the old name finds nothing
+-    if old_var in mtext:
+-        err("manifest mentions the retired bucket variable %s; use core's SCHOLARCHAIN_DATA_BUCKET (repair R-4)" % old_var)
+-    if "SCHOLARCHAIN_DATA_BUCKET" not in mtext:
+-        err("manifest does not name SCHOLARCHAIN_DATA_BUCKET (core's bucket variable)")
++    data_var = "SCHOLARCHAIN_" + "DATA" + "_BUCKET"  # retired by decision L4 (phase 07); split like old_var
++    for retired in (old_var, data_var):
++        if retired in mtext:
++            err("manifest mentions the retired bucket variable %s; use core's SCHOLARCHAIN_BUCKET_RAW (repair R-4, decision L4)" % retired)
++    if "SCHOLARCHAIN_BUCKET_RAW" not in mtext:
++        err("manifest does not name SCHOLARCHAIN_BUCKET_RAW (core's raw bucket variable)")
+     for k in ("manifest_version", "sample_mode", "datasets", "samples", "namespaces"):
+         if not nonempty(m.get(k)):
+             err("manifest: missing top-level '%s'" % k)

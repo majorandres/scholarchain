@@ -1,0 +1,2005 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/README.md modules/storage/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/README.md	2026-11-20 23:19:48.926015741 -0600
++++ modules/storage/README.md	2026-11-20 22:11:25.964644992 -0600
+@@ -52,6 +52,24 @@
+ `load#neptune#vertices`, `load#neptune#edges`, `load#neptune#verify`, `load#run`. The ER guard record is
+ `run_id = table#EntityLinkCache`, `stage = er-run`.
+ 
++Repair 01 (wave R1) rules of the loader:
++
++- The loader's manifest is `<graph prefix>run=<id>/loader-run-manifest.json`, never Spark's `run-manifest.json`. A
++  conflict on it fails the stage. Prefixes come from `storage.prefixes.graph` and `.reports` (a trailing `/` is
++  handled once, in `ObjectKeys.purposeSegment`).
++- Only the latest attempt of a stage decides: SUCCEEDED skips, FAILED or RUNNING is REFUSED (use `--reload`). The
++  ledger is read with one page of `storage.load.ledgerPageSize`; more records than that refuses the stage.
++- A manifest with `allInvariantsHold` not `true`, or a non-zero `invariantFailures` value, is refused by `plan` and
++  `load`. Before each `StartLoaderJob` the files under the prefix must equal the manifest's files by name and size.
++- The ledger stage is created before `StartLoaderJob` and carries the loader run ID (`loadMainId`); the Neptune load
++  ID is added when the stage ends. A start that finds another loader's record refuses the stage, a finish that does
++  not move a RUNNING record fails it.
++- Rejected entity links: at most `storage.load.rejectListCap` lines, then `{"truncated":true,"omitted":N}`, in
++  `<reports prefix>run=<id>/rejected-entity-links-<stage>.jsonl` (create-only, never read first). Any reject fails
++  the stage and the ER guard. Chunks of `storage.load.entityLinkChunkSize`; verification sample
++  `storage.load.verifySample`; `GetVectors` batch `storage.batch.getVectors`.
++- `mention_key` also holds work entities (r4: 888,493 mentions plus 180,817 works). The name is fixed by Terraform.
++
+ ## Neptune (phase-07 L6)
+ 
+ - Order and settings: a vertices job, then an edges job, each its own `StartLoaderJob`: `format=csv`,
+@@ -71,7 +89,9 @@
+   edges to every supporting work of the record.
+ - `GraphReader` has no write method, every query is a constant text from `CypherTemplates`, and caller values go
+   only in the `parameters` JSON. A label or hop count cannot be a parameter, so labels come from the core
+-  `graphLabel` allowlist and there is one constant text per hop count `1..algorithms.bridge.maxPathLength`.
++  `graphLabel` allowlist and there is one constant text per hop count `1..algorithms.bridge.maxPathLength`. Each
++  text is an explicit chain of exactly h `COAUTHORED_WITH` relationships with `window` tested on every one, and
++  `boundedPath` runs hop counts 1, 2, ... k and stops at the first answer (no `*1..k`, no `ORDER BY length(p)`).
+ - Unresolved mentions have no AuthorMention vertex: a `COAUTHORED_WITH` endpoint can be an `sc-mention:` ID, which
+   is a `Researcher` vertex. `SUPPORTED_BY` needs `TextChunk` nodes and comes in Phase 8.
+ - The file-backed graph (`FileGraph`) refuses what Neptune would (arrays and cardinalities on edges, ragged rows,
+@@ -91,7 +111,7 @@
+   dimension equal to `embedding.dimension`. The deployed dimension is 1024 (Terraform `dimension`, decision T9); the
+   validator takes the configured value, and `S3VectorsBackend.preflight` compares every deployed index with it
+   (`GetIndex`: dimension, float32, non-filterable keys `textS3Uri` and `textHash`).
+-- Before each batch `GetVectors` reads the existing keys (100 per call, a parameter): same `textHash` and
++- Before each batch `GetVectors` reads the existing keys (`storage.batch.getVectors`, default 100, validated 1..100; the service limit is unverified): same `textHash` and
+   `embeddingModel` skips, other text is rejected ("key reused with different text") unless a replace reason is
+   given. Batches of at most `storage.batch.s3VectorsPut` (500) vectors and 20 MiB. Throttling, 5xx and timeouts
+   are retried with exponential backoff and jitter; the rest goes to the rejected list
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/aws/S3VectorsBackend.scala modules/storage/src/main/scala/org/scholarchain/storage/aws/S3VectorsBackend.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/aws/S3VectorsBackend.scala	2026-11-20 23:19:48.927643215 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/aws/S3VectorsBackend.scala	2026-11-20 22:10:32.272125108 -0600
+@@ -242,7 +242,7 @@
+       VectorIndexNames.all(cfg.storage.vectorIndexes),
+       new VectorValidator(cfg.embedding.dimension),
+       cfg.storage.batch.s3VectorsPut,
+-      VectorLimits.DefaultGetBatch,
++      cfg.storage.batch.getVectors,
+       retry,
+       AwsErrors.isTransient
+     )
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala	2026-11-20 23:19:48.927695196 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala	2026-11-20 22:10:30.588804903 -0600
+@@ -94,27 +94,44 @@
+       toResearcherId: String,
+       window: String,
+       maxHops: Int
+-  ): Option[GraphPath] =
+-    rows(templates.path(fromResearcherId, toResearcherId, window, maxHops)).headOption.map { r =>
+-      def ids(n: String): List[String] = r.get(n) match {
+-        case Some(ujson.Arr(items)) =>
+-          items.toList.map {
+-            case ujson.Str(s) => s
+-            case other => throw new MalformedItem("column " + n + " has a non-string: " + other)
+-          }
+-        case other => throw new MalformedItem("column " + n + " is not a list: " + other)
+-      }
+-      val researchers = ids("researcherIds")
+-      val edgeIds = ids("edgeIds")
+-      if (researchers.size != edgeIds.size + 1)
+-        throw new MalformedItem(
+-          "path has " + researchers.size + " nodes and " + edgeIds.size + " edges"
+-        )
+-      GraphPath(
+-        researchers,
+-        edgeIds.map(i =>
+-          coauthorEdge(i).getOrElse(throw new MalformedItem("path edge " + i + " is not readable"))
+-        )
++  ): Option[GraphPath] = {
++    if (maxHops < 1 || maxHops > templates.maxPathLength)
++      throw new MalformedItem(
++        "maxHops must be 1 to " + templates.maxPathLength + ", was " + maxHops
+       )
++    // Search by increasing depth: the template for 1 hop, then 2, ... up to maxHops, and stop at
++    // the first one that returns a path. That path is a shortest one, and no query ever
++    // enumerates the paths of every length at once.
++    var hops = 1
++    var found: Option[GraphPath] = None
++    while (found.isEmpty && hops <= maxHops) {
++      found = rows(templates.path(fromResearcherId, toResearcherId, window, hops)).headOption
++        .map(toPath)
++      hops += 1
+     }
++    found
++  }
++
++  private def toPath(r: Map[String, ujson.Value]): GraphPath = {
++    def ids(n: String): List[String] = r.get(n) match {
++      case Some(ujson.Arr(items)) =>
++        items.toList.map {
++          case ujson.Str(s) => s
++          case other => throw new MalformedItem("column " + n + " has a non-string: " + other)
++        }
++      case other => throw new MalformedItem("column " + n + " is not a list: " + other)
++    }
++    val researchers = ids("researcherIds")
++    val edgeIds = ids("edgeIds")
++    if (researchers.size != edgeIds.size + 1)
++      throw new MalformedItem(
++        "path has " + researchers.size + " nodes and " + edgeIds.size + " edges"
++      )
++    GraphPath(
++      researchers,
++      edgeIds.map(i =>
++        coauthorEdge(i).getOrElse(throw new MalformedItem("path edge " + i + " is not readable"))
++      )
++    )
++  }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala	2026-11-20 23:19:48.927746720 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala	2026-11-20 22:10:30.969725058 -0600
+@@ -59,17 +59,18 @@
+   def authoredWorks(researcherId: String): OpenCypherQuery =
+     OpenCypherQuery(AuthoredWorks, Map("researcherId" -> text(researcherId)))
+ 
+-  /** The template for exactly `maxHops` as the longest path. One constant text per hop count. */
++  /** The template for the paths of exactly `hops` relationships. One constant text per hop count.
++    */
+   def path(
+       fromResearcherId: String,
+       toResearcherId: String,
+       window: String,
+-      maxHops: Int
++      hops: Int
+   ): OpenCypherQuery =
+     OpenCypherQuery(
+       pathText.getOrElse(
+-        maxHops,
+-        throw new MalformedItem("maxHops must be 1 to " + maxPathLength + ", was " + maxHops)
++        hops,
++        throw new MalformedItem("hops must be 1 to " + maxPathLength + ", was " + hops)
+       ),
+       Map(
+         "fromId" -> text(fromResearcherId),
+@@ -138,14 +139,25 @@
+     "MATCH (r:Researcher)-[:AUTHORED]->(w:Work) WHERE id(r) = $researcherId " +
+       "RETURN id(w) AS workId ORDER BY workId"
+ 
+-  /** The variable-length bound is part of the text, so each hop count is its own constant. */
+-  private def pathTemplate(hops: Int): String =
+-    "MATCH p = (a:Researcher)-[:COAUTHORED_WITH*1.." + hops + "]-(b:Researcher) " +
+-      "WHERE id(a) = $fromId AND id(b) = $toId " +
+-      "AND ALL(r IN relationships(p) WHERE r.window = $window) " +
+-      "RETURN [n IN nodes(p) | id(n)] AS researcherIds, " +
+-      "[r IN relationships(p) | id(r)] AS edgeIds " +
+-      "ORDER BY length(p) LIMIT 1"
++  /** The paths of EXACTLY `hops` relationships, written as an explicit chain (no `*1..k` and no
++    * `ORDER BY length(p)`, which would make Neptune enumerate every path before it picks one).
++    * Every relationship `r1..rN` is tested against `$window`. The reader asks for 1, 2, ... k hops
++    * in that order and stops at the first answer, so the shortest path is the one it returns. Each
++    * hop count is its own constant text.
++    */
++  private def pathTemplate(hops: Int): String = {
++    val nodeVars = "a" :: (1 until hops).map("n" + _).toList ::: List("b")
++    val chain = (1 to hops)
++      .map { i =>
++        val to = if (i == hops) "(b:Researcher)" else "(n" + i + ":Researcher)"
++        "-[r" + i + ":COAUTHORED_WITH]-" + to
++      }
++      .mkString("(a:Researcher)", "", "")
++    val windows = (1 to hops).map(i => "r" + i + ".window = $window").mkString(" AND ")
++    "MATCH " + chain + " WHERE id(a) = $fromId AND id(b) = $toId AND " + windows + " " +
++      "RETURN [" + nodeVars.map("id(" + _ + ")").mkString(", ") + "] AS researcherIds, [" +
++      (1 to hops).map("id(r" + _ + ")").mkString(", ") + "] AS edgeIds LIMIT 1"
++  }
+ 
+   /** Words that would write. No template may contain one. */
+   val WriteWords: List[String] =
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala	2026-11-20 23:19:48.927843113 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala	2026-11-20 22:10:29.840683087 -0600
+@@ -80,6 +80,48 @@
+   final case class IllegalTransition(current: Option[LedgerRecord]) extends FinishResult
+ }
+ 
++/** What a caller may do with a [[StartResult]]. A stage is started by this process only when the
++  * record was created now, or when it is the caller's own RUNNING record (a `PutItem` that was
++  * committed, whose response was lost, and that was then retried and found its own item).
++  */
++object LedgerStart {
++
++  /** Attribute that holds the ID of the loader run (one per `LoadMain` run) that created a stage.
++    */
++  val OwnerAttr = "loadMainId"
++
++  /** `None`: this process owns the stage and may go on. `Some(reason)`: refuse the stage. */
++  def refusal(result: StartResult, stage: String, owner: Option[String]): Option[String] =
++    result match {
++      case StartResult.Started(_)             => None
++      case StartResult.AlreadyExists(current) =>
++        val mine = owner.isDefined && current.status == RunStatus.Running &&
++          current.attributes.get(OwnerAttr) == owner
++        if (mine) None
++        else
++          Some(
++            "ledger stage " + stage + " already exists for this run (" + current.status.wire +
++              current.attributes
++                .get(OwnerAttr)
++                .map(o => ", started by loader run " + o)
++                .getOrElse("") +
++              ")"
++          )
++    }
++
++  /** `Some(reason)` when the record was not RUNNING, so the result was not recorded. */
++  def finishProblem(result: FinishResult, stage: String): Option[String] =
++    result match {
++      case FinishResult.Finished(_)                => None
++      case FinishResult.IllegalTransition(current) =>
++        Some(
++          "ledger stage " + stage + " is " + current
++            .map(_.status.wire)
++            .getOrElse("absent") + ", not RUNNING, so its result was not recorded"
++        )
++    }
++}
++
+ object LedgerStages {
+ 
+   /** `base` for attempt 1, `base#attemptN` for later attempts (a `--reload` after a failure). */
+@@ -91,13 +133,16 @@
+   /** Creates a RUNNING record with `attribute_not_exists`. Never overwrites. */
+   def start(runId: String, stage: String, attributes: Map[String, String]): StartResult
+ 
+-  /** RUNNING to SUCCEEDED or FAILED, under the condition `status = RUNNING`. */
++  /** RUNNING to SUCCEEDED or FAILED, under the condition `status = RUNNING`. `attributes` are added
++    * to the record (for example the Neptune load ID, known only after the stage started).
++    */
+   def finish(
+       runId: String,
+       stage: String,
+       status: RunStatus,
+       counts: Map[String, Long],
+-      error: Option[String]
++      error: Option[String],
++      attributes: Map[String, String] = Map.empty
+   ): FinishResult
+ 
+   def get(runId: String, stage: String): Option[LedgerRecord]
+@@ -174,16 +219,19 @@
+       stage: String,
+       status: RunStatus,
+       counts: Map[String, Long],
+-      error: Option[String]
++      error: Option[String],
++      attributes: Map[String, String] = Map.empty
+   ): FinishResult = {
+     if (!status.isTerminal)
+       throw new MalformedItem("finish needs SUCCEEDED or FAILED, not " + status.wire)
+     RunLedgerItems.requireNames(counts.keys)
++    RunLedgerItems.requireNames(attributes.keys)
+     val set: Item = Map[String, Attr](
+       "status" -> Attr.S(status.wire),
+       "finished_at" -> Attr.S(clock().toString)
+     ) ++ error.map(e => "error" -> (Attr.S(e): Attr)) ++
+-      counts.map { case (k, v) => (RunLedgerItems.CountPrefix + k) -> (Attr.N(v): Attr) }
++      counts.map { case (k, v) => (RunLedgerItems.CountPrefix + k) -> (Attr.N(v): Attr) } ++
++      attributes.map { case (k, v) => (RunLedgerItems.AttrPrefix + k) -> (Attr.S(v): Attr) }
+     val key = Key(runId, stage)
+     table.update(key, set, Map("status" -> Attr.S(RunStatus.Running.wire))) match {
+       case UpdateOutcome.Updated =>
+@@ -252,6 +300,8 @@
+   }
+ 
+   def toItem(e: EntityLinkEntry): Item = Map(
++    // mention_key also holds work entities (r4: 888,493 mentions plus 180,817 works); the
++    // attribute name is defined by Terraform and stays.
+     "mention_key" -> Attr.S(e.mentionKey),
+     "er_run_id" -> Attr.S(e.erRunId),
+     "canonical_id" -> Attr.S(e.canonicalId),
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileSource.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/FileSource.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileSource.scala	2026-11-20 23:19:48.928218489 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/FileSource.scala	2026-11-20 22:02:20.572051510 -0600
+@@ -32,6 +32,34 @@
+         }
+     }
+ 
++  /** Every file under the prefix with its size in bytes, as `(uri, size)` sorted by URI. A Neptune
++    * bulk load reads every object under a prefix, so the loader compares this listing with the
++    * manifest before it starts a job.
++    */
++  def listSized(prefixUri: String): List[(String, Long)] =
++    UriFileSource.parse(prefixUri) match {
++      case UriFileSource.S3(bucket, key) =>
++        objects
++          .list(bucket, key, Int.MaxValue)
++          .filterNot(_.key.endsWith("/"))
++          .map(e => ("s3://" + bucket + "/" + e.key, e.sizeBytes))
++          .sortBy(_._1)
++      case UriFileSource.Local(path) =>
++        if (Files.isRegularFile(path)) List((path.toUri.toString, Files.size(path)))
++        else if (!Files.isDirectory(path)) Nil
++        else {
++          val s = Files.walk(path)
++          try
++            s.iterator()
++              .asScala
++              .filter(Files.isRegularFile(_))
++              .map(p => (p.toUri.toString, Files.size(p)))
++              .toList
++              .sortBy(_._1)
++          finally s.close()
++        }
++    }
++
+   def open(uri: String): InputStream =
+     UriFileSource.parse(uri) match {
+       case UriFileSource.S3(bucket, key) =>
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/Items.scala modules/storage/src/main/scala/org/scholarchain/storage/Items.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/Items.scala	2026-11-20 23:19:48.928614418 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Items.scala	2026-11-20 22:01:40.096604961 -0600
+@@ -65,6 +65,8 @@
+ /** The five table shapes, identical to the defaults of `infra/terraform/modules/dynamodb`. */
+ object TableSchemas {
+   val RunLedger: TableSchema = TableSchema("RunLedger", "run_id", Some("stage"), None, Nil)
++  // mention_key also holds work entities: r4 has 888,493 mention assignments plus 180,817 work
++  // assignments, 1,069,310 rows in all. The name is fixed by Terraform, so it is not renamed.
+   val EntityLinkCache: TableSchema = TableSchema("EntityLinkCache", "mention_key", None, None, Nil)
+   val QuerySession: TableSchema =
+     TableSchema("QuerySession", "session_id", None, Some("expires_at"), Nil)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala	2026-11-20 23:19:48.928694574 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala	2026-11-20 22:10:31.277725070 -0600
+@@ -93,15 +93,22 @@
+     }
+   }
+ 
+-  /** Runs one command and returns the exit code. `out` receives every line. For tests. */
+-  def run(args: List[String], environment: Map[String, String], out: String => Unit): Int =
++  /** Runs one command and returns the exit code. `out` receives every line. For tests. `adjust`
++    * changes the loaded configuration (a test sets, for example, a small reject cap).
++    */
++  def run(
++      args: List[String],
++      environment: Map[String, String],
++      out: String => Unit,
++      adjust: ScholarChainConfig => ScholarChainConfig = identity
++  ): Int =
+     try {
+       val (cmd, opts, flags) = parse(args)
+       val manifest = opts.getOrElse("--manifest", throw new Usage("--manifest is required"))
+       val fakeDir = opts.get("--fake").map(Paths.get(_))
+       if (cmd == "plan" && (opts.contains("--stores") || opts.contains("--fake") || flags.nonEmpty))
+         throw new Usage("plan takes only --manifest and --er")
+-      val cfg = configFor(environment, fakeDir.isDefined)
++      val cfg = adjust(configFor(environment, fakeDir.isDefined))
+       cmd match {
+         case "plan" =>
+           // plan reads files only. A throw-away environment over an empty in-memory object store
+@@ -116,7 +123,7 @@
+             .filter(_.nonEmpty)
+             .toSet
+           if (stores.isEmpty) throw new Usage("--stores is empty")
+-          val sample = opts.get("--sample").map(_.toInt).getOrElse(200)
++          val sample = opts.get("--sample").map(_.toInt).getOrElse(cfg.storage.load.verifySample)
+           if (sample < 1) throw new Usage("--sample must be at least 1")
+           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
+           val svc = new LoadService(env, out)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadManifest.scala modules/storage/src/main/scala/org/scholarchain/storage/LoadManifest.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadManifest.scala	2026-11-20 23:19:48.928760787 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/LoadManifest.scala	2026-11-20 22:10:28.837483048 -0600
+@@ -101,6 +101,34 @@
+       case _                  => fail("stores." + store + ".files is missing")
+     }
+ 
++  /** An export whose invariants did not all hold is never loaded (phase-07 repair 01, finding 5).
++    * `allInvariantsHold` must be the JSON value `true`. A missing field, any other value, or a
++    * non-zero (or non-numeric) value in `invariantFailures` refuses the manifest, naming the keys.
++    */
++  private def checkInvariants(root: Fields): Unit = {
++    val failing: List[String] = root.get("invariantFailures") match {
++      case Some(o: ujson.Obj) =>
++        o.value.toList.collect {
++          case (k, ujson.Num(d)) if d != 0.0        => k + "=" + ujson.write(ujson.Num(d))
++          case (k, v) if !v.isInstanceOf[ujson.Num] => k + "=" + ujson.write(v)
++        }
++      case None    => Nil
++      case Some(_) => List("invariantFailures is not an object")
++    }
++    if (failing.nonEmpty)
++      fail("invariants failed in the export: " + failing.sorted.mkString(", "))
++    root.get("allInvariantsHold") match {
++      case Some(ujson.True)  => ()
++      case Some(ujson.False) =>
++        fail("allInvariantsHold is false; the export is not loaded")
++      case other =>
++        fail(
++          "field allInvariantsHold is " + other.map(ujson.write(_)).getOrElse("missing") +
++            ", not true; the export is not loaded"
++        )
++    }
++  }
++
+   /** Parses and checks the structure. File contents are checked by [[LoadManifestCheck]]. */
+   def parse(text: String): LoadManifest = {
+     val root = obj(
+@@ -118,6 +146,7 @@
+             ", expected " + SupportedSchemaVersion
+         )
+     }
++    checkInvariants(root)
+     val stores = obj(root.getOrElse("stores", fail("no stores")), "stores")
+     val neptuneObj = obj(stores.getOrElse("neptune", fail("no stores.neptune")), "stores.neptune")
+     val order = neptuneObj.get("loadOrder") match {
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala	2026-11-20 23:19:48.928871482 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala	2026-11-20 22:10:31.911325094 -0600
+@@ -77,10 +77,25 @@
+   * EntityLinkCache, (3) Neptune vertices then edges, (4) verification, (5) RunLedger. Every write
+   * is idempotent or refuses. A second load of the same run is a no-op unless `reload`.
+   */
+-final class LoadService(env: LoadEnv, out: String => Unit) {
++final class LoadService(
++    env: LoadEnv,
++    out: String => Unit,
++    /** One ID per `LoadMain` run. Every ledger stage this run creates carries it
++      * ([[LedgerStart.OwnerAttr]]), so a retried `start` that finds its own record is told apart
++      * from a stage that another loader created.
++      */
++    val loadMainId: String = java.util.UUID.randomUUID().toString
++) {
+   // lazy: `plan` has no stores and never touches the ledger
+   private lazy val ledger = env.ports.runLedger
+   private val ExportRoot = "export/"
++  private val loadCfg = env.cfg.storage.load
++
++  /** `storage.prefixes.graph` and `storage.prefixes.reports` as one segment each (one place for the
++    * trailing `/`).
++    */
++  private lazy val graphPrefix = ObjectKeys.purposeSegment(env.cfg.storage.prefixes.graph)
++  private lazy val reportsPrefix = ObjectKeys.purposeSegment(env.cfg.storage.prefixes.reports)
+ 
+   /** The manifest, the run root URI (the manifest's directory) and the sha256 of the manifest. */
+   def readManifest(manifestUri: String): (LoadManifest, String, String) = {
+@@ -114,11 +129,12 @@
+     out(
+       "store s3: " + m.s3.size + " evidence objects (" + evBytes + " bytes) to " + graphBucket +
+         " under " + ObjectKeys.runKey(
+-          "graph",
++          graphPrefix,
+           m.runId,
+           "export/evidence/coauthor"
+         ) + "/..., plus " +
+-        "graph/run=.../" + ObjectRunManifest.FileName + "; semantic text objects are Phase 8"
++        ObjectKeys.runKey(graphPrefix, m.runId, ObjectRunManifest.LoaderFileName) +
++        "; semantic text objects are Phase 8"
+     )
+     out("store dynamodb:")
+     out(
+@@ -225,14 +241,10 @@
+     if (ran + failed > 0) {
+       // (5) the run record: one line for the whole invocation
+       val stage = nextStage(m.runId, LoadStages.Run, reload = true)
+-      ledger.start(
+-        m.runId,
+-        stage,
+-        Map("stores" -> opts.stores.toList.sorted.mkString(","), "reload" -> opts.reload.toString)
+-      )
+-      ledger.finish(
++      val problem = record(
+         m.runId,
+         stage,
++        Map("stores" -> opts.stores.toList.sorted.mkString(","), "reload" -> opts.reload.toString),
+         if (failed == 0) RunStatus.Succeeded else RunStatus.Failed,
+         Map(
+           "stagesLoaded" -> ran.toLong,
+@@ -249,10 +261,32 @@
+               .take(1000)
+           )
+       )
++      problem.foreach(p => add(StageResult(stage, StageStatus.Failed, Map.empty, Some(p))))
+     }
+     LoadOutcome(results.toList)
+   }
+ 
++  /** A ledger record written in one step (start, then finish), for the run record and the guard.
++    * `Some(problem)` when the start was refused or the finish did not move a RUNNING record.
++    */
++  private def record(
++      runId: String,
++      stage: String,
++      attrs: Map[String, String],
++      status: RunStatus,
++      counts: Map[String, Long],
++      error: Option[String]
++  ): Option[String] =
++    LedgerStart.refusal(
++      ledger.start(runId, stage, attrs + (LedgerStart.OwnerAttr -> loadMainId)),
++      stage,
++      Some(loadMainId)
++    ) match {
++      case Some(reason) => Some(reason)
++      case None         =>
++        LedgerStart.finishProblem(ledger.finish(runId, stage, status, counts, error), stage)
++    }
++
+   private def describe(r: StageResult): String =
+     r.stage + ": " + r.status.toString.toUpperCase + r.message.map(" - " + _).getOrElse("") +
+       (if (r.counts.isEmpty) ""
+@@ -268,14 +302,32 @@
+   private def attemptNumber(base: String, stage: String): Int =
+     if (stage == base) 1 else stage.drop((base + "#attempt").length).toInt
+ 
+-  private def existing(runId: String, base: String): List[LedgerRecord] =
+-    ledger
+-      .stages(runId, 1000)
+-      .filter(r =>
+-        r.stage == base || (r.stage.startsWith(base + "#attempt") && r.stage
+-          .drop((base + "#attempt").length)
+-          .forall(_.isDigit))
++  private def isAttemptOf(base: String, stage: String): Boolean = {
++    val suffix = stage.drop((base + "#attempt").length)
++    stage == base || (stage.startsWith(base + "#attempt") && suffix.nonEmpty &&
++      suffix.length <= 9 && suffix.forall(_.isDigit))
++  }
++
++  /** Raised when the ledger holds more records for the run than one page, so the attempts could not
++    * all be seen. A stage name is never reused on a partial view.
++    */
++  private final class LedgerPageFull(msg: String) extends IllegalStateException(msg)
++
++  /** Every ledger record of the run that belongs to `base`. The port reads one page of
++    * `storage.load.ledgerPageSize` records and has no continuation key, so a run with more records
++    * than that is refused instead of being read partially (one more record is requested to tell
++    * "exactly full" from "more").
++    */
++  private def existing(runId: String, base: String): List[LedgerRecord] = {
++    val page = loadCfg.ledgerPageSize
++    val all = ledger.stages(runId, page + 1)
++    if (all.size > page)
++      throw new LedgerPageFull(
++        "the RunLedger holds more than " + page + " records for run " + runId +
++          " (storage.load.ledgerPageSize); the attempts cannot all be read, so no stage name is reused"
+       )
++    all.filter(r => isAttemptOf(base, r.stage))
++  }
+ 
+   private def nextStage(runId: String, base: String, reload: Boolean): String = {
+     val ex = existing(runId, base)
+@@ -283,21 +335,31 @@
+     else LedgerStages.attempt(base, ex.map(r => attemptNumber(base, r.stage)).max + 1)
+   }
+ 
+-  private def resolve(runId: String, base: String, reload: Boolean): Plan = {
+-    val ex = existing(runId, base)
+-    if (ex.isEmpty) RunStage(base)
+-    else if (reload) RunStage(nextStage(runId, base, reload))
+-    else if (ex.exists(_.status == RunStatus.Succeeded)) SkipStage
+-    else
+-      RefuseStage(
+-        "an earlier attempt is " + ex.map(r => r.stage + " " + r.status.wire).mkString(", ") +
+-          "; run with --reload to redo it (every write is idempotent)"
+-      )
+-  }
++  /** Only the LATEST attempt decides. Skip when it SUCCEEDED. When it FAILED or is still RUNNING,
++    * refuse with the `--reload` message. Never reuse a stage name.
++    */
++  private def resolve(runId: String, base: String, reload: Boolean): Plan =
++    try {
++      val ex = existing(runId, base)
++      if (ex.isEmpty) RunStage(base)
++      else {
++        val latest = ex.maxBy(r => attemptNumber(base, r.stage))
++        if (reload) RunStage(LedgerStages.attempt(base, attemptNumber(base, latest.stage) + 1))
++        else if (latest.status == RunStatus.Succeeded) SkipStage
++        else
++          RefuseStage(
++            "the latest attempt is " + latest.stage + " " + latest.status.wire +
++              "; run with --reload to redo it (every write is idempotent)"
++          )
++      }
++    } catch { case e: LedgerPageFull => RefuseStage(e.getMessage) }
+ 
+-  /** Starts the stage, runs `body`, records the end. An exception becomes a FAILED stage. */
++  /** Creates the ledger stage, runs `body`, records the end. An exception becomes a FAILED stage.
++    * The stage goes on only when this process started it ([[LedgerStart.refusal]]), and a finish
++    * that did not move a RUNNING record makes the stage FAILED, never LOADED.
++    */
+   private def runStage(runId: String, base: String, reload: Boolean, attrs: Map[String, String])(
+-      body: => (Map[String, Long], Option[String])
++      body: String => (Map[String, Long], Option[String])
+   ): StageResult =
+     resolve(runId, base, reload) match {
+       case SkipStage =>
+@@ -309,22 +371,46 @@
+         )
+       case RefuseStage(reason) => StageResult(base, StageStatus.Refused, Map.empty, Some(reason))
+       case RunStage(stage)     =>
+-        ledger.start(runId, stage, attrs)
+-        try {
+-          val (counts, problem) = body
+-          problem match {
+-            case None =>
+-              ledger.finish(runId, stage, RunStatus.Succeeded, counts, None)
+-              StageResult(stage, StageStatus.Loaded, counts, None)
+-            case Some(p) =>
+-              ledger.finish(runId, stage, RunStatus.Failed, counts, Some(p.take(1000)))
+-              StageResult(stage, StageStatus.Failed, counts, Some(p))
+-          }
+-        } catch {
+-          case NonFatal(e) =>
+-            val msg = e.getClass.getSimpleName + ": " + e.getMessage
+-            ledger.finish(runId, stage, RunStatus.Failed, Map.empty, Some(msg.take(1000)))
+-            StageResult(stage, StageStatus.Failed, Map.empty, Some(msg))
++        LedgerStart.refusal(
++          ledger.start(runId, stage, attrs + (LedgerStart.OwnerAttr -> loadMainId)),
++          stage,
++          Some(loadMainId)
++        ) match {
++          case Some(reason) => StageResult(stage, StageStatus.Refused, Map.empty, Some(reason))
++          case None         =>
++            def finish(status: RunStatus, counts: Map[String, Long], err: Option[String]) =
++              LedgerStart.finishProblem(
++                ledger.finish(runId, stage, status, counts, err.map(_.take(1000))),
++                stage
++              )
++            try {
++              val (counts, problem) = body(stage)
++              problem match {
++                case None =>
++                  finish(RunStatus.Succeeded, counts, None) match {
++                    case None    => StageResult(stage, StageStatus.Loaded, counts, None)
++                    case Some(p) => StageResult(stage, StageStatus.Failed, counts, Some(p))
++                  }
++                case Some(p) =>
++                  val extra = finish(RunStatus.Failed, counts, Some(p))
++                  StageResult(
++                    stage,
++                    StageStatus.Failed,
++                    counts,
++                    Some(p + extra.map("; " + _).getOrElse(""))
++                  )
++              }
++            } catch {
++              case NonFatal(e) =>
++                val msg = e.getClass.getSimpleName + ": " + e.getMessage
++                val extra = finish(RunStatus.Failed, Map.empty, Some(msg))
++                StageResult(
++                  stage,
++                  StageStatus.Failed,
++                  Map.empty,
++                  Some(msg + extra.map("; " + _).getOrElse(""))
++                )
++            }
+         }
+     }
+ 
+@@ -336,8 +422,9 @@
+       LoadStages.S3Evidence,
+       reload,
+       Map("bucket" -> env.cfg.storage.buckets.graph)
+-    ) {
+-      val writer = new RunObjectWriter(env.objects, env.cfg.storage.buckets.graph, "graph", m.runId)
++    ) { _ =>
++      val writer =
++        new RunObjectWriter(env.objects, env.cfg.storage.buckets.graph, graphPrefix, m.runId)
+       m.s3.foreach { e =>
+         val in = env.files.open(UriFileSource.child(root, e.path))
+         val bytes = try in.readAllBytes()
+@@ -357,8 +444,19 @@
+           )
+         )
+       else {
+-        writer.writeManifest(LoadManifest.FileName) match {
+-          case Right(_) => (counts, None)
++        // the loader's own manifest, never Spark's run-manifest.json. Only Written or Skipped is
++        // success: a Conflict (the key holds other content) fails the stage.
++        writer.writeManifest(LoadManifest.FileName, ObjectRunManifest.LoaderFileName) match {
++          case Right(_: ObjectPutResult.Written)  => (counts, None)
++          case Right(_: ObjectPutResult.Skipped)  => (counts, None)
++          case Right(c: ObjectPutResult.Conflict) =>
++            (
++              counts + ("conflicts" -> (counts("conflicts") + 1L)),
++              Some(
++                s"the loader run manifest ${c.key} already holds different content (sha256 ${c.existingSha256
++                    .take(12)}, attempted ${c.attemptedSha256.take(12)}); nothing was overwritten"
++              )
++            )
+           case Left(cs) => (counts, Some(s"${cs.size} conflicts"))
+         }
+       }
+@@ -372,7 +470,7 @@
+       manifestSha: String,
+       reload: Boolean
+   ): StageResult =
+-    runStage(m.runId, LoadStages.Artifacts, reload, Map("table" -> "ArtifactRegistry")) {
++    runStage(m.runId, LoadStages.Artifacts, reload, Map("table" -> "ArtifactRegistry")) { _ =>
+       val registry = env.ports.artifactRegistry
+       val manifestEntry = ArtifactRecord(
+         LoadManifest.FileName,
+@@ -491,7 +589,7 @@
+       er: Option[String],
+       reload: Boolean
+   ): StageResult =
+-    runStage(m.runId, LoadStages.EntityLinks, reload, Map("table" -> "EntityLinkCache")) {
++    runStage(m.runId, LoadStages.EntityLinks, reload, Map("table" -> "EntityLinkCache")) { stage =>
+       val (dirOpt, why) = resolveEr(root, er)
+       val dir = dirOpt.getOrElse(throw new MalformedItem(why.getOrElse("no ER directory")))
+       val (total, erRunId) =
+@@ -514,24 +612,29 @@
+                 "the EntityLinkCache table holds ER run " + other + ", not " + erRunId + ". Refused. Changing it is a human action."
+               )
+             )
+-          case decision =>
++          case _ =>
+             val cache = env.ports.entityLinkCache
++            val cap = loadCfg.rejectListCap
++            val chunkSize = loadCfg.entityLinkChunkSize
+             var written = 0L; var rejected = 0L
+             val rejects = ListBuffer.empty[String]
++            var omitted = 0L
+             var lineNo = 0L
+             val chunk = ListBuffer.empty[EntityLinkEntry]
++            // lists at most `storage.load.rejectListCap` rejects; the rest are counted (omitted)
++            def listReject(line: ujson.Value): Unit =
++              if (rejects.size < cap) rejects += ujson.write(line) else omitted += 1
+             def flush(): Unit = if (chunk.nonEmpty) {
+               val r = cache.putAll(chunk.toList)
+               written += r.written
+               r.rejected.foreach { ri =>
+                 rejected += 1
+-                if (rejects.size < 100000)
+-                  rejects += ujson.write(
+-                    ujson.Obj(
+-                      "key" -> Items.str(ri.item, "mention_key").getOrElse("?"),
+-                      "reason" -> ri.reason
+-                    )
++                listReject(
++                  ujson.Obj(
++                    "key" -> Items.str(ri.item, "mention_key").getOrElse("?"),
++                    "reason" -> ri.reason
+                   )
++                )
+               }
+               chunk.clear()
+             }
+@@ -544,42 +647,62 @@
+                     if (e.erRunId != erRunId)
+                       throw new MalformedItem("ER run " + e.erRunId + " differs from " + erRunId)
+                     chunk += e
+-                    if (chunk.size >= 1000) flush()
++                    if (chunk.size >= chunkSize) flush()
+                   } catch {
+                     case e: MalformedItem =>
+                       rejected += 1
+-                      if (rejects.size < 100000)
+-                        rejects += ujson
+-                          .write(ujson.Obj("line" -> lineNo.toDouble, "reason" -> e.getMessage))
++                      listReject(ujson.Obj("line" -> lineNo.toDouble, "reason" -> e.getMessage))
+                   }
+                 }
+               }
+             )
+             flush()
+-            val rejectNote =
+-              if (rejects.isEmpty) None
+-              else {
+-                val key = ObjectKeys.runKey("reports", m.runId, "rejected-entity-links.jsonl")
+-                val res = env.objects.putIfAbsent(
+-                  env.cfg.storage.buckets.reports,
+-                  key,
+-                  (rejects.mkString("\n") + "\n").getBytes(StandardCharsets.UTF_8),
+-                  LoadManifest.FileName
+-                )
+-                Some(
+-                  s"${rejects.size} rejected items listed in $key (${res.getClass.getSimpleName})"
+-                )
+-              }
+-            val counts = Map("assignments" -> total, "written" -> written, "rejected" -> rejected)
+-            decision match {
+-              case GuardDecision.OwnedBySameRun(RunStatus.Failed) => ()
+-              case _ => EntityLinkCacheGuard.complete(ledger, counts)
+-            }
+-            (
+-              counts,
+-              if (rejected == 0) None
+-              else Some(s"$rejected assignment(s) rejected. ${rejectNote.getOrElse("")}")
++            val listed = rejects.size.toLong
++            val counts = Map(
++              "assignments" -> total,
++              "written" -> written,
++              "rejected" -> rejected,
++              "rejectsListed" -> listed,
++              "rejectsOmitted" -> omitted
+             )
++            if (rejected == 0) {
++              EntityLinkCacheGuard.complete(ledger, counts)
++              (counts, None)
++            } else {
++              // Any reject fails the stage. The reject file is create-only (If-None-Match: *),
++              // never read first (the loader role cannot list the reports bucket), and its key
++              // holds the stage name, attempt included, so a reload writes its own file.
++              if (omitted > 0) rejects += ("{\"truncated\":true,\"omitted\":" + omitted + "}")
++              val key = ObjectKeys.runKey(
++                reportsPrefix,
++                m.runId,
++                "rejected-entity-links-" + stage.replace('#', '-') + ".jsonl"
++              )
++              val uri = "s3://" + env.cfg.storage.buckets.reports + "/" + key
++              val fileNote: String =
++                try
++                  env.objects.putIfAbsent(
++                    env.cfg.storage.buckets.reports,
++                    key,
++                    (rejects.mkString("\n") + "\n").getBytes(StandardCharsets.UTF_8),
++                    LoadManifest.FileName
++                  ) match {
++                    case _: ObjectPutResult.Written | _: ObjectPutResult.Skipped =>
++                      s"$listed reject(s) listed in $uri" +
++                        (if (omitted > 0) s", $omitted omitted (cap $cap)" else "")
++                    case c: ObjectPutResult.Conflict =>
++                      s"the reject file $uri already holds different content (sha256 ${c.existingSha256
++                          .take(12)}); the rejects were NOT stored"
++                  }
++                catch {
++                  case NonFatal(e) =>
++                    "the reject file " + uri + " was not written: " + e.getClass.getSimpleName +
++                      ": " + e.getMessage
++                }
++              val message = s"$rejected assignment(s) rejected. $fileNote"
++              EntityLinkCacheGuard.fail(ledger, message.take(1000))
++              (counts, Some(message))
++            }
+         }
+     }
+ 
+@@ -608,13 +731,20 @@
+           )
+         case RefuseStage(reason) => StageResult(base, StageStatus.Refused, Map.empty, Some(reason))
+         case RunStage(stage)     =>
+-          val o = runner.runJob(m.runId, stage, kind, UriFileSource.child(root, dir))
+-          StageResult(
+-            stage,
+-            if (o.ok) StageStatus.Loaded else StageStatus.Failed,
+-            Map("totalRecords" -> o.totalRecords),
+-            o.message.orElse(o.loadId.map("load " + _))
+-          )
++          val prefixUri = UriFileSource.child(root, dir)
++          // Neptune loads every object under the prefix, so before each StartLoaderJob the
++          // listing must equal the manifest's files for it, by name and size.
++          strayFiles(m, root, dir, kind, prefixUri) match {
++            case Some(problem) => StageResult(stage, StageStatus.Refused, Map.empty, Some(problem))
++            case None          =>
++              val o = runner.runJob(m.runId, stage, kind, prefixUri, Some(loadMainId))
++              StageResult(
++                stage,
++                if (o.ok) StageStatus.Loaded else StageStatus.Failed,
++                Map("totalRecords" -> o.totalRecords),
++                o.message.orElse(o.loadId.map("load " + _))
++              )
++          }
+       }
+ 
+     // run guard: before anything is loaded, unless both load stages are already done
+@@ -625,9 +755,22 @@
+     guard match {
+       case Some(reason) =>
+         val stage = nextStage(m.runId, LoadStages.NeptuneVertices, reload = true)
+-        ledger.start(m.runId, stage, Map("kind" -> "guard"))
+-        ledger.finish(m.runId, stage, RunStatus.Failed, Map.empty, Some(reason.take(1000)))
+-        List(StageResult(stage, StageStatus.Refused, Map.empty, Some(reason)))
++        val extra = record(
++          m.runId,
++          stage,
++          Map("kind" -> "guard"),
++          RunStatus.Failed,
++          Map.empty,
++          Some(reason.take(1000))
++        )
++        List(
++          StageResult(
++            stage,
++            StageStatus.Refused,
++            Map.empty,
++            Some(reason + extra.map("; " + _).getOrElse(""))
++          )
++        )
+       case None =>
+         val v = job(LoadStages.NeptuneVertices, GraphLoadKind.Vertices, "export/neptune/vertices/")
+         out += v
+@@ -641,13 +784,51 @@
+     }
+   }
+ 
++  /** `Some(problem)` when the objects under the prefix are not exactly the manifest's files of this
++    * kind, by name and size. Names the extra, the missing and the differing files.
++    */
++  private def strayFiles(
++      m: LoadManifest,
++      root: String,
++      dir: String,
++      kind: GraphLoadKind,
++      prefixUri: String
++  ): Option[String] = {
++    val wanted = (if (kind == GraphLoadKind.Vertices) m.vertexFiles else m.edgeFiles)
++      .map(e => UriFileSource.child(root, e.path) -> e.bytes)
++      .toMap
++    val found = env.files.listSized(prefixUri).toMap
++    val extra = (found.keySet -- wanted.keySet).toList.sorted
++    val missing = (wanted.keySet -- found.keySet).toList.sorted
++    val differ =
++      wanted.keySet.intersect(found.keySet).toList.sorted.filter(u => wanted(u) != found(u))
++    def names(us: List[String]): String =
++      us.take(5).map(_.drop(prefixUri.length)).mkString(", ") +
++        (if (us.size > 5) s" (and ${us.size - 5} more)" else "")
++    if (extra.isEmpty && missing.isEmpty && differ.isEmpty) None
++    else
++      Some(
++        s"the files under $dir are not the manifest's files, so no load job was started" +
++          (if (extra.nonEmpty) s"; extra: ${names(extra)}" else "") +
++          (if (missing.nonEmpty) s"; missing: ${names(missing)}" else "") +
++          (if (differ.nonEmpty)
++             "; size differs: " + differ
++               .take(5)
++               .map(u =>
++                 u.drop(prefixUri.length) + " (" + found(u) + " bytes, manifest " + wanted(u) + ")"
++               )
++               .mkString(", ")
++           else "")
++      )
++  }
++
+   private def verify(m: LoadManifest, root: String, opts: LoadOptions): StageResult =
+     runStage(
+       m.runId,
+       LoadStages.NeptuneVerify,
+       opts.reload,
+       Map("sample" -> opts.sample.toString)
+-    ) {
++    ) { _ =>
+       val seed = opts.seed.getOrElse(
+         java.nio.ByteBuffer
+           .wrap(
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala	2026-11-20 23:19:48.928947374 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala	2026-11-20 22:11:03.308104614 -0600
+@@ -123,35 +123,64 @@
+ 
+   private def clip(s: String): String = if (s.length <= 1000) s else s.take(1000) + "..."
+ 
++  /** The ledger stage is created BEFORE `StartLoaderJob` (a job that Neptune runs is then never
++    * unrecorded). The stage goes on only when this process started it: a created record, or an
++    * existing RUNNING record that carries `owner` (a lost response that was retried). Anything else
++    * is refused and no job is started. The Neptune load ID is recorded when the stage ends. Every
++    * `FinishResult` is checked: a result that could not be recorded is not `ok`.
++    */
+   def runJob(
+       runId: String,
+       stage: String,
+       kind: GraphLoadKind,
+-      sourceUri: String
++      sourceUri: String,
++      owner: Option[String] = None
+   ): NeptuneJobOutcome = {
+     val kindName = if (kind == GraphLoadKind.Vertices) "vertices" else "edges"
+-    val base = Map("kind" -> kindName, "source" -> sourceUri)
+-    def failBeforeStart(msg: String): NeptuneJobOutcome = {
+-      ledger.start(runId, stage, base)
+-      ledger.finish(runId, stage, RunStatus.Failed, Map.empty, Some(clip(msg)))
+-      NeptuneJobOutcome(stage, None, ok = false, 0, Some(msg))
+-    }
+-    val started =
+-      try Right(loader.startLoad(GraphLoadRequest(kind, sourceUri)))
+-      catch { case NonFatal(e) => Left("StartLoaderJob failed: " + e.getMessage) }
+-    started match {
+-      case Left(msg)     => failBeforeStart(msg)
+-      case Right(loadId) =>
+-        ledger.start(runId, stage, base + ("loadId" -> loadId)) match {
+-          case StartResult.AlreadyExists(_) =>
+-            NeptuneJobOutcome(
+-              stage,
+-              Some(loadId),
+-              ok = false,
+-              0,
+-              Some("ledger stage " + stage + " already exists for this run")
+-            )
+-          case StartResult.Started(_) =>
++    val base = Map("kind" -> kindName, "source" -> sourceUri) ++
++      owner.map(o => LedgerStart.OwnerAttr -> o)
++
++    def close(
++        status: RunStatus,
++        counts: Map[String, Long],
++        error: Option[String],
++        loadId: Option[String],
++        total: Long,
++        ok: Boolean,
++        message: Option[String]
++    ): NeptuneJobOutcome =
++      LedgerStart.finishProblem(
++        ledger.finish(
++          runId,
++          stage,
++          status,
++          counts,
++          error.map(clip),
++          loadId.map("loadId" -> _).toMap
++        ),
++        stage
++      ) match {
++        case None          => NeptuneJobOutcome(stage, loadId, ok, total, message)
++        case Some(problem) =>
++          NeptuneJobOutcome(
++            stage,
++            loadId,
++            ok = false,
++            total,
++            Some(problem + message.map("; " + _).getOrElse(""))
++          )
++      }
++
++    LedgerStart.refusal(ledger.start(runId, stage, base), stage, owner) match {
++      case Some(reason) => NeptuneJobOutcome(stage, None, ok = false, 0, Some(reason))
++      case None         =>
++        val started =
++          try Right(loader.startLoad(GraphLoadRequest(kind, sourceUri)))
++          catch { case NonFatal(e) => Left("StartLoaderJob failed: " + e.getMessage) }
++        started match {
++          case Left(msg) =>
++            close(RunStatus.Failed, Map.empty, Some(msg), None, 0, ok = false, Some(msg))
++          case Right(loadId) =>
+             var waited = 0
+             var last: Either[String, GraphLoadStatus] = Left("never polled")
+             var done = false
+@@ -172,8 +201,15 @@
+             }
+             last match {
+               case Left(msg) =>
+-                ledger.finish(runId, stage, RunStatus.Failed, Map.empty, Some(clip(msg)))
+-                NeptuneJobOutcome(stage, Some(loadId), ok = false, 0, Some(msg))
++                close(
++                  RunStatus.Failed,
++                  Map.empty,
++                  Some(msg),
++                  Some(loadId),
++                  0,
++                  ok = false,
++                  Some(msg)
++                )
+               case Right(st) =>
+                 val counts = Map(
+                   "totalRecords" -> st.totalRecords,
+@@ -183,17 +219,38 @@
+                 )
+                 st.state match {
+                   case GraphLoadState.Succeeded =>
+-                    ledger.finish(runId, stage, RunStatus.Succeeded, counts, None)
+-                    NeptuneJobOutcome(stage, Some(loadId), ok = true, st.totalRecords, None)
++                    close(
++                      RunStatus.Succeeded,
++                      counts,
++                      None,
++                      Some(loadId),
++                      st.totalRecords,
++                      ok = true,
++                      None
++                    )
+                   case GraphLoadState.Failed(why) =>
+                     val msg = (why :: st.errors).mkString("; ")
+-                    ledger.finish(runId, stage, RunStatus.Failed, counts, Some(clip(msg)))
+-                    NeptuneJobOutcome(stage, Some(loadId), ok = false, st.totalRecords, Some(msg))
++                    close(
++                      RunStatus.Failed,
++                      counts,
++                      Some(msg),
++                      Some(loadId),
++                      st.totalRecords,
++                      ok = false,
++                      Some(msg)
++                    )
+                   case other =>
+                     val msg = "timed out after " + waited + " s in state " + other +
+                       "; load " + loadId + " may still be running in Neptune, and nothing was cancelled"
+-                    ledger.finish(runId, stage, RunStatus.Failed, counts, Some(clip(msg)))
+-                    NeptuneJobOutcome(stage, Some(loadId), ok = false, st.totalRecords, Some(msg))
++                    close(
++                      RunStatus.Failed,
++                      counts,
++                      Some(msg),
++                      Some(loadId),
++                      st.totalRecords,
++                      ok = false,
++                      Some(msg)
++                    )
+                 }
+             }
+         }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/ObjectStore.scala modules/storage/src/main/scala/org/scholarchain/storage/ObjectStore.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/ObjectStore.scala	2026-11-20 23:19:48.929006400 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/ObjectStore.scala	2026-11-20 22:08:08.814318421 -0600
+@@ -107,6 +107,19 @@
+       throw new MalformedItem("run ID has characters that are not allowed in an S3 key: " + runId)
+   }
+ 
++  /** The one place where a configured purpose prefix (`storage.prefixes.graph`, `.reports`, for
++    * example `graph/`) becomes the single path segment [[runKey]] needs: trailing `/` characters
++    * are removed. An empty prefix, or one with an inner `/`, is refused.
++    */
++  def purposeSegment(configured: String): String = {
++    val seg = configured.reverse.dropWhile(_ == '/').reverse
++    if (seg.isEmpty || seg.contains("/"))
++      throw new MalformedItem(
++        "configured purpose prefix must be one segment with an optional trailing /: " + configured
++      )
++    seg
++  }
++
+   /** `<purpose prefix>/run=<runId>/<relative>`. `relative` has no leading slash, no empty segment,
+     * no `.` or `..` segment and no backslash.
+     */
+@@ -139,6 +152,11 @@
+   val SchemaVersion = 1
+   val FileName = "run-manifest.json"
+ 
++  /** The loader's own manifest. It never uses [[FileName]]: on AWS the Spark run root already holds
++    * Spark's `run-manifest.json` at that key (phase-07 repair 01, finding 1).
++    */
++  val LoaderFileName = "loader-run-manifest.json"
++
+   def toJson(m: ObjectRunManifest): String = write(m, indent = 2)
+ 
+   def fromJson(s: String): ObjectRunManifest = {
+@@ -198,11 +216,14 @@
+   /** Writes the manifest. Refused (Left) when any object of this run conflicted: the run's
+     * immutable objects are then not what the caller meant to load.
+     */
+-  def writeManifest(sourceRef: String): Either[List[ObjectPutResult.Conflict], ObjectPutResult] =
++  def writeManifest(
++      sourceRef: String,
++      fileName: String = ObjectRunManifest.FileName
++  ): Either[List[ObjectPutResult.Conflict], ObjectPutResult] =
+     if (conflictList.nonEmpty) Left(conflicts)
+     else {
+       val bytes = ObjectRunManifest.toJson(manifest).getBytes(StandardCharsets.UTF_8)
+-      val key = ObjectKeys.runKey(purposePrefix, runId, ObjectRunManifest.FileName)
++      val key = ObjectKeys.runKey(purposePrefix, runId, fileName)
+       Right(store.putIfAbsent(bucket, key, bytes, sourceRef))
+     }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala	2026-11-20 23:19:48.929168665 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala	2026-11-20 22:02:52.301252459 -0600
+@@ -149,8 +149,8 @@
+   val MaxBatchBytes: Long = 20L * 1024 * 1024
+   val MaxTopK: Int = 10000
+ 
+-  /** The `GetVectors` key count per call is UNVERIFIED here. It is a parameter, not a limit. */
+-  val DefaultGetBatch: Int = 100
++  // The `GetVectors` key count per call is not a constant here: it is `storage.batch.getVectors`
++  // (default 100, validated 1 to StorageConfig.MaxGetVectors; the service limit is UNVERIFIED).
+ }
+ 
+ /** Checks one vector before it is sent. */
+@@ -249,7 +249,10 @@
+     maxBatchVectors >= 1 && maxBatchVectors <= VectorLimits.MaxBatchVectors,
+     "batch size must be 1 to " + VectorLimits.MaxBatchVectors
+   )
+-  require(getBatchSize >= 1, "getBatchSize must be at least 1")
++  require(
++    getBatchSize >= 1 && getBatchSize <= org.scholarchain.core.StorageConfig.MaxGetVectors,
++    "getBatchSize must be 1 to " + org.scholarchain.core.StorageConfig.MaxGetVectors
++  )
+ 
+   def put(index: String, vectors: Seq[VectorRecord], replace: Option[String]): VectorPutResult = {
+     if (!indexes.contains(index)) throw new MalformedItem("unknown vector index: " + index)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala	2026-11-20 23:19:48.930219336 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala	2026-11-20 22:08:09.699222682 -0600
+@@ -285,12 +285,21 @@
+   test("one constant template per hop count, bounded by the configured maximum") {
+     val texts = (1 to 4).map(h => templates.path("a", "b", "w", h).text)
+     assertEquals(texts.distinct.size, 4)
+-    (1 to 4).foreach(h => assert(texts(h - 1).contains("*1.." + h + "]"), texts(h - 1)))
++    // an explicit chain of exactly h relationships, each tested against the window
++    (1 to 4).foreach { h =>
++      assert(!texts(h - 1).contains("*"), texts(h - 1))
++      assert(!texts(h - 1).contains("ORDER BY"), texts(h - 1))
++      assertEquals("-\\[r\\d:COAUTHORED_WITH\\]-".r.findAllIn(texts(h - 1)).size, h)
++      assertEquals("r\\d\\.window = \\$window".r.findAllIn(texts(h - 1)).size, h)
++    }
+     intercept[MalformedItem](templates.path("a", "b", "w", 0))
+     intercept[MalformedItem](templates.path("a", "b", "w", 5))
+     intercept[IllegalArgumentException](new CypherTemplates(0))
+     intercept[IllegalArgumentException](new CypherTemplates(CypherTemplates.AbsoluteMaxHops + 1))
+-    assertEquals(new CypherTemplates(2).allTexts.count(_.contains("*1..")), 2)
++    assertEquals(new CypherTemplates(2).allTexts.count(_.contains("[r1:COAUTHORED_WITH]")), 2)
++    assert(
++      !new CypherTemplates(8).allTexts.exists(t => t.contains("*1..") || t.contains("length(p)"))
++    )
+     // empty and oversized parameters, and a bad limit, are refused
+     intercept[MalformedItem](templates.coauthorEdge(""))
+     intercept[MalformedItem](templates.coauthorEdge("x" * 2000))
+@@ -298,6 +307,41 @@
+     intercept[MalformedItem](templates.neighborsOut("R1", "all", 10001))
+   }
+ 
++  test(
++    "finding 9: the path search goes by increasing depth and stops at the first hop count with a result"
++  ) {
++    val pathTexts = (1 to 4).map(h => templates.path("a", "b", "w", h).text).toSet
++    def pathQueries(ex: TemplateStubExecutor): List[String] =
++      ex.sent.toList.map(_.text).filter(pathTexts.contains)
++    def expected(from: String, to: String, w: String, upTo: Int): List[String] =
++      (1 to upTo).toList.map(h => templates.path(from, to, w, h).text)
++    // R1 to R4 needs three hops (R1-R2-R3-R4): the templates for 1, 2 and 3 run, never 4
++    val (r, ex) = readerOver(graph)
++    assertEquals(
++      r.boundedPath("R1", "R4", "all", 4).map(_.researchers),
++      Some(List("R1", "R2", "R3", "R4"))
++    )
++    assertEquals(pathQueries(ex), expected("R1", "R4", "all", 3))
++    // a neighbour: one query only
++    val (r1, ex1) = readerOver(graph)
++    assert(r1.boundedPath("R1", "R2", "all", 4).isDefined)
++    assertEquals(pathQueries(ex1), expected("R1", "R2", "all", 1))
++    // no path within the bound: every hop count up to the bound runs once
++    val (r2, ex2) = readerOver(graph)
++    assertEquals(r2.boundedPath("R1", "R4", "all", 2), None)
++    assertEquals(pathQueries(ex2), expected("R1", "R4", "all", 2))
++    // a window with no connection runs them all, and every text is still a constant
++    val (r3, ex3) = readerOver(graph)
++    assertEquals(r3.boundedPath("R1", "R4", "2023", 4), None)
++    assertEquals(pathQueries(ex3), expected("R1", "R4", "2023", 4))
++    ex3.sent.foreach(q => assert(templates.allTexts.contains(q.text), q.text))
++    // out-of-range hop counts are still refused before any query
++    val (r4, ex4) = readerOver(graph)
++    intercept[MalformedItem](r4.boundedPath("R1", "R4", "all", 0))
++    intercept[MalformedItem](r4.boundedPath("R1", "R4", "all", 5))
++    assertEquals(ex4.sent.size, 0)
++  }
++
+   test("rows that do not have the expected columns are refused, not guessed") {
+     def exec(rows: List[Map[String, ujson.Value]]): CypherGraphReader =
+       new CypherGraphReader(_ => rows, templates)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala	2026-11-20 23:19:48.930520570 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala	2026-11-20 22:04:17.809001521 -0600
+@@ -256,6 +256,11 @@
+         "s3Vectors" -> ujson.Obj("files" -> ujson.Arr.from(units))
+       ),
+       "labels" -> labels,
++      "invariantFailures" -> ujson.Obj(
++        "export.csvRowsWrittenDifferFromTableRows" -> 0,
++        "export.coauthor.edgesWithoutEvidencePointer" -> 0
++      ),
++      "allInvariantsHold" -> true,
+       "notExported" -> ujson.Arr(ujson.Obj("label" -> "SUPPORTED_BY", "kind" -> "edge"))
+     )
+     Files.write(fx.manifestPath, ujson.write(manifest, indent = 2).getBytes(StandardCharsets.UTF_8))
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala	2026-11-20 23:19:48.930931718 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala	2026-11-20 22:04:18.442601546 -0600
+@@ -181,7 +181,7 @@
+     )
+     val rm = ObjectRunManifest.fromJson(
+       new String(
+-        env.objects.get("fake-graph", "graph/" + seg + "/run-manifest.json").get.bytes,
++        env.objects.get("fake-graph", "graph/" + seg + "/loader-run-manifest.json").get.bytes,
+         "UTF-8"
+       )
+     )
+@@ -353,7 +353,10 @@
+       "someone else wrote this\n"
+     )
+     assertEquals(
+-      store.head("fake-graph", "graph/" + ObjectKeys.runSegment(fx.runId) + "/run-manifest.json"),
++      store.head(
++        "fake-graph",
++        "graph/" + ObjectKeys.runSegment(fx.runId) + "/loader-run-manifest.json"
++      ),
+       None
+     )
+     assertEquals(r.stages(fx.runId)("load#s3#evidence"), RunStatus.Failed)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala	2026-11-20 22:11:12.597679171 -0600
+@@ -0,0 +1,651 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{ConfigLoader, ScholarChainConfig}
++import org.scholarchain.storage.fake.{FileObjectStore, InMemoryObjectStore, UriFileSource}
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import scala.collection.mutable.ListBuffer
++
++/** Phase 7 repair 01, wave R1: the loader findings of the wave-4 review. Every test here fails
++  * against the loader as it was before the repair (the red logs are named in the agent report).
++  */
++class RepairR1Spec extends munit.FunSuite {
++
++  private val cfg: ScholarChainConfig = ConfigLoader.load(LoadMain.FakeEnv).toOption.get
++  private def tmp(): Path = Files.createTempDirectory("repair-r1-")
++  private val All = "s3,dynamodb,neptune"
++  private def fixture() =
++    FixtureExport.write(tmp(), FixtureExport.DefaultRun, FixtureExport.DefaultEr)
++
++  private def withLoad(f: org.scholarchain.core.LoadConfig => org.scholarchain.core.LoadConfig)(
++      c: ScholarChainConfig
++  ): ScholarChainConfig = c.copy(storage = c.storage.copy(load = f(c.storage.load)))
++
++  private def withPrefixes(graph: String, reports: String)(
++      c: ScholarChainConfig
++  ): ScholarChainConfig =
++    c.copy(storage =
++      c.storage.copy(prefixes = c.storage.prefixes.copy(graph = graph, reports = reports))
++    )
++
++  private final class Run(
++      val dir: Path = tmp(),
++      adjust: ScholarChainConfig => ScholarChainConfig = identity
++  ) {
++    val lines: ListBuffer[String] = ListBuffer.empty
++    def load(fx: FixtureExport, stores: String, rest: String*): Int = {
++      lines.clear()
++      LoadMain.run(
++        List(
++          "load",
++          "--manifest",
++          fx.manifestPath.toString,
++          "--stores",
++          stores,
++          "--fake",
++          dir.toString
++        ) ++ rest,
++        Map.empty,
++        lines += _,
++        adjust
++      )
++    }
++    def text: String = lines.mkString("\n")
++    def config: ScholarChainConfig = adjust(cfg)
++    def env: LoadEnv = LoadMain.fakeEnv(config, dir)
++    def objects: FileObjectStore = new FileObjectStore(dir.resolve("objects"))
++    def stages(runId: String): Map[String, RunStatus] =
++      env.ports.runLedger.stages(runId, 200).map(r => r.stage -> r.status).toMap
++    def jobLines: Int = {
++      val p = dir.resolve("graph").resolve("jobs.jsonl")
++      if (Files.exists(p)) Files.readAllLines(p).size else 0
++    }
++  }
++
++  private def bytes(s: String): Array[Byte] = s.getBytes(StandardCharsets.UTF_8)
++
++  /** A ledger that lets a test act at the moment of a start or a finish. */
++  private final class WrapLedger(
++      inner: RunLedger,
++      onStart: (RunLedger, String, String, Map[String, String]) => Option[StartResult] =
++        (_, _, _, _) => None,
++      onFinish: (RunLedger, String, String) => Unit = (_, _, _) => ()
++  ) extends RunLedger {
++    def start(runId: String, stage: String, attributes: Map[String, String]): StartResult =
++      onStart(inner, runId, stage, attributes).getOrElse(inner.start(runId, stage, attributes))
++    def finish(
++        runId: String,
++        stage: String,
++        status: RunStatus,
++        counts: Map[String, Long],
++        error: Option[String],
++        attributes: Map[String, String]
++    ): FinishResult = {
++      onFinish(inner, runId, stage)
++      inner.finish(runId, stage, status, counts, error, attributes)
++    }
++    def get(runId: String, stage: String): Option[LedgerRecord] = inner.get(runId, stage)
++    def stages(runId: String, limit: Int): List[LedgerRecord] = inner.stages(runId, limit)
++  }
++
++  private def withLedger(env: LoadEnv, ledger: RunLedger): LoadEnv =
++    env.copy(ports = env.ports.copy(runLedger = ledger))
++
++  private def options(fx: FixtureExport, stores: String = All, reload: Boolean = false) =
++    LoadOptions(fx.manifestPath.toString, stores.split(",").toSet, reload, None, 200, None)
++
++  private def stageOf(o: LoadOutcome, name: String): StageResult =
++    o.stages.find(_.stage == name).getOrElse(fail("no stage " + name + " in " + o.stages))
++
++  // ------------------------------------------------------------------ 1. the loader manifest
++
++  test(
++    "finding 1: Spark's run-manifest.json at the same root is left alone, the loader writes its own"
++  ) {
++    val fx = fixture()
++    val r = new Run
++    val seg = ObjectKeys.runSegment(fx.runId)
++    r.objects.putIfAbsent(
++      "fake-graph",
++      "graph/" + seg + "/run-manifest.json",
++      bytes("Spark's own manifest\n"),
++      "spark"
++    )
++    assertEquals(r.load(fx, "s3"), 0, r.text)
++    val mine = r.objects.get("fake-graph", "graph/" + seg + "/loader-run-manifest.json")
++    assert(mine.isDefined, "the loader manifest was not written")
++    assertEquals(
++      ObjectRunManifest.fromJson(new String(mine.get.bytes, "UTF-8")).files.size,
++      2
++    )
++    assertEquals(
++      new String(r.objects.get("fake-graph", "graph/" + seg + "/run-manifest.json").get.bytes),
++      "Spark's own manifest\n"
++    )
++  }
++
++  test("finding 1: a conflicting loader-run-manifest.json makes the stage FAILED") {
++    val fx = fixture()
++    val r = new Run
++    val seg = ObjectKeys.runSegment(fx.runId)
++    r.objects.putIfAbsent(
++      "fake-graph",
++      "graph/" + seg + "/loader-run-manifest.json",
++      bytes("someone else\n"),
++      "other"
++    )
++    assertEquals(r.load(fx, "s3"), 1, r.text)
++    assert(r.text.contains("loader run manifest") && r.text.contains("different content"), r.text)
++    assertEquals(r.stages(fx.runId)("load#s3#evidence"), RunStatus.Failed)
++    assertEquals(
++      new String(
++        r.objects.get("fake-graph", "graph/" + seg + "/loader-run-manifest.json").get.bytes
++      ),
++      "someone else\n"
++    )
++  }
++
++  // ------------------------------------------------------------------ 2. latest attempt, paging
++
++  private def seedAttempts(r: Run, runId: String, base: String, outcomes: List[RunStatus]): Unit = {
++    val led = r.env.ports.runLedger
++    outcomes.zipWithIndex.foreach { case (st, i) =>
++      val stage = LedgerStages.attempt(base, i + 1)
++      led.start(runId, stage, Map.empty)
++      if (st != RunStatus.Running) led.finish(runId, stage, st, Map.empty, Some("seed"))
++    }
++  }
++
++  test(
++    "finding 2: attempt 1 SUCCEEDED and attempt 2 FAILED, a plain load is REFUSED (exit not 0)"
++  ) {
++    val fx = fixture()
++    val r = new Run
++    seedAttempts(r, fx.runId, "load#s3#evidence", List(RunStatus.Succeeded, RunStatus.Failed))
++    assertEquals(r.load(fx, "s3"), 1, r.text)
++    assert(
++      r.text.contains("REFUSED") && r.text.contains("load#s3#evidence#attempt2 FAILED") &&
++        r.text.contains("--reload"),
++      r.text
++    )
++    assert(!r.text.contains("SKIPPED"), r.text)
++    assertEquals(r.objects.list("fake-graph", "graph/", 10), Nil)
++  }
++
++  test(
++    "finding 2: a latest attempt that is still RUNNING is refused too, and the latest SUCCEEDED skips"
++  ) {
++    val fx = fixture()
++    val r = new Run
++    seedAttempts(r, fx.runId, "load#s3#evidence", List(RunStatus.Failed, RunStatus.Running))
++    assertEquals(r.load(fx, "s3"), 1, r.text)
++    assert(r.text.contains("REFUSED") && r.text.contains("RUNNING"), r.text)
++    val ok = new Run
++    seedAttempts(ok, fx.runId, "load#s3#evidence", List(RunStatus.Failed, RunStatus.Succeeded))
++    assertEquals(ok.load(fx, "s3"), 0, ok.text)
++    assert(ok.text.contains("SKIPPED"), ok.text)
++  }
++
++  test(
++    "finding 2 and 11: more ledger records than storage.load.ledgerPageSize are refused, never reused"
++  ) {
++    val fx = fixture()
++    val r = new Run(adjust = withLoad(_.copy(ledgerPageSize = 2)))
++    val led = r.env.ports.runLedger
++    List("a#1", "a#2", "a#3").foreach(s => led.start(fx.runId, s, Map.empty))
++    assertEquals(r.load(fx, "s3"), 1, r.text)
++    assert(r.text.contains("REFUSED") && r.text.contains("ledgerPageSize"), r.text)
++    assertEquals(r.objects.list("fake-graph", "graph/", 10), Nil)
++    // a page that holds the records is fine (the load adds two more of its own)
++    val ok = new Run(adjust = withLoad(_.copy(ledgerPageSize = 6)))
++    val led2 = ok.env.ports.runLedger
++    List("a#1", "a#2", "a#3").foreach(s => led2.start(fx.runId, s, Map.empty))
++    assertEquals(ok.load(fx, "s3"), 0, ok.text)
++  }
++
++  // ------------------------------------------------------------------ 3. prefixes
++
++  test(
++    "finding 3: the graph and reports prefixes come from configuration, with / handled in one place"
++  ) {
++    assertEquals(ObjectKeys.purposeSegment("graph/"), "graph")
++    assertEquals(ObjectKeys.purposeSegment("graph"), "graph")
++    assertEquals(ObjectKeys.purposeSegment("graph//"), "graph")
++    List("", "/", "a/b/").foreach(p => intercept[MalformedItem](ObjectKeys.purposeSegment(p)))
++    val fx = fixture()
++    val r = new Run(adjust = withPrefixes("evidence-root/", "rep"))
++    assertEquals(r.load(fx, "s3"), 0, r.text)
++    val seg = ObjectKeys.runSegment(fx.runId)
++    val keys = r.objects.list("fake-graph", "", 100).map(_.key)
++    assertEquals(
++      keys,
++      List(
++        "evidence-root/" + seg + "/export/evidence/coauthor/shard=0000.jsonl",
++        "evidence-root/" + seg + "/export/evidence/coauthor/shard=0001.jsonl",
++        "evidence-root/" + seg + "/loader-run-manifest.json"
++      )
++    )
++    val plan = new ListBuffer[String]
++    assertEquals(
++      LoadMain.run(
++        List("plan", "--manifest", fx.manifestPath.toString),
++        LoadMain.FakeEnv,
++        plan += _,
++        withPrefixes("evidence-root/", "rep")
++      ),
++      0,
++      plan.mkString("\n")
++    )
++    assert(plan.mkString("\n").contains("evidence-root/" + seg + "/loader-run-manifest.json"))
++  }
++
++  // ------------------------------------------------------------------ 4. invariants
++
++  private def manifestWith(edit: ujson.Value => Unit): FixtureExport = {
++    val fx = fixture()
++    val j = ujson.read(Files.readString(fx.manifestPath))
++    edit(j)
++    Files.writeString(fx.manifestPath, ujson.write(j))
++    fx
++  }
++
++  test(
++    "finding 5: plan and load refuse a manifest whose invariants did not all hold, naming the keys"
++  ) {
++    val cases: List[(String, ujson.Value => Unit, String)] = List(
++      ("false", j => j("allInvariantsHold") = false, "allInvariantsHold is false"),
++      ("missing", j => { j.obj.remove("allInvariantsHold"); () }, "allInvariantsHold is missing"),
++      (
++        "not a boolean",
++        j => j("allInvariantsHold") = "true",
++        "allInvariantsHold is \"true\""
++      ),
++      (
++        "non-zero",
++        j => j("invariantFailures")("export.coauthor.inlineIdsNotFirstKOfSupportingWorks") = 4,
++        "export.coauthor.inlineIdsNotFirstKOfSupportingWorks=4"
++      )
++    )
++    cases.foreach { case (name, edit, expected) =>
++      val fx = manifestWith(edit)
++      val plan = ListBuffer.empty[String]
++      assertEquals(
++        LoadMain.run(
++          List("plan", "--manifest", fx.manifestPath.toString),
++          TestConfig.env,
++          plan += _
++        ),
++        2,
++        name + ": " + plan.mkString("\n")
++      )
++      assert(plan.mkString("\n").contains(expected), name + ": " + plan.mkString("\n"))
++      val r = new Run
++      assertEquals(r.load(fx, All), 2, name + ": " + r.text)
++      assert(r.text.contains(expected), name + ": " + r.text)
++      assertEquals(r.stages(fx.runId), Map.empty[String, RunStatus], name)
++      assertEquals(r.objects.list("fake-graph", "", 10), Nil, name)
++    }
++    // all zero and true loads
++    val good = manifestWith(j => j("invariantFailures")("export.x") = 0)
++    assertEquals(new Run().load(good, All), 0)
++  }
++
++  // ------------------------------------------------------------------ 5. stray files
++
++  test("finding 6: a stray CSV under a Neptune prefix is REFUSED before StartLoaderJob") {
++    val fx = fixture()
++    Files.writeString(
++      fx.path("export/neptune/edges/stray.csv"),
++      "~id,~from,~to,~label\nx,R1,R2,X\n"
++    )
++    val r = new Run
++    assertEquals(r.load(fx, All), 1, r.text)
++    assert(
++      r.text.contains("load#neptune#edges: REFUSED") && r.text.contains("extra: stray.csv") &&
++        r.text.contains("no load job was started"),
++      r.text
++    )
++    // the vertices job ran, the edges job never started
++    assertEquals(r.jobLines, 1)
++    assertEquals(r.env.graphReader.countByLabel("COAUTHORED_WITH"), 0L)
++    assert(!r.stages(fx.runId).contains("load#neptune#edges"))
++    assertEquals(r.stages(fx.runId)("load#neptune#vertices"), RunStatus.Succeeded)
++    // a stray under the vertices prefix stops before the first job
++    val fx2 = fixture()
++    Files.writeString(fx2.path("export/neptune/vertices/Researcher-99999.csv"), "~id,~label\n")
++    val r2 = new Run
++    assertEquals(r2.load(fx2, "neptune"), 1, r2.text)
++    assert(r2.text.contains("extra: Researcher-99999.csv"), r2.text)
++    assertEquals(r2.jobLines, 0)
++  }
++
++  test("finding 6: the listing by name and size, over files and over S3 keys") {
++    val fx = fixture()
++    val local = new UriFileSource(new InMemoryObjectStore)
++      .listSized(fx.path("export/neptune/edges/").toUri.toString)
++    assertEquals(
++      local.map(_._1.split("/").last),
++      List("AUTHORED-00000.csv", "COAUTHORED_WITH-00000.csv")
++    )
++    assertEquals(
++      local.map(_._2),
++      local.map(e => Files.size(java.nio.file.Paths.get(java.net.URI.create(e._1))))
++    )
++    val store = new InMemoryObjectStore
++    store.putIfAbsent("b", "p/e/a.csv", bytes("abc"), "t")
++    store.putIfAbsent("b", "p/e/sub/b.csv", bytes("12345"), "t")
++    store.putIfAbsent("b", "p/other.csv", bytes("x"), "t")
++    assertEquals(
++      new UriFileSource(store).listSized("s3://b/p/e/"),
++      List(("s3://b/p/e/a.csv", 3L), ("s3://b/p/e/sub/b.csv", 5L))
++    )
++  }
++
++  // ------------------------------------------------------------------ 6. ledger results
++
++  test(
++    "finding 7: the ledger stage exists before StartLoaderJob, and the load ID is recorded at the end"
++  ) {
++    val fx = fixture()
++    val r = new Run
++    val base = r.env
++    val seen = ListBuffer.empty[(GraphLoadKind, Option[RunStatus])]
++    val loader = new GraphLoader {
++      def startLoad(request: GraphLoadRequest): String = {
++        val stage =
++          if (request.kind == GraphLoadKind.Vertices) "load#neptune#vertices"
++          else "load#neptune#edges"
++        seen += ((request.kind, base.ports.runLedger.get(fx.runId, stage).map(_.status)))
++        base.graphLoader.startLoad(request)
++      }
++      def status(loadId: String): GraphLoadStatus = base.graphLoader.status(loadId)
++    }
++    val out = new LoadService(base.copy(graphLoader = loader), _ => ()).load(options(fx, "neptune"))
++    assert(out.ok, out.toString)
++    assertEquals(
++      seen.toList,
++      List(
++        (GraphLoadKind.Vertices, Some(RunStatus.Running)),
++        (GraphLoadKind.Edges, Some(RunStatus.Running))
++      )
++    )
++    val rec = base.ports.runLedger.get(fx.runId, "load#neptune#vertices").get
++    assertEquals(rec.attributes("loadId"), "fake-load-1")
++    assert(rec.attributes.contains(LedgerStart.OwnerAttr))
++  }
++
++  test(
++    "finding 7: a lost response (start retried, finds its own RUNNING record) counts as started"
++  ) {
++    val fx = fixture()
++    val r = new Run
++    val base = r.env
++    var lost = 0
++    val ledger = new WrapLedger(
++      base.ports.runLedger,
++      onStart = (inner, run, stage, attrs) =>
++        if (stage == "load#neptune#vertices" && lost == 0) {
++          lost += 1
++          inner.start(run, stage, attrs) // committed, the response was lost
++          Some(inner.start(run, stage, attrs)) // the retry finds its own record
++        } else None
++    )
++    val out = new LoadService(withLedger(base, ledger), _ => (), "loader-A")
++      .load(options(fx, "neptune"))
++    assert(out.ok, out.toString)
++    assertEquals(stageOf(out, "load#neptune#vertices").status, StageStatus.Loaded)
++    assertEquals(r.jobLines, 2) // one StartLoaderJob per kind, none repeated
++    assertEquals(r.stages(fx.runId)("load#neptune#vertices"), RunStatus.Succeeded)
++  }
++
++  test("finding 7: two loaders on one run: the second is refused, its stage body never runs") {
++    val fx = fixture()
++    val r = new Run
++    val base = r.env
++    val ledger = new WrapLedger(
++      base.ports.runLedger,
++      onStart = (inner, run, stage, attrs) =>
++        if (stage == "load#s3#evidence") {
++          // loader B creates the stage between loader A's check and loader A's start
++          inner.start(run, stage, attrs + (LedgerStart.OwnerAttr -> "loader-B"))
++          Some(inner.start(run, stage, attrs))
++        } else None
++    )
++    val lines = ListBuffer.empty[String]
++    val out = new LoadService(withLedger(base, ledger), lines += _, "loader-A")
++      .load(options(fx, "s3"))
++    assert(!out.ok)
++    assertEquals(out.exitCode, 1)
++    val s = stageOf(out, "load#s3#evidence")
++    assertEquals(s.status, StageStatus.Refused)
++    assert(
++      s.message.get.contains("already exists") && s.message.get.contains("loader-B"),
++      s.toString
++    )
++    assertEquals(r.objects.list("fake-graph", "", 10), Nil)
++    // loader B's record is untouched
++    assertEquals(
++      base.ports.runLedger.get(fx.runId, "load#s3#evidence").get.attributes(LedgerStart.OwnerAttr),
++      "loader-B"
++    )
++  }
++
++  test(
++    "finding 7: a stage left RUNNING by another loader is refused, and the Neptune runner refuses a foreign start"
++  ) {
++    val fx = fixture()
++    val r = new Run
++    val led = r.env.ports.runLedger
++    led.start(fx.runId, "load#s3#evidence", Map(LedgerStart.OwnerAttr -> "loader-B"))
++    assertEquals(r.load(fx, "s3"), 1, r.text)
++    assert(r.text.contains("REFUSED"), r.text)
++    assertEquals(r.objects.list("fake-graph", "", 10), Nil)
++    // the runner: the stage exists with another owner, so no job is started
++    var starts = 0
++    val loader = new GraphLoader {
++      def startLoad(request: GraphLoadRequest): String = { starts += 1; "L-1" }
++      def status(loadId: String): GraphLoadStatus =
++        GraphLoadStatus(loadId, GraphLoadState.Succeeded, 1, 0, 0, Nil)
++    }
++    val ledger = new TableRunLedger(
++      new org.scholarchain.storage.fake.InMemoryItemTable(TableSchemas.RunLedger, 25),
++      () => java.time.Instant.parse("2026-11-20T12:00:00Z")
++    )
++    ledger.start("run", "s", Map(LedgerStart.OwnerAttr -> "loader-B"))
++    val runner = new NeptuneLoadRunner(
++      loader,
++      new org.scholarchain.storage.fake.InMemoryGraph(4),
++      ledger,
++      Sleeper.Real,
++      1,
++      1
++    )
++    val foreign = runner.runJob("run", "s", GraphLoadKind.Vertices, "s3://b/k/", Some("loader-A"))
++    assert(!foreign.ok && foreign.message.get.contains("already exists"), foreign.toString)
++    assertEquals(starts, 0)
++    val own = runner.runJob("run", "s", GraphLoadKind.Vertices, "s3://b/k/", Some("loader-B"))
++    assert(own.ok, own.toString) // its own RUNNING record: a retried start
++    assertEquals(starts, 1)
++  }
++
++  test("finding 7: a FinishResult that is not a success makes the stage FAILED, never LOADED") {
++    val fx = fixture()
++    val r = new Run
++    val base = r.env
++    val ledger = new WrapLedger(
++      base.ports.runLedger,
++      onFinish = (inner, run, stage) =>
++        // another process ends the stage first, so this finish finds it no longer RUNNING
++        if (stage == "load#s3#evidence")
++          inner.finish(run, stage, RunStatus.Failed, Map.empty, Some("ended elsewhere"), Map.empty)
++    )
++    val out = new LoadService(withLedger(base, ledger), _ => ()).load(options(fx, "s3"))
++    assert(!out.ok)
++    val s = stageOf(out, "load#s3#evidence")
++    assertEquals(s.status, StageStatus.Failed)
++    assert(s.message.get.contains("not RUNNING"), s.toString)
++  }
++
++  // ------------------------------------------------------------------ 7. rejects
++
++  private def addBadAssignments(fx: FixtureExport, n: Int): Unit =
++    Files.writeString(
++      fx.erDir.resolve("assignments").resolve("zz-bad.jsonl"),
++      (1 to n).map(i => "bad line " + i).mkString("", "\n", "\n")
++    )
++
++  private val RejectKey = (fx: FixtureExport, stage: String) =>
++    "reports/" + ObjectKeys.runSegment(fx.runId) + "/rejected-entity-links-" + stage + ".jsonl"
++
++  test(
++    "finding 8: the reject list is capped from configuration, ends with a truncation line and counts both"
++  ) {
++    val fx = fixture()
++    addBadAssignments(fx, 5)
++    val r = new Run(adjust = withLoad(_.copy(rejectListCap = 2)))
++    assertEquals(r.load(fx, "dynamodb"), 1, r.text)
++    val key = RejectKey(fx, "load-dynamodb-entity-links")
++    val file = new String(r.objects.get("fake-reports", key).get.bytes, "UTF-8").split("\n").toList
++    assertEquals(file.size, 3)
++    assertEquals(file.last, "{\"truncated\":true,\"omitted\":3}")
++    file.take(2).foreach(l => assert(ujson.read(l)("reason").str.nonEmpty, l))
++    val rec = r.env.ports.runLedger.get(fx.runId, "load#dynamodb#entity-links").get
++    assertEquals(rec.status, RunStatus.Failed)
++    assertEquals(
++      (rec.counts("rejected"), rec.counts("rejectsListed"), rec.counts("rejectsOmitted")),
++      (5L, 2L, 3L)
++    )
++    assert(r.text.contains("rejected-entity-links-load-dynamodb-entity-links.jsonl"), r.text)
++  }
++
++  test(
++    "finding 8: any reject fails the stage, names the file and fails the EntityLinkCache guard"
++  ) {
++    val fx = fixture()
++    addBadAssignments(fx, 1)
++    val r = new Run
++    assertEquals(r.load(fx, "dynamodb"), 1, r.text)
++    assert(r.text.contains("load#dynamodb#entity-links: FAILED"), r.text)
++    assert(r.text.contains("1 assignment(s) rejected"), r.text)
++    val guard =
++      r.env.ports.runLedger.get(EntityLinkCacheGuard.LedgerRunId, EntityLinkCacheGuard.Stage).get
++    assertEquals(guard.status, RunStatus.Failed)
++    assert(guard.error.get.contains("rejected-entity-links"), guard.toString)
++    val file = new String(
++      r.objects.get("fake-reports", RejectKey(fx, "load-dynamodb-entity-links")).get.bytes,
++      "UTF-8"
++    )
++    assert(!file.contains("truncated"), file) // under the cap: no truncation line
++    assertEquals(
++      r.env.ports.runLedger
++        .get(fx.runId, "load#dynamodb#entity-links")
++        .get
++        .counts("rejectsOmitted"),
++      0L
++    )
++    // the good assignments were written all the same
++    assertEquals(r.env.ports.entityLinkCache.get("sc-mention:v1:m1").get.canonicalId, "R3")
++  }
++
++  test(
++    "finding 8: a reload writes its own reject file; a conflicting reject file is a FAILED stage"
++  ) {
++    val fx = fixture()
++    addBadAssignments(fx, 2)
++    val r = new Run
++    assertEquals(r.load(fx, "dynamodb"), 1, r.text)
++    val first = RejectKey(fx, "load-dynamodb-entity-links")
++    val firstBytes = r.objects.get("fake-reports", first).get.bytes.toList
++    assertEquals(r.load(fx, "dynamodb", "--reload"), 1, r.text)
++    val second = RejectKey(fx, "load-dynamodb-entity-links-attempt2")
++    assert(r.objects.head("fake-reports", second).isDefined, r.text)
++    assertEquals(r.objects.get("fake-reports", first).get.bytes.toList, firstBytes)
++    assert(r.text.contains(second), r.text)
++    // a reject file that already holds other content
++    val fx2 = fixture()
++    addBadAssignments(fx2, 2)
++    val c = new Run
++    c.objects.putIfAbsent(
++      "fake-reports",
++      RejectKey(fx2, "load-dynamodb-entity-links"),
++      bytes("not the rejects\n"),
++      "other"
++    )
++    assertEquals(c.load(fx2, "dynamodb"), 1, c.text)
++    assert(c.text.contains("already holds different content"), c.text)
++    assertEquals(c.stages(fx2.runId)("load#dynamodb#entity-links"), RunStatus.Failed)
++    assertEquals(
++      new String(
++        c.objects.get("fake-reports", RejectKey(fx2, "load-dynamodb-entity-links")).get.bytes
++      ),
++      "not the rejects\n"
++    )
++  }
++
++  test("finding 8: no reject, no reject file, and the guard is SUCCEEDED") {
++    val fx = fixture()
++    val r = new Run
++    assertEquals(r.load(fx, "dynamodb"), 0, r.text)
++    assertEquals(r.objects.list("fake-reports", "", 10), Nil)
++    assertEquals(
++      r.env.ports.runLedger
++        .get(EntityLinkCacheGuard.LedgerRunId, EntityLinkCacheGuard.Stage)
++        .get
++        .status,
++      RunStatus.Succeeded
++    )
++  }
++
++  // ------------------------------------------------------------------ 9. parameters
++
++  test("finding 11: the verification sample comes from storage.load.verifySample") {
++    val fx = fixture()
++    val r = new Run(adjust = withLoad(_.copy(verifySample = 2)))
++    assertEquals(r.load(fx, All), 0, r.text)
++    assert(r.text.contains("edges sampled 2,"), r.text)
++    // --sample still overrides
++    val o = new Run(adjust = withLoad(_.copy(verifySample = 2)))
++    assertEquals(o.load(fixture(), All, "--sample", "4"), 0, o.text)
++    assert(o.text.contains("edges sampled 4,"), o.text)
++  }
++
++  test("finding 11: the entity-link chunk size comes from storage.load.entityLinkChunkSize") {
++    val fx = fixture()
++    val r = new Run(adjust = withLoad(_.copy(entityLinkChunkSize = 1)))
++    val base = r.env
++    val sizes = ListBuffer.empty[Int]
++    val cache = new EntityLinkCache {
++      def putAll(entries: Seq[EntityLinkEntry]): BatchPutResult = {
++        sizes += entries.size
++        base.ports.entityLinkCache.putAll(entries)
++      }
++      def get(mentionKey: String): Option[EntityLinkEntry] =
++        base.ports.entityLinkCache.get(mentionKey)
++    }
++    val out = new LoadService(
++      base.copy(ports = base.ports.copy(entityLinkCache = cache)),
++      _ => ()
++    ).load(options(fx, "dynamodb"))
++    assert(out.ok, out.toString)
++    assertEquals(sizes.toList, List(1, 1, 1)) // three assignments, one per chunk
++  }
++
++  test("finding 11: the GetVectors batch size is bounded by the core maximum") {
++    def store(n: Int) =
++      new BackedVectorStore(
++        new org.scholarchain.storage.fake.InMemoryVectorBackend,
++        Set("i"),
++        new VectorValidator(4),
++        10,
++        n,
++        TestRetry.policy(new RecordingSleeper),
++        _ => false
++      )
++    store(org.scholarchain.core.StorageConfig.MaxGetVectors)
++    intercept[IllegalArgumentException](
++      store(org.scholarchain.core.StorageConfig.MaxGetVectors + 1)
++    )
++    intercept[IllegalArgumentException](store(0))
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala	2026-11-20 23:19:48.931659950 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala	2026-11-20 22:09:03.464291373 -0600
+@@ -112,6 +112,19 @@
+ 
+   // ------------------------------------------------------------------ requests
+ 
++  test("finding 11: GetVectors requests carry at most storage.batch.getVectors keys") {
++    val small = cfg.copy(storage = cfg.storage.copy(batch = cfg.storage.batch.copy(getVectors = 2)))
++    val svc = new StubService
++    val store = S3VectorsStore.create(small, svc, TestRetry.policy(new RecordingSleeper, 3))._1
++    val vs = (1 to 5).map(i => vec("g" + i, md(hash = "sha256:h" + i)))
++    assertEquals(store.put(Index, vs, None).written.size, 5)
++    assertEquals(svc.gets.toList.map(_.keys().size()), List(2, 2, 1))
++    // the default configuration keeps one call for five keys
++    val svc2 = new StubService
++    storeOver(svc2).put(Index, vs, None)
++    assertEquals(svc2.gets.toList.map(_.keys().size()), List(5))
++  }
++
+   test(
+     "PutVectors: bucket and index from configuration, float32 data, compact metadata with pointers"
+   ) {
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala	2026-11-20 23:19:48.931849618 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala	2026-11-20 22:02:53.247252495 -0600
+@@ -133,7 +133,7 @@
+       Set("researcher-profile-v1"),
+       new VectorValidator(Dim),
+       VectorLimits.MaxBatchVectors,
+-      VectorLimits.DefaultGetBatch,
++      TestConfig.cfg.storage.batch.getVectors,
+       TestRetry.policy(new RecordingSleeper),
+       _ => false
+     )
+@@ -297,7 +297,7 @@
+     VectorIndexNames.all(cfg.storage.vectorIndexes),
+     new VectorValidator(cfg.embedding.dimension),
+     cfg.storage.batch.s3VectorsPut,
+-    VectorLimits.DefaultGetBatch,
++    cfg.storage.batch.getVectors,
+     retry,
+     AwsErrors.isTransient
+   )
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/w4tree/modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala	2026-11-20 23:19:48.932393065 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala	2026-11-20 22:02:53.555252507 -0600
+@@ -37,7 +37,7 @@
+       Set(Index),
+       new VectorValidator(Dim),
+       maxBatch,
+-      VectorLimits.DefaultGetBatch,
++      TestConfig.cfg.storage.batch.getVectors,
+       TestRetry.policy(sleeper, 3),
+       isTransient
+     )

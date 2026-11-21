@@ -1,0 +1,27 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.AwsAdapterSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.AwsAdapterSpec[0m.[91mS3 put request: If-None-Match *, sha256 and source-ref metadata, content length[0m [90m0.242s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/AwsAdapterSpec.scala:104
+103:    assertEquals(req.key(), "graph/run=sc-run-v1-abc/export/evidence/coauthor/shard=0001.jsonl")
+[7m104:    assertEquals(req.ifNoneMatch(), "*")[0m
+105:    assertEquals(req.contentLength().longValue, 5L)
+values are not the same
+[1m=> Obtained[0m
+null
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-*[0m
+[92m+null[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.AwsAdapterSpec.$init$$$anonfun$2[0m[1m([0m[1mAwsAdapterSpec.scala[0m:[1m104[0m[1m)[0m
+[32morg.scholarchain.storage.AwsAdapterSpec[0m: finished [90m0.488s[0m
+Test run [36morg.scholarchain.storage.AwsAdapterSpec[0m finished: [91m1 failed[0m, 0 ignored, 18 total [90m0.509s[0m
+[error] Failed: Total 18, Failed 1, Errors 0, Passed 17
+[error] Failed tests:
+[error] 	org.scholarchain.storage.AwsAdapterSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 0 s, completed Nov 20, 2026, 5:40:06 PM

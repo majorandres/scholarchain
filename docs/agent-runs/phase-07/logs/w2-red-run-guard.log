@@ -1,0 +1,49 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.InMemoryStoresContractSuite[0m started
+[91m==> X [0m[91morg.scholarchain.storage.InMemoryStoresContractSuite[0m.[91mgraph: vertices then edges load, and the reader answers with parameterized queries[0m [90m0.082s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/StoresContract.scala:447 assertion failed
+446:    assertEquals(guard.guard(g.run), None)
+[7m447:    assert(guard.guard(g.run + "-other").exists(_.contains("human action")))[0m
+448:    // a reload of the same files adds nothing
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.StoresContract.$init$$$anonfun$22[0m[1m([0m[1mStoresContract.scala[0m:[1m447[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.StoresContract.withHarness[0m[1m([0m[1mStoresContract.scala[0m:[1m18[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.StoresContract.contractTest$$anonfun$1[0m[1m([0m[1mStoresContract.scala[0m:[1m25[0m[1m)[0m
+[32morg.scholarchain.storage.InMemoryStoresContractSuite[0m: finished [90m0.483s[0m
+Test run [36morg.scholarchain.storage.NeptuneLoaderSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.NeptuneLoaderSpec[0m.[91mrun guard: an empty graph and the same run pass, a different run is refused[0m [90m0.072s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/NeptuneLoaderSpec.scala:382 None
+381:      refusal.toString
+[7m382:    )[0m
+383:  }
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.NeptuneLoaderSpec.$init$$$anonfun$10[0m[1m([0m[1mNeptuneLoaderSpec.scala[0m:[1m382[0m[1m)[0m
+[32morg.scholarchain.storage.NeptuneLoaderSpec[0m: finished [90m0.332s[0m
+Test run [36morg.scholarchain.storage.InMemoryStoresContractSuite[0m finished: [91m1 failed[0m, 0 ignored, 25 total [90m0.516s[0m
+Test run [36morg.scholarchain.storage.NeptuneLoaderSpec[0m finished: [91m1 failed[0m, 0 ignored, 16 total [90m0.338s[0m
+Test run [36morg.scholarchain.storage.LoadServiceSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.LoadServiceSpec[0m.[91mrun guard: a graph that holds another run is never loaded over (clearing it is a human action)[0m [90m0.054s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala:296
+295:      r.text
+[7m296:    )[0m
+297:    assertEquals(r.jobLines, jobs) // no load job was started
+manifest ok: run sc-run:v1:fixture-run-2; 12 files checked
+verification: counts 4/5 equal, edges sampled 5, checked 5, failures 1 (seed 8217150305075585550)
+  FAIL label DatasetSnapshot: graph has 2, manifest 1
+load#neptune#vertices: LOADED - load fake-load-3 totalRecords=10
+load#neptune#edges: LOADED - load fake-load-4 totalRecords=15
+load#neptune#verify: FAILED - 1 verification failure(s); first: label DatasetSnapshot: graph has 2, manifest 1 edgesChecked=5 edgesSampled=5 failures=1 labelsChecked=5
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.LoadServiceSpec.$init$$$anonfun$7[0m[1m([0m[1mLoadServiceSpec.scala[0m:[1m296[0m[1m)[0m
+[32morg.scholarchain.storage.LoadServiceSpec[0m: finished [90m1.254s[0m
+Test run [36morg.scholarchain.storage.LoadServiceSpec[0m finished: [91m1 failed[0m, 0 ignored, 17 total [90m1.255s[0m
+[error] Failed: Total 58, Failed 3, Errors 0, Passed 55
+[error] Failed tests:
+[error] 	org.scholarchain.storage.NeptuneLoaderSpec
+[error] 	org.scholarchain.storage.LoadServiceSpec
+[error] 	org.scholarchain.storage.InMemoryStoresContractSuite
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 9 s, completed Nov 20, 2026, 6:43:03 PM

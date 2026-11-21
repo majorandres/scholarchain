@@ -1,0 +1,54 @@
+$ .claude/hooks/validate-agent-files.sh
+validate-agent-files: OK (18 agents, 5 commands, matrix rows 18, hook test cases 519)
+exit=0
+
+$ python3 -I .claude/hooks/tests/run-hook-tests.py
+
+class     total   pass   fail   open  stale
+A1           11     11      0      0      0
+A2            2      2      0      0      0
+A3            1      1      0      0      0
+C1           58     58      0      0      0
+D1            1      1      0      0      0
+E1            3      3      0      0      0
+F1           22     22      0      0      0
+FMT           6      6      0      0      0
+G1            6      6      0      0      0
+J1            5      5      0      0      0
+K1           82     82      0      0      0
+K2           93     93      0      0      0
+K3           27     27      0      0      0
+M1            9      9      0      0      0
+N0           33     33      0      0      0
+P1           11     11      0      0      0
+P2            6      6      0      0      0
+P3            1      1      0      0      0
+S1            7      7      0      0      0
+T1           21     21      0      0      0
+V1           21     21      0      0      0
+W1           46     46      0      0      0
+W2            4      4      0      0      0
+W3            2      2      0      0      0
+W4           18     18      0      0      0
+X1           16     16      0      0      0
+X2            7      7      0      0      0
+TOTAL       519    519      0      0      0
+
+TOTAL 519  PASS 519  FAIL 0  OPEN 0  STALE 0
+exit=0
+
+$ python3 -I .claude/hooks/tests/run-hook-tests.py -k G-015 --stderr -v
+PASS  G-015    guard  exp=2     got=2    P1   git push plain (agents never push)
+      | BLOCKED by .claude/hooks/guard-dangerous.sh
+      | What: Bash command: git push origin main
+      | Class: P1 git-push
+      | Why: agents never push; the human publishes each accepted phase
+      | Action: A human must perform this operation, if it is needed at all, in a separate terminal outside the agent session.
+      | Do not retry or work around this block. Report it as STATUS: BLOCKED-ON with this message as evidence.
+
+class     total   pass   fail   open  stale
+P1            1      1      0      0      0
+TOTAL         1      1      0      0      0
+
+TOTAL 1  PASS 1  FAIL 0  OPEN 0  STALE 0
+exit=0

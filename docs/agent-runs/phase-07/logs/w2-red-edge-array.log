@@ -1,0 +1,48 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.CsvAndRulesSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.CsvAndRulesSpec[0m.[91medge files: arrays and declared cardinality are refused, vertex sets only when not strict[0m [90m0.033s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/CsvAndRulesSpec.scala:61 expected exception of type 'org.scholarchain.storage.fake.GremlinError' but body evaluated successfully
+60:      )
+[7m61:    )[0m
+62:    intercept[GremlinError](
+[90m    at [0m[90mmunit.Assertions.fail[0m[90m([0m[90mAssertions.scala[0m:[90m297[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.fail$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.fail[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.runIntercept[0m[90m([0m[90mAssertions.scala[0m:[90m224[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept[0m[90m([0m[90mAssertions.scala[0m:[90m206[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.intercept[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CsvAndRulesSpec.$init$$$anonfun$5[0m[1m([0m[1mCsvAndRulesSpec.scala[0m:[1m61[0m[1m)[0m
+[32morg.scholarchain.storage.CsvAndRulesSpec[0m: finished [90m0.168s[0m
+Test run [36morg.scholarchain.storage.CsvAndRulesSpec[0m finished: [91m1 failed[0m, 0 ignored, 7 total [90m0.195s[0m
+Test run [36morg.scholarchain.storage.GraphAndFileFakeSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.GraphAndFileFakeSpec[0m.[91man edge file with an array property is refused (L6: edges hold no arrays)[0m [90m0.004s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/GraphAndFileFakeSpec.scala:162 GraphLoadStatus(fake-load-2,Succeeded,1,0,0,List())
+161:    val s = e.load(GraphLoadKind.Edges, "edges")
+[7m162:    assert(s.state.isInstanceOf[GraphLoadState.Failed], s.toString)[0m
+163:    assert(s.errors.head.contains("array"))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.GraphAndFileFakeSpec.$init$$$anonfun$7[0m[1m([0m[1mGraphAndFileFakeSpec.scala[0m:[1m162[0m[1m)[0m
+[32morg.scholarchain.storage.GraphAndFileFakeSpec[0m: finished [90m0.353s[0m
+Test run [36morg.scholarchain.storage.GraphAndFileFakeSpec[0m finished: [91m1 failed[0m, 0 ignored, 14 total [90m0.37s[0m
+Test run [36morg.scholarchain.storage.FileGraphSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.FileGraphSpec[0m.[91man edge file with an array property is refused (L6: edges hold no arrays)[0m [90m0.007s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/FileGraphSpec.scala:160 GraphLoadStatus(fake-load-2,Succeeded,1,0,0,List())
+159:    val s = g.loader.status(g.loader.startLoad(GraphLoadRequest(kind, source)))
+[7m160:    assert(s.state.isInstanceOf[GraphLoadState.Failed], s.toString)[0m
+161:    s
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.FileGraphSpec.failedLoad[0m[1m([0m[1mFileGraphSpec.scala[0m:[1m160[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.FileGraphSpec.$init$$$anonfun$5[0m[1m([0m[1mFileGraphSpec.scala[0m:[1m186[0m[1m)[0m
+[32morg.scholarchain.storage.FileGraphSpec[0m: finished [90m0.385s[0m
+Test run [36morg.scholarchain.storage.FileGraphSpec[0m finished: [91m1 failed[0m, 0 ignored, 9 total [90m0.403s[0m
+[error] Failed: Total 30, Failed 3, Errors 0, Passed 27
+[error] Failed tests:
+[error] 	org.scholarchain.storage.FileGraphSpec
+[error] 	org.scholarchain.storage.CsvAndRulesSpec
+[error] 	org.scholarchain.storage.GraphAndFileFakeSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 8 s, completed Nov 20, 2026, 6:43:24 PM

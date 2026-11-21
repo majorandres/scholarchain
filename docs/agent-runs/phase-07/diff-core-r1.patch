@@ -1,0 +1,1047 @@
+diff --git a/modules/core/src/main/resources/scholarchain-defaults.conf b/modules/core/src/main/resources/scholarchain-defaults.conf
+index 498d7ca..03d0382 100644
+--- a/modules/core/src/main/resources/scholarchain-defaults.conf
++++ b/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -1,6 +1,6 @@
+ # ScholarChain built-in defaults (lowest precedence). Config layout version 1.
+ # Keys with no default here are REQUIRED and come from environment variables through the
+-# versioned file scholarchain.conf: region, buckets, vector index, store endpoints, table name,
++# versioned file scholarchain.conf: region, buckets, vector bucket, store endpoints, table prefix,
+ # model IDs and the embedding dimension. No secret value appears in any configuration file.
+ # Provisional values (marked below) are planning defaults, to be confirmed by the human.
+ 
+@@ -9,6 +9,34 @@ scholarchain {
+ 
+   storage {
+     neptunePort = 8182
++    # Names of the five S3 Vectors indexes (created by Terraform) in storage.vectorBucket.
++    vectorIndexes {
++      researcherProfile = "researcher-profile-v1"
++      community = "collaboration-community-v1"
++      paperAbstract = "paper-abstract-v1"
++      path = "collaboration-path-v1"
++      topicInstitution = "topic-institution-summary-v1"
++    }
++    # Logical table names = the keys of Terraform's `tables` variable. The full name of a table
++    # is <storage.tablePrefix>-<logical name> (Terraform: "${name_prefix}-${each.key}").
++    tables {
++      runLedger = "RunLedger"
++      entityLinkCache = "EntityLinkCache"
++      querySession = "QuerySession"
++      evidenceBundle = "EvidenceBundle"
++      artifactRegistry = "ArtifactRegistry"
++    }
++    # Service maximums: PutVectors 500 vectors, BatchWriteItem 25 items (validated).
++    # getVectors: keys per GetVectors call. The service limit is unverified (G7); 100 is the safe bound.
++    batch { s3VectorsPut = 500, dynamoWrite = 25, getVectors = 100 }
++    # Loader settings: edges sampled after a Neptune load, RunLedger page size (1 to 1000),
++    # entity-link items per chunk (1 to 100000), and the most lines in one reject file.
++    load { verifySample = 200, ledgerPageSize = 1000, entityLinkChunkSize = 1000, rejectListCap = 100000 }
++    # Exponential backoff with jitter on transient errors only.
++    retry { maxAttempts = 5, baseDelayMs = 200, maxDelayMs = 10000 }
++    # Neptune bulk loader: parallelism LOW, MEDIUM, HIGH or OVERSUBSCRIBE (MEDIUM suits
++    # db.t4g.medium); the wait for a load job is bounded.
++    neptune { loaderParallelism = "MEDIUM", loadTimeoutSeconds = 3600, pollIntervalSeconds = 10 }
+     prefixes {
+       raw = "raw/"
+       hadoop = "hadoop/"
+@@ -17,6 +45,7 @@ scholarchain {
+       metrics = "metrics/"
+       evidence = "evidence/"
+       runs = "runs/"
++      reports = "reports/"
+     }
+   }
+ 
+@@ -75,7 +104,7 @@ scholarchain {
+ 
+   # Hadoop stage (Phase 4, H5 and H6). PROVISIONAL caps, to be confirmed by the human after the
+   # bounded local run. hadoop.outputBase has no default: when absent the base is derived from
+-  # storage.dataBucket and storage.prefixes.hadoop; locally set SCHOLARCHAIN_HADOOP_OUTPUT_BASE.
++  # storage.buckets.curated and storage.prefixes.hadoop; locally set SCHOLARCHAIN_HADOOP_OUTPUT_BASE.
+   hadoop {
+     maxTeamSize = 50
+     maxBlockSize = 1000
+@@ -105,7 +134,12 @@ scholarchain {
+     comparison { baseline = "2023", target = "2024" }
+     # S3 Vectors holds at most 10000 vectors. The split by type must sum to at most this.
+     maxSemanticSummaries = 10000
+-    summarySplit { researcher = 4000, community = 500, path = 500, work = 5000 }
++    # Phase 7 (A5, L9): five document types, one per vector index; the sum is the maximum.
++    summarySplit { researcher = 4000, community = 500, path = 500, work = 4000, topicInstitution = 1000 }
++    # Export parameters (Phase 7, L6), not metric definitions. supportingWorkIdsInline is k, the
++    # supporting work IDs kept inline on a COAUTHORED_WITH edge; the full lists go to
++    # evidenceShards sharded JSONL objects.
++    exports { supportingWorkIdsInline = 10, evidenceShards = 1024 }
+     # Benchmark path pairs (S5). benchmark.pairsFile is optional and has no default.
+     # poolSize researchers form the pool the pairs are drawn from; poolSize * (poolSize - 1) / 2
+     # must be at least pairCount.
+diff --git a/modules/core/src/main/resources/scholarchain.conf b/modules/core/src/main/resources/scholarchain.conf
+index 6dd20eb..de32f0a 100644
+--- a/modules/core/src/main/resources/scholarchain.conf
++++ b/modules/core/src/main/resources/scholarchain.conf
+@@ -7,12 +7,41 @@
+ scholarchain {
+   storage {
+     region = ${?SCHOLARCHAIN_AWS_REGION}
+-    dataBucket = ${?SCHOLARCHAIN_DATA_BUCKET}
++    buckets {
++      raw = ${?SCHOLARCHAIN_BUCKET_RAW}
++      curated = ${?SCHOLARCHAIN_BUCKET_CURATED}
++      graph = ${?SCHOLARCHAIN_BUCKET_GRAPH}
++      rag = ${?SCHOLARCHAIN_BUCKET_RAG}
++      artifacts = ${?SCHOLARCHAIN_BUCKET_ARTIFACTS}
++      logs = ${?SCHOLARCHAIN_BUCKET_LOGS}
++      reports = ${?SCHOLARCHAIN_BUCKET_REPORTS}
++    }
+     vectorBucket = ${?SCHOLARCHAIN_VECTOR_BUCKET}
+-    vectorIndex = ${?SCHOLARCHAIN_VECTOR_INDEX}
++    vectorIndexes {
++      researcherProfile = ${?SCHOLARCHAIN_VECTOR_INDEX_RESEARCHER_PROFILE}
++      community = ${?SCHOLARCHAIN_VECTOR_INDEX_COMMUNITY}
++      paperAbstract = ${?SCHOLARCHAIN_VECTOR_INDEX_PAPER_ABSTRACT}
++      path = ${?SCHOLARCHAIN_VECTOR_INDEX_PATH}
++      topicInstitution = ${?SCHOLARCHAIN_VECTOR_INDEX_TOPIC_INSTITUTION}
++    }
++    tablePrefix = ${?SCHOLARCHAIN_TABLE_PREFIX}
+     neptuneEndpoint = ${?SCHOLARCHAIN_NEPTUNE_ENDPOINT}
+     neptunePort = ${?SCHOLARCHAIN_NEPTUNE_PORT}
+-    dynamoTable = ${?SCHOLARCHAIN_DYNAMODB_TABLE}
++    neptuneLoadRoleArn = ${?SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN}
++    batch {
++      s3VectorsPut = ${?SCHOLARCHAIN_BATCH_S3_VECTORS_PUT}
++      dynamoWrite = ${?SCHOLARCHAIN_BATCH_DYNAMO_WRITE}
++    }
++    retry {
++      maxAttempts = ${?SCHOLARCHAIN_RETRY_MAX_ATTEMPTS}
++      baseDelayMs = ${?SCHOLARCHAIN_RETRY_BASE_DELAY_MS}
++      maxDelayMs = ${?SCHOLARCHAIN_RETRY_MAX_DELAY_MS}
++    }
++    neptune {
++      loaderParallelism = ${?SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM}
++      loadTimeoutSeconds = ${?SCHOLARCHAIN_NEPTUNE_LOAD_TIMEOUT_SECONDS}
++      pollIntervalSeconds = ${?SCHOLARCHAIN_NEPTUNE_POLL_INTERVAL_SECONDS}
++    }
+     prefixes {
+       raw = ${?SCHOLARCHAIN_PREFIX_RAW}
+       hadoop = ${?SCHOLARCHAIN_PREFIX_HADOOP}
+@@ -98,6 +127,11 @@ scholarchain {
+       community = ${?SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY}
+       path = ${?SCHOLARCHAIN_SPARK_SUMMARIES_PATH}
+       work = ${?SCHOLARCHAIN_SPARK_SUMMARIES_WORK}
++      topicInstitution = ${?SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION}
++    }
++    exports {
++      supportingWorkIdsInline = ${?SCHOLARCHAIN_SPARK_EXPORTS_SUPPORTING_WORK_IDS_INLINE}
++      evidenceShards = ${?SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS}
+     }
+     benchmark {
+       pairCount = ${?SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index 39ee101..dcd7c41 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -36,19 +36,118 @@ final case class StoragePrefixes(
+     graph: String,
+     metrics: String,
+     evidence: String,
+-    runs: String
++    runs: String,
++    reports: String
+ )
+ 
++/** Loader settings (Phase 7 repair 01). `verifySample` is the number of COAUTHORED_WITH edges
++  * sampled after a Neptune load; `ledgerPageSize` the RunLedger read page size;
++  * `entityLinkChunkSize` the assignment items handed to the table per chunk; `rejectListCap` the
++  * most reject lines written to one reject file.
++  */
++final case class LoadConfig(
++    verifySample: Int,
++    ledgerPageSize: Int,
++    entityLinkChunkSize: Int,
++    rejectListCap: Int
++)
++
++/** The seven purpose buckets (Phase 12 Terraform `data_lake`). Names come from the environment. */
++final case class BucketsConfig(
++    raw: String,
++    curated: String,
++    graph: String,
++    rag: String,
++    artifacts: String,
++    logs: String,
++    reports: String
++)
++
++/** Names of the five S3 Vectors indexes inside `storage.vectorBucket`. */
++final case class VectorIndexesConfig(
++    researcherProfile: String,
++    community: String,
++    paperAbstract: String,
++    path: String,
++    topicInstitution: String
++)
++
++/** Logical DynamoDB table names: the keys of Terraform's `tables` variable. A full table name is
++  * `<storage.tablePrefix>-<logical name>` (see [[StorageConfig.tableName]]).
++  */
++final case class TableNamesConfig(
++    runLedger: String,
++    entityLinkCache: String,
++    querySession: String,
++    evidenceBundle: String,
++    artifactRegistry: String
++)
++
++/** Batch sizes, validated against the service maximums. */
++final case class BatchConfig(s3VectorsPut: Int, dynamoWrite: Int, getVectors: Int)
++
++/** Retry policy for transient errors: exponential backoff with jitter from `baseDelayMs`, capped at
++  * `maxDelayMs`, at most `maxAttempts` attempts in total.
++  */
++final case class RetryConfig(maxAttempts: Int, baseDelayMs: Long, maxDelayMs: Long)
++
++/** Neptune bulk loader settings: `loaderParallelism` is the StartLoaderJob `parallelism` value; the
++  * load-status wait is bounded by `loadTimeoutSeconds`, polling every `pollIntervalSeconds`.
++  */
++final case class NeptuneLoaderConfig(
++    loaderParallelism: String,
++    loadTimeoutSeconds: Int,
++    pollIntervalSeconds: Int
++)
++
++object StorageConfig {
++
++  /** Service maximums (AWS documentation, fetched 2026-11-19). */
++  val MaxS3VectorsPut: Int = 500
++  val MaxDynamoWrite: Int = 25
++
++  /** GetVectors keys per call. The service limit is unverified (decision G7); 100 is the safe
++    * bound.
++    */
++  val MaxGetVectors: Int = 100
++
++  /** Bounds of the `storage.load` block. */
++  val MaxLedgerPageSize: Int = 1000
++  val MaxEntityLinkChunkSize: Int = 100000
++
++  /** Allowed Neptune loader `parallelism` values. */
++  val LoaderParallelism: List[String] = List("LOW", "MEDIUM", "HIGH", "OVERSUBSCRIBE")
++
++  /** Full DynamoDB table name, as Terraform names it: `<prefix>-<logical name>`. */
++  def tableName(prefix: String, logical: String): String = prefix + "-" + logical
++}
++
++/** Storage settings (Phase 7, L4). `dataBucket`, `vectorIndex` and `dynamoTable` were replaced by
++  * [[BucketsConfig]], [[VectorIndexesConfig]] and `tablePrefix` plus [[TableNamesConfig]].
++  */
+ final case class StorageConfig(
+     region: String,
+-    dataBucket: String,
++    buckets: BucketsConfig,
+     vectorBucket: String,
+-    vectorIndex: String,
++    vectorIndexes: VectorIndexesConfig,
++    tablePrefix: String,
++    tables: TableNamesConfig,
+     neptuneEndpoint: String,
+     neptunePort: Int,
+-    dynamoTable: String,
+-    prefixes: StoragePrefixes
+-)
++    neptuneLoadRoleArn: String,
++    batch: BatchConfig,
++    retry: RetryConfig,
++    neptune: NeptuneLoaderConfig,
++    prefixes: StoragePrefixes,
++    load: LoadConfig
++) {
++  def tableName(logical: String): String = StorageConfig.tableName(tablePrefix, logical)
++  def runLedgerTable: String = tableName(tables.runLedger)
++  def entityLinkCacheTable: String = tableName(tables.entityLinkCache)
++  def querySessionTable: String = tableName(tables.querySession)
++  def evidenceBundleTable: String = tableName(tables.evidenceBundle)
++  def artifactRegistryTable: String = tableName(tables.artifactRegistry)
++}
+ 
+ final case class GraphConfig(
+     policyVersion: String,
+@@ -145,7 +244,7 @@ object HadoopConfig {
+     */
+   def resolvedOutputBase(h: HadoopConfig, s: StorageConfig): String = {
+     val base = h.outputBase.getOrElse(
+-      "s3://" + s.dataBucket + "/" + s.prefixes.hadoop.stripPrefix("/")
++      "s3://" + s.buckets.curated + "/" + s.prefixes.hadoop.stripPrefix("/")
+     )
+     base.reverse.dropWhile(_ == '/').reverse
+   }
+@@ -180,8 +279,15 @@ object HadoopConfig {
+ }
+ 
+ /** Summary budget by type (S7). The sum must not exceed [[SparkConfig.maxSemanticSummaries]]. */
+-final case class SummarySplit(researcher: Int, community: Int, path: Int, work: Int) {
+-  def total: Long = researcher.toLong + community.toLong + path.toLong + work.toLong
++final case class SummarySplit(
++    researcher: Int,
++    community: Int,
++    path: Int,
++    work: Int,
++    topicInstitution: Int
++) {
++  def total: Long =
++    researcher.toLong + community.toLong + path.toLong + work.toLong + topicInstitution.toLong
+ }
+ 
+ /** Window pair compared by the window-comparison job (S6): `baseline` against `target`. */
+@@ -214,6 +320,10 @@ final case class BenchmarkConfig(pairCount: Int, poolSize: Int, pairsFile: Optio
+   *     of this value.
+   *   - checkpointDir: checkpoint directory of iterative algorithms (a local path, or an HDFS or S3
+   *     URI on EMR).
++  *   - supportingWorkIdsInline: `k`, the number of supporting work IDs kept inline (sorted, joined
++  *     by `;`) on a COAUTHORED_WITH edge (Phase 7, L6). Export parameter, not a metric definition.
++  *   - evidenceShards: number of sharded JSONL objects that hold the full supporting-work lists
++  *     (Phase 7, L6). Export parameter, not a metric definition.
+   */
+ final case class SparkConfig(
+     windows: Map[String, TimeWindow],
+@@ -229,7 +339,9 @@ final case class SparkConfig(
+     pathsMaxHops: Int,
+     summariesListSize: Int,
+     checkpointInterval: Int,
+-    checkpointDir: String
++    checkpointDir: String,
++    supportingWorkIdsInline: Int,
++    evidenceShards: Int
+ )
+ 
+ object SparkConfig {
+@@ -382,12 +494,49 @@ object ConfigLoader {
+         configVersion = c.getInt("configVersion"),
+         storage = StorageConfig(
+           region = c.getString("storage.region"),
+-          dataBucket = c.getString("storage.dataBucket"),
++          buckets = BucketsConfig(
++            c.getString("storage.buckets.raw"),
++            c.getString("storage.buckets.curated"),
++            c.getString("storage.buckets.graph"),
++            c.getString("storage.buckets.rag"),
++            c.getString("storage.buckets.artifacts"),
++            c.getString("storage.buckets.logs"),
++            c.getString("storage.buckets.reports")
++          ),
+           vectorBucket = c.getString("storage.vectorBucket"),
+-          vectorIndex = c.getString("storage.vectorIndex"),
++          vectorIndexes = VectorIndexesConfig(
++            c.getString("storage.vectorIndexes.researcherProfile"),
++            c.getString("storage.vectorIndexes.community"),
++            c.getString("storage.vectorIndexes.paperAbstract"),
++            c.getString("storage.vectorIndexes.path"),
++            c.getString("storage.vectorIndexes.topicInstitution")
++          ),
++          tablePrefix = c.getString("storage.tablePrefix"),
++          tables = TableNamesConfig(
++            c.getString("storage.tables.runLedger"),
++            c.getString("storage.tables.entityLinkCache"),
++            c.getString("storage.tables.querySession"),
++            c.getString("storage.tables.evidenceBundle"),
++            c.getString("storage.tables.artifactRegistry")
++          ),
+           neptuneEndpoint = c.getString("storage.neptuneEndpoint"),
+           neptunePort = c.getInt("storage.neptunePort"),
+-          dynamoTable = c.getString("storage.dynamoTable"),
++          neptuneLoadRoleArn = c.getString("storage.neptuneLoadRoleArn"),
++          batch = BatchConfig(
++            c.getInt("storage.batch.s3VectorsPut"),
++            c.getInt("storage.batch.dynamoWrite"),
++            c.getInt("storage.batch.getVectors")
++          ),
++          retry = RetryConfig(
++            c.getInt("storage.retry.maxAttempts"),
++            c.getLong("storage.retry.baseDelayMs"),
++            c.getLong("storage.retry.maxDelayMs")
++          ),
++          neptune = NeptuneLoaderConfig(
++            c.getString("storage.neptune.loaderParallelism"),
++            c.getInt("storage.neptune.loadTimeoutSeconds"),
++            c.getInt("storage.neptune.pollIntervalSeconds")
++          ),
+           prefixes = StoragePrefixes(
+             pre.getString("raw"),
+             pre.getString("hadoop"),
+@@ -395,7 +544,14 @@ object ConfigLoader {
+             pre.getString("graph"),
+             pre.getString("metrics"),
+             pre.getString("evidence"),
+-            pre.getString("runs")
++            pre.getString("runs"),
++            pre.getString("reports")
++          ),
++          load = LoadConfig(
++            c.getInt("storage.load.verifySample"),
++            c.getInt("storage.load.ledgerPageSize"),
++            c.getInt("storage.load.entityLinkChunkSize"),
++            c.getInt("storage.load.rejectListCap")
+           )
+         ),
+         graph = GraphConfig(
+@@ -468,7 +624,8 @@ object ConfigLoader {
+             c.getInt("spark.summarySplit.researcher"),
+             c.getInt("spark.summarySplit.community"),
+             c.getInt("spark.summarySplit.path"),
+-            c.getInt("spark.summarySplit.work")
++            c.getInt("spark.summarySplit.work"),
++            c.getInt("spark.summarySplit.topicInstitution")
+           ),
+           benchmark = BenchmarkConfig(
+             c.getInt("spark.benchmark.pairCount"),
+@@ -482,7 +639,9 @@ object ConfigLoader {
+           pathsMaxHops = c.getInt("spark.paths.maxHops"),
+           summariesListSize = c.getInt("spark.summaries.listSize"),
+           checkpointInterval = c.getInt("spark.checkpointInterval"),
+-          checkpointDir = c.getString("spark.checkpointDir")
++          checkpointDir = c.getString("spark.checkpointDir"),
++          supportingWorkIdsInline = c.getInt("spark.exports.supportingWorkIdsInline"),
++          evidenceShards = c.getInt("spark.exports.evidenceShards")
+         )
+       )
+       validate(cfg) match {
+@@ -501,12 +660,78 @@ object ConfigLoader {
+       if (SchemaVersions.SupportedConfig.contains(c.configVersion)) Nil
+       else List("unsupported configVersion " + c.configVersion),
+       Checks.nonEmpty("storage.region", s.region),
+-      Checks.nonEmpty("storage.dataBucket", s.dataBucket),
++      Checks.nonEmpty("storage.buckets.raw", s.buckets.raw),
++      Checks.nonEmpty("storage.buckets.curated", s.buckets.curated),
++      Checks.nonEmpty("storage.buckets.graph", s.buckets.graph),
++      Checks.nonEmpty("storage.buckets.rag", s.buckets.rag),
++      Checks.nonEmpty("storage.buckets.artifacts", s.buckets.artifacts),
++      Checks.nonEmpty("storage.buckets.logs", s.buckets.logs),
++      Checks.nonEmpty("storage.buckets.reports", s.buckets.reports),
+       Checks.nonEmpty("storage.vectorBucket", s.vectorBucket),
+-      Checks.nonEmpty("storage.vectorIndex", s.vectorIndex),
++      Checks.nonEmpty("storage.vectorIndexes.researcherProfile", s.vectorIndexes.researcherProfile),
++      Checks.nonEmpty("storage.vectorIndexes.community", s.vectorIndexes.community),
++      Checks.nonEmpty("storage.vectorIndexes.paperAbstract", s.vectorIndexes.paperAbstract),
++      Checks.nonEmpty("storage.vectorIndexes.path", s.vectorIndexes.path),
++      Checks.nonEmpty("storage.vectorIndexes.topicInstitution", s.vectorIndexes.topicInstitution),
++      Checks.nonEmpty("storage.tablePrefix", s.tablePrefix),
++      Checks.nonEmpty("storage.tables.runLedger", s.tables.runLedger),
++      Checks.nonEmpty("storage.tables.entityLinkCache", s.tables.entityLinkCache),
++      Checks.nonEmpty("storage.tables.querySession", s.tables.querySession),
++      Checks.nonEmpty("storage.tables.evidenceBundle", s.tables.evidenceBundle),
++      Checks.nonEmpty("storage.tables.artifactRegistry", s.tables.artifactRegistry),
+       Checks.nonEmpty("storage.neptuneEndpoint", s.neptuneEndpoint),
+-      Checks.nonEmpty("storage.dynamoTable", s.dynamoTable),
++      Checks.nonEmpty("storage.neptuneLoadRoleArn", s.neptuneLoadRoleArn),
+       Checks.positive("storage.neptunePort", s.neptunePort),
++      if (s.batch.s3VectorsPut >= 1 && s.batch.s3VectorsPut <= StorageConfig.MaxS3VectorsPut) Nil
++      else
++        List(
++          "storage.batch.s3VectorsPut must be between 1 and " + StorageConfig.MaxS3VectorsPut +
++            ", was " + s.batch.s3VectorsPut
++        ),
++      if (s.batch.dynamoWrite >= 1 && s.batch.dynamoWrite <= StorageConfig.MaxDynamoWrite) Nil
++      else
++        List(
++          "storage.batch.dynamoWrite must be between 1 and " + StorageConfig.MaxDynamoWrite +
++            ", was " + s.batch.dynamoWrite
++        ),
++      if (s.batch.getVectors >= 1 && s.batch.getVectors <= StorageConfig.MaxGetVectors) Nil
++      else
++        List(
++          "storage.batch.getVectors must be between 1 and " + StorageConfig.MaxGetVectors +
++            ", was " + s.batch.getVectors
++        ),
++      Checks.positive("storage.load.verifySample", s.load.verifySample),
++      if (s.load.ledgerPageSize >= 1 && s.load.ledgerPageSize <= StorageConfig.MaxLedgerPageSize)
++        Nil
++      else
++        List(
++          "storage.load.ledgerPageSize must be between 1 and " + StorageConfig.MaxLedgerPageSize +
++            ", was " + s.load.ledgerPageSize
++        ),
++      if (
++        s.load.entityLinkChunkSize >= 1 &&
++        s.load.entityLinkChunkSize <= StorageConfig.MaxEntityLinkChunkSize
++      ) Nil
++      else
++        List(
++          "storage.load.entityLinkChunkSize must be between 1 and " +
++            StorageConfig.MaxEntityLinkChunkSize + ", was " + s.load.entityLinkChunkSize
++        ),
++      Checks.positive("storage.load.rejectListCap", s.load.rejectListCap),
++      Checks.positive("storage.retry.maxAttempts", s.retry.maxAttempts),
++      if (s.retry.baseDelayMs >= 1L) Nil else List("storage.retry.baseDelayMs must be >= 1"),
++      if (s.retry.maxDelayMs >= s.retry.baseDelayMs) Nil
++      else List("storage.retry.maxDelayMs must be >= storage.retry.baseDelayMs"),
++      if (StorageConfig.LoaderParallelism.contains(s.neptune.loaderParallelism)) Nil
++      else
++        List(
++          "storage.neptune.loaderParallelism must be one of " +
++            StorageConfig.LoaderParallelism.mkString(", ") + ", was " + s.neptune.loaderParallelism
++        ),
++      Checks.positive("storage.neptune.pollIntervalSeconds", s.neptune.pollIntervalSeconds),
++      if (s.neptune.loadTimeoutSeconds >= s.neptune.pollIntervalSeconds) Nil
++      else
++        List("storage.neptune.loadTimeoutSeconds must be >= storage.neptune.pollIntervalSeconds"),
+       Checks.nonEmpty("graph.policyVersion", c.graph.policyVersion),
+       Checks.nonEmpty("graph.metricVersion", c.graph.metricVersion),
+       if (c.graph.windows.isEmpty) List("graph.windows must define at least one window") else Nil,
+@@ -608,6 +833,9 @@ object ConfigLoader {
+       Checks.nonNegative("spark.summarySplit.community", sp.community),
+       Checks.nonNegative("spark.summarySplit.path", sp.path),
+       Checks.nonNegative("spark.summarySplit.work", sp.work),
++      Checks.nonNegative("spark.summarySplit.topicInstitution", sp.topicInstitution),
++      Checks.positive("spark.exports.supportingWorkIdsInline", k.supportingWorkIdsInline),
++      Checks.positive("spark.exports.evidenceShards", k.evidenceShards),
+       if (sp.total <= k.maxSemanticSummaries.toLong) Nil
+       else
+         List(
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Enums.scala b/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+index dd9a132..3f66153 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+@@ -127,30 +127,122 @@ object VerificationStatus extends WireEnum[VerificationStatus]("VerificationStat
+   protected def members: List[VerificationStatus] = List(Supported, Weakened, Unsupported, Removed)
+ }
+ 
+-/** Graph node type. */
+-sealed trait NodeType extends WireValue
++/** Graph node type. `wire` is the frozen Phase 3 to 6 string. `graphLabel` is the label of the
++  * vertex in the Neptune graph model (Phase 7, L6).
++  */
++sealed trait NodeType extends WireValue {
++  def graphLabel: String
++}
+ object NodeType extends WireEnum[NodeType]("NodeType") {
+-  case object ResearcherNode extends NodeType { val wire = "RESEARCHER" }
+-  case object WorkNode extends NodeType { val wire = "WORK" }
+-  case object VenueNode extends NodeType { val wire = "VENUE" }
+-  case object InstitutionNode extends NodeType { val wire = "INSTITUTION" }
+-  case object TopicNode extends NodeType { val wire = "TOPIC" }
++  case object ResearcherNode extends NodeType {
++    val wire = "RESEARCHER"
++    val graphLabel = "Researcher"
++  }
++  case object WorkNode extends NodeType {
++    val wire = "WORK"
++    val graphLabel = "Work"
++  }
++  case object VenueNode extends NodeType {
++    val wire = "VENUE"
++    val graphLabel = "Venue"
++  }
++  case object InstitutionNode extends NodeType {
++    val wire = "INSTITUTION"
++    val graphLabel = "Institution"
++  }
++  case object TopicNode extends NodeType {
++    val wire = "TOPIC"
++    val graphLabel = "Topic"
++  }
++
++  /** An author mention (linked to a researcher by a RESOLVES_TO edge). Added in Phase 7. */
++  case object AuthorMentionNode extends NodeType {
++    val wire = "AUTHOR_MENTION"
++    val graphLabel = "AuthorMention"
++  }
++
++  /** One vertex per loaded run, carrying the run and input identifiers (the run guard). Its node ID
++    * is the run ID. Added in Phase 7.
++    */
++  case object DatasetSnapshotNode extends NodeType {
++    val wire = "DATASET_SNAPSHOT"
++    val graphLabel = "DatasetSnapshot"
++  }
+ 
+   protected def members: List[NodeType] =
+-    List(ResearcherNode, WorkNode, VenueNode, InstitutionNode, TopicNode)
++    List(
++      ResearcherNode,
++      WorkNode,
++      VenueNode,
++      InstitutionNode,
++      TopicNode,
++      AuthorMentionNode,
++      DatasetSnapshotNode
++    )
++
++  def fromGraphLabel(s: String): Option[NodeType] = values.find(_.graphLabel == s)
+ }
+ 
+-/** Graph edge type. */
+-sealed trait EdgeType extends WireValue
++/** Graph edge type. `wire` is the frozen Phase 3 to 6 string. `graphLabel` is the relationship
++  * label in the Neptune graph model (Phase 7, L6). `sourceType` and `targetType` are the node types
++  * at the two ends in the Neptune model; they are informational and not validated on [[GraphEdge]].
++  * The Phase 6 export wrote AUTHORED_BY from the work to the researcher, while the Neptune AUTHORED
++  * runs from the researcher to the work. SUPPORTED_BY (to TextChunk) is Phase 8 and is not defined
++  * here.
++  */
++sealed trait EdgeType extends WireValue {
++  def graphLabel: String
++  def sourceType: NodeType
++  def targetType: NodeType
++}
+ object EdgeType extends WireEnum[EdgeType]("EdgeType") {
+-  case object Coauthor extends EdgeType { val wire = "COAUTHOR" }
+-  case object AuthoredBy extends EdgeType { val wire = "AUTHORED_BY" }
+-  case object PublishedIn extends EdgeType { val wire = "PUBLISHED_IN" }
+-  case object AffiliatedWith extends EdgeType { val wire = "AFFILIATED_WITH" }
+-  case object HasTopic extends EdgeType { val wire = "HAS_TOPIC" }
++  case object Coauthor extends EdgeType {
++    val wire = "COAUTHOR"
++    val graphLabel = "COAUTHORED_WITH"
++    def sourceType: NodeType = NodeType.ResearcherNode
++    def targetType: NodeType = NodeType.ResearcherNode
++  }
++  case object AuthoredBy extends EdgeType {
++    val wire = "AUTHORED_BY"
++    val graphLabel = "AUTHORED"
++    def sourceType: NodeType = NodeType.ResearcherNode
++    def targetType: NodeType = NodeType.WorkNode
++  }
++  case object PublishedIn extends EdgeType {
++    val wire = "PUBLISHED_IN"
++    val graphLabel = "PUBLISHED_IN"
++    def sourceType: NodeType = NodeType.WorkNode
++    def targetType: NodeType = NodeType.VenueNode
++  }
++  case object AffiliatedWith extends EdgeType {
++    val wire = "AFFILIATED_WITH"
++    val graphLabel = "AFFILIATED_WITH"
++    def sourceType: NodeType = NodeType.ResearcherNode
++    def targetType: NodeType = NodeType.InstitutionNode
++  }
++  case object HasTopic extends EdgeType {
++    val wire = "HAS_TOPIC"
++    val graphLabel = "HAS_TOPIC"
++    def sourceType: NodeType = NodeType.WorkNode
++    def targetType: NodeType = NodeType.TopicNode
++  }
++  case object ResolvesTo extends EdgeType {
++    val wire = "RESOLVES_TO"
++    val graphLabel = "RESOLVES_TO"
++    def sourceType: NodeType = NodeType.AuthorMentionNode
++    def targetType: NodeType = NodeType.ResearcherNode
++  }
++  case object DerivedFrom extends EdgeType {
++    val wire = "DERIVED_FROM"
++    val graphLabel = "DERIVED_FROM"
++    def sourceType: NodeType = NodeType.WorkNode
++    def targetType: NodeType = NodeType.DatasetSnapshotNode
++  }
+ 
+   protected def members: List[EdgeType] =
+-    List(Coauthor, AuthoredBy, PublishedIn, AffiliatedWith, HasTopic)
++    List(Coauthor, AuthoredBy, PublishedIn, AffiliatedWith, HasTopic, ResolvesTo, DerivedFrom)
++
++  def fromGraphLabel(s: String): Option[EdgeType] = values.find(_.graphLabel == s)
+ }
+ 
+ /** How an entity got its canonical ID in entity resolution (Phase 5, E6 and E8). Wire strings are
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala b/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+index 4d2f023..e2f27a1 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+@@ -568,11 +568,13 @@ object Ids {
+     }
+ 
+   def isNodeId(t: NodeType, id: String): Boolean = t match {
+-    case NodeType.ResearcherNode  => isResearcherId(id)
+-    case NodeType.WorkNode        => isWorkId(id)
+-    case NodeType.VenueNode       => isVenueId(id)
+-    case NodeType.InstitutionNode => isInstitutionId(id)
+-    case NodeType.TopicNode       => isTopicId(id)
++    case NodeType.ResearcherNode      => isResearcherId(id)
++    case NodeType.WorkNode            => isWorkId(id)
++    case NodeType.VenueNode           => isVenueId(id)
++    case NodeType.InstitutionNode     => isInstitutionId(id)
++    case NodeType.TopicNode           => isTopicId(id)
++    case NodeType.AuthorMentionNode   => isMentionId(id)
++    case NodeType.DatasetSnapshotNode => isRunId(id)
+   }
+ 
+   def isAnyNodeId(id: String): Boolean = NodeType.values.exists(t => isNodeId(t, id))
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+index f3e20d8..16e088a 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+@@ -8,11 +8,17 @@ class ConfigSpec extends munit.FunSuite {
+   // Obviously fake values, supplied only through the injected map.
+   private val fullEnv: Map[String, String] = Map(
+     "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
+-    "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
++    "SCHOLARCHAIN_BUCKET_RAW" -> "test-raw-bucket",
++    "SCHOLARCHAIN_BUCKET_CURATED" -> "test-data-bucket",
++    "SCHOLARCHAIN_BUCKET_GRAPH" -> "test-graph-bucket",
++    "SCHOLARCHAIN_BUCKET_RAG" -> "test-rag-bucket",
++    "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "test-artifacts-bucket",
++    "SCHOLARCHAIN_BUCKET_LOGS" -> "test-logs-bucket",
++    "SCHOLARCHAIN_BUCKET_REPORTS" -> "test-reports-bucket",
+     "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
+-    "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
++    "SCHOLARCHAIN_TABLE_PREFIX" -> "test-prefix",
+     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
+-    "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
++    "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/test-load-role",
+     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
+     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
+     "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "test-embedding-model",
+@@ -32,7 +38,7 @@ class ConfigSpec extends munit.FunSuite {
+     val c = loaded(fullEnv)
+     assertEquals(c.configVersion, SchemaVersions.Config)
+     assertEquals(c.storage.region, "test-region-1")
+-    assertEquals(c.storage.dataBucket, "test-data-bucket")
++    assertEquals(c.storage.buckets.curated, "test-data-bucket")
+     assertEquals(c.storage.neptuneEndpoint, "neptune.test.invalid")
+     assertEquals(c.storage.neptunePort, 8182)
+     assertEquals(c.storage.prefixes.raw, "raw/")
+@@ -110,25 +116,31 @@ class ConfigSpec extends munit.FunSuite {
+ 
+   test("the process environment and system properties are not consulted") {
+     val before = load(fullEnv)
+-    System.setProperty("scholarchain.storage.dataBucket", "from-system-property")
++    System.setProperty("scholarchain.storage.buckets.curated", "from-system-property")
+     try {
+       assertEquals(load(fullEnv), before)
+       // the real environment lacks the required variables, so an empty injected map must fail
+       assert(load(Map.empty).isLeft)
+-    } finally System.clearProperty("scholarchain.storage.dataBucket")
++    } finally System.clearProperty("scholarchain.storage.buckets.curated")
+   }
+ 
+   test("a missing required value fails and names the key") {
+-    val missing = fullEnv - "SCHOLARCHAIN_DATA_BUCKET"
++    val missing = fullEnv - "SCHOLARCHAIN_BUCKET_CURATED"
+     val result = load(missing)
+     assert(result.isLeft)
+-    assert(result.left.getOrElse(Nil).exists(_.contains("dataBucket")), result.toString)
++    assert(result.left.getOrElse(Nil).exists(_.contains("buckets")), result.toString)
+     Map(
+       "SCHOLARCHAIN_AWS_REGION" -> "region",
++      "SCHOLARCHAIN_BUCKET_RAW" -> "buckets",
++      "SCHOLARCHAIN_BUCKET_GRAPH" -> "buckets",
++      "SCHOLARCHAIN_BUCKET_RAG" -> "buckets",
++      "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "buckets",
++      "SCHOLARCHAIN_BUCKET_LOGS" -> "buckets",
++      "SCHOLARCHAIN_BUCKET_REPORTS" -> "buckets",
+       "SCHOLARCHAIN_VECTOR_BUCKET" -> "vectorBucket",
+-      "SCHOLARCHAIN_VECTOR_INDEX" -> "vectorIndex",
++      "SCHOLARCHAIN_TABLE_PREFIX" -> "tablePrefix",
+       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
+-      "SCHOLARCHAIN_DYNAMODB_TABLE" -> "dynamoTable",
++      "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "neptuneLoadRoleArn",
+       "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
+       "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
+       "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
+@@ -210,7 +222,10 @@ class ConfigSpec extends munit.FunSuite {
+       )
+     assertEquals(hash(fullEnv), hash(fullEnv))
+     assert(Ids.isContentHash(hash(fullEnv)))
+-    assertNotEquals(hash(fullEnv), hash(fullEnv + ("SCHOLARCHAIN_DATA_BUCKET" -> "other-bucket")))
++    assertNotEquals(
++      hash(fullEnv),
++      hash(fullEnv + ("SCHOLARCHAIN_BUCKET_CURATED" -> "other-bucket"))
++    )
+   }
+ 
+   test("no secret value is configurable: only secret IDs are") {
+@@ -235,7 +250,8 @@ class ConfigSpec extends munit.FunSuite {
+     assertEquals(k.windowInclusionRule, "publication-year")
+     assertEquals(k.comparison, WindowComparison("2023", "2024"))
+     assertEquals(k.maxSemanticSummaries, 10000)
+-    assertEquals(k.summarySplit, SummarySplit(4000, 500, 500, 5000))
++    assertEquals(k.summarySplit, SummarySplit(4000, 500, 500, 4000, 1000))
++    assertEquals(k.summarySplit.total, k.maxSemanticSummaries.toLong)
+     assertEquals(k.benchmark, BenchmarkConfig(50, 64, None))
+     assertEquals(k.labelPropagationMaxSteps, 10)
+     assertEquals(k.diameterSampleSize, 64)
+@@ -250,7 +266,8 @@ class ConfigSpec extends munit.FunSuite {
+         "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
+         "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
+         "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
+-        "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "30",
++        "SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION" -> "10",
+         "SCHOLARCHAIN_SPARK_BENCHMARK_PAIR_COUNT" -> "5",
+         "SCHOLARCHAIN_SPARK_BENCHMARK_PAIRS_FILE" -> "/tmp/pairs.txt",
+         "SCHOLARCHAIN_SPARK_LPA_MAX_STEPS" -> "3",
+@@ -262,7 +279,7 @@ class ConfigSpec extends munit.FunSuite {
+       )
+     ).spark
+     assertEquals(k.maxSemanticSummaries, 100)
+-    assertEquals(k.summarySplit, SummarySplit(40, 10, 10, 40))
++    assertEquals(k.summarySplit, SummarySplit(40, 10, 10, 30, 10))
+     assertEquals(k.benchmark, BenchmarkConfig(5, 64, Some("/tmp/pairs.txt")))
+     assertEquals(k.labelPropagationMaxSteps, 3)
+     assertEquals(k.diameterSampleSize, 8)
+@@ -277,10 +294,11 @@ class ConfigSpec extends munit.FunSuite {
+       "SCHOLARCHAIN_SPARK_SUMMARIES_RESEARCHER" -> "40",
+       "SCHOLARCHAIN_SPARK_SUMMARIES_COMMUNITY" -> "10",
+       "SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "10",
+-      "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "40"
++      "SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "30",
++      "SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION" -> "10"
+     )
+     assert(load(fullEnv ++ ok).isRight)
+-    val over = load(fullEnv ++ ok + ("SCHOLARCHAIN_SPARK_SUMMARIES_WORK" -> "41"))
++    val over = load(fullEnv ++ ok + ("SCHOLARCHAIN_SPARK_SUMMARIES_TOPIC_INSTITUTION" -> "11"))
+     assert(over.isLeft)
+     assert(over.left.toOption.get.exists(_.contains("spark.summarySplit sums to 101")))
+     assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_SUMMARIES_PATH" -> "-1")).isLeft)
+@@ -366,6 +384,167 @@ class ConfigSpec extends munit.FunSuite {
+     assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_BENCHMARK_POOL_SIZE" -> "11")).isRight)
+   }
+ 
++  test("P7 L4: storage defaults: vector indexes, tables, batch, retry, Neptune loader") {
++    val s = loaded(fullEnv).storage
++    assertEquals(
++      s.buckets,
++      BucketsConfig(
++        "test-raw-bucket",
++        "test-data-bucket",
++        "test-graph-bucket",
++        "test-rag-bucket",
++        "test-artifacts-bucket",
++        "test-logs-bucket",
++        "test-reports-bucket"
++      )
++    )
++    assertEquals(s.vectorBucket, "test-vector-bucket")
++    assertEquals(
++      s.vectorIndexes,
++      VectorIndexesConfig(
++        "researcher-profile-v1",
++        "collaboration-community-v1",
++        "paper-abstract-v1",
++        "collaboration-path-v1",
++        "topic-institution-summary-v1"
++      )
++    )
++    assertEquals(
++      s.tables,
++      TableNamesConfig(
++        "RunLedger",
++        "EntityLinkCache",
++        "QuerySession",
++        "EvidenceBundle",
++        "ArtifactRegistry"
++      )
++    )
++    assertEquals(s.neptuneLoadRoleArn, "arn:aws:iam::000000000000:role/test-load-role")
++    assertEquals(s.batch, BatchConfig(500, 25, 100))
++    assertEquals(s.load, LoadConfig(200, 1000, 1000, 100000))
++    assertEquals(s.prefixes.reports, "reports/")
++    assertEquals(s.retry, RetryConfig(5, 200L, 10000L))
++    assertEquals(s.neptune, NeptuneLoaderConfig("MEDIUM", 3600, 10))
++  }
++
++  test("P7 L4: a full table name is <tablePrefix>-<logical name>, as Terraform names it") {
++    val s = loaded(fullEnv).storage
++    assertEquals(s.runLedgerTable, "test-prefix-RunLedger")
++    assertEquals(s.entityLinkCacheTable, "test-prefix-EntityLinkCache")
++    assertEquals(s.querySessionTable, "test-prefix-QuerySession")
++    assertEquals(s.evidenceBundleTable, "test-prefix-EvidenceBundle")
++    assertEquals(s.artifactRegistryTable, "test-prefix-ArtifactRegistry")
++    assertEquals(StorageConfig.tableName("p", "X"), "p-X")
++  }
++
++  test("P7 L4: the removed single-name storage keys are gone") {
++    val resolved = ConfigLoader.resolve(
++      ConfigLoader.classpathDefaults(),
++      ConfigLoader.classpathVersioned(),
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_DATA_BUCKET" -> "old",
++        "SCHOLARCHAIN_VECTOR_INDEX" -> "old",
++        "SCHOLARCHAIN_DYNAMODB_TABLE" -> "old"
++      )
++    )
++    List("dataBucket", "vectorIndex", "dynamoTable").foreach { k =>
++      assert(!resolved.hasPath("scholarchain.storage." + k), k)
++    }
++  }
++
++  test("P7 L4: storage overrides take effect") {
++    val s = loaded(
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_VECTOR_INDEX_PATH" -> "p-v2",
++        "SCHOLARCHAIN_BATCH_S3_VECTORS_PUT" -> "100",
++        "SCHOLARCHAIN_BATCH_DYNAMO_WRITE" -> "10",
++        "SCHOLARCHAIN_RETRY_MAX_ATTEMPTS" -> "3",
++        "SCHOLARCHAIN_RETRY_BASE_DELAY_MS" -> "50",
++        "SCHOLARCHAIN_RETRY_MAX_DELAY_MS" -> "50",
++        "SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM" -> "LOW",
++        "SCHOLARCHAIN_NEPTUNE_LOAD_TIMEOUT_SECONDS" -> "60",
++        "SCHOLARCHAIN_NEPTUNE_POLL_INTERVAL_SECONDS" -> "5"
++      )
++    ).storage
++    assertEquals(s.vectorIndexes.path, "p-v2")
++    assertEquals(s.batch, BatchConfig(100, 10, 100))
++    assertEquals(s.retry, RetryConfig(3, 50L, 50L))
++    assertEquals(s.neptune, NeptuneLoaderConfig("LOW", 60, 5))
++  }
++
++  test("P7 L4: batch sizes are validated against the service maximums (500 and 25)") {
++    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
++    def good(k: String, v: String) = assert(load(fullEnv + (k -> v)).isRight, k + "=" + v)
++    good("SCHOLARCHAIN_BATCH_S3_VECTORS_PUT", "500")
++    bad("SCHOLARCHAIN_BATCH_S3_VECTORS_PUT", "501")
++    bad("SCHOLARCHAIN_BATCH_S3_VECTORS_PUT", "0")
++    good("SCHOLARCHAIN_BATCH_DYNAMO_WRITE", "25")
++    bad("SCHOLARCHAIN_BATCH_DYNAMO_WRITE", "26")
++    bad("SCHOLARCHAIN_BATCH_DYNAMO_WRITE", "0")
++  }
++
++  test("P7 repair 01: storage.load, storage.batch.getVectors and prefixes.reports are validated") {
++    def withKey(path: String, v: Int) = {
++      val over = ConfigFactory
++        .parseString("scholarchain." + path + " = " + v)
++        .withFallback(ConfigLoader.classpathDefaults())
++      ConfigLoader.load(over, ConfigLoader.classpathVersioned(), fullEnv)
++    }
++    def good(path: String, v: Int) =
++      assert(withKey(path, v).isRight, path + "=" + v)
++    def bad(path: String, v: Int) = withKey(path, v) match {
++      case Right(_) => fail(path + "=" + v + " should be rejected")
++      case Left(es) =>
++        assert(es.exists(_.contains(path)), es.toString)
++    }
++    good("storage.batch.getVectors", 1)
++    good("storage.batch.getVectors", 100)
++    bad("storage.batch.getVectors", 0)
++    bad("storage.batch.getVectors", 101)
++    good("storage.load.verifySample", 1)
++    bad("storage.load.verifySample", 0)
++    good("storage.load.ledgerPageSize", 1000)
++    bad("storage.load.ledgerPageSize", 0)
++    bad("storage.load.ledgerPageSize", 1001)
++    good("storage.load.entityLinkChunkSize", 100000)
++    bad("storage.load.entityLinkChunkSize", 0)
++    bad("storage.load.entityLinkChunkSize", 100001)
++    good("storage.load.rejectListCap", 1)
++    bad("storage.load.rejectListCap", 0)
++  }
++
++  test("P7 L4/L6: retry and Neptune loader settings are validated") {
++    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
++    bad("SCHOLARCHAIN_RETRY_MAX_ATTEMPTS", "0")
++    bad("SCHOLARCHAIN_RETRY_BASE_DELAY_MS", "0")
++    bad("SCHOLARCHAIN_RETRY_MAX_DELAY_MS", "100") // below the 200 ms base
++    StorageConfig.LoaderParallelism.foreach { p =>
++      assert(load(fullEnv + ("SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM" -> p)).isRight, p)
++    }
++    bad("SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM", "medium")
++    bad("SCHOLARCHAIN_NEPTUNE_LOADER_PARALLELISM", "EXTREME")
++    bad("SCHOLARCHAIN_NEPTUNE_POLL_INTERVAL_SECONDS", "0")
++    bad("SCHOLARCHAIN_NEPTUNE_LOAD_TIMEOUT_SECONDS", "5") // below the 10 s poll interval
++  }
++
++  test("P7 L6: spark.exports defaults, overrides and validation") {
++    val k = loaded(fullEnv).spark
++    assertEquals(k.supportingWorkIdsInline, 10)
++    assertEquals(k.evidenceShards, 1024)
++    val o = loaded(
++      fullEnv ++ Map(
++        "SCHOLARCHAIN_SPARK_EXPORTS_SUPPORTING_WORK_IDS_INLINE" -> "3",
++        "SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS" -> "8"
++      )
++    ).spark
++    assertEquals(o.supportingWorkIdsInline, 3)
++    assertEquals(o.evidenceShards, 8)
++    def bad(k: String, v: String) = assert(load(fullEnv + (k -> v)).isLeft, k + "=" + v)
++    bad("SCHOLARCHAIN_SPARK_EXPORTS_SUPPORTING_WORK_IDS_INLINE", "0")
++    bad("SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS", "0")
++    assert(load(fullEnv + ("SCHOLARCHAIN_SPARK_EXPORTS_EVIDENCE_SHARDS" -> "1")).isRight)
++  }
++
+   test("hadoop caps default, can be overridden by environment, and are validated (H5, H6)") {
+     val d = loaded(fullEnv).hadoop
+     assertEquals(
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+index 47bba9c..2f183a2 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+@@ -145,12 +145,67 @@ class WireContractSpec extends munit.FunSuite {
+     )
+     assertEquals(
+       NodeType.values.map(_.wire),
+-      List("RESEARCHER", "WORK", "VENUE", "INSTITUTION", "TOPIC")
++      List(
++        "RESEARCHER",
++        "WORK",
++        "VENUE",
++        "INSTITUTION",
++        "TOPIC",
++        "AUTHOR_MENTION",
++        "DATASET_SNAPSHOT"
++      )
++    )
++    assertEquals(
++      NodeType.values.map(_.graphLabel),
++      List(
++        "Researcher",
++        "Work",
++        "Venue",
++        "Institution",
++        "Topic",
++        "AuthorMention",
++        "DatasetSnapshot"
++      )
+     )
+     assertEquals(EntityKind.values.map(_.wire), List("WORK", "MENTION", "RESEARCHER"))
+     assertEquals(
+       EdgeType.values.map(_.wire),
+-      List("COAUTHOR", "AUTHORED_BY", "PUBLISHED_IN", "AFFILIATED_WITH", "HAS_TOPIC")
++      List(
++        "COAUTHOR",
++        "AUTHORED_BY",
++        "PUBLISHED_IN",
++        "AFFILIATED_WITH",
++        "HAS_TOPIC",
++        "RESOLVES_TO",
++        "DERIVED_FROM"
++      )
++    )
++    assertEquals(
++      EdgeType.values.map(_.graphLabel),
++      List(
++        "COAUTHORED_WITH",
++        "AUTHORED",
++        "PUBLISHED_IN",
++        "AFFILIATED_WITH",
++        "HAS_TOPIC",
++        "RESOLVES_TO",
++        "DERIVED_FROM"
++      )
++    )
++    assertEquals(EdgeType.fromGraphLabel("AUTHORED"), Some(EdgeType.AuthoredBy))
++    assertEquals(NodeType.fromGraphLabel("DatasetSnapshot"), Some(NodeType.DatasetSnapshotNode))
++    assertEquals(EdgeType.fromGraphLabel("SUPPORTED_BY"), None)
++    assertEquals(
++      (EdgeType.AuthoredBy.sourceType, EdgeType.AuthoredBy.targetType),
++      (NodeType.ResearcherNode, NodeType.WorkNode)
++    )
++    assertEquals(
++      (EdgeType.ResolvesTo.sourceType, EdgeType.ResolvesTo.targetType),
++      (NodeType.AuthorMentionNode, NodeType.ResearcherNode)
++    )
++    assertEquals(
++      (EdgeType.DerivedFrom.sourceType, EdgeType.DerivedFrom.targetType),
++      (NodeType.WorkNode, NodeType.DatasetSnapshotNode)
+     )
+   }
+ 
+@@ -194,4 +249,12 @@ class WireContractSpec extends munit.FunSuite {
+     val renamed = text.replace("\"title\"", "\"name\"")
+     assert(Wire.read[WorkRecord](renamed).isLeft)
+   }
++
++  test("P7 L6: node IDs of the new node types are recognised") {
++    assert(Ids.isNodeId(NodeType.AuthorMentionNode, Samples.MentionIds.head))
++    assert(!Ids.isNodeId(NodeType.AuthorMentionNode, Samples.RunId))
++    assert(Ids.isNodeId(NodeType.DatasetSnapshotNode, Samples.RunId))
++    assert(!Ids.isNodeId(NodeType.DatasetSnapshotNode, Samples.MentionIds.head))
++    assert(Ids.isAnyNodeId(Samples.RunId))
++  }
+ }

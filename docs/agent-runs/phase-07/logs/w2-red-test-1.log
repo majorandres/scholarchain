@@ -1,0 +1,176 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+Test run [36morg.scholarchain.storage.CsvAndRulesSpec[0m started
+[32morg.scholarchain.storage.CsvAndRulesSpec[0m: finished [90m0.338s[0m
+Test run [36morg.scholarchain.storage.CsvAndRulesSpec[0m finished: 0 failed, 0 ignored, 7 total [90m0.44s[0m
+Test run [36morg.scholarchain.storage.RetryAndSerializationSpec[0m started
+[32morg.scholarchain.storage.RetryAndSerializationSpec[0m: finished [90m0.433s[0m
+Test run [36morg.scholarchain.storage.RetryAndSerializationSpec[0m finished: 0 failed, 0 ignored, 14 total [90m0.516s[0m
+Test run [36morg.scholarchain.storage.GraphAndFileFakeSpec[0m started
+[32morg.scholarchain.storage.GraphAndFileFakeSpec[0m: finished [90m0.502s[0m
+Test run [36morg.scholarchain.storage.GraphAndFileFakeSpec[0m finished: 0 failed, 0 ignored, 14 total [90m0.584s[0m
+Test run [36morg.scholarchain.storage.AwsStoresContractSuite[0m started
+[33m==> i [0m[33morg.scholarchain.storage.AwsStoresContractSuite[0m[33m ignored[0m [90m0.0s[0m
+Test run [36morg.scholarchain.storage.AwsStoresContractSuite[0m finished: 0 failed, [33m1 ignored[0m, 0 total [90m0.001s[0m
+Test run [36morg.scholarchain.storage.InMemoryStoresContractSuite[0m started
+[32morg.scholarchain.storage.InMemoryStoresContractSuite[0m: finished [90m0.741s[0m
+Test run [36morg.scholarchain.storage.InMemoryStoresContractSuite[0m finished: 0 failed, 0 ignored, 25 total [90m0.822s[0m
+Test run [36morg.scholarchain.storage.FileBackedStoresContractSuite[0m started
+[32morg.scholarchain.storage.FileBackedStoresContractSuite[0m: finished [90m0.752s[0m
+Test run [36morg.scholarchain.storage.FileBackedStoresContractSuite[0m finished: 0 failed, 0 ignored, 25 total [90m0.833s[0m
+Test run [36morg.scholarchain.storage.FileGraphSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.FileGraphSpec[0m.[91ma reload adds nothing, also after the graph is reopened and its index rebuilt[0m [90m0.172s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/FileGraphSpec.scala:155
+154:    assertEquals(g2.reader.countByLabel("Researcher"), 5L)
+[7m155:    assertEquals(g2.reader.neighbors("R2", "all", 10), before)[0m
+156:  }
+values are not the same
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   CoauthorNeighbor(
+[92m+    researcherId = "R1",[0m
+[92m+    edge = CoauthorEdge([0m
+[92m+      edgeId = "sc-edge:v1:r1-r2-all",[0m
+[92m+      researcherA = "R1",[0m
+[92m+      researcherB = "R2",[0m
+[92m+      window = "all",[0m
+[92m+      jointPublicationCount = 3,[0m
+[92m+      firstCollaborationYear = 2023,[0m
+[92m+      lastCollaborationYear = 2023,[0m
+[92m+      supportingWorkIds = List([0m
+[92m+        "W1",[0m
+[92m+        "W2"[0m
+[92m+      ),[0m
+[92m+      supportingWorkCount = 3,[0m
+[92m+      evidencePointer = "export/evidence/coauthor/shard=0000.jsonl#sc-edge:v1:r1-r2-all"[0m
+[92m+    )[0m
+[92m+  ),[0m
+[92m+  CoauthorNeighbor([0m
+[92m+    researcherId = "R1",[0m
+[92m+    edge = CoauthorEdge([0m
+[92m+      edgeId = "sc-edge:v1:r1-r2-all",[0m
+[92m+      researcherA = "R1",[0m
+[92m+      researcherB = "R2",[0m
+[92m+      window = "all",[0m
+[92m+      jointPublicationCount = 3,[0m
+[92m+      firstCollaborationYear = 2023,[0m
+[92m+      lastCollaborationYear = 2023,[0m
+[92m+      supportingWorkIds = List([0m
+[92m+        "W1",[0m
+[92m+        "W2"[0m
+[92m+      ),[0m
+[92m+      supportingWorkCount = 3,[0m
+[92m+      evidencePointer = "export/evidence/coauthor/shard=0000.jsonl#sc-edge:v1:r1-r2-all"[0m
+[92m+    )[0m
+[92m+  ),[0m
+[92m+  CoauthorNeighbor([0m
+     researcherId = "R3",
+     )
+[92m+  ),[0m
+[92m+  CoauthorNeighbor([0m
+[92m+    researcherId = "R3",[0m
+[92m+    edge = CoauthorEdge([0m
+[92m+      edgeId = "sc-edge:v1:r2-r3-all",[0m
+[92m+      researcherA = "R2",[0m
+[92m+      researcherB = "R3",[0m
+[92m+      window = "all",[0m
+[92m+      jointPublicationCount = 1,[0m
+[92m+      firstCollaborationYear = 2023,[0m
+[92m+      lastCollaborationYear = 2023,[0m
+[92m+      supportingWorkIds = List([0m
+[92m+        "W2"[0m
+[92m+      ),[0m
+[92m+      supportingWorkCount = 1,[0m
+[92m+      evidencePointer = "export/evidence/coauthor/shard=0001.jsonl#sc-edge:v1:r2-r3-all"[0m
+[92m+    )[0m
+[92m+  ),[0m
+[92m+  CoauthorNeighbor([0m
+[92m+    researcherId = "R3",[0m
+[92m+    edge = CoauthorEdge([0m
+[92m+      edgeId = "sc-edge:v1:r2-r3-all",[0m
+[92m+      researcherA = "R2",[0m
+[92m+      researcherB = "R3",[0m
+[92m+      window = "all",[0m
+[92m+      jointPublicationCount = 1,[0m
+[92m+      firstCollaborationYear = 2023,[0m
+[92m+      lastCollaborationYear = 2023,[0m
+[92m+      supportingWorkIds = List([0m
+[92m+        "W2"[0m
+[92m+      ),[0m
+[92m+      supportingWorkCount = 1,[0m
+[92m+      evidencePointer = "export/evidence/coauthor/shard=0001.jsonl#sc-edge:v1:r2-r3-all"[0m
+[92m+    )[0m
+   )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.FileGraphSpec.$init$$$anonfun$3[0m[1m([0m[1mFileGraphSpec.scala[0m:[1m155[0m[1m)[0m
+[32morg.scholarchain.storage.FileGraphSpec[0m: finished [90m0.94s[0m
+Test run [36morg.scholarchain.storage.FileGraphSpec[0m finished: [91m1 failed[0m, 0 ignored, 9 total [90m1.022s[0m
+Test run [36morg.scholarchain.storage.VectorStoreSpec[0m started
+[32morg.scholarchain.storage.VectorStoreSpec[0m: finished [90m1.001s[0m
+Test run [36morg.scholarchain.storage.VectorStoreSpec[0m finished: 0 failed, 0 ignored, 18 total [90m1.083s[0m
+Test run [36morg.scholarchain.storage.NeptuneLoaderSpec[0m started
+[32morg.scholarchain.storage.NeptuneLoaderSpec[0m: finished [90m0.847s[0m
+Test run [36morg.scholarchain.storage.NeptuneLoaderSpec[0m finished: 0 failed, 0 ignored, 16 total [90m0.848s[0m
+Test run [36morg.scholarchain.storage.AwsAdapterSpec[0m started
+[32morg.scholarchain.storage.AwsAdapterSpec[0m: finished [90m1.24s[0m
+Test run [36morg.scholarchain.storage.AwsAdapterSpec[0m finished: 0 failed, 0 ignored, 18 total [90m1.321s[0m
+Test run [36morg.scholarchain.storage.S3VectorsAdapterSpec[0m started
+[32morg.scholarchain.storage.S3VectorsAdapterSpec[0m: finished [90m0.892s[0m
+Test run [36morg.scholarchain.storage.S3VectorsAdapterSpec[0m finished: 0 failed, 0 ignored, 15 total [90m0.902s[0m
+Test run [36morg.scholarchain.storage.CypherReaderSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.CypherReaderSpec[0m.[91mExecuteOpenCypherQuery: constant text, caller values only in the parameters string[0m [90m0.02s[0m org.scholarchain.storage.MalformedItem: column edgeId is not a string: None
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.str[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m37[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.edge[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m53[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.coauthorEdge$$anonfun$1[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m87[0m[1m)[0m
+[90m    at [0m[90mscala.Option.map[0m[90m([0m[90mOption.scala[0m:[90m242[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherGraphReader.coauthorEdge[0m[1m([0m[1mCypherGraphReader.scala[0m:[1m87[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.CypherReaderSpec.$init$$$anonfun$8[0m[1m([0m[1mCypherReaderSpec.scala[0m:[1m350[0m[1m)[0m
+[32morg.scholarchain.storage.CypherReaderSpec[0m: finished [90m1.357s[0m
+Test run [36morg.scholarchain.storage.CypherReaderSpec[0m finished: [91m1 failed[0m, 0 ignored, 9 total [90m1.358s[0m
+Test run [36morg.scholarchain.storage.LoadServiceSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.LoadServiceSpec[0m.[91mplan validates every file and prints per-store counts; it writes nothing[0m [90m0.255s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala:64
+63:    val out = lines.mkString("\n")
+[7m64:    assertEquals(code, 0, out)[0m
+65:    assert(out.contains("manifest ok: run " + fx.runId), out)
+failed: NullPointerException: Cannot invoke "org.scholarchain.storage.DynamoPorts.runLedger()" because the return value of "org.scholarchain.storage.LoadEnv.ports()" is null
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-0[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.LoadServiceSpec.$init$$$anonfun$1[0m[1m([0m[1mLoadServiceSpec.scala[0m:[1m64[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.LoadServiceSpec[0m.[91mplan refuses an unknown schemaVersion, a legacy path, a Parquet file and bad arguments[0m [90m0.081s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala:107
+106:    val (c1, o1) = planWith(j => j("schemaVersion") = 1)
+[7m107:    assertEquals(c1, 2); assert(o1.contains("schemaVersion"), o1)[0m
+108:    val (c2, o2) = planWith(j => j("schemaVersion") = 3)
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.LoadServiceSpec.$init$$$anonfun$2[0m[1m([0m[1mLoadServiceSpec.scala[0m:[1m107[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.LoadServiceSpec[0m.[91mplan reports files that differ from the manifest: sha256, rows, bytes and missing files[0m [90m0.102s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/LoadServiceSpec.scala:152
+151:    val out = lines.mkString("\n")
+[7m152:    assertEquals(code, 2)[0m
+153:    assert(out.contains("Work-00000.csv: sha256 differs"), out)
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.LoadServiceSpec.$init$$$anonfun$3[0m[1m([0m[1mLoadServiceSpec.scala[0m:[1m152[0m[1m)[0m
+[32morg.scholarchain.storage.LoadServiceSpec[0m: finished [90m2.182s[0m
+Test run [36morg.scholarchain.storage.LoadServiceSpec[0m finished: [91m3 failed[0m, 0 ignored, 17 total [90m2.182s[0m
+[error] Failed: Total 187, Failed 5, Errors 0, Passed 182, Ignored 1
+[error] Failed tests:
+[error] 	org.scholarchain.storage.CypherReaderSpec
+[error] 	org.scholarchain.storage.FileGraphSpec
+[error] 	org.scholarchain.storage.LoadServiceSpec
+[error] (storage / Test / test) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 5 s, completed Nov 20, 2026, 6:40:54 PM

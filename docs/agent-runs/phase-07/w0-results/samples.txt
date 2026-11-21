@@ -1,0 +1,46 @@
+Sample lines of the r4 export (long lines cut). Run root: modules/spark/target/w3-r4/out/run=sc-run-v1-08187d.../export/
+
+== neptune/vertices/Researcher-00000.csv (header cut after 25 columns: 9 fixed + 15 metrics x 3 windows = 54 property columns)
+~id,~label,displayName:String(single),resolved:Bool(single),mentionCount:Long(single),hasResearcherRecord:Bool(single),externalIds:String(single),graphVersion:String(single),runId:String(single),publicationCount_2023:Long(single),distinctCoauthorCount_2023:Long(single),...
+dblp:homepages/00/100,Researcher,Kenji Doya,true,1,true,dblp:homepages/00/100;orcid:0000-0002-2446-6820,spark-graph-v1,sc-run:v1:08187dc4...8231,1,1,1,1.0,1,1,0,0,0,0.0,1,dblp:homepages/00/100,2,dblp:homepages/00/100,2,,,,,,,,,,,,,,,,1,1,1,1.0,1,1,0,0,0,0.0,1,dblp:homepages/00/100,2,dblp:homepages/00/100,2
+   (no 2024 values: the researcher has no work in 2024, so those cells are empty: absent, not zero)
+
+== neptune/vertices/DatasetSnapshot-00000.csv
+~id,~label,datasetSnapshot:String(single),j09RunId:String(single),j09ExportManifestSha256:String(single),erRunId:String(single),erPolicyVersion:String(single),adjudicationCacheSha256:String(single),adjudicationCachePath:String(single),graphVersion:String(single),metricVersion:String(single),exportVersion:String(single),runId:String(single)
+sc-run:v1:08187dc4...8231,DatasetSnapshot,dblp.xml.2026-11-01,sc-run:v1:6b315eb376aacb13ef9d2cafc48f90e88ad3509ddb24139ec2c27319caadc7f5,sha256:b9b07af409540b52b3a895a3b76e005e7f7c2c502836d957606d3e9ed7be423d,sc-run:v1:f0c9d0c8f8e2e84f4d3a1ef3010c825f0f88f048435ec3b4fc2cb71f12070364,er-policy-v2,eed227cdca3d7d71b7a83092d7a2fcc35c148b5f7b624cc4a6ba169b397ab8de,modules/entity-resolution/adjudications/adjudications-v2.jsonl,spark-graph-v1,spark-metrics-v1,spark-exports-v1,sc-run:v1:08187dc4...8231
+   (the cache is the ER adjudication cache modules/entity-resolution/adjudications/adjudications-v2.jsonl; its sha256
+    eed227cd... equals sha256sum of that file today)
+
+== neptune/vertices/AuthorMention-00000.csv
+~id,~label,matchPath:String(single),clusterSize:Int(single),graphVersion:String(single),runId:String(single)
+sc-mention:v1:000006a4...2d14,AuthorMention,exact_id,8,spark-graph-v1,sc-run:v1:08187dc4...8231
+
+== neptune/edges/COAUTHORED_WITH-00000.csv
+~id,~from,~to,~label,window:String,windowStart:Int,windowEnd:Int,jointPublicationCount:Long,firstCollaborationYear:Int,lastCollaborationYear:Int,supportingWorkIds:String,supportingWorkCount:Int,evidencePointer:String,bothResolved:Bool,graphVersion:String,runId:String
+sc-edge:v1:00003cd7...f998,dblp:homepages/24/4105-2,orcid:0000-0002-9412-7509,COAUTHORED_WITH,all,1,9999,1,2023,2023,doi:10.1145/3539618.3591737,1,export/evidence/coauthor/shard=0856.jsonl#sc-edge:v1:00003cd7...f998,true,spark-graph-v1,sc-run:v1:08187dc4...8231
+
+== neptune/edges/AUTHORED-00000.csv (Researcher -> Work)
+~id,~from,~to,~label,position:Int,year:Int,mentionCount:Long,resolved:Bool,graphVersion:String,runId:String
+sc-gedge:v1:000012f3...b5a5,dblp:homepages/377/8633,doi:10.21437/interspeech.2023-1966,AUTHORED,0,2023,2,true,spark-graph-v1,sc-run:v1:08187dc4...8231
+
+== neptune/edges/RESOLVES_TO-00000.csv (AuthorMention -> Researcher)
+~id,~from,~to,~label,matchPath:String,graphVersion:String,runId:String
+sc-gedge:v1:00000edf...22fb,sc-mention:v1:0db4ce06...5384,dblp:homepages/269/4573,RESOLVES_TO,exact_id,spark-graph-v1,sc-run:v1:08187dc4...8231
+
+== neptune/edges/DERIVED_FROM-00000.csv (Work -> DatasetSnapshot)
+sc-gedge:v1:00014ed6...eb52,doi:10.18653/v1/2023.emnlp-demo.29,sc-run:v1:08187dc4...8231,DERIVED_FROM,spark-graph-v1,sc-run:v1:08187dc4...8231
+
+== evidence/coauthor/shard=0000.jsonl (2,495 lines in this shard; sorted by edge ID)
+{"edgeId":"sc-edge:v1:000ea29a...4311","window":"all","src":"dblp:homepages/153/7670","dst":"dblp:homepages/207/1300","supportingWorkIds":["doi:10.1109/cvpr52733.2024.02114"]}
+
+== semantic-units/researcher-profile.jsonl (cut)
+{"documentType":"researcher-profile","entityId":"dblp:homepages/00/10104","window":"all","windowStartYear":1,"windowEndYear":9999,"researcherId":"dblp:homepages/00/10104","communityId":"dblp:homepages/00/10104","runId":"sc-run:v1:08187dc4...8231","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1","fields":{"displayName":"Yanping Huang","resolved":true,"selectionRank":3292,"windowMetrics":[{"window":"2023","publicationCount":4,"distinctCoauthorCount":35,"totalCoauthorOccurrences":46,"averageCoauthorsPerPaper":11.5,"maxCoauthorsOnOnePaper":14,"weightedDegree":41,...},{"window":"2024",...},{"window":"all","publicationCount":8,"distinctCoauthorCount":90,"totalCoauthorOccurrences":105,"averageCoauthorsPerPaper":13.125,"maxCoauthorsOnOnePaper":34,"weightedDegree":100,...}],"maxCoauthorWorkIds":[...],...
+
+== semantic-units/paper-abstract.jsonl (cut)
+{"documentType":"paper-abstract","entityId":"dblp:conf/aistats/AzarGPMRVC24","window":"all",...,"workId":"dblp:conf/aistats/AzarGPMRVC24","year":2024,"venueId":"sc-venue:v1:6c767384...23cc","source":["dblp"],"runId":...,"fields":{"selectionRank":3274,"title":"A General Theoretical Paradigm to Understand Learning from Human Preferences.","year":2024,"venueName":"AISTATS","workType":"inproceedings","teamSize":7,"selectedAuthors":4,"sourceWorkIds":[...],"authors":[{"researcherId":"dblp:homepages/32/8036","displayName":"Mohammad Gheshlaghi Azar","position":0},...],"authorsTotal":7}}
+
+== semantic-units/collaboration-path.jsonl (cut)
+{"documentType":"collaboration-path","entityId":"sc-path:v1:022dc033...5ce3","window":"all",...,"startResearcherId":"dblp:homepages/205/9305","endResearcherId":"dblp:homepages/244/9969","pathLength":5,...,"fields":{"selectionRank":26,"hopDistance":5,"researchers":[{"researcherId":"...","displayName":"Shahbaz Syed"},...],"hops":[{"stepIndex":1,"fromResearcherId":"...","toResearcherId":"...","jointPublicationCount":5,"firstCollaborationYear":2023,"lastCollaborationYear":2024,"supportingWorkCount":5,"supportingWorkIds":["doi:10.1145/3626772.3657849",...]},...]}}
+
+== semantic-units/topic-institution-summary.jsonl (cut)
+{"documentType":"topic-institution-summary","entityId":"openalex:I100066346","window":"all",...,"institutionId":"openalex:I100066346",...,"fields":{"selectionRank":556,"kind":"institution","name":"University of Stuttgart","country":"DE","workCount":263,"researcherCount":153,"topResearchers":[...],"topCommunities":[...],"recentWorks":[...],"topTopics":[...]}}

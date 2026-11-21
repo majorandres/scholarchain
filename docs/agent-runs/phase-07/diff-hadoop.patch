@@ -1,0 +1,49 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/hadoop/README.md modules/hadoop/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/hadoop/README.md	2026-11-12 18:04:02.000000000 -0600
++++ modules/hadoop/README.md	2026-11-20 16:04:33.726832670 -0600
+@@ -72,7 +72,7 @@
+ 
+ | Topic | Rule |
+ |---|---|
+-| Output path | `<base>/<job>/snapshot=<snapshot>/run=<run segment>/`, built with core's `HadoopConfig.jobOutputPath` from the real run ID. The run segment is `HadoopConfig.runSegment(runId)` (`sc-run-v1-<hex>`: no `:`, which Hadoop's path code would read as a scheme); `HadoopConfig.runIdFromSegment` goes back. The run ID inside every record's provenance is unchanged. `<base>` is `scholarchain.hadoop.outputBase` (env `SCHOLARCHAIN_HADOOP_OUTPUT_BASE`) or `s3://<storage.dataBucket>/<storage.prefixes.hadoop>` (`HadoopConfig.resolvedOutputBase`). Locally it is a directory under `target/` or `/tmp`. No bucket name is written in code. |
++| Output path | `<base>/<job>/snapshot=<snapshot>/run=<run segment>/`, built with core's `HadoopConfig.jobOutputPath` from the real run ID. The run segment is `HadoopConfig.runSegment(runId)` (`sc-run-v1-<hex>`: no `:`, which Hadoop's path code would read as a scheme); `HadoopConfig.runIdFromSegment` goes back. The run ID inside every record's provenance is unchanged. `<base>` is `scholarchain.hadoop.outputBase` (env `SCHOLARCHAIN_HADOOP_OUTPUT_BASE`) or `s3://<storage.buckets.curated>/<storage.prefixes.hadoop>` (`HadoopConfig.resolvedOutputBase`). Locally it is a directory under `target/` or `/tmp`. No bucket name is written in code. |
+ | Output format | JSON lines (core's uPickle wire format), one gzip file per task per output directory: `<dir>/part-r-NNNNN.gz` (reducer), `<dir>/part-m-NNNNN.gz` (mapper side outputs such as rejects and oversize pairs). |
+ | Map-output compression | `DefaultCodec` (pure Java zlib, no native library). |
+ | Partitioner | `NaturalKeyPartitioner` in every job: FNV-1a (stable across JVMs) of the key text before the first U+0000, modulo the number of reducers. |
+@@ -91,9 +91,9 @@
+ 
+ S3 prefixes are configuration keys, never literals. Raw input prefix: `scholarchain.storage.prefixes.raw`
+ (env `SCHOLARCHAIN_PREFIX_RAW`). Hadoop output prefix: `scholarchain.storage.prefixes.hadoop` (env
+-`SCHOLARCHAIN_PREFIX_HADOOP`). Both are below `scholarchain.storage.dataBucket` (env
+-`SCHOLARCHAIN_DATA_BUCKET`). In the tables, `<hadoop prefix>/<job dir>/` stands for
+-`s3://<dataBucket>/<hadoop prefix>/<job>/snapshot=<s>/run=<r>/`. A job's input is the output directory of an
++`SCHOLARCHAIN_PREFIX_HADOOP`). Both are below `scholarchain.storage.buckets.curated` (env
++`SCHOLARCHAIN_BUCKET_CURATED`). In the tables, `<hadoop prefix>/<job dir>/` stands for
++`s3://<curated bucket>/<hadoop prefix>/<job>/snapshot=<s>/run=<r>/`. A job's input is the output directory of an
+ earlier job, given as a path on the command line.
+ 
+ ## Per-job contracts (H7)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/b7a733e3-2481-42a1-b140-7527aca83bd6/scratchpad/pre/modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala	2026-11-12 12:51:56.000000000 -0600
++++ modules/hadoop/src/test/scala/org/scholarchain/hadoop/UnitSpec.scala	2026-11-20 16:04:31.144729417 -0600
+@@ -242,11 +242,17 @@
+     // storage, LLM and embedding keys that a full configuration needs and a Hadoop driver does not)
+     val fake = Map(
+       "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
+-      "SCHOLARCHAIN_DATA_BUCKET" -> "test-data-bucket",
++      "SCHOLARCHAIN_BUCKET_RAW" -> "test-bucket-raw",
++      "SCHOLARCHAIN_BUCKET_CURATED" -> "test-bucket-curated",
++      "SCHOLARCHAIN_BUCKET_GRAPH" -> "test-bucket-graph",
++      "SCHOLARCHAIN_BUCKET_RAG" -> "test-bucket-rag",
++      "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "test-bucket-artifacts",
++      "SCHOLARCHAIN_BUCKET_LOGS" -> "test-bucket-logs",
++      "SCHOLARCHAIN_BUCKET_REPORTS" -> "test-bucket-reports",
+       "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
+-      "SCHOLARCHAIN_VECTOR_INDEX" -> "test-vector-index",
+       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
+-      "SCHOLARCHAIN_DYNAMODB_TABLE" -> "test-table",
++      "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/test-neptune-load",
++      "SCHOLARCHAIN_TABLE_PREFIX" -> "test-table-prefix",
+       "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
+       "SCHOLARCHAIN_LLM_ADJUDICATION_MODEL_ID" -> "test-adjudication-model",
+       "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",

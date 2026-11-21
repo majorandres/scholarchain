@@ -1,0 +1,92 @@
+diff --git a/build.sbt b/build.sbt
+index da739f3..1c2d76f 100644
+--- a/build.sbt
++++ b/build.sbt
+@@ -26,10 +26,14 @@ lazy val scala212Options = Seq("-deprecation", "-feature", "-unchecked", "-relea
+ 
+ lazy val commonSettings = Seq(
+   scalacOptions ++= (if (scalaBinaryVersion.value == "3") scala3Options else scala212Options),
+-  // One test framework: MUnit. Tests tagged munit.Tag("Aws") need AWS and never run in check.
++  // One test framework: MUnit. Tests tagged munit.Tag("Aws") or munit.Tag("AwsIntegration") need
++  // AWS and never run in check. storageAwsIt (see the aliases) runs only the latter.
+   libraryDependencies += munit,
+   testFrameworks += new TestFramework("munit.Framework"),
+-  Test / testOptions += Tests.Argument(new TestFramework("munit.Framework"), "--exclude-tags=Aws")
++  Test / testOptions += Tests.Argument(
++    new TestFramework("munit.Framework"),
++    "--exclude-tags=Aws,AwsIntegration"
++  )
+ )
+ 
+ // Decision H9: tests that run real MapReduce jobs on the LocalJobRunner run in a forked JVM with an
+@@ -97,7 +101,14 @@ lazy val storage = (project in file("modules/storage"))
+   .settings(commonSettings, scala3Only)
+   .settings(
+     name := "scholarchain-storage",
+-    libraryDependencies += slf4jApi
++    libraryDependencies ++= Seq(
++      slf4jApi,
++      awsS3,
++      awsDynamoDb,
++      awsS3Vectors,
++      awsNeptuneData,
++      awsUrlConnectionClient
++    )
+   )
+ 
+ // entityResolution depends on storage for ports only. The build cannot restrict that, so
+@@ -302,8 +313,16 @@ markTestRun := {
+ // ---------------------------------------------------------------------------------------------
+ 
+ addCommandAlias("fmt", "scalafmtAll; scalafmtSbt")
+-// Contract suites are named *ContractSuite. The Aws tag is excluded, so no AWS is needed.
+-addCommandAlias("contractTests", "testOnly *ContractSuite -- --exclude-tags=Aws")
++// Contract suites are named *ContractSuite. The Aws and AwsIntegration tags are excluded, so no
++// AWS is needed.
++addCommandAlias("contractTests", "testOnly *ContractSuite -- --exclude-tags=Aws,AwsIntegration")
++// Human-run only (phase-07 L13), never part of check. Replaces storage's test options for this sbt
++// session so that only tests tagged AwsIntegration run. The tests also gate themselves on
++// SCHOLARCHAIN_AWS_IT=1 and AWS_PROFILE.
++addCommandAlias(
++  "storageAwsIt",
++  "set storage / Test / testOptions := Seq(Tests.Argument(new TestFramework(\"munit.Framework\"), \"--include-tags=AwsIntegration\")); storage / test"
++)
+ addCommandAlias(
+   "check",
+   "scalafmtCheckAll; scalafmtSbtCheck; Test/compile; test; contractTests; markTestRun"
+diff --git a/project/Dependencies.scala b/project/Dependencies.scala
+index 244f4c1..9eb763b 100644
+--- a/project/Dependencies.scala
++++ b/project/Dependencies.scala
+@@ -25,6 +25,9 @@ object Versions {
+   // Official Anthropic Java SDK, used by entityResolution only (phase-05 decision E9).
+   val anthropicJava = "3.8.0"
+ 
++  // AWS SDK for Java v2, storage only (phase-07 L3). One version for the BOM and every module.
++  val awsSdk = "2.59.0"
++
+   // Runtime supplied by EMR 7.14.0: Hadoop 3.4.2-amzn-2 and Spark 3.5.8-amzn-0. The -amzn builds
+   // are not on Maven Central, so the matching Apache releases are used. Both are Provided.
+   val hadoop = "3.4.2"
+@@ -42,6 +45,21 @@ object Dependencies {
+ 
+   val anthropicJava = "com.anthropic" % "anthropic-java" % Versions.anthropicJava
+ 
++  // AWS SDK v2 (phase-07 L3). sbt cannot import a Maven BOM, so every SDK module takes the one
++  // Versions.awsSdk value, which is the BOM version. Each module's own POM pins its sibling
++  // modules (sdk-core, auth, ...) to that same version. The only sync HTTP client is
++  // url-connection-client. Netty and the Apache client are excluded from every module.
++  private def awsModule(artifact: String): ModuleID =
++    ("software.amazon.awssdk" % artifact % Versions.awsSdk)
++      .exclude("software.amazon.awssdk", "netty-nio-client")
++      .exclude("software.amazon.awssdk", "apache-client")
++      .exclude("software.amazon.awssdk", "apache5-client") // the default sync client since 2.4x
++  val awsS3 = awsModule("s3")
++  val awsDynamoDb = awsModule("dynamodb")
++  val awsS3Vectors = awsModule("s3vectors")
++  val awsNeptuneData = awsModule("neptunedata")
++  val awsUrlConnectionClient = "software.amazon.awssdk" % "url-connection-client" % Versions.awsSdk
++
+   val slf4jApi = "org.slf4j" % "slf4j-api" % Versions.slf4j
+   val slf4jApiProvided = slf4jApi % Provided
+   val logbackClassic = "ch.qos.logback" % "logback-classic" % Versions.logback % Runtime

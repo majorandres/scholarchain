@@ -1,0 +1,116 @@
+diff --git a/infra/terraform/README.md b/infra/terraform/README.md
+index fffa3fd..e23b104 100644
+--- a/infra/terraform/README.md
++++ b/infra/terraform/README.md
+@@ -412,8 +412,12 @@ with `bash scripts/plan.sh ...` or `chmod +x scripts/*.sh` once.
+   assumed and need human confirmation (see above).
+ - The application's configuration contract (`modules/core`) names a single `dataBucket` plus
+   prefixes, while this stack creates seven purpose buckets (spec: "buckets or prefixes"). The tasks
+-  get one environment variable per bucket, and `SCHOLARCHAIN_DATA_BUCKET` points at the curated
+-  bucket. Phases 7 and 10 settle how the application uses them.
++  get one environment variable per bucket (`SCHOLARCHAIN_BUCKET_{RAW,CURATED,GRAPH,RAG,ARTIFACTS,LOGS,REPORTS}`),
++  plus `SCHOLARCHAIN_VECTOR_BUCKET`, `SCHOLARCHAIN_TABLE_PREFIX`, `SCHOLARCHAIN_AWS_REGION` and, when
++  the runtime is enabled, `SCHOLARCHAIN_NEPTUNE_ENDPOINT`, `SCHOLARCHAIN_NEPTUNE_PORT` and
++  `SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN` (Phase 7 names; `SCHOLARCHAIN_DATA_BUCKET` and
++  `SCHOLARCHAIN_DYNAMODB_TABLE_*` are gone). The model IDs, the embedding dimension and the secret IDs
++  the application requires are not set by Terraform yet (open item).
+ - DynamoDB table keys, queue names, service shapes and environment variable names are assumptions
+   taken from the spec, held in variables so Phases 7 to 10 change values, not structure.
+ - `expiration_date` is `2026-12-31` in the tfvars files; adjust it to the real course end date.
+diff --git a/infra/terraform/envs/course/main.tf b/infra/terraform/envs/course/main.tf
+index 3e2cfc2..58722a0 100644
+--- a/infra/terraform/envs/course/main.tf
++++ b/infra/terraform/envs/course/main.tf
+@@ -217,21 +217,26 @@ module "neptune" {
+ locals {
+   common_environment = merge(
+     {
+-      SCHOLARCHAIN_AWS_REGION           = var.region
+-      SCHOLARCHAIN_DATA_BUCKET          = module.data_lake.bucket_names["curated"]
+-      SCHOLARCHAIN_VECTOR_BUCKET        = module.s3_vectors.vector_bucket_name
+-      SCHOLARCHAIN_BUCKET_RAW           = module.data_lake.bucket_names["raw"]
+-      SCHOLARCHAIN_BUCKET_CURATED       = module.data_lake.bucket_names["curated"]
+-      SCHOLARCHAIN_BUCKET_GRAPH         = module.data_lake.bucket_names["graph"]
+-      SCHOLARCHAIN_BUCKET_RAG           = module.data_lake.bucket_names["rag"]
+-      SCHOLARCHAIN_BUCKET_REPORTS       = local.bucket_names["reports"]
+-      SCHOLARCHAIN_DYNAMODB_TABLE_RUNS  = module.dynamodb.table_names["RunLedger"]
+-      SCHOLARCHAIN_DYNAMODB_TABLE_QUERY = module.dynamodb.table_names["QuerySession"]
++      # Phase 7 names. Every key that modules/core scholarchain.conf (lines 9-30) leaves without a
++      # default is set here: region, the seven buckets, the vector bucket, the table prefix
++      # (tables are "<name_prefix>-<logical name>", see modules/dynamodb), and (below, when the
++      # runtime is enabled) the Neptune endpoint and bulk-load role ARN.
++      SCHOLARCHAIN_AWS_REGION       = var.region
++      SCHOLARCHAIN_VECTOR_BUCKET    = module.s3_vectors.vector_bucket_name
++      SCHOLARCHAIN_TABLE_PREFIX     = module.foundation.name_prefix
++      SCHOLARCHAIN_BUCKET_RAW       = module.data_lake.bucket_names["raw"]
++      SCHOLARCHAIN_BUCKET_CURATED   = module.data_lake.bucket_names["curated"]
++      SCHOLARCHAIN_BUCKET_GRAPH     = module.data_lake.bucket_names["graph"]
++      SCHOLARCHAIN_BUCKET_RAG       = module.data_lake.bucket_names["rag"]
++      SCHOLARCHAIN_BUCKET_ARTIFACTS = local.bucket_names["artifacts"]
++      SCHOLARCHAIN_BUCKET_LOGS      = local.bucket_names["logs"]
++      SCHOLARCHAIN_BUCKET_REPORTS   = local.bucket_names["reports"]
+     },
+     { for k, url in module.messaging.queue_urls : "SCHOLARCHAIN_QUEUE_URL_${upper(replace(k, "-", "_"))}" => url },
+     var.runtime_enabled ? {
+-      SCHOLARCHAIN_NEPTUNE_ENDPOINT = module.neptune[0].cluster_endpoint
+-      SCHOLARCHAIN_NEPTUNE_PORT     = tostring(module.neptune[0].port)
++      SCHOLARCHAIN_NEPTUNE_ENDPOINT      = module.neptune[0].cluster_endpoint
++      SCHOLARCHAIN_NEPTUNE_PORT          = tostring(module.neptune[0].port)
++      SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN = module.neptune[0].bulk_load_role_arn
+     } : {}
+   )
+ }
+diff --git a/infra/terraform/modules/iam/main.tf b/infra/terraform/modules/iam/main.tf
+index ee63f9b..a143a07 100644
+--- a/infra/terraform/modules/iam/main.tf
++++ b/infra/terraform/modules/iam/main.tf
+@@ -298,6 +298,21 @@ data "aws_iam_policy_document" "loader" {
+     resources = ["${var.bucket_arns["rag"]}/*"]
+   }
+ 
++  # Phase 7 decision G1: the loader writes its run manifest and the evidence objects under the graph
++  # prefix, and its reject lists under the reports prefix. Create-only in the code (If-None-Match),
++  # and no s3:DeleteObject. IAM itself does not stop an overwrite under these prefixes.
++  statement {
++    sid       = "WriteGraphPrefix"
++    actions   = ["s3:PutObject"]
++    resources = ["${var.bucket_arns["graph"]}/${var.loader_write_prefixes.graph}*"]
++  }
++
++  statement {
++    sid       = "ReadWriteReportsPrefix"
++    actions   = ["s3:GetObject", "s3:PutObject"]
++    resources = ["${var.bucket_arns["reports"]}/${var.loader_write_prefixes.reports}*"]
++  }
++
+   # Only the tables the loader loads (var.loader_writable_tables). The runtime audit tables
+   # (EvidenceBundle, QuerySession) are written by the api only, so a loader bug cannot tamper with them.
+   dynamic "statement" {
+diff --git a/infra/terraform/modules/iam/variables.tf b/infra/terraform/modules/iam/variables.tf
+index 7148ee6..fe2b4ac 100644
+--- a/infra/terraform/modules/iam/variables.tf
++++ b/infra/terraform/modules/iam/variables.tf
+@@ -103,6 +103,23 @@ variable "loader_writable_tables" {
+   default     = ["RunLedger", "EntityLinkCache", "ArtifactRegistry"]
+ }
+ 
++variable "loader_write_prefixes" {
++  description = "Object-key prefixes the loader task may write: graph in the graph bucket (s3:PutObject), reports in the reports bucket (s3:GetObject and s3:PutObject). Each ends in / and does not start with /."
++  type = object({
++    graph   = optional(string, "graph/")
++    reports = optional(string, "reports/")
++  })
++  default = {}
++
++  validation {
++    condition = alltrue([
++      for p in [var.loader_write_prefixes.graph, var.loader_write_prefixes.reports] :
++      endswith(p, "/") && !startswith(p, "/")
++    ])
++    error_message = "Each loader write prefix must end with / and must not start with /."
++  }
++}
++
+ variable "deployment_trusted_principal_arns" {
+   description = "IAM principals allowed to assume the deployment role. Empty means the account root (any principal in the account that is itself allowed sts:AssumeRole). Prefer listing the human's role or user."
+   type        = list(string)

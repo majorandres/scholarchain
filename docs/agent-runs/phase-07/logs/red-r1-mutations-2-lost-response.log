@@ -1,0 +1,27 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 8 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.RepairR1Spec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 7: a lost response (start retried, finds its own RUNNING record) counts as started[0m [90m0.029s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:396 LoadOutcome(List(StageResult(load#neptune#vertices,Failed,Map(totalRecords -> 0),Some(ledger stage load#neptune#vertices already exists for this run (RUNNING, started by loader run loader-A)))))
+395:      .load(options(fx, "neptune"))
+[7m396:    assert(out.ok, out.toString)[0m
+397:    assertEquals(stageOf(out, "load#neptune#vertices").status, StageStatus.Loaded)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$11[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m396[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.RepairR1Spec[0m.[91mfinding 7: a stage left RUNNING by another loader is refused, and the Neptune runner refuses a foreign start[0m [90m0.026s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala:468 NeptuneJobOutcome(s,None,false,0,Some(ledger stage s already exists for this run (RUNNING, started by loader run loader-B)))
+467:    val own = runner.runJob("run", "s", GraphLoadKind.Vertices, "s3://b/k/", Some("loader-B"))
+[7m468:    assert(own.ok, own.toString) // its own RUNNING record: a retried start[0m
+469:    assertEquals(starts, 1)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.RepairR1Spec.$init$$$anonfun$13[0m[1m([0m[1mRepairR1Spec.scala[0m:[1m468[0m[1m)[0m
+[32morg.scholarchain.storage.RepairR1Spec[0m: finished [90m1.379s[0m
+Test run [36morg.scholarchain.storage.RepairR1Spec[0m finished: [91m2 failed[0m, 0 ignored, 21 total [90m1.401s[0m
+[error] Failed: Total 21, Failed 2, Errors 0, Passed 19
+[error] Failed tests:
+[error] 	org.scholarchain.storage.RepairR1Spec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 12 s, completed Nov 20, 2026, 10:10:58 PM

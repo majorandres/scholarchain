@@ -1,0 +1,34 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running org.scholarchain.storage.LoadMain plan --manifest /home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/load-manifest.json
+manifest ok: run sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231, export spark-exports-v1, graph spark-graph-v1, metric spark-metrics-v1, snapshot dblp.xml.2026-11-01
+files checked: 1051 of 1051, problems 0
+store s3: 1024 evidence objects (638929525 bytes) to fake-graph under graph/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/evidence/coauthor/..., plus graph/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/loader-run-manifest.json; semantic text objects are Phase 8
+store dynamodb:
+  ArtifactRegistry: 1052 items (artifact_id = relative path, version = run ID, 1051 files and load-manifest.json)
+  EntityLinkCache: 1069310 items from file:///home/majorandres/scholarchain/modules/entity-resolution/target/resolve-b3d/er-policy-v2/assignments/, ER run sc-run:v1:f0c9d0c8f8e2e84f4d3a1ef3010c825f0f88f048435ec3b4fc2cb71f12070364 (equals DatasetSnapshot.erRunId)
+  RunLedger: one record per stage: load#s3#evidence, load#dynamodb#artifacts, load#dynamodb#entity-links, load#neptune#vertices, load#neptune#edges, load#neptune#verify
+store neptune: vertices job then edges job, format=csv, updateSingleCardinalityProperties=TRUE, failOnError=TRUE, queueRequest=TRUE, parallelism=MEDIUM, wait at most 3600 s
+  source file:///home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/neptune/vertices/
+    vertex AuthorMention: 837066 rows in 2 file(s)
+    vertex DatasetSnapshot: 1 rows in 1 file(s)
+    vertex Institution: 34676 rows in 1 file(s)
+    vertex Researcher: 241088 rows in 1 file(s)
+    vertex Topic: 1728 rows in 1 file(s)
+    vertex Venue: 654 rows in 1 file(s)
+    vertex Work: 101964 rows in 1 file(s)
+  source file:///home/majorandres/scholarchain/modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/neptune/edges/
+    edge AFFILIATED_WITH: 280736 rows in 1 file(s)
+    edge AUTHORED: 575629 rows in 2 file(s)
+    edge COAUTHORED_WITH: 2600504 rows in 6 file(s)
+    edge DERIVED_FROM: 101964 rows in 1 file(s)
+    edge HAS_TOPIC: 227637 rows in 1 file(s)
+    edge PUBLISHED_IN: 101964 rows in 1 file(s)
+    edge RESOLVES_TO: 837066 rows in 2 file(s)
+  verification: counts by label equal the manifest, then a seeded sample of COAUTHORED_WITH edges is traced to AUTHORED edges
+  not exported (Phase 8): SUPPORTED_BY
+store s3 vectors: not loaded in Phase 7. Semantic units for Phase 8: researcher-profile=4000, collaboration-community=500, paper-abstract=4000, collaboration-path=50, topic-institution-summary=1000
+[success] Total time: 14 s, completed Nov 20, 2026, 10:50:10 PM

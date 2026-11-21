@@ -1,0 +1,31 @@
+$ ls .claude/agents/  vs  catalog rows in README.md
+agent files: 18  catalog rows: 18
+identical sets
+build-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+code-reviewer: model file=claude-opus-5-5 row=claude-opus-5-5 OK; tools file='Read, Grep, Glob' row='Read, Grep, Glob' OK
+dataset-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+dependency-updater: model file=claude-haiku-5-5 row=claude-haiku-5-5 OK; tools file='Read, Grep, Glob, Edit, Bash' row='Read, Grep, Glob, Edit, Bash' OK
+deploy-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Bash' row='Read, Grep, Glob, Write, Bash' OK
+documentation-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+domain-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+entity-resolution-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+experiment-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+factory-engineer: model file=claude-opus-5-5 row=claude-opus-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+hadoop-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+incident-responder: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Bash' row='Read, Grep, Glob, Write, Bash' OK
+infra-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+rag-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+service-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+spark-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+storage-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+test-engineer: model file=claude-sonnet-5-5 row=claude-sonnet-5-5 OK; tools file='Read, Grep, Glob, Write, Edit, Bash' row='Read, Grep, Glob, Write, Edit, Bash' OK
+
+$ grep -nE '\b(10|20|100) ?/ ?(10|20|100)\b|full (marks|credit|points)' README.md
+grep exit=1 (1 = no match)
+
+$ grep -niE 'grader|judge|marks|credit|[0-9]{12}|email-like' README.md
+263:1. Files changed. Summarize your replay and compare it with the accepted change, excluding the human's evidence directory. Agents never commit, so every file the build-engineer creates is untracked, and `git diff` cannot see untracked files. Before the comparison, run `git add -N .` in the replay branch. That marks new files as intent-to-add: it stages no content and commits nothing. Then:
+grep exit=0
+
+$ grep -nE '\b[0-9]+ ?/ ?[0-9]+\b' README.md   (any N/M count)
+grep exit=1
