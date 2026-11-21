@@ -1,5 +1,13 @@
 # Crossref schema notes
 
+## Schema version
+
+- Upstream version: Crossref REST API message format `1.0.0`. Source: the `message-version` field of all 5 cached
+  responses in `datasets/raw/sample-cache/crossref/` (`10.1038_2Fnature14539.json`, `10.1145_2F1327452.1327492.json`,
+  `10.1145_2F2939672.2939754.json`, `10.1145_2F2939672.2939785.json`, `10.1145_2F3065386.json`), each `"message-version":"1.0.0"`.
+  This is a response-format field observed in the cache, not a documented schema release.
+- Notes version: `crossref-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
+
 Dataset `crossref`. Manifest entry: `datasets.crossref`. Sample: `samples/crossref/works_sample.jsonl`
 (5 works, fetched 2026-11-11 from `https://api.crossref.org/works/<doi>`).
 

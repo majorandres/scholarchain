@@ -1,5 +1,13 @@
 # DBLP schema notes
 
+## Schema version
+
+- Upstream version: DTD `dblp-2023-06-28.dtd`, MD5 `96e4283e71886dec2173718957293648`. Source:
+  `datasets/dataset-manifest.yaml` (`datasets.dblp`, checksums block: the `dblp-2023-06-28.dtd` entry and its `md5`,
+  with `md5_source` stating the value is cited through the human's check, decision P3-19, and not recomputed by
+  dataset-engineer). The same manifest records that the dump's DOCTYPE names this DTD.
+- Notes version: `dblp-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
+
 Dataset `dblp`, snapshot `dblp.xml.2026-11-01`. Manifest entry: `datasets.dblp`.
 
 Status (phase 4, wave 0): these notes are read from the pinned DTD `dblp-2023-06-28.dtd` (obtained, sha256 in the

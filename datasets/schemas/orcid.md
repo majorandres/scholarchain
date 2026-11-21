@@ -1,5 +1,13 @@
 # ORCID schema notes
 
+## Schema version
+
+- Upstream version: ORCID Public API `v3.0`. Sources: the fetch URL `https://pub.orcid.org/v3.0/<iD>/record` in
+  `datasets/dataset-manifest.yaml` (`datasets.orcid`, source value; sample `provenance`),
+  `datasets/scripts/fetch_samples.py` and `datasets/scripts/fetch_enrichment.py`. The manifest states `v3.0` is observed
+  as reachable, not documented.
+- Notes version: `orcid-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
+
 Dataset `orcid`. Manifest entry: `datasets.orcid`. Sample: `samples/orcid/records_sample.jsonl`
 (6 records, fetched 2026-11-11 from `https://pub.orcid.org/v3.0/<iD>/record`, anonymous Public API).
 

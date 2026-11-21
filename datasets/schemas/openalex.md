@@ -1,5 +1,16 @@
 # OpenAlex schema notes
 
+## Schema version
+
+- Upstream version: UNVERIFIED. Neither the cached responses in `datasets/raw/sample-cache/openalex/` nor
+  `datasets/dataset-manifest.yaml` carries an OpenAlex API or schema version. (The `version` keys inside the responses,
+  such as `publishedVersion`, describe a work's location, not the API.)
+- Identification instead: API base URL `https://api.openalex.org` (works endpoint `works/doi:<doi>`), sample fetched
+  2026-11-11. Sources: `datasets/dataset-manifest.yaml` (`datasets.openalex` update/source value, and the sample
+  `provenance` field "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://api.openalex.org/works/doi:<doi>").
+  Later full-tier fetches are recorded in `datasets/raw/fetch-receipt.json` (see the manifest comment dated 2026-11-13).
+- Notes version: `openalex-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
+
 Dataset `openalex`. Manifest entry: `datasets.openalex`. Sample: `samples/openalex/works_sample.jsonl`
 (5 works, fetched 2026-11-11 from `https://api.openalex.org/works/doi:<doi>`).
 
