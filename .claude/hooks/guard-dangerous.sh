@@ -20,7 +20,10 @@
 # scholarchain-ro. docs/agents.md, "Guard rules and known limits", lists the rules below and
 # every known limit and false block.
 #
-# Classes: G1 general hazards; T1 Terraform apply, destroy and state; P1 push and force push,
+# Classes: DT explicit deny table (checked first; one row per destructive Git, Neptune,
+# DynamoDB and S3 Vectors category, plus the Windows or module launcher row for git.exe,
+# aws.exe and python -m awscli, follow-up 02 HK-7; see DENY_TABLE); G1 general hazards;
+# T1 Terraform apply, destroy and state; P1 push and force push,
 # P2 git mutation, P3 gh mutation; S1, A1-A3, E1 destructive AWS, IAM, policy and EMR; F1 AWS
 # profile separation; K1 secret reads, K2 environment and secret prints, K3 read roots; M1 test
 # marker and local settings; C1 constitutional files; W1-W4 write fences; X1 indirect
@@ -34,8 +37,9 @@
 # such a file exists in a directory the command may run in; git-credential* commands block.
 # Secret prints (K2): bare env, printenv, set, export -p and compgen -v/-e; every -p form of
 # declare, typeset, local, export and readonly; bare declare -x; any ${!...}; and a $NAME or
-# ${NAME} whose name is GITHUB_PERSONAL_ACCESS_TOKEN or contains TOKEN, SECRET, PASSWORD,
-# PASSWD, API_KEY, APIKEY, ACCESS_KEY or PRIVATE_KEY, after quotes are removed.
+# ${NAME} whose name is GITHUB_PERSONAL_ACCESS_TOKEN or GITHUB_MCP_AUTHORIZATION
+# (SECRET_VAR_NAMES) or contains TOKEN, SECRET, PASSWORD, PASSWD, API_KEY, APIKEY, ACCESS_KEY
+# or PRIVATE_KEY, after quotes are removed.
 # Indirection (fix 4, decision E3): $ or a backtick in git's subcommand, terraform's
 # subcommand, or aws's service or operation blocks; git -c and --config-env block; git run as a
 # command must use an allowed inspection subcommand (GIT_ALLOWED); xargs may not feed git,
@@ -49,9 +53,15 @@
 # `bash -n FILE` stay allowed. Not covered (known limit 1 in docs/agents.md): an eval or shell
 # that another program starts (find -exec, ssh, parallel), one after a wrapper option with a
 # separate value (xargs -n 1, sudo -u USER, nice -n 5), other shells, and interpreters.
+# Also not covered (known limits 8 and 9 in docs/agents.md; follow-up 02, HK-3 and HK-4): the
+# Neptune fast-reset HTTP form is matched only by the literal action names in the command
+# text, so a request body read from a file (curl --data-binary @reset.json) or a URL-encoded
+# action (initiate%44atabaseReset) passes; and an alias defined on an earlier line
+# (shopt -s expand_aliases, alias gp='git push', then gp -f origin main) is expanded by bash,
+# while the guard sees only the alias name and the quoted definition as one word.
 #
 # Quoting policy: two views of the text. (1) The phrase checks and the command-word checks
-# (G1, T1, P1-P3, F1, S1, A1-A3, E1, D1, M1, X1, and K1 and K2 for Bash, including the $NAME
+# (DT, G1, T1, P1-P3, F1, S1, A1-A3, E1, D1, M1, X1, and K1 and K2 for Bash, including the $NAME
 # secret-variable rule and the git subcommand list) read the command after quotes and
 # backslashes are removed. Where they need segments, the text is split at ; & | ( ),
 # newlines, backticks and $( (the $-in-command-word part of the indirection check splits only
@@ -683,6 +693,10 @@ def cmd_word(ws):
 # K2: commands that print the environment, or expand a secret-bearing variable. `env` and
 # `set` stay usable as a launcher (`env VAR=x cmd`) and for shell options (`set -euo pipefail`).
 SECRET_VAR_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY", re.I)
+# Exact secret-bearing names that the pattern above may not match. GITHUB_MCP_AUTHORIZATION
+# (phase-07 side wave E2) holds the whole GitHub MCP Authorization header value, "Bearer "
+# plus the token, and its name contains none of the words above.
+SECRET_VAR_NAMES = frozenset(("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_MCP_AUTHORIZATION"))
 K2_WRAPPERS = WRAPPERS - {"env"}
 
 def k2_words(seg):
@@ -728,7 +742,7 @@ def check_env_dump(norm, segs, what):
            "(repair-05 fix 5)")
     for m in re.finditer(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)", norm):
         name = m.group(1)
-        if name.upper() == "GITHUB_PERSONAL_ACCESS_TOKEN" or SECRET_VAR_RE.search(name):
+        if name.upper() in SECRET_VAR_NAMES or SECRET_VAR_RE.search(name):
             k2("the command expands the secret-bearing variable $%s" % name)
     for s in segs:
         ws = k2_words(s)
@@ -1353,12 +1367,188 @@ def shell_runs_string(args):
         return False
     return False
 
+# ---------------------------------------------------------------- DT explicit deny table
+# Phase-07 side wave E1. One row per destructive category, so a reader of this hook can see
+# that each one is covered and each block message names its category. check_deny_table is
+# the first check in check_command (Bash, and the aws-api MCP text). It adds explicit
+# coverage and removes nothing: every rule after it is unchanged and still runs for every
+# command the table lets through. Its rows also block, under P1, P2 and A1, the commands
+# those rules already block, so the Class line keeps the older class name ("overlaps ...").
+# Parsing follows the quoting policy above: the command after quotes and backslashes are
+# removed, lowercased (fail closed), split into segments. Inside a segment, every word whose
+# basename is git or git.exe (GIT_WORDS), or aws, aws.exe or awscli (python -m awscli;
+# AWS_WORDS), starts a check, wherever it stands, as in P1 and A1. So wrappers (sudo, env,
+# nohup, timeout, ...), absolute paths to the binary and quoted words are covered. git global
+# options are skipped as in git_sub_index (-C DIR, --git-dir=DIR, ...). aws global options
+# are skipped as in aws_positionals, wherever they stand. Option arguments are matched in any
+# position (after the refspec too). A short-option cluster matches when it contains the
+# letter in any order (-fd, -df, -fdx, -xdf, -uf). A long option matches its full name, a
+# longer name that starts with it (--force-with-lease, --force-if-includes), and an
+# abbreviation of at least two letters, because git accepts unambiguous abbreviations.
+# The last row (windows-or-module-launcher, follow-up 02 HK-7) is checked in a second pass
+# over every word of every segment, after all category rows, and denies git.exe, aws.exe and
+# python -m awscli with any arguments (dt_launcher_word).
+# Rows: (id, category shown in the message, older class this row overlaps, matcher).
+GIT_WORDS = ("git", "git.exe")
+AWS_WORDS = ("aws", "aws.exe", "awscli")
+
+def dt_short(args, letters):
+    return [a for a in args if re.match(r"^-[a-z0-9]+$", a) and any(c in a[1:] for c in letters)]
+
+def dt_long(args, names):
+    hits = []
+    for a in args:
+        n = a.split("=", 1)[0]
+        if not n.startswith("--") or n == "--":
+            continue
+        if any(n.startswith(x) or (len(n) >= 4 and x.startswith(n)) for x in names):
+            hits.append(a)
+    return hits
+
+def dt_git(sub, pred):
+    return lambda kind, s, op, args: (pred(args) if kind == "git" and s == sub else [])
+
+def dt_aws(services, ops):
+    return lambda kind, s, op, args: ([op] if kind == "aws" and s in services and op in ops else [])
+
+DENY_TABLE = (
+    ("git-force-push", "Git force push (push with --force, --force-with-lease, "
+     "--force-if-includes, -f in any option cluster, or a +refspec)",
+     "P1 force-push (floor 7)",
+     dt_git("push", lambda a: dt_short(a, "f") + dt_long(a, ("--force",)) +
+            [x for x in a if x.startswith("+")])),
+    ("git-push-delete", "Git push that deletes remote refs (--delete, -d, :refspec, --mirror, "
+     "--prune)",
+     "P1 force-push (floor 7)",
+     dt_git("push", lambda a: dt_short(a, "d") + dt_long(a, ("--delete", "--mirror", "--prune")) +
+            [x for x in a if x.startswith(":")])),
+    ("git-reset-hard", "Git reset --hard (discards working-tree and index changes)",
+     "P2 git-mutation",
+     dt_git("reset", lambda a: dt_long(a, ("--hard",)))),
+    ("git-clean", "Git clean (deletes untracked files: -f, -d, -x, -X or -i in any option "
+     "cluster, --force, --interactive)",
+     "P2 git-mutation",
+     dt_git("clean", lambda a: dt_short(a, "fdxi") + dt_long(a, ("--force", "--interactive")))),
+    ("git-branch-delete", "Git branch deletion (branch -D, -d or --delete)",
+     "P2 git-mutation (branch)",
+     dt_git("branch", lambda a: dt_short(a, "d") + dt_long(a, ("--delete",)))),
+    # Neptune's management API is shared with RDS and DocumentDB, so the same operations under
+    # aws rds and aws docdb can delete a Neptune cluster or instance.
+    ("neptune-delete", "Neptune cluster or instance deletion (neptune, rds or docdb "
+     "delete-db-cluster, delete-db-instance)",
+     "A1 destructive-aws (floor 1 and 6)",
+     dt_aws(("neptune", "rds", "docdb"), ("delete-db-cluster", "delete-db-instance"))),
+    ("neptune-graph-delete", "Neptune Analytics graph deletion or reset (neptune-graph "
+     "delete-graph, reset-graph)",
+     "A1 destructive-aws (floor 1 and 6)",
+     dt_aws(("neptune-graph",), ("delete-graph", "reset-graph"))),
+    # The fast reset also has an HTTP form (POST /system with action=initiateDatabaseReset or
+    # performDatabaseReset), matched by its action names in DT_FAST_RESET_RE below.
+    ("neptune-fast-reset", "Neptune fast reset (neptunedata execute-fast-reset, or the "
+     "initiateDatabaseReset / performDatabaseReset action of the /system endpoint), which "
+     "deletes all graph data",
+     "A1 destructive-aws (floor 1 and 6) for the CLI form; the HTTP form is new in this table",
+     dt_aws(("neptunedata",), ("execute-fast-reset",))),
+    ("dynamodb-delete", "DynamoDB table or backup deletion (dynamodb delete-table, "
+     "delete-backup)",
+     "A1 destructive-aws (floor 1 and 6)",
+     dt_aws(("dynamodb",), ("delete-table", "delete-backup"))),
+    ("s3vectors-delete", "S3 Vectors deletion (s3vectors delete-index, delete-vector-bucket, "
+     "delete-vectors)",
+     "A1 destructive-aws (floor 1 and 6)",
+     dt_aws(("s3vectors",), ("delete-index", "delete-vector-bucket", "delete-vectors"))),
+    # Phase-07 side wave E, follow-up 02 (HK-7, which also closes HK-1). Every rule after this
+    # table keys on the basenames git and aws, so a Windows launcher reached through WSL
+    # interop (git.exe, aws.exe, which also read the Windows-side configuration and profile)
+    # or the AWS CLI run as a Python module (python -m awscli) escapes them. Agents have no
+    # reason to use these launchers, so the row denies them outright, with any arguments.
+    # It is checked in a second pass (check_deny_table), after every row above, so a launcher
+    # command that also hits a destructive category keeps that category's message.
+    ("windows-or-module-launcher", "Windows or module launcher (git.exe, aws.exe, or python "
+     "-m awscli; any arguments)",
+     "F1 AWS profile separation, P1, P2 and A1, which key on the basenames git and aws only",
+     lambda kind, s, op, args: ([s] if kind == "launcher" else [])),
+)
+DT_FAST_RESET_RE = re.compile(r"\b(initiate|perform)databasereset\b")
+# Launcher words (HK-7), matched on the lowercased basename of every word of a segment.
+# Python spellings: python, python3, python3.12, python2.7, pythonw, pypy3, with an optional
+# .exe, and the Windows launcher py or pyw (.exe optional). The module is awscli or a
+# submodule (awscli.clidriver), given as -m MOD, -mMOD, or after a no-argument option
+# cluster (-Im MOD, -ImMOD). A python word with -m awscli anywhere later in the segment
+# counts (fail closed).
+DT_LAUNCHER_EXE = ("git.exe", "aws.exe")
+DT_PYTHON_RE = re.compile(r"^(python|pypy)[0-9.]*w?(\.exe)?$|^pyw?(\.exe)?$")
+DT_AWSCLI_MOD_RE = re.compile(r"^awscli(\..*)?$")
+DT_LAUNCHER_ACTION = ("Use the Linux git, or the Linux aws with the scholarchain-ro profile, "
+                      "which the guard checks. Agents never use git.exe, aws.exe or python -m "
+                      "awscli. " + HUMAN)
+
+def dt_launcher_word(ws, k):
+    """The launcher that word k of the segment words ws starts, or ''."""
+    b = os.path.basename(ws[k])
+    if b in DT_LAUNCHER_EXE:
+        return b
+    if DT_PYTHON_RE.match(b):
+        rest = ws[k + 1:]
+        for i, a in enumerate(rest):
+            m = re.match(r"^-[a-z]*?m(.*)$", a)
+            if not m:
+                continue
+            mod = m.group(1) or (rest[i + 1] if i + 1 < len(rest) else "")
+            if DT_AWSCLI_MOD_RE.match(mod):
+                return "%s -m %s" % (b, mod)
+    return ""
+
+def check_deny_table(norm, what):
+    def deny(row, detail):
+        rid, category, older, _ = row
+        block("DT %s: %s [explicit deny table; overlaps %s]" % (rid, category, older), what,
+              "%s is a destructive category listed in the guard's explicit deny table "
+              "(DENY_TABLE); matched %s" % (category, detail),
+              DT_LAUNCHER_ACTION if rid == "windows-or-module-launcher" else
+              HUMAN if rid.startswith("git-") else HUMAN_ADMIN)
+    low = norm.lower()
+    m = DT_FAST_RESET_RE.search(low)
+    if m:
+        deny([r for r in DENY_TABLE if r[0] == "neptune-fast-reset"][0], repr(m.group(0)))
+    for s in segments(low):
+        ws = words_of(s)
+        for k, w in enumerate(ws):
+            b = os.path.basename(w)
+            rest = ws[k + 1:]
+            if b in GIT_WORDS:
+                j = git_sub_index(rest)
+                kind, svc, op, args = "git", (rest[j] if j < len(rest) else ""), "", rest[j + 1:]
+            elif b in AWS_WORDS:
+                pos = aws_positionals(rest)
+                kind, svc, op, args = "aws", (pos[0] if pos else ""), \
+                    (pos[1] if len(pos) > 1 else ""), []
+            else:
+                continue
+            for row in DENY_TABLE:
+                hits = row[3](kind, svc, op, args)
+                if hits:
+                    deny(row, "%s %s %s" % (b, svc, " ".join(hits)))
+    # Second pass (HK-7): the launcher row, after every category row has had its chance.
+    for s in segments(low):
+        ws = words_of(s)
+        for k in range(len(ws)):
+            launcher = dt_launcher_word(ws, k)
+            if launcher:
+                for row in DENY_TABLE:
+                    if row[3]("launcher", launcher, "", []):
+                        deny(row, repr(launcher))
+
 def check_command(cmd, check_writes):
     norm = normalize(cmd)
     low = norm.lower()
     segs = segments(norm)
     lsegs = [s.lower() for s in segs]
     what = "Bash command: %s" % (cmd if len(cmd) <= 300 else cmd[:300] + "...")
+
+    # DT explicit deny table (phase-07 side wave E1): the first check, so its message names
+    # the destructive category. Everything below is unchanged.
+    check_deny_table(norm, what)
 
     # X1 indirect execution and nested agent sessions
     if "--dangerously-skip-permissions" in low:

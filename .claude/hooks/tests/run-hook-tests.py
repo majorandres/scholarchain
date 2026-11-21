@@ -3,8 +3,10 @@
 
 Feeds each case's hook-input JSON on stdin to one of the hook scripts in .claude/hooks/ and
 compares the exit code. It NEVER executes a command string taken from a case: the only
-programs it starts are the three hook scripts named in HOOKS below. Paths inside cases are
-plain strings handed to the hook; the runner never opens them.
+programs it starts are the three hook scripts named in HOOKS below, and, for a case with
+`variant`, python3 running the guard's own embedded program with one check removed (see
+VARIANTS). Paths inside cases are plain strings handed to the hook; the runner never opens
+them.
 
 Usage:
   .claude/hooks/tests/run-hook-tests.py              run every case; summary per class
@@ -40,6 +42,12 @@ are ignored). Fields:
                 ENVELOPE below (keys in `input` win), so cases record only the fields that
                 matter. format-scala.sh inputs are sent exactly as written.
   expect_stderr optional substring that stderr must contain when the exit code is `expect`
+  variant       optional, guard-dangerous.sh only: "no-deny-table" runs the guard's embedded
+                Python program (the text between `<<'PY'` and `PY` in guard-dangerous.sh, read
+                fresh for every case) with its single `check_deny_table(norm, what)` call
+                removed, so a case can test a rule that the DT explicit deny table would
+                otherwise reach first (follow-up 02, HK-2). The live guard is never changed and
+                has no switch for this; if the call is not found exactly once, the case fails.
   project       "repo" (default): CLAUDE_PROJECT_DIR and cwd are the real repository.
                 "fixture": they are @@FIXTURE@@/proj inside a fresh temporary directory.
                 verify-tests-ran.sh and format-scala.sh cases must use "fixture", so they never
@@ -78,6 +86,14 @@ ENVELOPE = {
                            "hook_event_name": "PreToolUse", "tool_use_id": "u"},
     "verify-tests-ran.sh": {"session_id": "s", "transcript_path": "/tmp/t", "cwd": "@@PROJECT@@"},
 }
+# Test-only guard variants (follow-up 02, HK-2): name -> (exact text removed from the guard's
+# embedded program, text put in its place). The text must occur exactly once.
+VARIANTS = {
+    "no-deny-table": ("    check_deny_table(norm, what)\n",
+                      "    pass  # DT call removed by run-hook-tests.py (variant no-deny-table)\n"),
+}
+GUARD_PY_HEAD = "<<'PY' || true\n"
+GUARD_PY_TAIL = "\nPY\n"
 
 
 class CaseError(Exception):
@@ -135,6 +151,11 @@ def validate_case(c, n):
         bad("raw_input must be a string")
     if "expect_stderr" in c and not isinstance(c["expect_stderr"], str):
         bad("expect_stderr must be a string")
+    if "variant" in c:
+        if c["variant"] not in VARIANTS:
+            bad("variant must be one of %s" % ", ".join(sorted(VARIANTS)))
+        if c["hook"] != "guard-dangerous.sh":
+            bad("variant applies to guard-dangerous.sh cases only")
     project = c.get("project", "repo")
     if project not in ("repo", "fixture"):
         bad("project must be repo or fixture")
@@ -230,6 +251,22 @@ def child_env(project):
     return env
 
 
+def guard_variant_program(variant):
+    """The guard's embedded Python program with the VARIANTS[variant] text replaced."""
+    with open(os.path.join(HOOK_DIR, "guard-dangerous.sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    i = text.find(GUARD_PY_HEAD)
+    j = text.find(GUARD_PY_TAIL, i + 1) if i >= 0 else -1
+    if i < 0 or j < 0:
+        raise CaseError("variant %s: cannot find the embedded program in guard-dangerous.sh" % variant)
+    prog = text[i + len(GUARD_PY_HEAD):j + 1]
+    old, new = VARIANTS[variant]
+    if prog.count(old) != 1:
+        raise CaseError("variant %s: %r occurs %d times in the guard program, expected 1" % (
+            variant, old.strip(), prog.count(old)))
+    return prog.replace(old, new)
+
+
 def run_case(c):
     """Return (exit_code, stderr, note). note is non-empty on a harness-level problem."""
     root = None
@@ -253,8 +290,12 @@ def run_case(c):
             payload.update(c["input"])
             data = json.dumps(subst(payload, table))
         hook = os.path.join(HOOK_DIR, c["hook"])
+        argv = [hook]
+        if "variant" in c:
+            # Same invocation as the guard's last line: exec python3 -I -c "$GUARD_PY".
+            argv = ["python3", "-I", "-c", guard_variant_program(c["variant"])]
         try:
-            p = subprocess.run([hook], input=data, capture_output=True, text=True,
+            p = subprocess.run(argv, input=data, capture_output=True, text=True,
                                env=child_env(project), cwd=project, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             return None, "", "hook timed out after %ds" % TIMEOUT

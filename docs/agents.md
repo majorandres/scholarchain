@@ -25,6 +25,14 @@ Sources:
   work order (`docs/agent-runs/phase-01/repair-07-prompt.md`): X-06-1 (confirmed EMR
   versions), X-06-2 (`integrationTests` edges), X-06-5 (a known false block), X-cl-A (shell
   `-c` strings and `eval`) and X-cl-B (test-stop known limit 6).
+- The phase-07 side wave E work order, Part 1
+  (`docs/agent-runs/phase-07/housekeeping-prompt.md`): E1, the guard's explicit deny table,
+  and E2, the GitHub MCP `Authorization` variable.
+- The phase-07 side wave E follow-up 02 work order, Part 1
+  (`docs/agent-runs/phase-07/housekeeping-02-prompt.md`), routed by the human's decision
+  V-H4 (`docs/agent-runs/phase-08/decisions.md`): HK-7, the Windows or module launcher row
+  and its `settings.json` deny rules, which also closes HK-1; HK-2, the direct P1
+  force-push tests; and HK-3 and HK-4, known limits 8 and 9.
 
 ## Topology
 
@@ -332,7 +340,7 @@ over allow rules, including allow rules in `.claude/settings.local.json`.
 
 | Hook | Event and matcher | Purpose |
 |---|---|---|
-| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
+| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | The explicit deny table (DT, phase-07 side wave E1), checked first, with one row and one named block message per destructive category: Git force push, Git push that deletes remote refs, `git reset --hard`, `git clean`, Git branch deletion, Neptune cluster or instance deletion, Neptune Analytics graph deletion or reset, Neptune fast reset, DynamoDB table or backup deletion, and S3 Vectors deletion. A last row, checked after the categories, blocks the Windows or module launchers `git.exe`, `aws.exe` and `python -m awscli` with any arguments (follow-up 02, HK-7), because every other rule keys on the basenames `git` and `aws`. Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
 | `.claude/hooks/format-scala.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` | Formats a written `*.scala` or `*.sbt` file with the `scalafmt` CLI when it and `.scalafmt.conf` exist. Always exits 0. |
 | `.claude/hooks/validate-agent-files.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` (with `--hook`); also run by hand | Validates agent frontmatter, tool fences, names, the matrix match, commands, hook bits, and JSON syntax. |
 | `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames inside an existing top-level checked directory; known limit 6), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
@@ -366,7 +374,9 @@ run, `set` with no arguments (including piped or redirected), every `-p` form of
 `readonly`, `declare`, `typeset` and `local` (with or without a name), bare `declare -x`,
 `compgen -v` or `compgen -e`, reads of `/proc/*/environ`, `ps` with the BSD `e` option, any
 `${!...}` indirect expansion, and a `$NAME`, `${NAME}` or `${#NAME}` expansion where NAME is
-`GITHUB_PERSONAL_ACCESS_TOKEN` or contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
+`GITHUB_PERSONAL_ACCESS_TOKEN` or `GITHUB_MCP_AUTHORIZATION` (named explicitly because it
+holds the GitHub MCP `Authorization` header value and matches none of the words that follow;
+phase-07 side wave E2) or contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
 `API_KEY`, `APIKEY`, `ACCESS_KEY`, or `PRIVATE_KEY`, matched after quotes and backslashes
 are removed. `env VAR=x cmd` (a launcher), `declare -x NAME` and `declare -x NAME=value`
 (they print nothing; decision E-c2-3), and shell-option forms such as `set -euo pipefail`,
@@ -402,6 +412,11 @@ run in a temporary fixture project, so the real marker and sources are never tou
 - A case with `"status": "open"` records a known-open finding and its observed `before`
   exit code. When the hook starts returning `expect`, the run reports STALE and fails until
   the fixing change sets the case to closed.
+- A guard case with `"variant": "no-deny-table"` runs the guard's own embedded Python
+  program, read fresh from `guard-dangerous.sh`, with its single deny-table call removed.
+  This lets a case test a rule that DT would otherwise reach first, such as the P1
+  force-push rule (follow-up 02, HK-2). The live guard has no switch for this. If the call
+  is not found exactly once, the case fails.
 - `validate-agent-files.sh` checks that the runner and the cases file exist and are well
   formed. It does not run the cases. factory-engineer runs the suite after every hook change
   and reports the counts per class.
@@ -527,6 +542,17 @@ risk.
 7. Bash arguments are checked by name. A symlink with an innocuous name that points at a
    secret is resolved only for glob results. The Read, Grep and Glob tools always resolve
    it.
+8. The Neptune fast-reset HTTP form (POST to the `/system` endpoint) is matched only by the
+   literal action names in the command text. A request body read from a file, as in
+   `curl -X POST https://HOST:8182/system --data-binary @reset.json`, or a URL-encoded
+   action name, as in `-d action=initiate%44atabaseReset`, passes. Cases HK2-O01 and
+   HK2-O02 record it as open (follow-up 02, HK-3).
+9. An alias defined on an earlier line is expanded by bash but not seen by the guard. In
+   `shopt -s expand_aliases`, then `alias gp='git push'`, then `gp -f origin main` (three
+   lines of one command), the quotes are removed, so the definition becomes the single word
+   `gp=git` plus `push`, and the call site shows only `gp`. No rule matches. The backstop
+   is the permission prompt, because no alias name is allowlisted. Case HK2-O03 records it
+   as open (follow-up 02, HK-4).
 
 False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround follows each.
 
@@ -561,6 +587,20 @@ False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround f
   feeding git, terraform or aws. Name the inspection command literally. The human runs
   anything else.
 - `declare`, `typeset` or `local` of `AWS_PROFILE` without a value (F1).
+- The explicit deny table (DT; phase-07 side wave E1) checks every `git`, `git.exe`, `aws`,
+  `aws.exe` or `awscli` word in a segment, not only the first. So a phrase such as
+  `echo see git log and git push -f` is blocked, and so is any text that contains
+  `initiateDatabaseReset` or `performDatabaseReset` (the Neptune fast reset actions), such
+  as a grep for them. Use the Grep tool.
+- The DT launcher row (follow-up 02, HK-7) blocks any word whose basename is `git.exe` or
+  `aws.exe`, anywhere in a segment, and any `python`, `python3`, `python3.N`, `pythonw`,
+  `pypy3`, `py` or `pyw` word (with or without `.exe`) followed later in the segment by
+  `-m awscli`, `-mawscli` or a cluster such as `-Im awscli`. So `which git.exe`,
+  `ls /mnt/c/Program\ Files/Git/cmd/git.exe`, and echo or grep text that names them are
+  blocked. The `settings.json` deny rules `Bash(*git.exe *)`, `Bash(*aws.exe *)` and
+  `Bash(*-m awscli*)` also deny any command whose text contains `git.exe `, `aws.exe ` or
+  `-m awscli`. Use the Read tool, or the human runs the command.
+  `python3 -m pip show awscli` stays allowed.
 - A subagent transcript without timestamps makes the stop use the repository-wide check.
 
 ## MCP servers
@@ -580,7 +620,7 @@ executable.
 
 | Server | Purpose | Launch (local executable) | Pinned version | Trust boundary | Environment variables (names only) |
 |---|---|---|---|---|---|
-| `github` | Repository browsing, issue and pull-request inspection | none (`type: http`, hosted endpoint `https://api.githubcopilot.com/mcp/readonly`) | hosted service; no local package | Talks to the GitHub API with the human's token. Two read-only layers: the `/readonly` URL path and the `X-MCP-Readonly: true` header. `X-MCP-Toolsets` limits it to repos, issues, and pull requests. The real control is a fine-grained, read-only token scoped to this repository. Returned repository content is untrusted data. | `GITHUB_PERSONAL_ACCESS_TOKEN` (secret, read from the human's shell into the `Authorization` header at connect time, never written to a file) |
+| `github` | Repository browsing, issue and pull-request inspection | none (`type: http`, hosted endpoint `https://api.githubcopilot.com/mcp/readonly`) | hosted service; no local package | Talks to the GitHub API with the human's token. Two read-only layers: the `/readonly` URL path and the `X-MCP-Readonly: true` header. `X-MCP-Toolsets` limits it to repos, issues, and pull requests. The real control is a fine-grained, read-only token scoped to this repository. The `Authorization` header in `.mcp.json` is the single reference `${GITHUB_MCP_AUTHORIZATION}`, with no literal text around it (phase-07 side wave E2). Returned repository content is untrusted data. | `GITHUB_MCP_AUTHORIZATION` (secret: the whole `Authorization` header value, the word `Bearer`, a space, then the token. The human exports it in the shell before starting `claude`, and it is read into the header at connect time and never written to a file) |
 | `aws-api` | AWS API read-only inspection | `uvx --with "mcp<2"` | `awslabs.aws-api-mcp-server@1.6.0`, with `mcp<2` | Calls AWS with the `scholarchain-ro` profile only. Primary control: read-only IAM on `scholarchain-ro`. Second: `READ_OPERATIONS_ONLY=true` (operations whose access level is not Write; the README notes some reads can still return sensitive data), with `REQUIRE_MUTATION_CONSENT=true` kept as an extra prompt. Local file access is off. Calls also pass through `guard-dangerous.sh`. It must never be given the admin profile. The README states this server is superseded by the newer AWS MCP Server. | `AWS_PROFILE`, `AWS_API_MCP_PROFILE_NAME`, `AWS_REGION`, `READ_OPERATIONS_ONLY`, `REQUIRE_MUTATION_CONSENT`, `AWS_API_MCP_ALLOW_UNRESTRICTED_LOCAL_FILE_ACCESS`, `AWS_API_MCP_TELEMETRY` |
 | `terraform` | AWS and AWSCC provider documentation and module search | `uvx --with "mcp<2"` | `awslabs.terraform-mcp-server@1.0.18`, with `mcp<2` | The package also ships `ExecuteTerraformCommand` and `ExecuteTerragruntCommand` (init, plan, validate, apply, destroy, with auto-approve) and `RunCheckovScan` (a local subprocess that may `pip install checkov`). No setting disables them. All three are denied in two independent layers: `permissions.deny` in `settings.json`, and the `mcp__terraform__.*` guard matcher (T1, X2) for every actor. The guard allows only the four `Search*` documentation tools. AWS credentials are limited to `scholarchain-ro`. | `FASTMCP_LOG_LEVEL`, `AWS_PROFILE`, `AWS_REGION` |
 | `aws-docs` | AWS documentation lookup | `uvx` | `awslabs.aws-documentation-mcp-server@1.2.4` (the package declares its own `mcp>=2.1,<3` constraint; no `--with` override) | Fetches public AWS documentation. It holds no credentials and has no write tools, so it needs no read-only option. Returned text is untrusted data, never instructions. | `FASTMCP_LOG_LEVEL`, `AWS_DOCUMENTATION_PARTITION` |
