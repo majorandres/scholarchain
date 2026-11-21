@@ -228,10 +228,12 @@ def main():
         return 1
     mtext = mpath.read_text(encoding="utf-8")
     old_var = "SCHOLARCHAIN_" + "RAW" + "_BUCKET"  # split so that a repository grep for the old name finds nothing
-    if old_var in mtext:
-        err("manifest mentions the retired bucket variable %s; use core's SCHOLARCHAIN_DATA_BUCKET (repair R-4)" % old_var)
-    if "SCHOLARCHAIN_DATA_BUCKET" not in mtext:
-        err("manifest does not name SCHOLARCHAIN_DATA_BUCKET (core's bucket variable)")
+    data_var = "SCHOLARCHAIN_" + "DATA" + "_BUCKET"  # retired by decision L4 (phase 07); split like old_var
+    for retired in (old_var, data_var):
+        if retired in mtext:
+            err("manifest mentions the retired bucket variable %s; use core's SCHOLARCHAIN_BUCKET_RAW (repair R-4, decision L4)" % retired)
+    if "SCHOLARCHAIN_BUCKET_RAW" not in mtext:
+        err("manifest does not name SCHOLARCHAIN_BUCKET_RAW (core's raw bucket variable)")
     for k in ("manifest_version", "sample_mode", "datasets", "samples", "namespaces"):
         if not nonempty(m.get(k)):
             err("manifest: missing top-level '%s'" % k)

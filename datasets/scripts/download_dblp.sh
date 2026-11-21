@@ -51,21 +51,21 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# The bucket is core's SCHOLARCHAIN_DATA_BUCKET and the raw prefix is SCHOLARCHAIN_PREFIX_RAW (default raw/).
-# When the bucket variable is unset the placeholder text ${SCHOLARCHAIN_DATA_BUCKET} is printed literally and
+# The bucket is core's raw bucket SCHOLARCHAIN_BUCKET_RAW and the raw prefix is SCHOLARCHAIN_PREFIX_RAW (default raw/).
+# When the bucket variable is unset the placeholder text ${SCHOLARCHAIN_BUCKET_RAW} is printed literally and
 # the human substitutes it. A value is printed only if the human set one. Commands are printed, never run.
 # shellcheck disable=SC2016
 print_plan() {
   local bucket prefix
-  bucket="${SCHOLARCHAIN_DATA_BUCKET:-}"
-  [ -n "${bucket}" ] || bucket='${SCHOLARCHAIN_DATA_BUCKET}'
+  bucket="${SCHOLARCHAIN_BUCKET_RAW:-}"
+  [ -n "${bucket}" ] || bucket='${SCHOLARCHAIN_BUCKET_RAW}'
   prefix="${SCHOLARCHAIN_PREFIX_RAW:-raw/}"
   case "${prefix}" in */) ;; *) prefix="${prefix}/" ;; esac
   local base="s3://${bucket}/${prefix}"
   printf 'Snapshot label : %s (DROPS DOI 10.4230/dblp.xml.2026-11-01)\n' "${SNAPSHOT}"
   printf 'Destination    : %s (gitignored)\n' "${DEST}"
   printf 'Default mode   : plan only, nothing downloaded.\n'
-  printf 'Upload (human, admin profile, separate terminal; bucket from SCHOLARCHAIN_DATA_BUCKET, raw prefix from SCHOLARCHAIN_PREFIX_RAW, default raw/):\n'
+  printf 'Upload (human, admin profile, separate terminal; bucket from SCHOLARCHAIN_BUCKET_RAW, raw prefix from SCHOLARCHAIN_PREFIX_RAW, default raw/):\n'
   printf '  aws s3 cp %s/dblp.xml.gz %sdblp/%s/dblp.xml.gz\n' "${DEST}" "${base}" "${SNAPSHOT}"
   printf '  aws s3 cp %s/dblp.dtd %sdblp/%s/dblp.dtd\n' "${DEST}" "${base}" "${SNAPSHOT}"
   printf '  aws s3 cp datasets/samples/dblp/dblp_synthetic_sample.xml %sdblp/dblp-synthetic-sample.2026-11-11/dblp_synthetic_sample.xml\n' "${base}"
