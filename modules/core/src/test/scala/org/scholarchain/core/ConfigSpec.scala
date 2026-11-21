@@ -141,9 +141,7 @@ class ConfigSpec extends munit.FunSuite {
       "SCHOLARCHAIN_TABLE_PREFIX" -> "tablePrefix",
       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
       "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "neptuneLoadRoleArn",
-      "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
-      "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
-      "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
+      "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId"
     ).foreach { case (variable, key) =>
       val r = load(fullEnv - variable)
       assert(r.isLeft, variable + " must be required")

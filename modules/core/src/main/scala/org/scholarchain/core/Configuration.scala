@@ -190,13 +190,58 @@ object LlmConfig {
   val AllowedEfforts: List[String] = List("low", "medium", "high")
 }
 
+/** Embedding settings (Phase 8, V7, V8, V12). The model version string is
+  * `<modelId>@<dimension>:<dtype>:v<schemaVersion>`, see [[EmbeddingConfig.modelVersion]].
+  *   - batchSize: texts per embedding request (1 to [[EmbeddingConfig.MaxBatchSize]]).
+  *   - maxTokensPerRun: token budget of one embedding run.
+  *   - maxChunkTokens, chunkOverlapTokens: chunking policy for long text.
+  *   - maxSupportEdges: supporting edges listed in one summary.
+  *   - voyageEndpoint: the https URL of the Voyage embeddings API (V8).
+  *   - requestTimeoutSeconds: timeout of one embedding request. PROVISIONAL.
+  *   - maxConsecutiveFailures: the embedding queue stops after this many consecutive failed
+  *     batches.
+  */
 final case class EmbeddingConfig(
     provider: EmbeddingProvider,
     modelId: String,
     dimension: Int,
+    dtype: String,
+    schemaVersion: Int,
+    batchSize: Int,
     maxConcurrency: Int,
-    voyageSecretId: Option[String]
-)
+    maxTokensPerRun: Long,
+    maxChunkTokens: Int,
+    chunkOverlapTokens: Int,
+    maxSupportEdges: Int,
+    voyageSecretId: Option[String],
+    voyageEndpoint: String,
+    requestTimeoutSeconds: Int,
+    maxConsecutiveFailures: Int
+) {
+  def modelVersion: String = EmbeddingConfig.modelVersion(this)
+}
+
+object EmbeddingConfig {
+
+  /** Voyage's per-request text limit (V12, per the Phase 8 work order). */
+  val MaxBatchSize: Int = 1000
+
+  /** Allowed `embedding.dtype` values. Only `float` is allowed: it is the only dtype named in the
+    * Phase 8 decisions (V7, V8).
+    */
+  val AllowedDtypes: List[String] = List("float")
+
+  /** `voyage-4-lite@1024:float:v1` (V7). */
+  def modelVersion(e: EmbeddingConfig): String =
+    e.modelId + "@" + e.dimension + ":" + e.dtype + ":v" + e.schemaVersion
+}
+
+/** Semantic-context settings (V11). `maxChars` is the character budget of the text fetched from S3
+  * for one semantic context. PROVISIONAL.
+  */
+final case class SemanticContextConfig(maxChars: Int)
+
+final case class RagConfig(semanticContext: SemanticContextConfig)
 
 final case class DatasetCap(maxRecords: Long, maxBytes: Long)
 
@@ -358,6 +403,7 @@ final case class ScholarChainConfig(
     algorithms: AlgorithmConfig,
     llm: LlmConfig,
     embedding: EmbeddingConfig,
+    rag: RagConfig,
     datasets: DatasetsConfig,
     hadoop: HadoopConfig,
     spark: SparkConfig
@@ -593,9 +639,20 @@ object ConfigLoader {
           provider(EmbeddingProvider, c, "embedding.provider"),
           c.getString("embedding.modelId"),
           c.getInt("embedding.dimension"),
+          c.getString("embedding.dtype"),
+          c.getInt("embedding.schemaVersion"),
+          c.getInt("embedding.batchSize"),
           c.getInt("embedding.maxConcurrency"),
-          opt(c, "embedding.voyageSecretId")
+          c.getLong("embedding.maxTokensPerRun"),
+          c.getInt("embedding.maxChunkTokens"),
+          c.getInt("embedding.chunkOverlapTokens"),
+          c.getInt("embedding.maxSupportEdges"),
+          opt(c, "embedding.voyageSecretId"),
+          c.getString("embedding.voyageEndpoint"),
+          c.getInt("embedding.requestTimeoutSeconds"),
+          c.getInt("embedding.maxConsecutiveFailures")
         ),
+        rag = RagConfig(SemanticContextConfig(c.getInt("rag.semanticContext.maxChars"))),
         datasets = DatasetsConfig(caps),
         hadoop = HadoopConfig(
           c.getInt("hadoop.maxTeamSize"),
@@ -773,6 +830,40 @@ object ConfigLoader {
       Checks.nonEmpty("embedding.modelId", c.embedding.modelId),
       Checks.positive("embedding.dimension", c.embedding.dimension),
       Checks.positive("embedding.maxConcurrency", c.embedding.maxConcurrency),
+      if (EmbeddingConfig.AllowedDtypes.contains(c.embedding.dtype)) Nil
+      else
+        List(
+          "embedding.dtype must be one of " + EmbeddingConfig.AllowedDtypes.mkString(", ") +
+            ", was " + c.embedding.dtype
+        ),
+      Checks.positive("embedding.schemaVersion", c.embedding.schemaVersion),
+      if (c.embedding.batchSize >= 1 && c.embedding.batchSize <= EmbeddingConfig.MaxBatchSize) Nil
+      else
+        List(
+          "embedding.batchSize must be between 1 and " + EmbeddingConfig.MaxBatchSize + ", was " +
+            c.embedding.batchSize
+        ),
+      if (c.embedding.maxTokensPerRun > 0L) Nil else List("embedding.maxTokensPerRun must be > 0"),
+      Checks.positive("embedding.maxChunkTokens", c.embedding.maxChunkTokens),
+      Checks.positive("embedding.maxSupportEdges", c.embedding.maxSupportEdges),
+      Checks.positive("embedding.requestTimeoutSeconds", c.embedding.requestTimeoutSeconds),
+      Checks.positive("embedding.maxConsecutiveFailures", c.embedding.maxConsecutiveFailures),
+      if (c.embedding.voyageEndpoint.startsWith("https://")) Nil
+      else
+        List(
+          "embedding.voyageEndpoint must be non-empty and start with https://, was " +
+            c.embedding.voyageEndpoint
+        ),
+      if (
+        c.embedding.chunkOverlapTokens >= 0 &&
+        c.embedding.chunkOverlapTokens < c.embedding.maxChunkTokens
+      ) Nil
+      else
+        List(
+          "embedding.chunkOverlapTokens must be >= 0 and below embedding.maxChunkTokens, was " +
+            c.embedding.chunkOverlapTokens + " with maxChunkTokens " + c.embedding.maxChunkTokens
+        ),
+      Checks.positive("rag.semanticContext.maxChars", c.rag.semanticContext.maxChars),
       if (
         c.embedding.provider == EmbeddingProvider.VoyageEmbedding && c.embedding.voyageSecretId.isEmpty
       )
