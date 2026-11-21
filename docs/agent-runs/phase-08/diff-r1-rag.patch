@@ -1,0 +1,604 @@
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/README.md modules/rag/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/README.md	2026-11-21 12:22:56.778215019 -0600
++++ modules/rag/README.md	2026-11-21 12:49:48.716839958 -0600
+@@ -101,7 +101,10 @@
+ own. Templates carry their own versions. Any change to the model, the dimension, the dtype, the
+ schema version or a template gives a new version, never a silent overwrite: storage refuses a
+ reused vector key with different text. The vector key has no run ID, and the text states the run
+-ID, so each run needs its own indexes or keys (held for the human as H1 in the Phase 8 notes).
++ID, so (V-H1) exactly ONE run is embedded per set of indexes. The keys stay unchanged. A second
++embedded run needs the human to replace the indexes first (Terraform `-replace`, with a reviewed
++plan). An accidental second write is refused by storage as "key reused with different text", with
++no replace path in code. A second run of the same units is a no-op: every vector is skipped.
+ 
+ ## Voyage client (V8)
+ 
+@@ -122,7 +125,13 @@
+ - Retries through storage's `RetryPolicy(storage.retry)`: 429, 5xx, timeout and I/O error, then
+   `Transient` with `attempts`. Any other 4xx, a wrong count, index or dimension, a body that is
+   not the expected shape, and a missing `usage` are `Permanent`, not retried. The reason is a
+-  fixed phrase. The response body and the request text are in no failure. `Retry-After` is not
++  fixed phrase. The response body and the request text are in no failure. A 2xx answer that is
++  unusable (wrong count, index or embedding length) but reports `usage.total_tokens` was billed:
++  those tokens are added to the client's `billedTokens` and `unusableTokens` (trait `BilledTokens`)
++  before the `Permanent` failure is returned, and once `billedTokens` reaches
++  `embedding.maxTokensPerRun` the client refuses the next call ("token cap reached", nothing sent).
++  The queue cannot see them (a failure has no token field), so `EmbedMain` prints them as
++  `unusableTokens` and `billedTokens`; the RunLedger's `tokens` hold usable answers only. `Retry-After` is not
+   read (the HTTP layer returns status and body only); the backoff is the policy's.
+ - The HTTP layer is the `HttpTransport` trait; `JdkHttpTransport` is the real one. Tests use a
+   fake: no test touches the network or reads `VOYAGE_API_KEY`. `JdkHttpTransport` itself is
+@@ -166,8 +175,9 @@
+ index to search and the vector key that must be in the top 3. The expectations were written by
+ hand before any embedding of the fixture exists. The vectors file
+ (`src/test/resources/fixture/vectors.jsonl`) is recorded once by the human with `EmbedMain
+-record-fixture` (below). Until it exists the replay test is skipped with a message that names the
+-command.
++record-fixture` (below). It exists now (recorded in wave 3). The replay tests FAIL, they do not
++skip, when it is missing, with a message that names the `record-fixture` command. `FixtureSpec`
++pins the full sha256 of `units.jsonl` and `expectations.json`.
+ 
+ ## EmbedMain (wave 2)
+ 
+@@ -241,7 +251,10 @@
+ index topic-institution-summary-v1: units=6 skipped=0 embedded=6 written=6 rejected=0 notReached=0 tokens=60
+ total: units=40 skipped=0 embedded=40 written=40 rejected=0 notReached=0 tokens=400
+ voyageCalls=5 retries=0 failures=0 batches=5 tokens=400
++unusableTokens=0 billedTokens=400
++batchesMeans: input batches of up to 128 units of one index, counted whether skipped or not; it is not the call count (voyageCalls is)
+ elapsedSeconds=0.331 unitsPerSecond=120.7 tokensPerSecond=1206.7
++rateMeans: every unit was embedded, so unitsPerSecond is embedding throughput
+ stopReason: none
+ rejectedVectors: none
+ chunkManifest: s3://test-graph-bucket/graph/run=sc-run-v1-fixture/embedding/set=df633ec299e4ae81/embedding-load-manifest.json
+@@ -249,9 +262,24 @@
+ result: OK (exit 0)
+ ```
+ 
+-(A sample from a test with a fake port and the test configuration, dimension 4. `voyageCalls` is
+-the number of `embed` calls the queue made; `retries` are HTTP retries inside them; `tokens` are
+-Voyage's `usage.total_tokens`.) After the summary `main` prints `exit code: N`.
++(A sample from a test with a fake port and the test configuration, dimension 4.) What the figures
++mean:
++
++- `voyageCalls` is the number of `embed` calls the queue sent (`EmbedCounts.calls`, also in the
++  RunLedger per batch and per run). `retries` are HTTP retries inside them.
++- `batches` is the number of INPUT batches: groups of up to `embedding.batchSize` (128) units of one
++  index, counted whether they were skipped or not. It is not the call count. A fully skipped second
++  run shows `voyageCalls=0` and the same `batches` as the first run (the fixture sample above: 5
++  batches for 40 units in 5 indexes).
++- `tokens` are Voyage's `usage.total_tokens` of usable answers. `unusableTokens` are tokens billed
++  for 2xx answers that were refused as unusable; `billedTokens` is the sum and is the figure for
++  cost.
++- `unitsPerSecond` counts every unit processed, skipped ones included. It is embedding throughput
++  only when `skipped=0`; the `rateMeans:` line says which case a run was. Report throughput and cost
++  from the first (embedding) run, never from a fully skipped one, whose rate is the speed of
++  skipping (V-H14).
++
++After the summary `main` prints `exit code: N`.
+ 
+ ### query
+ 
+@@ -267,10 +295,14 @@
+ | Code | Meaning |
+ |---|---|
+ | 0 | Done. For `run`: every unit was written or skipped, nothing rejected or failed. |
+-| 1 | A failure. `run`: an embedding or store call failed, the consecutive-failure limit or the token cap stopped the run (units not reached are counted), or a ledger, reject-file or manifest write had a problem. `record-fixture`: an embedding call failed, a fixture unit did not render, or the output file already exists. `query`: the embedding call failed. Any unexpected exception. |
++| 1 | A failure. `run`: an embedding call failed, or a vector lookup or put still failed after its retries (a storage failure: counted in `failures`, toward the consecutive-failure limit, with the stop reason "N operations failed in a row"; the units are also listed in the reject file with the reason), the consecutive-failure limit or the token cap stopped the run (units not reached are counted), or a ledger, reject-file or manifest write had a problem. `record-fixture`: an embedding call failed, a fixture unit did not render, or the output file already exists. `query`: the embedding call failed. Any unexpected exception. |
+ | 2 | Usage, configuration or key problem, found before any embedding call: a bad argument, an invalid configuration, `VOYAGE_API_KEY` missing or malformed, an unknown index, units that cannot be read or have no `runId`. |
+ | 3 | `run` finished and nothing failed, but one or more units were rejected (key reused with other text or another model, invalid vector metadata, a malformed line, a renderer refusal). Keys and reasons are in the `rejectedVectors` file. |
+ 
++The same list is printed with every usage message (`EmbedMain.UsageText`, the `exit codes:` line).
++Data problems (a reused key with other text, an invalid vector, a duplicate key in a batch) are
++rejects, so exit 3. A storage outage is a failure, so exit 1.
++
+ Under `sbt runMain` (not forked) a non-zero code ends the run with sbt's own error line; the last
+ line of the log, `exit code: N`, is the code.
+ 
+@@ -322,6 +354,6 @@
+ r4 units (skipped when absent). `FixtureReplaySpec` replays the recorded vectors through
+ `BackedVectorStore` over the in-memory fake (cosine), checks the recorded sha256 of `units.jsonl`
+ and `expectations.json` and the model version, and checks that each expected key is in the top 3. The three
+-tests on the real file are skipped, with the command to run, until the human records
+-`vectors.jsonl`; the same harness is tested against a file recorded through `EmbedMain` with a fake
++tests on the real file FAIL when `vectors.jsonl` is missing (no skip), with a message that names
++the `record-fixture` command; the same harness is tested against a file recorded through `EmbedMain` with a fake
+ port (a file that retrieves correctly passes, a file that retrieves wrongly and edited inputs fail).
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala	2026-11-21 12:22:56.779014366 -0600
++++ modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala	2026-11-21 12:26:33.899460645 -0600
+@@ -60,10 +60,12 @@
+   *
+   * Exit codes:
+   *   - 0: done, nothing rejected and nothing failed (for `run`: every unit was written or skipped);
+-  *   - 1: a failure. For `run`: an embedding or store call failed, the failure limit or the token
+-  *     cap stopped the run, or a ledger, reject-file or manifest write had a problem (units not
+-  *     reached are counted). For `record-fixture`: an embedding call failed, a unit did not render,
+-  *     or the output file already exists. For `query`: the embedding call failed;
++  *   - 1: a failure. For `run`: an embedding call failed, a vector lookup or put still failed after
++  *     its retries (it counts as a failure and toward the consecutive-failure limit; the unit is
++  *     also listed in the reject file), the failure limit or the token cap stopped the run, or a
++  *     ledger, reject-file or manifest write had a problem (units not reached are counted). For
++  *     `record-fixture`: an embedding call failed, a unit did not render, or the output file
++  *     already exists. For `query`: the embedding call failed;
+   *   - 2: usage, configuration or key problem, found before any embedding call: a bad argument, an
+   *     invalid configuration, `VOYAGE_API_KEY` missing or malformed, an unknown index, units that
+   *     cannot be read;
+@@ -88,6 +90,19 @@
+     val Rejects = 3
+   }
+ 
++  /** The usage lines, with the exit codes (phase-08 repair R2). */
++  val UsageText: List[String] = List(
++    "usage: EmbedMain record-fixture [--out <path>] [--fixture-dir <dir>]",
++    "       EmbedMain run --units <uri|path> [--fake-store <dir>] [--progress]",
++    "       EmbedMain query --text <q> --index <name> [--top-k N] [--fake-store <dir>] [--json]",
++    "exit codes: 0 done; " +
++      "1 failure (an embedding call failed, or a vector lookup or put still failed after " +
++      "retries, or the consecutive-failure limit or token cap stopped the run, or a ledger, " +
++      "reject-file or manifest write failed); " +
++      "2 usage, configuration or key problem; " +
++      "3 run finished with no failure but some units rejected"
++  )
++
+   /** Placeholders for the settings that a local run lacks (region, buckets, tables, vector bucket,
+     * Neptune endpoint and role, secret IDs as names). They are storage's fake placeholders, WITHOUT
+     * any `SCHOLARCHAIN_EMBEDDING_*` entry (phase-08 D12): the embedding model ID and dimension come
+@@ -158,6 +173,12 @@
+   private final class CountingPort(inner: EmbeddingPort) extends EmbeddingPort {
+     val calls = new AtomicLong(0)
+     val retries = new AtomicLong(0)
++
++    /** Tokens billed for answers that were refused as unusable (finding 4), when the port knows. */
++    def unusableTokens: Long = inner match {
++      case b: BilledTokens => b.unusableTokens
++      case _               => 0L
++    }
+     def embed(
+         texts: Seq[String],
+         inputType: InputType
+@@ -263,11 +284,7 @@
+     } catch {
+       case u: Usage =>
+         out("error: " + scrub(u.getMessage))
+-        out("usage: EmbedMain record-fixture [--out <path>] [--fixture-dir <dir>]")
+-        out("       EmbedMain run --units <uri|path> [--fake-store <dir>] [--progress]")
+-        out(
+-          "       EmbedMain query --text <q> --index <name> [--top-k N] [--fake-store <dir>] [--json]"
+-        )
++        UsageText.foreach(out)
+         ExitCode.Usage
+       case e: MalformedItem =>
+         out("refused: " + scrub(e.getMessage))
+@@ -373,13 +390,33 @@
+     }
+     out("total: " + counts(c))
+     out(
+-      "voyageCalls=" + port.calls.get + " retries=" + c.retries + " failures=" + c.failures +
++      "voyageCalls=" + c.calls + " retries=" + c.retries + " failures=" + c.failures +
+         " batches=" + o.batches + " tokens=" + c.tokens
+     )
++    // Billed tokens of answers that were refused as unusable are not in `tokens`, because the queue
++    // cannot see them. The cost is `billedTokens` (finding 4).
++    val unusable = port.unusableTokens
++    out("unusableTokens=" + unusable + " billedTokens=" + (c.tokens + unusable))
++    out(
++      "batchesMeans: input batches of up to " + cfg.embedding.batchSize +
++        " units of one index, counted whether skipped or not; it is not the call count " +
++        "(voyageCalls is)"
++    )
+     out(
+       "elapsedSeconds=" + seconds3(elapsedNanos) + " unitsPerSecond=" + rate(c.units, secs) +
+         " tokensPerSecond=" + rate(c.tokens, secs)
+     )
++    out(
++      "rateMeans: " + (
++        if (c.embedded == 0)
++          "no unit was embedded, so unitsPerSecond is the speed of skipping, not embedding " +
++            "throughput"
++        else if (c.skipped > 0)
++          "unitsPerSecond counts skipped units too, so it is not embedding throughput; use " +
++            "tokensPerSecond or a run with skipped=0"
++        else "every unit was embedded, so unitsPerSecond is embedding throughput"
++      )
++    )
+     out("stopReason: " + o.stopReason.getOrElse("none"))
+     out("rejectedVectors: " + o.rejectedUri.getOrElse("none"))
+     out("chunkManifest: " + o.chunkSet.map(_.manifestUri).getOrElse("none"))
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala	2026-11-21 12:22:56.779659966 -0600
++++ modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala	2026-11-21 12:26:33.900620503 -0600
+@@ -15,6 +15,7 @@
+ import java.net.http.{HttpClient, HttpRequest, HttpResponse, HttpTimeoutException}
+ import java.nio.charset.StandardCharsets
+ import java.time.Duration
++import java.util.concurrent.atomic.AtomicLong
+ import scala.util.control.NonFatal
+ 
+ /** The answer of the HTTP layer: a status and a body. */
+@@ -67,6 +68,19 @@
+   override def toString: String = "JdkHttpTransport"
+ }
+ 
++/** A port that knows the tokens it was billed for answers it could not use (a 2xx answer with a
++  * wrong embedding length, a bad index or a wrong count). The queue never sees those tokens,
++  * because a failure carries none, so `EmbedMain` reads them here (phase-08 repair R2, finding 4).
++  */
++trait BilledTokens {
++
++  /** Tokens that `usage` reported on answers that were then refused as failures. */
++  def unusableTokens: Long
++
++  /** Every token the provider reported: usable answers and unusable ones. */
++  def billedTokens: Long
++}
++
+ /** The Voyage embeddings client (phase-08 V8), the [[EmbeddingPort]] of the embedding queue.
+   *
+   * Request: `POST cfg.embedding.voyageEndpoint`, headers `Authorization: Bearer <key>` and
+@@ -88,6 +102,13 @@
+   *     wrong dimension or a missing `usage` are [[EmbeddingFailure.Permanent]], not retried. A paid
+   *     answer that cannot be used is still `Permanent`, not a guess.
+   *
++  * Billed tokens of an unusable answer (finding 4): when a 2xx body has a readable
++  * `usage.total_tokens` but fails the count, index or dimension check, those tokens are added to
++  * `billedTokens` and `unusableTokens` before the [[EmbeddingFailure.Permanent]] is returned. The
++  * client refuses a new call, as a `Permanent` failure with the reason "token cap reached", once
++  * `billedTokens` has reached `embedding.maxTokensPerRun`. So unusable answers count toward the cap
++  * even though the queue cannot see them, and `EmbedMain` reports them in its summary.
++  *
+   * The `reason` of a failure is a fixed phrase. The response body and the request text are in no
+   * failure, no exception and no log. The class does not log at all.
+   *
+@@ -104,7 +125,8 @@
+     apiKey: String,
+     transport: HttpTransport,
+     retry: RetryPolicy
+-) extends EmbeddingPort {
++) extends EmbeddingPort
++    with BilledTokens {
+   require(apiKey.nonEmpty, "the Voyage API key is empty")
+   require(
+     apiKey.forall(c => c > ' ' && c != '\u007f'),
+@@ -113,6 +135,11 @@
+ 
+   private val emb = cfg.embedding
+   private val key = apiKey
++  private val billed = new AtomicLong(0)
++  private val unusable = new AtomicLong(0)
++
++  def unusableTokens: Long = unusable.get
++  def billedTokens: Long = billed.get
+ 
+   /** An attempt that is worth another try. */
+   private final class TransientAttempt(val status: Option[Int], val reason: String)
+@@ -152,6 +179,14 @@
+     if (texts.isEmpty) Right(EmbeddingResult(Vector.empty, model, 0L, 0))
+     else if (texts.size > org.scholarchain.core.EmbeddingConfig.MaxBatchSize)
+       Left(EmbeddingFailure.Permanent(None, 1, "too many texts in one request"))
++    else if (billed.get >= emb.maxTokensPerRun)
++      Left(
++        EmbeddingFailure.Permanent(
++          None,
++          1,
++          "token cap reached: " + billed.get + " of " + emb.maxTokensPerRun + " billed tokens"
++        )
++      )
+     else {
+       val body = requestBody(texts, inputType)
+       val headers = Map(
+@@ -214,39 +249,51 @@
+       case o: ujson.Obj => o
+       case _            => bad("malformed response")
+     }
+-    val data = obj.value.get("data") match {
+-      case Some(ujson.Arr(a)) => a.toList
+-      case _                  => bad("malformed response")
+-    }
+-    if (data.size != count) bad("count mismatch")
+-    val indexed: List[(Int, IndexedSeq[Float])] = data.map {
+-      case o: ujson.Obj =>
+-        val idx = o.value.get("index") match {
+-          case Some(ujson.Num(d)) if d.isWhole && d >= 0 && d < count => d.toInt
+-          case _                                                      => bad("bad index")
+-        }
+-        val vec = o.value.get("embedding") match {
+-          case Some(ujson.Arr(v)) =>
+-            if (v.size != emb.dimension) bad("dimension mismatch")
+-            v.iterator.map {
+-              case ujson.Num(d) => d.toFloat
+-              case _            => bad("malformed response")
+-            }.toVector
+-          case _ => bad("malformed response")
+-        }
+-        (idx, vec)
+-      case _ => bad("malformed response")
+-    }
+-    if (indexed.map(_._1).distinct.size != count) bad("bad index")
+-    val tokens = obj.value.get("usage") match {
++    // The billed tokens are read first, so a refused answer still counts (finding 4).
++    val usage: Option[Long] = obj.value.get("usage") match {
+       case Some(u: ujson.Obj) =>
+         u.value.get("total_tokens") match {
+-          case Some(ujson.Num(d)) if d.isWhole && d >= 0 => d.toLong
+-          case _                                         => bad("response has no token usage")
++          case Some(ujson.Num(d)) if d.isWhole && d >= 0 => Some(d.toLong)
++          case _                                         => None
++        }
++      case _ => None
++    }
++    try {
++      val data = obj.value.get("data") match {
++        case Some(ujson.Arr(a)) => a.toList
++        case _                  => bad("malformed response")
++      }
++      if (data.size != count) bad("count mismatch")
++      val indexed: List[(Int, IndexedSeq[Float])] = data.map {
++        case o: ujson.Obj =>
++          val idx = o.value.get("index") match {
++            case Some(ujson.Num(d)) if d.isWhole && d >= 0 && d < count => d.toInt
++            case _                                                      => bad("bad index")
++          }
++          val vec = o.value.get("embedding") match {
++            case Some(ujson.Arr(v)) =>
++              if (v.size != emb.dimension) bad("dimension mismatch")
++              v.iterator.map {
++                case ujson.Num(d) => d.toFloat
++                case _            => bad("malformed response")
++              }.toVector
++            case _ => bad("malformed response")
++          }
++          (idx, vec)
++        case _ => bad("malformed response")
++      }
++      if (indexed.map(_._1).distinct.size != count) bad("bad index")
++      val tokens = usage.getOrElse(bad("response has no token usage"))
++      billed.addAndGet(tokens)
++      (indexed.sortBy(_._1).map(_._2).toVector, tokens)
++    } catch {
++      case p: PermanentAttempt =>
++        usage.foreach { t =>
++          billed.addAndGet(t)
++          unusable.addAndGet(t)
+         }
+-      case _ => bad("response has no token usage")
++        throw p
+     }
+-    (indexed.sortBy(_._1).map(_._2).toVector, tokens)
+   }
+ 
+   override def toString: String =
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala	2026-11-21 12:22:56.780901898 -0600
++++ modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala	2026-11-21 12:24:26.271351231 -0600
+@@ -222,6 +222,88 @@
+     }
+   }
+ 
++  // ---------------------------------------------------------------- repair R2
++
++  test("the summary defines batches and the rate, and shows the billed tokens (R2, V-H14)") {
++    withTemp { dir =>
++      val store = dir.resolve("store")
++      val (_, first) = runFixture(store, newPort())
++      assert(first.contains("unusableTokens=0 billedTokens=400"), first.toString)
++      val meaning = first.find(_.startsWith("batchesMeans: ")).getOrElse(fail(first.toString))
++      assert(meaning.contains("input batches of up to " + cfg.embedding.batchSize), meaning)
++      assert(meaning.contains("whether skipped or not") && meaning.contains("not the call count"))
++      assert(
++        first.exists(l => l.startsWith("rateMeans: ") && l.contains("is embedding throughput")),
++        first.toString
++      )
++      val (_, second) = runFixture(store, newPort())
++      assert(second.contains("voyageCalls=0 retries=0 failures=0 batches=5 tokens=0"))
++      assert(
++        second.exists(l =>
++          l.startsWith("rateMeans: ") && l.contains("speed of skipping, not embedding throughput")
++        ),
++        second.toString
++      )
++    }
++  }
++
++  test("every usage message lists the exit codes, and 1 includes a storage failure") {
++    val (code, lines) = runMain(List("run"), Env, newPort())
++    assertEquals(code, 2)
++    val codes = lines.find(_.startsWith("exit codes: ")).getOrElse(fail(lines.toString))
++    List("0 done", "1 failure", "after retries", "consecutive-failure limit", "2 usage", "3 run")
++      .foreach(s => assert(codes.contains(s), "missing '" + s + "' in " + codes))
++  }
++
++  test("billed tokens of unusable Voyage answers reach the summary and the run exits 1") {
++    withTemp { dir =>
++      val calls = new java.util.concurrent.atomic.AtomicInteger(0)
++      val transport = new HttpTransport {
++        def post(
++            url: String,
++            headers: Map[String, String],
++            body: String,
++            timeoutSeconds: Int
++        ): Either[TransportError, HttpReply] = {
++          calls.incrementAndGet()
++          // 2xx, billed 50 tokens, but one embedding of the wrong length
++          Right(
++            HttpReply(
++              200,
++              """{"data":[{"embedding":[1.0],"index":0}],"usage":{"total_tokens":50}}"""
++            )
++          )
++        }
++      }
++      val lines = ListBuffer.empty[String]
++      val code = EmbedMain.run(
++        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
++        Env,
++        s => lines += s,
++        (c, key) =>
++          new VoyageEmbeddingPort(
++            c,
++            key,
++            transport,
++            new org.scholarchain.storage.RetryPolicy(
++              1,
++              1L,
++              1L,
++              new org.scholarchain.storage.Sleeper { def sleep(m: Long): Unit = () },
++              _ => 0L
++            )
++          )
++      )
++      assertEquals(code, 1, lines.mkString("\n"))
++      assert(calls.get >= 1)
++      assert(
++        lines.contains("unusableTokens=" + (50 * calls.get) + " billedTokens=" + (50 * calls.get)),
++        lines.toString
++      )
++      assert(lines.exists(_.contains("tokens=0")), lines.toString)
++    }
++  }
++
+   test("a malformed unit line is rejected and the run exits 3 with a reject file") {
+     withTemp { dir =>
+       val units = dir.resolve("units.jsonl")
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/FixtureReplaySpec.scala modules/rag/src/test/scala/org/scholarchain/rag/FixtureReplaySpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/FixtureReplaySpec.scala	2026-11-21 12:22:56.781054402 -0600
++++ modules/rag/src/test/scala/org/scholarchain/rag/FixtureReplaySpec.scala	2026-11-21 12:26:18.418735804 -0600
+@@ -30,6 +30,17 @@
+   val HumanCommand: String =
+     "sbt \"rag/runMain org.scholarchain.rag.EmbedMain record-fixture\" (with VOYAGE_API_KEY set, from the repository root)"
+ 
++  /** The message of the failure when the recorded vectors are missing. */
++  def missingMessage(path: Path): String =
++    "FAILED: the recorded fixture vectors are not at " + path + ". The replay tests no longer " +
++      "skip. The human records them once with the record-fixture command: " + HumanCommand
++
++  /** Reads the recorded vectors. A missing file FAILS the test (finding 5); it is never a skip. */
++  def load(path: Path): FixtureVectors = {
++    if (!Files.exists(path)) throw new AssertionError(missingMessage(path))
++    FixtureVectors.parse(Files.readAllBytes(path))
++  }
++
+   /** Replays `vectors` against the fixture. Returns the problems, empty when the recording is
+     * current and every expectation holds, and the rank (1-based, 0 when beyond topK) of each
+     * expected key.
+@@ -122,12 +133,23 @@
+ 
+   // ---------------------------------------------------------------- the real recording
+ 
+-  private def realFile(): FixtureVectors = {
+-    val msg = "SKIPPED: the recorded fixture vectors are not at " + FixtureReplay.VectorsFile +
+-      ". The human records them once with: " + FixtureReplay.HumanCommand
+-    if (!Files.exists(FixtureReplay.VectorsFile)) println(msg)
+-    assume(Files.exists(FixtureReplay.VectorsFile), msg)
+-    FixtureVectors.parse(Files.readAllBytes(FixtureReplay.VectorsFile))
++  private def realFile(): FixtureVectors = FixtureReplay.load(FixtureReplay.VectorsFile)
++
++  test("replay: a missing vectors file fails with a message that names record-fixture") {
++    withTemp { dir =>
++      val missing = dir.resolve("no-such-vectors.jsonl")
++      val e = intercept[AssertionError](FixtureReplay.load(missing))
++      assert(e.getMessage.contains("record-fixture"), e.getMessage)
++      assert(e.getMessage.contains(missing.toString), e.getMessage)
++      assert(e.getMessage.contains("FAILED"), e.getMessage)
++    }
++  }
++
++  test("replay: an existing vectors file is read, not skipped") {
++    withTemp { dir =>
++      val v = record(dir, identity)
++      assertEquals(FixtureReplay.load(dir.resolve("vectors.jsonl")), v)
++    }
+   }
+ 
+   test("replay: the recorded fixture vectors answer every hand-written expectation in the top 3") {
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/FixtureSpec.scala modules/rag/src/test/scala/org/scholarchain/rag/FixtureSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/FixtureSpec.scala	2026-11-21 12:22:56.781170215 -0600
++++ modules/rag/src/test/scala/org/scholarchain/rag/FixtureSpec.scala	2026-11-21 12:26:19.012402725 -0600
+@@ -6,6 +6,12 @@
+   * hand-written expectations that precede any embedding of them. There is no vectors file here and
+   * no call to an embedding service.
+   */
++object FixtureSpec {
++  val FrozenUnitsSha256: String = "dcff6bc79dde8bb81084bc10095a305d0fae3a70524b21a5f15a6b8089e1bde3"
++  val FrozenExpectationsSha256: String =
++    "a464e79a4ee2238866943ba23ceab2c6126e820deedc9afc3c822963800fb682"
++}
++
+ class FixtureSpec extends munit.FunSuite {
+ 
+   private lazy val expectations: ujson.Obj =
+@@ -65,5 +71,10 @@
+     println("sha256 expectations.json  " + exp)
+     assertEquals(units.length, 64)
+     assertEquals(exp.length, 64)
++    // The two hashes the frozen fixture was recorded from (the header of vectors.jsonl and
++    // fixture-frozen-w1/SHA256SUMS). An edit of either file changes its hash and fails here, in
++    // addition to the replay (finding 5). A deliberate new fixture means a new pinned pair.
++    assertEquals(units, FixtureSpec.FrozenUnitsSha256)
++    assertEquals(exp, FixtureSpec.FrozenExpectationsSha256)
+   }
+ }
+diff -ruN -x target -x vectors.jsonl /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala	2026-11-21 12:22:56.781673705 -0600
++++ modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala	2026-11-21 12:24:25.946351137 -0600
+@@ -284,6 +284,60 @@
+     assertEquals(all.map(_.toOption.get.attempts).toSet, Set(1))
+   }
+ 
++  // ---------------------------------------------------------------- finding 4 (repair R2)
++
++  test("a 2xx answer that is unusable still counts its billed tokens, then fails") {
++    val dim = new FakeTransport(_ => ok(List(0 -> List(1f, 2f, 3f)), Some(17L)))
++    val p1 = port(dim)
++    assertEquals(permanent(p1.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
++    assertEquals(p1.unusableTokens, 17L)
++    assertEquals(p1.billedTokens, 17L)
++
++    val count = new FakeTransport(_ => ok(List(0 -> vec(1f)), Some(9L)))
++    val p2 = port(count)
++    assertEquals(permanent(p2.embed(List("a", "b"), InputType.Document)).reason, "count mismatch")
++    assertEquals(p2.unusableTokens, 9L)
++
++    val idx = new FakeTransport(_ => ok(List(0 -> vec(1f), 0 -> vec(2f)), Some(5L)))
++    val p3 = port(idx)
++    assertEquals(permanent(p3.embed(List("a", "b"), InputType.Document)).reason, "bad index")
++    assertEquals(p3.unusableTokens, 5L)
++    assertEquals(idx.count, 1)
++  }
++
++  test("a usable answer is billed but not unusable; no usage and non-JSON add nothing") {
++    val good = new FakeTransport(_ => ok(List(0 -> vec(1f)), Some(17L)))
++    val p = port(good)
++    assert(p.embed(List("a"), InputType.Document).isRight)
++    assertEquals(p.billedTokens, 17L)
++    assertEquals(p.unusableTokens, 0L)
++    val none = port(new FakeTransport(_ => ok(List(0 -> vec(1f)), None)))
++    none.embed(List("a"), InputType.Document)
++    assertEquals(none.billedTokens, 0L)
++    val junk = port(new FakeTransport(_ => Right(HttpReply(200, "not json"))))
++    junk.embed(List("a"), InputType.Document)
++    assertEquals(junk.billedTokens, 0L)
++    val serverError = port(new FakeTransport(_ => Right(HttpReply(500, body(Nil)))))
++    serverError.embed(List("a"), InputType.Document)
++    assertEquals(serverError.billedTokens, 0L)
++  }
++
++  test("unusable answers count toward embedding.maxTokensPerRun: the next call is refused") {
++    val capped = org.scholarchain.core.ConfigLoader
++      .load(RagTestConfig.env + ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "30"))
++      .toOption
++      .get
++    assertEquals(capped.embedding.maxTokensPerRun, 30L)
++    val t = new FakeTransport(_ => ok(List(0 -> List(1f)), Some(17L)))
++    val p = new VoyageEmbeddingPort(capped, Key, t, retry())
++    assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
++    assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
++    assertEquals(p.billedTokens, 34L)
++    val refused = permanent(p.embed(List("a"), InputType.Document))
++    assert(refused.reason.startsWith("token cap reached"), refused.reason)
++    assertEquals(t.count, 2) // the third call was never sent
++  }
++
+   test("the production factory builds a client from the configuration without a call") {
+     val p = VoyageEmbeddingPort(cfg, Key)
+     assert(!p.toString.contains(Key))

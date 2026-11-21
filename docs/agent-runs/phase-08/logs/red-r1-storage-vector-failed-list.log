@@ -1,0 +1,120 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 7 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/test-classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.VectorStoreSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.VectorStoreSpec[0m.[91mtransient backend errors are retried, then the batch is rejected with the attempts[0m [90m0.051s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala:233
+232:    assertEquals(r.written, Nil)
+[7m233:    assertEquals(r.rejected, Nil, "a storage failure is not a reject (V-H13)")[0m
+234:    assertEquals(
+a storage failure is not a reject (V-H13)
+[1m=> Obtained[0m
+List(
+  RejectedVector(
+    key = "researcher-profile:a:all",
+    reason = "transient failure in put after 3 attempts"
+  ),
+  RejectedVector(
+    key = "researcher-profile:b:all",
+    reason = "transient failure in put after 3 attempts"
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Nil[0m
+[92m+List([0m
+[92m+  RejectedVector([0m
+[92m+    key = "researcher-profile:a:all",[0m
+[92m+    reason = "transient failure in put after 3 attempts"[0m
+[92m+  ),[0m
+[92m+  RejectedVector([0m
+[92m+    key = "researcher-profile:b:all",[0m
+[92m+    reason = "transient failure in put after 3 attempts"[0m
+[92m+  )[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.VectorStoreSpec.$init$$$anonfun$14[0m[1m([0m[1mVectorStoreSpec.scala[0m:[1m233[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.VectorStoreSpec[0m.[91ma lookup that fails after the retries is a failure of every key, and nothing is put[0m [90m0.007s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala:261
+260:    assertEquals(r.written, Nil)
+[7m261:    assertEquals(r.failed.map(_.key).toSet, Set(vec("a").key, vec("b").key))[0m
+262:    assert(r.failed.forall(_.reason == "transient failure in lookup after 2 attempts"))
+values are not the same
+[1m=> Obtained[0m
+Set()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Set([0m
+[91m-  "researcher-profile:a:all",[0m
+[91m-  "researcher-profile:b:all"[0m
+[91m-)[0m
+[92m+Set()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.VectorStoreSpec.$init$$$anonfun$15[0m[1m([0m[1mVectorStoreSpec.scala[0m:[1m261[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.VectorStoreSpec[0m.[91ma non-transient backend error is recorded once and not retried[0m [90m0.005s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala:286
+285:    assertEquals(denied.puts, 1)
+[7m286:    assertEquals(r.rejected, Nil)[0m
+287:    assertEquals(r.failed.map(_.reason), List("non-transient failure in put: SecurityException"))
+values are not the same
+[1m=> Obtained[0m
+List(
+  RejectedVector(
+    key = "researcher-profile:a:all",
+    reason = "non-transient failure in put: SecurityException"
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Nil[0m
+[92m+List([0m
+[92m+  RejectedVector([0m
+[92m+    key = "researcher-profile:a:all",[0m
+[92m+    reason = "non-transient failure in put: SecurityException"[0m
+[92m+  )[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.VectorStoreSpec.$init$$$anonfun$16[0m[1m([0m[1mVectorStoreSpec.scala[0m:[1m286[0m[1m)[0m
+[32morg.scholarchain.storage.VectorStoreSpec[0m: finished [90m-1.104s[0m
+Test run [36morg.scholarchain.storage.VectorStoreSpec[0m finished: [91m3 failed[0m, 0 ignored, 19 total [90m-1.073s[0m
+Test run [36morg.scholarchain.storage.S3VectorsAdapterSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.S3VectorsAdapterSpec[0m.[91mthrottling and 5xx are retried with backoff; other errors are rejected with a reason and counted[0m [90m0.018s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala:222
+221:    assertEquals(r2.written, Nil)
+[7m222:    assertEquals(r2.rejected, Nil)[0m
+223:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+List(
+  RejectedVector(
+    key = "researcher-profile:b:all",
+    reason = "non-transient failure in put: AwsServiceException"
+  ),
+  RejectedVector(
+    key = "researcher-profile:c:all",
+    reason = "non-transient failure in put: AwsServiceException"
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Nil[0m
+[92m+List([0m
+[92m+  RejectedVector([0m
+[92m+    key = "researcher-profile:b:all",[0m
+[92m+    reason = "non-transient failure in put: AwsServiceException"[0m
+[92m+  ),[0m
+[92m+  RejectedVector([0m
+[92m+    key = "researcher-profile:c:all",[0m
+[92m+    reason = "non-transient failure in put: AwsServiceException"[0m
+[92m+  )[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.S3VectorsAdapterSpec.$init$$$anonfun$5[0m[1m([0m[1mS3VectorsAdapterSpec.scala[0m:[1m222[0m[1m)[0m
+[32morg.scholarchain.storage.S3VectorsAdapterSpec[0m: finished [90m0.331s[0m
+Test run [36morg.scholarchain.storage.S3VectorsAdapterSpec[0m finished: [91m1 failed[0m, 0 ignored, 16 total [90m0.331s[0m
+[error] Failed: Total 35, Failed 4, Errors 0, Passed 31
+[error] Failed tests:
+[error] 	org.scholarchain.storage.VectorStoreSpec
+[error] 	org.scholarchain.storage.S3VectorsAdapterSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 17 s, completed Nov 21, 2026, 11:31:56 AM

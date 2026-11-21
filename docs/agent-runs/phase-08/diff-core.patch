@@ -1,0 +1,408 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/main/resources/scholarchain.conf modules/core/src/main/resources/scholarchain.conf
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/main/resources/scholarchain.conf	2026-11-20 15:31:44.000000000 -0600
++++ modules/core/src/main/resources/scholarchain.conf	2026-11-21 00:57:29.321569891 -0600
+@@ -98,10 +98,26 @@
+     provider = ${?SCHOLARCHAIN_EMBEDDING_PROVIDER}
+     modelId = ${?SCHOLARCHAIN_EMBEDDING_MODEL_ID}
+     dimension = ${?SCHOLARCHAIN_EMBEDDING_DIMENSION}
++    dtype = ${?SCHOLARCHAIN_EMBEDDING_DTYPE}
++    schemaVersion = ${?SCHOLARCHAIN_EMBEDDING_SCHEMA_VERSION}
++    batchSize = ${?SCHOLARCHAIN_EMBEDDING_BATCH_SIZE}
+     maxConcurrency = ${?SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY}
++    maxTokensPerRun = ${?SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN}
++    maxChunkTokens = ${?SCHOLARCHAIN_EMBEDDING_MAX_CHUNK_TOKENS}
++    chunkOverlapTokens = ${?SCHOLARCHAIN_EMBEDDING_CHUNK_OVERLAP_TOKENS}
++    maxSupportEdges = ${?SCHOLARCHAIN_EMBEDDING_MAX_SUPPORT_EDGES}
++    voyageEndpoint = ${?SCHOLARCHAIN_EMBEDDING_VOYAGE_ENDPOINT}
++    requestTimeoutSeconds = ${?SCHOLARCHAIN_EMBEDDING_REQUEST_TIMEOUT_SECONDS}
++    maxConsecutiveFailures = ${?SCHOLARCHAIN_EMBEDDING_MAX_CONSECUTIVE_FAILURES}
+     voyageSecretId = ${?SCHOLARCHAIN_VOYAGE_SECRET_ID}
+   }
+ 
++  rag {
++    semanticContext {
++      maxChars = ${?SCHOLARCHAIN_RAG_SEMANTIC_CONTEXT_MAX_CHARS}
++    }
++  }
++
+   hadoop {
+     maxTeamSize = ${?SCHOLARCHAIN_HADOOP_MAX_TEAM_SIZE}
+     maxBlockSize = ${?SCHOLARCHAIN_HADOOP_MAX_BLOCK_SIZE}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/main/resources/scholarchain-defaults.conf modules/core/src/main/resources/scholarchain-defaults.conf
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/main/resources/scholarchain-defaults.conf	2026-11-20 21:21:54.000000000 -0600
++++ modules/core/src/main/resources/scholarchain-defaults.conf	2026-11-21 00:57:29.180391976 -0600
+@@ -1,7 +1,8 @@
+ # ScholarChain built-in defaults (lowest precedence). Config layout version 1.
+ # Keys with no default here are REQUIRED and come from environment variables through the
+-# versioned file scholarchain.conf: region, buckets, vector bucket, store endpoints, table prefix,
+-# model IDs and the embedding dimension. No secret value appears in any configuration file.
++# versioned file scholarchain.conf: region, buckets, vector bucket, store endpoints, table prefix
++# and the synthesis model ID. The embedding model ID and dimension now have defaults (Phase 8,
++# V12) and keep their environment overrides. No secret value appears in any configuration file.
+ # Provisional values (marked below) are planning defaults, to be confirmed by the human.
+ 
+ scholarchain {
+@@ -97,9 +98,35 @@
+     maxConcurrency = 2
+   }
+ 
++  # Embeddings (Phase 8, V7, V8, V12). modelId, dimension, dtype and schemaVersion form the model
++  # version string <modelId>@<dimension>:<dtype>:v<schemaVersion>. The dimension must equal the
++  # dimension of the deployed S3 Vectors indexes (1024, Terraform); the runtime comparison is made
++  # by storage's S3VectorsBackend.preflight. batchSize is texts per request (Voyage limit 1000).
+   embedding {
+     provider = "voyage"
++    modelId = "voyage-4-lite"
++    dimension = 1024
++    dtype = "float"
++    schemaVersion = 1
++    batchSize = 128
+     maxConcurrency = 2
++    maxTokensPerRun = 5000000
++    maxChunkTokens = 512
++    chunkOverlapTokens = 64
++    maxSupportEdges = 50
++    # Voyage embeddings endpoint (V8). Must start with https://.
++    voyageEndpoint = "https://api.voyageai.com/v1/embeddings"
++    # PROVISIONAL. Timeout of one embedding request, in seconds. To be confirmed by the human.
++    requestTimeoutSeconds = 60
++    # The embedding queue stops after this many consecutive failed batches.
++    maxConsecutiveFailures = 3
++  }
++
++  # Runtime RAG settings (Phase 8, V11).
++  rag {
++    # PROVISIONAL. Character budget for the text fetched from S3 and put into one semantic context
++    # (a profile is about 1,500 characters and a context holds several). To be confirmed by the human.
++    semanticContext { maxChars = 12000 }
+   }
+ 
+   # Hadoop stage (Phase 4, H5 and H6). PROVISIONAL caps, to be confirmed by the human after the
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala	2026-11-20 21:22:34.000000000 -0600
++++ modules/core/src/main/scala/org/scholarchain/core/Configuration.scala	2026-11-21 00:57:28.881901528 -0600
+@@ -190,13 +190,58 @@
+   val AllowedEfforts: List[String] = List("low", "medium", "high")
+ }
+ 
++/** Embedding settings (Phase 8, V7, V8, V12). The model version string is
++  * `<modelId>@<dimension>:<dtype>:v<schemaVersion>`, see [[EmbeddingConfig.modelVersion]].
++  *   - batchSize: texts per embedding request (1 to [[EmbeddingConfig.MaxBatchSize]]).
++  *   - maxTokensPerRun: token budget of one embedding run.
++  *   - maxChunkTokens, chunkOverlapTokens: chunking policy for long text.
++  *   - maxSupportEdges: supporting edges listed in one summary.
++  *   - voyageEndpoint: the https URL of the Voyage embeddings API (V8).
++  *   - requestTimeoutSeconds: timeout of one embedding request. PROVISIONAL.
++  *   - maxConsecutiveFailures: the embedding queue stops after this many consecutive failed
++  *     batches.
++  */
+ final case class EmbeddingConfig(
+     provider: EmbeddingProvider,
+     modelId: String,
+     dimension: Int,
++    dtype: String,
++    schemaVersion: Int,
++    batchSize: Int,
+     maxConcurrency: Int,
+-    voyageSecretId: Option[String]
+-)
++    maxTokensPerRun: Long,
++    maxChunkTokens: Int,
++    chunkOverlapTokens: Int,
++    maxSupportEdges: Int,
++    voyageSecretId: Option[String],
++    voyageEndpoint: String,
++    requestTimeoutSeconds: Int,
++    maxConsecutiveFailures: Int
++) {
++  def modelVersion: String = EmbeddingConfig.modelVersion(this)
++}
++
++object EmbeddingConfig {
++
++  /** Voyage's per-request text limit (V12, per the Phase 8 work order). */
++  val MaxBatchSize: Int = 1000
++
++  /** Allowed `embedding.dtype` values. Only `float` is allowed: it is the only dtype named in the
++    * Phase 8 decisions (V7, V8).
++    */
++  val AllowedDtypes: List[String] = List("float")
++
++  /** `voyage-4-lite@1024:float:v1` (V7). */
++  def modelVersion(e: EmbeddingConfig): String =
++    e.modelId + "@" + e.dimension + ":" + e.dtype + ":v" + e.schemaVersion
++}
++
++/** Semantic-context settings (V11). `maxChars` is the character budget of the text fetched from S3
++  * for one semantic context. PROVISIONAL.
++  */
++final case class SemanticContextConfig(maxChars: Int)
++
++final case class RagConfig(semanticContext: SemanticContextConfig)
+ 
+ final case class DatasetCap(maxRecords: Long, maxBytes: Long)
+ 
+@@ -358,6 +403,7 @@
+     algorithms: AlgorithmConfig,
+     llm: LlmConfig,
+     embedding: EmbeddingConfig,
++    rag: RagConfig,
+     datasets: DatasetsConfig,
+     hadoop: HadoopConfig,
+     spark: SparkConfig
+@@ -593,9 +639,20 @@
+           provider(EmbeddingProvider, c, "embedding.provider"),
+           c.getString("embedding.modelId"),
+           c.getInt("embedding.dimension"),
++          c.getString("embedding.dtype"),
++          c.getInt("embedding.schemaVersion"),
++          c.getInt("embedding.batchSize"),
+           c.getInt("embedding.maxConcurrency"),
+-          opt(c, "embedding.voyageSecretId")
++          c.getLong("embedding.maxTokensPerRun"),
++          c.getInt("embedding.maxChunkTokens"),
++          c.getInt("embedding.chunkOverlapTokens"),
++          c.getInt("embedding.maxSupportEdges"),
++          opt(c, "embedding.voyageSecretId"),
++          c.getString("embedding.voyageEndpoint"),
++          c.getInt("embedding.requestTimeoutSeconds"),
++          c.getInt("embedding.maxConsecutiveFailures")
+         ),
++        rag = RagConfig(SemanticContextConfig(c.getInt("rag.semanticContext.maxChars"))),
+         datasets = DatasetsConfig(caps),
+         hadoop = HadoopConfig(
+           c.getInt("hadoop.maxTeamSize"),
+@@ -773,6 +830,40 @@
+       Checks.nonEmpty("embedding.modelId", c.embedding.modelId),
+       Checks.positive("embedding.dimension", c.embedding.dimension),
+       Checks.positive("embedding.maxConcurrency", c.embedding.maxConcurrency),
++      if (EmbeddingConfig.AllowedDtypes.contains(c.embedding.dtype)) Nil
++      else
++        List(
++          "embedding.dtype must be one of " + EmbeddingConfig.AllowedDtypes.mkString(", ") +
++            ", was " + c.embedding.dtype
++        ),
++      Checks.positive("embedding.schemaVersion", c.embedding.schemaVersion),
++      if (c.embedding.batchSize >= 1 && c.embedding.batchSize <= EmbeddingConfig.MaxBatchSize) Nil
++      else
++        List(
++          "embedding.batchSize must be between 1 and " + EmbeddingConfig.MaxBatchSize + ", was " +
++            c.embedding.batchSize
++        ),
++      if (c.embedding.maxTokensPerRun > 0L) Nil else List("embedding.maxTokensPerRun must be > 0"),
++      Checks.positive("embedding.maxChunkTokens", c.embedding.maxChunkTokens),
++      Checks.positive("embedding.maxSupportEdges", c.embedding.maxSupportEdges),
++      Checks.positive("embedding.requestTimeoutSeconds", c.embedding.requestTimeoutSeconds),
++      Checks.positive("embedding.maxConsecutiveFailures", c.embedding.maxConsecutiveFailures),
++      if (c.embedding.voyageEndpoint.startsWith("https://")) Nil
++      else
++        List(
++          "embedding.voyageEndpoint must be non-empty and start with https://, was " +
++            c.embedding.voyageEndpoint
++        ),
++      if (
++        c.embedding.chunkOverlapTokens >= 0 &&
++        c.embedding.chunkOverlapTokens < c.embedding.maxChunkTokens
++      ) Nil
++      else
++        List(
++          "embedding.chunkOverlapTokens must be >= 0 and below embedding.maxChunkTokens, was " +
++            c.embedding.chunkOverlapTokens + " with maxChunkTokens " + c.embedding.maxChunkTokens
++        ),
++      Checks.positive("rag.semanticContext.maxChars", c.rag.semanticContext.maxChars),
+       if (
+         c.embedding.provider == EmbeddingProvider.VoyageEmbedding && c.embedding.voyageSecretId.isEmpty
+       )
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala	2026-11-20 21:22:10.000000000 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala	2026-11-20 23:41:35.686362549 -0600
+@@ -141,9 +141,7 @@
+       "SCHOLARCHAIN_TABLE_PREFIX" -> "tablePrefix",
+       "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
+       "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "neptuneLoadRoleArn",
+-      "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId",
+-      "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "modelId",
+-      "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "dimension"
++      "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "synthesisModelId"
+     ).foreach { case (variable, key) =>
+       val r = load(fullEnv - variable)
+       assert(r.isLeft, variable + " must be required")
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala	2026-11-21 00:57:40.702408548 -0600
+@@ -0,0 +1,175 @@
++package org.scholarchain.core
++
++/** Phase 8 (V12): embedding and rag configuration. The process environment is never read. */
++class EmbeddingConfigSpec extends munit.FunSuite {
++
++  // Required values only. The embedding model ID and dimension are deliberately absent.
++  private val baseEnv: Map[String, String] = Map(
++    "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
++    "SCHOLARCHAIN_BUCKET_RAW" -> "test-raw-bucket",
++    "SCHOLARCHAIN_BUCKET_CURATED" -> "test-data-bucket",
++    "SCHOLARCHAIN_BUCKET_GRAPH" -> "test-graph-bucket",
++    "SCHOLARCHAIN_BUCKET_RAG" -> "test-rag-bucket",
++    "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "test-artifacts-bucket",
++    "SCHOLARCHAIN_BUCKET_LOGS" -> "test-logs-bucket",
++    "SCHOLARCHAIN_BUCKET_REPORTS" -> "test-reports-bucket",
++    "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
++    "SCHOLARCHAIN_TABLE_PREFIX" -> "test-prefix",
++    "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
++    "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/test-load-role",
++    "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
++    "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
++    "SCHOLARCHAIN_VOYAGE_SECRET_ID" -> "test/voyage-secret-id"
++  )
++
++  private def loaded(env: Map[String, String]): ScholarChainConfig =
++    ConfigLoader.load(env) match {
++      case Right(c) => c
++      case Left(es) => fail("expected a valid configuration, got " + es)
++    }
++
++  private def errors(k: String, v: String): List[String] =
++    ConfigLoader.load(baseEnv + (k -> v)) match {
++      case Left(es) => es
++      case Right(_) => fail(k + "=" + v + " must be rejected")
++    }
++
++  private def bad(k: String, v: String, key: String): Unit = {
++    val es = errors(k, v)
++    assert(es.exists(_.contains(key)), k + "=" + v + " -> " + es)
++  }
++
++  test("V12: embedding and rag defaults load without a model ID or dimension in the environment") {
++    val e = loaded(baseEnv).embedding
++    assertEquals(e.provider, EmbeddingProvider.VoyageEmbedding)
++    assertEquals(e.modelId, "voyage-4-lite")
++    assertEquals(e.dimension, 1024)
++    assertEquals(e.dtype, "float")
++    assertEquals(e.schemaVersion, 1)
++    assertEquals(e.batchSize, 128)
++    assertEquals(e.maxConcurrency, 2)
++    assertEquals(e.maxTokensPerRun, 5000000L)
++    assertEquals(e.maxChunkTokens, 512)
++    assertEquals(e.chunkOverlapTokens, 64)
++    assertEquals(e.maxSupportEdges, 50)
++    assertEquals(e.modelVersion, "voyage-4-lite@1024:float:v1")
++    assertEquals(loaded(baseEnv).rag.semanticContext.maxChars, 12000)
++  }
++
++  test("V12: every embedding and rag key has an environment override") {
++    val c = loaded(
++      baseEnv ++ Map(
++        "SCHOLARCHAIN_EMBEDDING_MODEL_ID" -> "other-model",
++        "SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "256",
++        "SCHOLARCHAIN_EMBEDDING_DTYPE" -> "float",
++        "SCHOLARCHAIN_EMBEDDING_SCHEMA_VERSION" -> "2",
++        "SCHOLARCHAIN_EMBEDDING_BATCH_SIZE" -> "10",
++        "SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY" -> "4",
++        "SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "9000000000",
++        "SCHOLARCHAIN_EMBEDDING_MAX_CHUNK_TOKENS" -> "100",
++        "SCHOLARCHAIN_EMBEDDING_CHUNK_OVERLAP_TOKENS" -> "0",
++        "SCHOLARCHAIN_EMBEDDING_MAX_SUPPORT_EDGES" -> "7",
++        "SCHOLARCHAIN_RAG_SEMANTIC_CONTEXT_MAX_CHARS" -> "3000"
++      )
++    )
++    val e = c.embedding
++    assertEquals(e.modelId, "other-model")
++    assertEquals(e.dimension, 256)
++    assertEquals(e.schemaVersion, 2)
++    assertEquals(e.batchSize, 10)
++    assertEquals(e.maxConcurrency, 4)
++    assertEquals(e.maxTokensPerRun, 9000000000L)
++    assertEquals(e.maxChunkTokens, 100)
++    assertEquals(e.chunkOverlapTokens, 0)
++    assertEquals(e.maxSupportEdges, 7)
++    assertEquals(e.modelVersion, "other-model@256:float:v2")
++    assertEquals(c.rag.semanticContext.maxChars, 3000)
++  }
++
++  test("V12: embedding.batchSize must be between 1 and 1000") {
++    bad("SCHOLARCHAIN_EMBEDDING_BATCH_SIZE", "0", "embedding.batchSize")
++    bad("SCHOLARCHAIN_EMBEDDING_BATCH_SIZE", "1001", "embedding.batchSize")
++    assertEquals(
++      loaded(baseEnv + ("SCHOLARCHAIN_EMBEDDING_BATCH_SIZE" -> "1")).embedding.batchSize,
++      1
++    )
++    assertEquals(
++      loaded(baseEnv + ("SCHOLARCHAIN_EMBEDDING_BATCH_SIZE" -> "1000")).embedding.batchSize,
++      1000
++    )
++  }
++
++  test("V12: positive-only embedding keys reject zero and negative values") {
++    bad("SCHOLARCHAIN_EMBEDDING_DIMENSION", "0", "embedding.dimension")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY", "0", "embedding.maxConcurrency")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_CHUNK_TOKENS", "0", "embedding.maxChunkTokens")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_SUPPORT_EDGES", "0", "embedding.maxSupportEdges")
++    bad("SCHOLARCHAIN_EMBEDDING_SCHEMA_VERSION", "0", "embedding.schemaVersion")
++    bad("SCHOLARCHAIN_EMBEDDING_SCHEMA_VERSION", "-1", "embedding.schemaVersion")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN", "0", "embedding.maxTokensPerRun")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN", "-5", "embedding.maxTokensPerRun")
++  }
++
++  test("V12: chunkOverlapTokens is >= 0 and below maxChunkTokens") {
++    bad("SCHOLARCHAIN_EMBEDDING_CHUNK_OVERLAP_TOKENS", "-1", "embedding.chunkOverlapTokens")
++    bad("SCHOLARCHAIN_EMBEDDING_CHUNK_OVERLAP_TOKENS", "512", "embedding.chunkOverlapTokens")
++    bad("SCHOLARCHAIN_EMBEDDING_CHUNK_OVERLAP_TOKENS", "600", "embedding.chunkOverlapTokens")
++    val c = loaded(baseEnv + ("SCHOLARCHAIN_EMBEDDING_CHUNK_OVERLAP_TOKENS" -> "511"))
++    assertEquals(c.embedding.chunkOverlapTokens, 511)
++    // the overlap is compared with the (overridden) chunk size
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_CHUNK_TOKENS", "64", "embedding.chunkOverlapTokens")
++  }
++
++  test("V12: embedding.dtype allows only float") {
++    assertEquals(EmbeddingConfig.AllowedDtypes, List("float"))
++    bad("SCHOLARCHAIN_EMBEDDING_DTYPE", "int8", "embedding.dtype")
++    bad("SCHOLARCHAIN_EMBEDDING_DTYPE", "", "embedding.dtype")
++  }
++
++  test("V12: rag.semanticContext.maxChars must be positive") {
++    bad("SCHOLARCHAIN_RAG_SEMANTIC_CONTEXT_MAX_CHARS", "0", "rag.semanticContext.maxChars")
++    bad("SCHOLARCHAIN_RAG_SEMANTIC_CONTEXT_MAX_CHARS", "-1", "rag.semanticContext.maxChars")
++  }
++
++  test("P8-r1: voyageEndpoint, requestTimeoutSeconds and maxConsecutiveFailures have defaults") {
++    val e = loaded(baseEnv).embedding
++    assertEquals(e.voyageEndpoint, "https://api.voyageai.com/v1/embeddings")
++    assertEquals(e.requestTimeoutSeconds, 60)
++    assertEquals(e.maxConsecutiveFailures, 3)
++  }
++
++  test("P8-r1: the three new embedding keys have environment overrides") {
++    val e = loaded(
++      baseEnv ++ Map(
++        "SCHOLARCHAIN_EMBEDDING_VOYAGE_ENDPOINT" -> "https://voyage.test.invalid/v9/embed",
++        "SCHOLARCHAIN_EMBEDDING_REQUEST_TIMEOUT_SECONDS" -> "5",
++        "SCHOLARCHAIN_EMBEDDING_MAX_CONSECUTIVE_FAILURES" -> "7"
++      )
++    ).embedding
++    assertEquals(e.voyageEndpoint, "https://voyage.test.invalid/v9/embed")
++    assertEquals(e.requestTimeoutSeconds, 5)
++    assertEquals(e.maxConsecutiveFailures, 7)
++  }
++
++  test("P8-r1: voyageEndpoint must be a non-empty https URL") {
++    bad("SCHOLARCHAIN_EMBEDDING_VOYAGE_ENDPOINT", "", "embedding.voyageEndpoint")
++    bad(
++      "SCHOLARCHAIN_EMBEDDING_VOYAGE_ENDPOINT",
++      "http://api.voyageai.com/v1",
++      "embedding.voyageEndpoint"
++    )
++    bad("SCHOLARCHAIN_EMBEDDING_VOYAGE_ENDPOINT", "api.voyageai.com", "embedding.voyageEndpoint")
++  }
++
++  test("P8-r1: requestTimeoutSeconds and maxConsecutiveFailures must be positive") {
++    bad("SCHOLARCHAIN_EMBEDDING_REQUEST_TIMEOUT_SECONDS", "0", "embedding.requestTimeoutSeconds")
++    bad("SCHOLARCHAIN_EMBEDDING_REQUEST_TIMEOUT_SECONDS", "-1", "embedding.requestTimeoutSeconds")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_CONSECUTIVE_FAILURES", "0", "embedding.maxConsecutiveFailures")
++    bad("SCHOLARCHAIN_EMBEDDING_MAX_CONSECUTIVE_FAILURES", "-2", "embedding.maxConsecutiveFailures")
++  }
++
++  test("D5: embedding.voyageSecretId is still required when the provider is voyage") {
++    val r = ConfigLoader.load(baseEnv - "SCHOLARCHAIN_VOYAGE_SECRET_ID")
++    assert(r.left.getOrElse(Nil).exists(_.contains("embedding.voyageSecretId")), r.toString)
++  }
++}

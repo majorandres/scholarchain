@@ -1,0 +1,41 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 4 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.VoyageEmbeddingPortSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.VoyageEmbeddingPortSpec[0m.[91ma 2xx answer that is unusable still counts its billed tokens, then fails[0m [90m0.029s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala:293
+292:    assertEquals(permanent(p1.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
+[7m293:    assertEquals(p1.unusableTokens, 17L)[0m
+294:    assertEquals(p1.billedTokens, 17L)
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-17[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VoyageEmbeddingPortSpec.$init$$$anonfun$16[0m[1m([0m[1mVoyageEmbeddingPortSpec.scala[0m:[1m293[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VoyageEmbeddingPortSpec[0m.[91munusable answers count toward embedding.maxTokensPerRun: the next call is refused[0m [90m0.021s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala:335
+334:    assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
+[7m335:    assertEquals(p.billedTokens, 34L)[0m
+336:    val refused = permanent(p.embed(List("a"), InputType.Document))
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-34[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VoyageEmbeddingPortSpec.$init$$$anonfun$18[0m[1m([0m[1mVoyageEmbeddingPortSpec.scala[0m:[1m335[0m[1m)[0m
+[32morg.scholarchain.rag.VoyageEmbeddingPortSpec[0m: finished [90m0.487s[0m
+Test run [36morg.scholarchain.rag.VoyageEmbeddingPortSpec[0m finished: [91m2 failed[0m, 0 ignored, 19 total [90m0.51s[0m
+[error] Failed: Total 19, Failed 2, Errors 0, Passed 17
+[error] Failed tests:
+[error] 	org.scholarchain.rag.VoyageEmbeddingPortSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 12 s, completed Nov 21, 2026, 12:25:46 PM

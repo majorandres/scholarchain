@@ -1,0 +1,3941 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/README.md modules/storage/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/README.md	2026-11-20 22:11:25.000000000 -0600
++++ modules/storage/README.md	2026-11-21 00:29:33.610479758 -0600
+@@ -93,7 +93,7 @@
+   text is an explicit chain of exactly h `COAUTHORED_WITH` relationships with `window` tested on every one, and
+   `boundedPath` runs hop counts 1, 2, ... k and stops at the first answer (no `*1..k`, no `ORDER BY length(p)`).
+ - Unresolved mentions have no AuthorMention vertex: a `COAUTHORED_WITH` endpoint can be an `sc-mention:` ID, which
+-  is a `Researcher` vertex. `SUPPORTED_BY` needs `TextChunk` nodes and comes in Phase 8.
++  is a `Researcher` vertex. `SUPPORTED_BY` needs `TextChunk` nodes and is written by the Phase 8 embedding run (below).
+ - The file-backed graph (`FileGraph`) refuses what Neptune would (arrays and cardinalities on edges, ragged rows,
+   wrong types, missing endpoints, a `~id` reused with another label or endpoints) and what the project requires
+   (vertex properties without `(single)`). A failed job changes nothing (stricter than Neptune, which may keep rows
+@@ -105,7 +105,8 @@
+   non-filterable); `embeddingModel` in the filterable metadata.
+ - Filterable metadata: `documentType, runId, embeddingModel, windowStartYear, windowEndYear, researcherId,
+   communityId, topicId, institutionId, workId, year, venueId, source, startResearcherId, endResearcherId,
+-  pathLength`. `source` is a JSON array in the units and is stored as one string, the sorted distinct names joined
++  pathLength, templateVersion` (`templateVersion` is new in Phase 8, D3; the queue requires it, Phase 7
++  vectors have none). `source` is a JSON array in the units and is stored as one string, the sorted distinct names joined
+   by `,` (the service's rules for list values are unverified here).
+ - Validator before sending: filterable JSON at most 2 KB, at most 50 keys, each value at most 256 characters,
+   dimension equal to `embedding.dimension`. The deployed dimension is 1024 (Terraform `dimension`, decision T9); the
+@@ -180,3 +181,175 @@
+ - S3 Vectors: `BackedVectorStore` reads existing keys first. Same `textHash` and `embeddingModel`
+   is skipped. Different text or model is rejected unless `replace` has a reason.
+ - The loader: a RunLedger record per stage (`attribute_not_exists` on start, RUNNING to SUCCEEDED or FAILED only).
++
++## Phase 8: embedding queue, vector fakes, TextChunk (wave 1, storage part)
++
++`rag` depends on `storage`, so everything rag-specific reaches the queue through interfaces or function
++parameters: `EmbeddingPort` (the provider) and `EmbeddingQueue.Renderer` (templates). Storage has no Voyage, no
++Anthropic and no network code.
++
++### EmbeddingPort (`Embedding.scala`)
++
++```scala
++trait EmbeddingPort {
++  def embed(texts: Seq[String], inputType: InputType): Either[EmbeddingFailure, EmbeddingResult]
++}
++final case class EmbeddingResult(vectors: IndexedSeq[IndexedSeq[Float]], modelVersion: String,
++                                 tokens: Long, attempts: Int)
++sealed trait EmbeddingFailure { httpStatus: Option[Int]; attempts: Int; reason: String; isTransient: Boolean }
++EmbeddingFailure.Transient(httpStatus, attempts, reason)   // 429, 5xx, timeout, I/O after the port's retries
++EmbeddingFailure.Permanent(httpStatus, attempts, reason)   // other 4xx, count or dimension mismatch
++```
++
++Vectors are in input order. `modelVersion` is the one-string version (`voyage-4-lite@1024:float:v1`); the queue
++refuses vectors whose version is not `embedding.modelVersion`. `tokens` is Voyage's `usage.total_tokens`.
++`attempts` is the HTTP attempts made (1 = no retry); the ledger records `attempts - 1` as `retries`. The port
++does its own retries with `storage.retry.*` (D1), and is called from up to `embedding.maxConcurrency` threads, so
++it must be thread-safe. A failure never carries request text: `reason` is a short fixed phrase. An exception
++from `embed` is treated as a permanent failure with one attempt, and its message is never recorded.
++`FakeEmbeddingPort` (`fake/`) counts calls, texts and the peak number of concurrent calls, gives deterministic
++vectors (from the text's SHA-256), and can be told to fail or answer wrongly (`failWhen`, `answerWith`,
++`respond`).
++
++### Read before embedding (D2)
++
++`VectorStore.getMetadata(index, keys)` returns the existing metadata for keys. It is implemented once in
++`BackedVectorStore` over `backend.getVectors`, in batches of `storage.batch.getVectors`, with the store's retry. A
++failure that the retries do not clear is thrown, never read as "absent". The put-time skip/reject check is
++unchanged and stays as the second line of defence. `templateVersion` is a filterable text key (D3), required by
++the queue, not by `VectorValidator` (Phase 7 vectors have none).
++
++### Units with their fields (D7)
++
++`SemanticUnit.parseRecord(line)` gives a `SemanticUnitRecord(unit, runId, graphVersion, metricVersion, fields,
++source)`; `fields` is the unit's `fields` object (empty when absent). `SemanticUnit.parse` is unchanged.
++`SemanticUnitReader.stream(files, uri)(consume)` reads a `semantic-units/` directory (its `.jsonl` files in name
++order) or one `.jsonl` file, line by line, never whole. A malformed line reaches the consumer as
++`BadUnitLine(file, lineNo, reason)` and ends in the reject file with the key `<file>:<lineNo>`.
++
++### The queue: manifest-driven, no SQS
++
++SQS is not used. One bounded batch job (at most 10,000 units, A5) needs no message queue: the units file is the
++queue, RunLedger holds the state, and the vector store is the authority on what is already done. Entry point:
++
++```scala
++new EmbeddingQueue(cfg, objects, files, vectors, ledger, port, render, log = _ => (), owner = uuid)
++  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = 3, writeChunkManifest = true)): EmbedOutcome
++type Renderer = SemanticUnitRecord => Either[String, RenderedUnit]
++final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
++```
++
++Per batch of `embedding.batchSize` units of one index (units are grouped by document type, then by index):
++
++1. Render (rag). `Left(reason)`, an exception, an empty text or a blank `templateVersion` rejects the unit. A unit
++   whose `runId` is not the run's is rejected. A repeated key in the input is rejected (same text or different).
++2. `textHash` = sha256 of the UTF-8 text (`ContentHash`).
++3. `vectors.getMetadata` for the keys. Same `textHash` and same `embeddingModel`: skipped, no `EmbeddingPort`
++   call. The key exists with other text: rejected ("key reused with different text"), never overwritten and not
++   embedded. Other model: rejected ("key reused with a different embedding model"). The queue has no replace path.
++4. The metadata of a new vector is validated BEFORE embedding (the same `VectorValidator`), so an invalid unit
++   costs no tokens and leaves no orphan text object. The store checks again at put.
++5. Embed the rest (`InputType.Document`). Count and model version of the answer are checked.
++6. Text objects first: `ObjectPurpose.SemanticContext`, bucket `storage.buckets.rag`, key
++   `semantic-context/run=<runId>/<index>/<sha256 of the vector key>.txt`, create-only `putIfAbsent`. A 412 with
++   the same sha256 is skipped, a different one is a conflict and rejects the unit.
++7. Then the vectors: `textS3Uri`, `textHash`, `embeddingModel` (= `embedding.modelVersion`), `templateVersion`,
++   `runId`, and the unit's filterable fields.
++
++Limits. At most `embedding.maxConcurrency` embedding calls run at once (a group of that many batches is
++prepared, embedded in parallel, then committed in order). The hard cap `embedding.maxTokensPerRun` is checked
++before each call: once the tokens used reach it, no further call is made and the reason is recorded. Calls
++already in flight finish, so the tokens can pass the cap by at most one call per concurrent slot. The run also
++stops embedding after `maxConsecutiveFailures` failed calls in a row (a wrong key would fail every batch); rag
++supplies the value (no config key exists for it). After a stop the remaining batches are still read, skipped and
++rejected as usual, and their units that needed embedding are counted `notReached`.
++
++Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected` or `notReached`
++(`units == written + skipped + rejected + notReached`, checked at the end of the run). `EmbedCounts` also has
++`rendered, embedded, tokens, retries, failures, textsWritten, textsSkipped`. A malformed line counts as one unit,
++rejected, under the pseudo-index `(malformed)`.
++
++RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<batchNo>` (5 digits, for example
++`embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
++tokens, retries, failures, textsWritten, textsSkipped`, attributes `index, batchNo, embeddingModel,
++templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
++(unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
++is `embed#run` with the same counts plus `batches`, and the attributes `embeddingModel, maxTokensPerRun, batchSize,
++maxConcurrency` and, when set, `stopReason`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped,
++had a failure, or could not write its outputs.
++
++Resume and repeat. `RunLedger.start` is `attribute_not_exists`, so a stage that exists is never overwritten. The
++queue uses an attempt suffix as the loader does: `embed#...` first, then `#attempt2`, `#attempt3`... (the first
++free name, found by conditional create; a RUNNING record that carries this queue's own owner ID counts as its
++own). It does NOT skip a batch because the ledger says SUCCEEDED: the vector store, not the ledger, is the
++authority on what is written, so a ledger from another store or a half-lost write cannot hide a missing vector.
++A resumed run therefore re-reads every batch and skips what exists (0 calls for it). A second identical run makes
++0 `EmbeddingPort` calls and writes no text object, vector, reject file or chunk file; it adds `#attemptN` ledger
++stages (the audit trail that it skipped everything).
++
++No text and no key in any log line, ledger value or error message: counts, stage names, index names, model and
++template versions only. The reject file holds keys and reasons, never text. Store and object-store retries happen
++inside those adapters and are not visible, so `retries` counts the port's retries only. A text object written for
++a unit whose vector is later rejected at put stays (there is no delete); a rerun finds it `Skipped`.
++
++### Rejected vectors
++
++`<reports prefix>/run=<runId>/rejected-vectors.jsonl`, one `RejectedVector.toJsonLine` per line, create-only. A
++second run with identical rejects finds the same content (`Skipped`, nothing new). Different content goes to
++`rejected-vectors-attempt<N>.jsonl` (first free name up to the run's own attempt number); the first file is never
++replaced. More than `storage.load.rejectListCap` lines are cut and a `{"truncated":true,"omitted":N}` line says
++how many.
++
++### File-backed vector fake (D13)
++
++`FileVectorBackend(root)` persists `<root>/vectors/<index>.jsonl` (append-only, one line per put vector, the last
++line of a key wins; embeddings as shortest-decimal floats, which read back exactly; unboxed float arrays in
++memory). It is a `VectorIndexBackend` with the semantics of `InMemoryVectorBackend` (overwrite on put, batch limit
++refused), and both use the same `VectorSearch` for queries: cosine distance, ties by key, the same filters. One
++writer at a time. `EmbedMain run --fake-store <dir>` passes `<dir>` as `root`, so a second run sees the first
++run's vectors. It runs in the contract suite (`FileBackedStoresContractSuite` uses it).
++
++### TextChunk and SUPPORTED_BY (V9, D10)
++
++Each vector that the queue wrote, or found already present with the same text and model, becomes a `TextChunk`
++vertex: ID = the vector key; properties `textS3Uri, textHash, embeddingModel, templateVersion, documentType,
++runId`, all `(single)`. `SUPPORTED_BY` edges go from the chunk to each support vertex ID (distinct, in the
++renderer's order, cut to `embedding.maxSupportEdges`); edge ID `sc-supported-by:v1:<sha256(chunk NUL target)>`,
++properties `runId` only (no array, no cardinality). Rows are sorted, so the bytes do not depend on batch order or
++concurrency. The number of edges cut is recorded (`supportEdgesCut`, `chunksWithCutEdges`). Spark's
++`load-manifest.json` and every file Spark wrote are never read for this or changed.
++
++Location (graph bucket, graph prefix), create-only, content-addressed:
++
++```text
++graph/run=<runId>/embedding/set=<16 hex>/embedding-load-manifest.json
++graph/run=<runId>/embedding/set=<16 hex>/neptune/vertices/TextChunk.csv
++graph/run=<runId>/embedding/set=<16 hex>/neptune/edges/SUPPORTED_BY.csv      (absent when no chunk has support)
++```
++
++`set` is a hash of both files, the model version and the run, so the same chunks always give the same directory
++(a repeat writes nothing) and a resumed run that has more chunks gets its own directory. The manifest
++(`EmbeddingLoadManifest`, schemaVersion 1, `kind: embedding-text-chunks`) holds `runId, embeddingModel, set,
++maxSupportEdges, chunks, supportEdges, supportEdgesCut, chunksWithCutEdges, chunksPerDocumentType, labels (rows per
++label)` and `files` (path relative to the manifest, CSV, kind, label, rows, bytes, sha256).
++
++Loading (own loader, Phase 7 code of this module):
++
++```text
++sbt "storage/runMain org.scholarchain.storage.LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
++sbt "storage/runMain org.scholarchain.storage.LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload]"
++```
++
++`load-chunks` checks rows, bytes and sha256 of every listed file, then the run guard (the graph must hold a
++`DatasetSnapshot` of this run and of no other run: load the run's export first), then before each
++`StartLoaderJob` the files under `neptune/vertices/` and `neptune/edges/` must equal the manifest's by name and
++size. Same job settings as the export load. Ledger stages: `load#chunks#<set>#vertices`, `#edges`, `#verify`,
++`#run` (the set ID in the name, so a later, larger set is not skipped as "already loaded"; `--reload` and the
++`#attemptN` rules are the loader's). Verification: the graph holds at least the manifest's TextChunk rows and
++SUPPORTED_BY rows ("at least", because an earlier, smaller set of the same run may be loaded as well; IDs are
++stable, so sets overlap). An edge to a vertex that is not in the loaded graph fails the edges job
++(`FROM_OR_TO_VERTEX_ARE_MISSING` in the file-backed graph, `failOnError` in Neptune): `supportIds` must be IDs of
++vertices the Spark export loaded.
++
++Labels. core's `NodeType` and `EdgeType` do not list `TextChunk` and `SUPPORTED_BY` (its wire contract test pins
++that), so `GraphLabels` (storage) adds them to the count allowlist. If core adds them, `distinct` keeps each once.
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala	2026-11-21 00:28:53.936081955 -0600
+@@ -0,0 +1,741 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.ScholarChainConfig
++import org.scholarchain.storage.fake.UriFileSource
++
++import java.nio.charset.StandardCharsets
++import java.util.concurrent.{Callable, ExecutionException, Executors, Future, ThreadFactory}
++import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
++import scala.collection.mutable
++import scala.collection.mutable.ListBuffer
++import scala.util.control.NonFatal
++
++/** What the renderer (rag) returns for one unit: the text to embed, the version of the template
++  * that made it (`researcher-profile@1`), and the IDs of the graph vertices (Researcher, Work,
++  * Topic, Institution) its facts came from, most important first. A community or a path lists its
++  * member researchers.
++  */
++final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
++
++/** Counts of the embedding run. Every input unit ends in exactly one of `written`, `skipped`,
++  * `rejected` or `notReached`, so `units == written + skipped + rejected + notReached`.
++  *   - rendered: units the renderer accepted.
++  *   - embedded: texts that came back from the embedding service as vectors.
++  *   - textsWritten, textsSkipped: text objects written to ordinary S3, or already there with the
++  *     same sha256.
++  *   - retries: HTTP retries reported by the embedding port (store and object retries are inside
++  *     those adapters and are not visible here).
++  *   - failures: embedding calls that failed, plus lookups, text writes and vector writes that
++  *     threw.
++  */
++final case class EmbedCounts(
++    units: Long = 0,
++    rendered: Long = 0,
++    skipped: Long = 0,
++    embedded: Long = 0,
++    written: Long = 0,
++    rejected: Long = 0,
++    notReached: Long = 0,
++    tokens: Long = 0,
++    retries: Long = 0,
++    failures: Long = 0,
++    textsWritten: Long = 0,
++    textsSkipped: Long = 0
++) {
++  def +(o: EmbedCounts): EmbedCounts = EmbedCounts(
++    units + o.units,
++    rendered + o.rendered,
++    skipped + o.skipped,
++    embedded + o.embedded,
++    written + o.written,
++    rejected + o.rejected,
++    notReached + o.notReached,
++    tokens + o.tokens,
++    retries + o.retries,
++    failures + o.failures,
++    textsWritten + o.textsWritten,
++    textsSkipped + o.textsSkipped
++  )
++
++  def accounted: Boolean = units == written + skipped + rejected + notReached
++
++  /** The `c#` counts of a RunLedger record. */
++  def toLedger: Map[String, Long] = Map(
++    "units" -> units,
++    "rendered" -> rendered,
++    "skipped" -> skipped,
++    "embedded" -> embedded,
++    "written" -> written,
++    "rejected" -> rejected,
++    "notReached" -> notReached,
++    "tokens" -> tokens,
++    "retries" -> retries,
++    "failures" -> failures,
++    "textsWritten" -> textsWritten,
++    "textsSkipped" -> textsSkipped
++  )
++
++  def line: String = toLedger.toList.map { case (k, v) => k + "=" + v }.sorted.mkString(" ")
++}
++
++/** One embedding run.
++  *   - runId: the Spark run the units belong to. It is the RunLedger `run_id`, the `runId` of every
++  *     vector, and the run directory of every object. A unit that carries another `runId` is
++  *     rejected.
++  *   - unitsUri: a `semantic-units/` directory, or one `.jsonl` file (`file://`, a path, or
++  *     `s3://`).
++  *   - maxConsecutiveFailures: the run stops embedding after this many failed embedding calls in a
++  *     row (a wrong key or a broken request would otherwise fail every batch). Units that are not
++  *     embedded are counted as not reached. rag supplies the value.
++  *   - writeChunkManifest: write the TextChunk and SUPPORTED_BY CSV with the run's own manifest.
++  */
++final case class EmbedOptions(
++    runId: String,
++    unitsUri: String,
++    maxConsecutiveFailures: Int = 3,
++    writeChunkManifest: Boolean = true
++)
++
++/** How an embedding run ended. `stopReason` is set when the token cap or the failure limit stopped
++  * the embedding. `problems` are ledger, reject-file and manifest write problems, in safe text (no
++  * text of a unit, no vector key).
++  */
++final case class EmbedOutcome(
++    runId: String,
++    runStage: String,
++    embeddingModel: String,
++    counts: EmbedCounts,
++    perIndex: Map[String, EmbedCounts],
++    batches: Int,
++    stopReason: Option[String],
++    rejectedUri: Option[String],
++    chunkSet: Option[WrittenChunkSet],
++    problems: List[String]
++) {
++  def ok: Boolean =
++    stopReason.isEmpty && problems.isEmpty && counts.failures == 0 && counts.accounted
++  def exitCode: Int = if (ok) 0 else 1
++}
++
++object EmbeddingQueue {
++
++  /** rag's renderer: the parsed unit with its `fields` to text, or `Left(reason)` when it refuses
++    * the unit (the unit is rejected with that reason). The reason must not hold text of the unit.
++    * It must be deterministic and safe to call from the queue's thread.
++    */
++  type Renderer = SemanticUnitRecord => Either[String, RenderedUnit]
++
++  /** Ledger stage of one batch: `embed#<index>#<batchNo>` (batchNo has 5 digits). */
++  def batchStage(index: String, batchNo: Int): String = "embed#" + index + "#" + f"$batchNo%05d"
++
++  /** Ledger stage of the run summary. */
++  val RunStage = "embed#run"
++
++  /** Most `#attemptN` stage names tried for one stage before the queue gives up. */
++  val MaxStageAttempts = 1000
++
++  /** The reject file name for attempt `n` of the run. */
++  def rejectFileName(n: Int): String =
++    if (n <= 1) "rejected-vectors.jsonl" else "rejected-vectors-attempt" + n + ".jsonl"
++}
++
++/** The manifest-driven embedding work queue (phase-08 V4). There is no SQS: one bounded batch job
++  * needs none. The units file is the queue, the RunLedger holds the state, and the vector store is
++  * the authority on what is already done.
++  *
++  * Per batch of `embedding.batchSize` units of one index: render (rag), hash the text (sha256 of
++  * its UTF-8 bytes), read the existing keys from the vector store BEFORE embedding, then
++  *   - same `textHash` and same `embeddingModel`: skipped, no call to the embedding port;
++  *   - the key exists with other text or another model: rejected ("key reused with different
++  *     text"), never overwritten and not embedded (the queue has no replace path);
++  *   - otherwise: embedded. Text objects are written first (create-only, in the rag bucket), then
++  *     the vectors with `textS3Uri`, `textHash`, `embeddingModel`, `templateVersion` and `runId`.
++  *
++  * At most `embedding.maxConcurrency` embedding calls run at once. The token cap
++  * `embedding.maxTokensPerRun` is checked before each call is sent: once the tokens used reach it,
++  * no further call is made and the reason is recorded. Calls already in flight when it is crossed
++  * finish, so the tokens can pass the cap by at most one call per concurrent slot.
++  *
++  * Nothing in a log line, a ledger value or an error message holds a unit's text or a vector key.
++  * Reject lines (a file in the reports bucket) hold keys and reasons, never text.
++  */
++final class EmbeddingQueue(
++    cfg: ScholarChainConfig,
++    objects: ObjectStore,
++    files: UriFileSource,
++    vectors: VectorStore,
++    ledger: RunLedger,
++    port: EmbeddingPort,
++    render: EmbeddingQueue.Renderer,
++    log: String => Unit = _ => (),
++    /** One ID per queue instance. Stages it creates carry it ([[LedgerStart.OwnerAttr]]). */
++    owner: String = java.util.UUID.randomUUID().toString
++) {
++  import EmbeddingQueue._
++
++  def run(opts: EmbedOptions): EmbedOutcome = new Execution(opts).execute()
++
++  private sealed trait Embedded
++  private case object NothingToEmbed extends Embedded
++  private case object NotSent extends Embedded
++  private final case class Got(vectors: IndexedSeq[IndexedSeq[Float]]) extends Embedded
++  private final case class CallFailed(description: String) extends Embedded
++
++  private final case class Cand(
++      rec: SemanticUnitRecord,
++      key: String,
++      text: String,
++      textHash: String,
++      templateVersion: String,
++      supportIds: List[String]
++  )
++
++  private final class Job(
++      val index: String,
++      val batchNo: Int,
++      val items: List[SemanticUnitRecord]
++  ) {
++    var stage: String = ""
++    var counts: EmbedCounts = EmbedCounts(units = items.size.toLong)
++    var toEmbed: List[Cand] = Nil
++    var embedded: Embedded = NothingToEmbed
++    val errors: ListBuffer[String] = ListBuffer.empty
++    val templateVersions: mutable.TreeSet[String] = mutable.TreeSet.empty
++  }
++
++  private final class Execution(opts: EmbedOptions) {
++    private val emb = cfg.embedding
++    private val model = emb.modelVersion
++    private val cap = emb.maxTokensPerRun
++    private val ragBucket = ObjectPurpose.SemanticContext.bucket(cfg.storage.buckets)
++    private val graphSegment = ObjectKeys.purposeSegment(cfg.storage.prefixes.graph)
++    private val reportsSegment = ObjectKeys.purposeSegment(cfg.storage.prefixes.reports)
++    private val rejectCap = cfg.storage.load.rejectListCap
++
++    private val tokens = new AtomicLong(0)
++    private var stop: Option[String] = None
++    private var consecutiveFailures = 0
++    private var total = EmbedCounts()
++    private val perIndex = mutable.LinkedHashMap.empty[String, EmbedCounts]
++    private val rejects = ListBuffer.empty[RejectedVector]
++    private var rejectsOmitted = 0L
++    private val problems = ListBuffer.empty[String]
++    private val seen = mutable.HashMap.empty[String, String]
++    private val chunks = mutable.LinkedHashMap.empty[String, ChunkRow]
++    private val buffers = mutable.LinkedHashMap.empty[String, ListBuffer[SemanticUnitRecord]]
++    private val batchCounters = mutable.HashMap.empty[String, Int]
++    private val group = ListBuffer.empty[Job]
++    private var batches = 0
++    private var pool: java.util.concurrent.ExecutorService = null
++
++    // ------------------------------------------------------------------ ledger
++
++    /** Creates the stage, or the first free `#attemptN` name. A stage that already exists is never
++      * overwritten (`attribute_not_exists`). The record of this queue instance (a retried start
++      * that found its own RUNNING record) counts as started.
++      */
++    private def startStage(base: String, attrs: Map[String, String]): (String, Int) = {
++      def attempt(n: Int): (String, Int) = {
++        if (n > MaxStageAttempts)
++          throw new MalformedItem(
++            "the RunLedger holds " + MaxStageAttempts + " attempts of stage " + base
++          )
++        val stage = LedgerStages.attempt(base, n)
++        val started =
++          ledger.start(opts.runId, stage, attrs + (LedgerStart.OwnerAttr -> owner))
++        if (LedgerStart.refusal(started, stage, Some(owner)).isEmpty) (stage, n)
++        else attempt(n + 1)
++      }
++      attempt(1)
++    }
++
++    private def finishStage(
++        stage: String,
++        status: RunStatus,
++        counts: EmbedCounts,
++        batchCount: Option[Int],
++        error: Option[String],
++        attrs: Map[String, String]
++    ): Unit = {
++      val c = counts.toLedger ++ batchCount.map("batches" -> _.toLong)
++      LedgerStart
++        .finishProblem(
++          ledger.finish(opts.runId, stage, status, c, error.map(_.take(1000)), attrs),
++          stage
++        )
++        .foreach(problems += _)
++    }
++
++    // ------------------------------------------------------------------ accounting
++
++    private def reject(job: Job, key: String, reason: String): Unit = {
++      job.counts = job.counts.copy(rejected = job.counts.rejected + 1)
++      addReject(key, reason)
++    }
++
++    private def addReject(key: String, reason: String): Unit =
++      if (rejects.size < rejectCap) rejects += RejectedVector(key, reason) else rejectsOmitted += 1
++
++    private def setStop(reason: String): Unit = if (stop.isEmpty) stop = Some(reason)
++
++    private def className(e: Throwable): String = e.getClass.getSimpleName
++
++    // ------------------------------------------------------------------ input
++
++    private def accept(item: Either[BadUnitLine, SemanticUnitRecord]): Unit = item match {
++      case Left(bad) =>
++        total = total.copy(units = total.units + 1, rejected = total.rejected + 1)
++        val c = perIndex.getOrElse("(malformed)", EmbedCounts())
++        perIndex("(malformed)") = c.copy(units = c.units + 1, rejected = c.rejected + 1)
++        addReject(
++          bad.file + ":" + bad.line,
++          "malformed unit line " + bad.line + " of " + bad.file + ": " + bad.reason
++        )
++      case Right(rec) =>
++        val index =
++          VectorIndexNames.forDocumentType(rec.unit.documentType, cfg.storage.vectorIndexes)
++        val buf = buffers.getOrElseUpdate(index, ListBuffer.empty)
++        buf += rec
++        if (buf.size >= emb.batchSize) {
++          val items = buf.toList
++          buf.clear()
++          emit(index, items)
++        }
++    }
++
++    private def emit(index: String, items: List[SemanticUnitRecord]): Unit = {
++      val n = batchCounters.getOrElse(index, 0) + 1
++      batchCounters(index) = n
++      group += new Job(index, n, items)
++      if (group.size >= emb.maxConcurrency) processGroup()
++    }
++
++    // ------------------------------------------------------------------ batches
++
++    private def renderOf(rec: SemanticUnitRecord): Either[String, RenderedUnit] =
++      try
++        render(rec) match {
++          case Left(why) =>
++            Left(
++              "renderer refused the unit: " + why.filter(c => c >= ' ' && c != '\u007f').take(200)
++            )
++          case Right(r) if r.text.isEmpty                 => Left("renderer returned empty text")
++          case Right(r) if r.templateVersion.trim.isEmpty =>
++            Left("renderer returned no templateVersion")
++          case Right(r) => Right(r)
++        }
++      catch { case NonFatal(e) => Left("renderer failed (" + className(e) + ")") }
++
++    private def prepare(job: Job): Unit = {
++      val (stage, _) = startStage(
++        batchStage(job.index, job.batchNo),
++        Map("index" -> job.index, "batchNo" -> job.batchNo.toString, "embeddingModel" -> model)
++      )
++      job.stage = stage
++      val cands = ListBuffer.empty[Cand]
++      job.items.foreach { rec =>
++        val key = rec.unit.vectorKey
++        if (rec.runId.exists(_ != opts.runId)) reject(job, key, "unit runId differs from the run")
++        else
++          renderOf(rec) match {
++            case Left(why) => reject(job, key, why)
++            case Right(r)  =>
++              job.counts = job.counts.copy(rendered = job.counts.rendered + 1)
++              val hash = ContentHash.sha256(r.text.getBytes(StandardCharsets.UTF_8))
++              seen.get(key) match {
++                case Some(first) =>
++                  reject(
++                    job,
++                    key,
++                    if (first == hash) "duplicate key in the input (same text)"
++                    else "duplicate key in the input with different text"
++                  )
++                case None =>
++                  seen(key) = hash
++                  job.templateVersions += r.templateVersion
++                  cands += Cand(rec, key, r.text, hash, r.templateVersion, r.supportIds)
++              }
++          }
++      }
++      if (cands.nonEmpty) {
++        val existing: Option[Map[String, VectorMetadata]] =
++          try Some(vectors.getMetadata(job.index, cands.map(_.key).toList))
++          catch {
++            case NonFatal(e) =>
++              job.counts = job.counts.copy(failures = job.counts.failures + 1)
++              job.errors += ("vector lookup failed (" + className(e) + ")")
++              None
++          }
++        val toEmbed = ListBuffer.empty[Cand]
++        cands.foreach { c =>
++          existing match {
++            case None     => reject(job, c.key, "vector lookup failed, so the key was not checked")
++            case Some(ex) =>
++              ex.get(c.key) match {
++                case None =>
++                  // Checked BEFORE embedding and before any object is written, so an invalid
++                  // vector costs no tokens and leaves no orphan text. The store checks again at put.
++                  val problems = validator.problems(
++                    VectorRecord(
++                      c.key,
++                      zeroVector,
++                      metadataOf(c, "s3://" + ragBucket + "/" + textKey(job.index, c.key))
++                    )
++                  )
++                  if (problems.isEmpty) toEmbed += c
++                  else reject(job, c.key, "invalid vector metadata: " + problems.mkString("; "))
++                case Some(old) =>
++                  if (old.textHash == c.textHash && old.embeddingModel.contains(model)) {
++                    job.counts = job.counts.copy(skipped = job.counts.skipped + 1)
++                    chunks(c.key) = ChunkRow(
++                      c.key,
++                      c.rec.unit.documentType,
++                      old.textS3Uri,
++                      old.textHash,
++                      model,
++                      old.templateVersion.getOrElse(c.templateVersion),
++                      c.supportIds
++                    )
++                  } else if (old.textHash != c.textHash)
++                    reject(job, c.key, "key reused with different text")
++                  else reject(job, c.key, "key reused with a different embedding model")
++              }
++          }
++        }
++        job.toEmbed = toEmbed.toList
++      }
++    }
++
++    private def processGroup(): Unit = {
++      val jobs = group.toList
++      group.clear()
++      if (jobs.nonEmpty) {
++        batches += jobs.size
++        jobs.foreach(prepare)
++        // dispatch: at most one call per job, so at most maxConcurrency run at once
++        val futures: List[Option[Future[Either[EmbeddingFailure, EmbeddingResult]]]] =
++          jobs.map { job =>
++            if (job.toEmbed.isEmpty) None
++            else {
++              if (stop.isEmpty && tokens.get >= cap)
++                setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
++              if (stop.nonEmpty) {
++                job.embedded = NotSent
++                job.counts = job.counts.copy(notReached = job.toEmbed.size.toLong)
++                None
++              } else {
++                val texts = job.toEmbed.map(_.text)
++                Some(pool.submit(new Callable[Either[EmbeddingFailure, EmbeddingResult]] {
++                  def call(): Either[EmbeddingFailure, EmbeddingResult] =
++                    try port.embed(texts, InputType.Document)
++                    catch {
++                      case NonFatal(_) =>
++                        Left(
++                          EmbeddingFailure.Permanent(None, 1, "embedding port threw an exception")
++                        )
++                    }
++                }))
++              }
++            }
++          }
++        jobs.zip(futures).foreach {
++          case (job, Some(f)) => handleResult(job, awaitResult(f))
++          case _              => ()
++        }
++        jobs.foreach(commit)
++      }
++    }
++
++    private def awaitResult(
++        f: Future[Either[EmbeddingFailure, EmbeddingResult]]
++    ): Either[EmbeddingFailure, EmbeddingResult] =
++      try f.get()
++      catch {
++        case _: ExecutionException | _: InterruptedException =>
++          Left(EmbeddingFailure.Permanent(None, 1, "embedding call did not complete"))
++      }
++
++    private def handleResult(job: Job, res: Either[EmbeddingFailure, EmbeddingResult]): Unit = {
++      def failed(f: EmbeddingFailure): Unit = {
++        job.counts = job.counts.copy(
++          failures = job.counts.failures + 1,
++          retries = job.counts.retries + math.max(0, f.attempts - 1)
++        )
++        job.errors += f.describe
++        job.embedded = CallFailed(f.describe)
++        consecutiveFailures += 1
++        if (consecutiveFailures >= opts.maxConsecutiveFailures)
++          setStop(
++            s"$consecutiveFailures embedding calls failed in a row; the last was: ${f.describe}"
++          )
++      }
++      res match {
++        case Left(f)  => failed(f)
++        case Right(r) =>
++          // billed tokens count toward the cap even when the answer is unusable
++          tokens.addAndGet(r.tokens)
++          job.counts = job.counts.copy(
++            tokens = job.counts.tokens + r.tokens,
++            retries = job.counts.retries + math.max(0, r.attempts - 1)
++          )
++          if (r.vectors.size != job.toEmbed.size)
++            failed(
++              EmbeddingFailure.Permanent(None, r.attempts, "vector count differs from text count")
++            )
++          else if (r.modelVersion != model)
++            failed(
++              EmbeddingFailure
++                .Permanent(None, r.attempts, "model version differs from the configured one")
++            )
++          else {
++            consecutiveFailures = 0
++            job.embedded = Got(r.vectors)
++            job.counts = job.counts.copy(embedded = job.counts.embedded + r.vectors.size)
++            if (stop.isEmpty && tokens.get >= cap)
++              setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
++          }
++      }
++    }
++
++    private def textKey(index: String, vectorKey: String): String =
++      ObjectKeys.runKey(
++        ObjectPurpose.SemanticContext.prefix,
++        opts.runId,
++        index + "/" + ContentHash.sha256(vectorKey.getBytes(StandardCharsets.UTF_8)) + ".txt"
++      )
++
++    private val validator = new VectorValidator(emb.dimension)
++    private val zeroVector: IndexedSeq[Float] = Vector.fill(emb.dimension)(0f)
++
++    /** The vector's metadata: the unit's filterable fields, plus the model version, the template
++      * version and the run, and the two non-filterable pointers.
++      */
++    private def metadataOf(c: Cand, textS3Uri: String): VectorMetadata =
++      VectorMetadata(
++        c.rec.unit.filterable ++ Map[String, MetaValue](
++          VectorMetadata.EmbeddingModel -> MetaValue.Text(model),
++          VectorMetadata.TemplateVersion -> MetaValue.Text(c.templateVersion),
++          VectorMetadata.RunId -> MetaValue.Text(opts.runId)
++        ),
++        textS3Uri,
++        c.textHash
++      )
++
++    private def commit(job: Job): Unit = {
++      job.embedded match {
++        case Got(vecs)               => writeTextsAndVectors(job, vecs)
++        case CallFailed(description) =>
++          job.toEmbed.foreach(c => reject(job, c.key, "embedding failed: " + description))
++        case NotSent | NothingToEmbed => ()
++      }
++      val c = job.counts
++      val status = if (c.failures > 0 || c.notReached > 0) RunStatus.Failed else RunStatus.Succeeded
++      val notes =
++        job.errors.toList ++
++          (if (c.notReached > 0)
++             List(s"${c.notReached} unit(s) not reached: ${stop.getOrElse("stopped")}")
++           else Nil)
++      finishStage(
++        job.stage,
++        status,
++        c,
++        None,
++        if (status == RunStatus.Failed) Some(notes.mkString("; ")) else None,
++        if (job.templateVersions.isEmpty) Map.empty
++        else Map("templateVersions" -> job.templateVersions.mkString(",").take(1000))
++      )
++      total = total + c
++      perIndex(job.index) = perIndex.getOrElse(job.index, EmbedCounts()) + c
++      log("batch " + job.stage + ": " + c.line)
++    }
++
++    private def writeTextsAndVectors(job: Job, vecs: IndexedSeq[IndexedSeq[Float]]): Unit = {
++      // 1. text objects first, create-only
++      val ready = ListBuffer.empty[(Cand, String, IndexedSeq[Float])]
++      job.toEmbed.zip(vecs).foreach { case (c, v) =>
++        val key = textKey(job.index, c.key)
++        try
++          objects.putIfAbsent(
++            ragBucket,
++            key,
++            c.text.getBytes(StandardCharsets.UTF_8),
++            "semantic-units#" + c.rec.unit.documentType
++          ) match {
++            case _: ObjectPutResult.Written =>
++              job.counts = job.counts.copy(textsWritten = job.counts.textsWritten + 1)
++              ready += ((c, "s3://" + ragBucket + "/" + key, v))
++            case _: ObjectPutResult.Skipped =>
++              job.counts = job.counts.copy(textsSkipped = job.counts.textsSkipped + 1)
++              ready += ((c, "s3://" + ragBucket + "/" + key, v))
++            case _: ObjectPutResult.Conflict =>
++              reject(job, c.key, "text object for this key already holds different text")
++          }
++        catch {
++          case NonFatal(e) =>
++            job.counts = job.counts.copy(failures = job.counts.failures + 1)
++            job.errors += ("text object write failed (" + className(e) + ")")
++            reject(job, c.key, "text object write failed (" + className(e) + ")")
++        }
++      }
++      // 2. then the vectors
++      if (ready.nonEmpty) {
++        val byKey = ready.map { case (c, uri, _) => c.key -> ((c, uri)) }.toMap
++        val records = ready.toList.map { case (c, uri, v) =>
++          VectorRecord(c.key, v, metadataOf(c, uri))
++        }
++        def chunkOf(c: Cand, uri: String): ChunkRow =
++          ChunkRow(
++            c.key,
++            c.rec.unit.documentType,
++            uri,
++            c.textHash,
++            model,
++            c.templateVersion,
++            c.supportIds
++          )
++        try {
++          val res = vectors.put(job.index, records, None)
++          res.written.foreach { k =>
++            byKey.get(k).foreach { case (c, uri) => chunks(k) = chunkOf(c, uri) }
++          }
++          res.skipped.foreach { k =>
++            byKey.get(k).foreach { case (c, uri) => chunks(k) = chunkOf(c, uri) }
++          }
++          job.counts = job.counts.copy(
++            written = job.counts.written + res.written.size,
++            skipped = job.counts.skipped + res.skipped.size
++          )
++          res.rejected.foreach(r => reject(job, r.key, r.reason))
++          res.replaced.foreach(r => reject(job, r.key, "unexpected replace by the queue"))
++        } catch {
++          case NonFatal(e) =>
++            job.counts = job.counts.copy(failures = job.counts.failures + 1)
++            job.errors += ("vector put failed (" + className(e) + ")")
++            records.foreach(r => reject(job, r.key, "vector put failed (" + className(e) + ")"))
++        }
++      }
++    }
++
++    // ------------------------------------------------------------------ the run
++
++    private def writeRejects(runAttempt: Int): Option[String] =
++      if (rejects.isEmpty) None
++      else {
++        val lines = rejects.toList.map(_.toJsonLine) ++
++          (if (rejectsOmitted > 0) List("{\"truncated\":true,\"omitted\":" + rejectsOmitted + "}")
++           else Nil)
++        val bytes = (lines.mkString("\n") + "\n").getBytes(StandardCharsets.UTF_8)
++        val bucket = cfg.storage.buckets.reports
++        def attempt(n: Int): Option[String] = {
++          val key = ObjectKeys.runKey(reportsSegment, opts.runId, rejectFileName(n))
++          try
++            objects.putIfAbsent(bucket, key, bytes, "embedding-run") match {
++              case _: ObjectPutResult.Written | _: ObjectPutResult.Skipped =>
++                Some("s3://" + bucket + "/" + key)
++              case _: ObjectPutResult.Conflict =>
++                if (n >= runAttempt) {
++                  problems += ("the reject file " + rejectFileName(
++                    n
++                  ) + " holds different content; the rejects were NOT stored")
++                  None
++                } else attempt(n + 1)
++            }
++          catch {
++            case NonFatal(e) =>
++              problems += ("the reject file was not written (" + className(e) + ")")
++              None
++          }
++        }
++        attempt(1)
++      }
++
++    def execute(): EmbedOutcome = {
++      if (opts.maxConsecutiveFailures < 1)
++        throw new MalformedItem("maxConsecutiveFailures must be at least 1")
++      val (runStage, runAttempt) = startStage(
++        RunStage,
++        Map(
++          "embeddingModel" -> model,
++          "maxTokensPerRun" -> cap.toString,
++          "batchSize" -> emb.batchSize.toString,
++          "maxConcurrency" -> emb.maxConcurrency.toString
++        )
++      )
++      val counter = new AtomicInteger(0)
++      pool = Executors.newFixedThreadPool(
++        emb.maxConcurrency,
++        new ThreadFactory {
++          def newThread(r: Runnable): Thread = {
++            val t = new Thread(r, "embed-call-" + counter.incrementAndGet())
++            t.setDaemon(true)
++            t
++          }
++        }
++      )
++      try {
++        SemanticUnitReader.stream(files, opts.unitsUri)(accept)
++        buffers.toList.foreach { case (index, buf) =>
++          if (buf.nonEmpty) { val items = buf.toList; buf.clear(); emit(index, items) }
++        }
++        processGroup()
++      } catch {
++        case NonFatal(e) =>
++          finishStage(
++            runStage,
++            RunStatus.Failed,
++            total,
++            Some(batches),
++            Some("the run was aborted (" + className(e) + ")"),
++            Map.empty
++          )
++          throw e
++      } finally pool.shutdown()
++
++      val rejectedUri = writeRejects(runAttempt)
++      val chunkSet: Option[WrittenChunkSet] =
++        if (!opts.writeChunkManifest) None
++        else
++          TextChunks.write(
++            objects,
++            cfg.storage.buckets.graph,
++            graphSegment,
++            opts.runId,
++            model,
++            chunks.values.toList,
++            emb.maxSupportEdges
++          ) match {
++            case Right(ws) => ws
++            case Left(p)   => problems += p; None
++          }
++      if (!total.accounted)
++        problems += ("accounting mismatch: units " + total.units + " are not written + skipped + rejected + notReached")
++      val outcome = EmbedOutcome(
++        opts.runId,
++        runStage,
++        model,
++        total,
++        perIndex.toMap,
++        batches,
++        stop,
++        rejectedUri,
++        chunkSet,
++        problems.toList
++      )
++      val notes = stop.toList ++ problems.toList ++
++        (if (total.failures > 0) List(s"${total.failures} failure(s)") else Nil)
++      finishStage(
++        runStage,
++        if (outcome.ok) RunStatus.Succeeded else RunStatus.Failed,
++        total,
++        Some(batches),
++        if (outcome.ok) None else Some(notes.mkString("; ")),
++        Map.empty[String, String] ++
++          stop.map("stopReason" -> _.take(1000)) ++
++          rejectedUri.map("rejectedUri" -> _) ++
++          chunkSet.map("chunkManifest" -> _.manifestUri)
++      )
++      // problems found while finishing the run stage are reported too
++      outcome.copy(problems = problems.toList)
++    }
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala	2026-11-21 00:28:53.936897301 -0600
+@@ -0,0 +1,79 @@
++package org.scholarchain.storage
++
++/** What the text is embedded for. Voyage's `input_type`: `document` for units, `query` for
++  * questions.
++  */
++sealed abstract class InputType(val wire: String)
++object InputType {
++  case object Document extends InputType("document")
++  case object Query extends InputType("query")
++  val all: List[InputType] = List(Document, Query)
++
++  def parse(s: String): InputType =
++    all.find(_.wire == s).getOrElse(throw new MalformedItem("unknown input type: " + s))
++}
++
++/** A successful embedding call (phase-08 V2).
++  *   - `vectors`: one per input text, IN INPUT ORDER.
++  *   - `modelVersion`: the one-string model version (`voyage-4-lite@1024:float:v1`, V7) that the
++  *     vectors belong to. The queue refuses vectors whose version is not the configured one.
++  *   - `tokens`: tokens the provider billed for the call (Voyage's `usage.total_tokens`).
++  *   - `attempts`: HTTP attempts made, 1 when the first one worked. The queue records
++  *     `attempts - 1` as retries in the RunLedger.
++  */
++final case class EmbeddingResult(
++    vectors: IndexedSeq[IndexedSeq[Float]],
++    modelVersion: String,
++    tokens: Long,
++    attempts: Int
++)
++
++/** A failed embedding call. It never carries request text: `reason` is a short fixed phrase chosen
++  * by the port (for example "rate limited", "server error", "timeout", "dimension mismatch", "count
++  * mismatch", "bad request"), never an echo of the provider's response body.
++  *
++  *   - [[EmbeddingFailure.Transient]]: 429, 5xx, a timeout or an I/O error, still failing after the
++  *     port's own retries. The same call may succeed later.
++  *   - [[EmbeddingFailure.Permanent]]: any other 4xx, or a response whose count or dimension does
++  *     not match the request. Retrying the same call cannot help.
++  */
++sealed trait EmbeddingFailure {
++
++  /** The HTTP status when there was a response. */
++  def httpStatus: Option[Int]
++
++  /** Attempts made before giving up (at least 1). */
++  def attempts: Int
++  def reason: String
++  def isTransient: Boolean
++
++  /** One safe line for the RunLedger and the reject file: kind, status, attempts, reason. */
++  def describe: String =
++    (if (isTransient) "transient" else "permanent") + " embedding failure" +
++      httpStatus.map(s => ", http " + s).getOrElse("") + ", " + attempts + " attempt(s): " +
++      reason.filter(c => c >= ' ' && c != '\u007f').take(120)
++}
++
++object EmbeddingFailure {
++  final case class Transient(httpStatus: Option[Int], attempts: Int, reason: String)
++      extends EmbeddingFailure {
++    def isTransient: Boolean = true
++  }
++
++  final case class Permanent(httpStatus: Option[Int], attempts: Int, reason: String)
++      extends EmbeddingFailure {
++    def isTransient: Boolean = false
++  }
++}
++
++/** The embedding provider (phase-08 V2). `rag` implements it for Voyage (V8). It is called from up
++  * to `embedding.maxConcurrency` threads at once, so an implementation must be thread-safe.
++  *
++  * The port does its own retries of transient errors with `storage.retry.*` (D1) and reports the
++  * number of attempts, so the queue can record them. It returns a failure instead of throwing. The
++  * queue still treats an exception from `embed` as a permanent failure with one attempt, and never
++  * records its message.
++  */
++trait EmbeddingPort {
++  def embed(texts: Seq[String], inputType: InputType): Either[EmbeddingFailure, EmbeddingResult]
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/FakeEmbeddingPort.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/FakeEmbeddingPort.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/FakeEmbeddingPort.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/FakeEmbeddingPort.scala	2026-11-21 00:28:53.937155382 -0600
+@@ -0,0 +1,93 @@
++package org.scholarchain.storage.fake
++
++import org.scholarchain.storage._
++
++import java.nio.charset.StandardCharsets
++import java.security.MessageDigest
++import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
++import scala.collection.mutable.ListBuffer
++
++/** A fake [[EmbeddingPort]] for tests: no network. It counts calls and texts, can be told to fail
++  * or to answer wrongly, and returns deterministic vectors (the same text always gives the same
++  * vector, derived from its SHA-256), so cosine similarity of equal texts is 1.
++  *
++  * It is a test double, so it does keep the texts it was given ([[embeddedTexts]]). Production code
++  * never does.
++  *
++  * `respond` is the one hook: it gets the 1-based call number and the texts, and may return an
++  * answer that replaces the normal one (a failure, a wrong count, another model version).
++  * `failWhen` and `answerWith` are shortcuts.
++  */
++final class FakeEmbeddingPort(
++    val dimension: Int,
++    val modelVersion: String,
++    val tokensPerText: Long = 10L,
++    val delayMillis: Long = 0L
++) extends EmbeddingPort {
++  private val callCounter = new AtomicInteger(0)
++  private val textCounter = new AtomicLong(0)
++  private val inFlight = new AtomicInteger(0)
++  private val peak = new AtomicInteger(0)
++  private val seenTexts = ListBuffer.empty[String]
++  private val seenTypes = ListBuffer.empty[InputType]
++  private val batchSizes = ListBuffer.empty[Int]
++
++  @volatile var respond: (Int, Seq[String]) => Option[Either[EmbeddingFailure, EmbeddingResult]] =
++    (_, _) => None
++
++  /** Fails the calls for which `pred(callNumber)` is true. */
++  def failWhen(pred: Int => Boolean, failure: EmbeddingFailure): Unit =
++    respond = (n, _) => if (pred(n)) Some(Left(failure)) else None
++
++  /** Answers the calls for which `pred(callNumber)` is true with `f(texts)`. */
++  def answerWith(
++      pred: Int => Boolean
++  )(f: Seq[String] => Either[EmbeddingFailure, EmbeddingResult]): Unit =
++    respond = (n, ts) => if (pred(n)) Some(f(ts)) else None
++
++  /** Calls made, failed ones included. */
++  def calls: Int = callCounter.get()
++
++  /** Texts received over all calls. */
++  def texts: Long = textCounter.get()
++
++  /** Most calls that were running at the same time. */
++  def maxInFlight: Int = peak.get()
++  def embeddedTexts: List[String] = synchronized(seenTexts.toList)
++  def inputTypes: List[InputType] = synchronized(seenTypes.toList)
++  def batches: List[Int] = synchronized(batchSizes.toList)
++
++  /** The vector this fake gives for `text`. */
++  def vectorOf(text: String): IndexedSeq[Float] = {
++    val digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))
++    val seed = java.nio.ByteBuffer.wrap(digest).getLong
++    val rnd = new java.util.SplittableRandom(seed)
++    val values = Array.fill(dimension)(((rnd.nextDouble() * 2.0) - 1.0).toFloat)
++    scala.collection.immutable.ArraySeq.unsafeWrapArray(values)
++  }
++
++  def embed(texts: Seq[String], inputType: InputType): Either[EmbeddingFailure, EmbeddingResult] = {
++    val n = callCounter.incrementAndGet()
++    textCounter.addAndGet(texts.size.toLong)
++    synchronized {
++      seenTexts ++= texts
++      seenTypes += inputType
++      batchSizes += texts.size
++    }
++    val now = inFlight.incrementAndGet()
++    peak.updateAndGet(p => math.max(p, now))
++    try {
++      if (delayMillis > 0) Thread.sleep(delayMillis)
++      respond(n, texts).getOrElse(
++        Right(
++          EmbeddingResult(
++            texts.toVector.map(vectorOf),
++            modelVersion,
++            tokensPerText * texts.size,
++            1
++          )
++        )
++      )
++    } finally inFlight.decrementAndGet()
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileVectorBackend.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/FileVectorBackend.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileVectorBackend.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/FileVectorBackend.scala	2026-11-21 00:28:53.934957379 -0600
+@@ -0,0 +1,144 @@
++package org.scholarchain.storage.fake
++
++import org.scholarchain.storage._
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path, StandardOpenOption}
++import scala.collection.immutable.ArraySeq
++import scala.collection.mutable
++
++/** A vector index that persists under a directory (phase-08 D13): one append-only file
++  * `<root>/vectors/<index>.jsonl` per index, one line per put vector. Another process, or a later
++  * instance over the same directory, sees the vectors an earlier one wrote, so `EmbedMain run
++  * --fake-store <dir>` twice skips the vectors of the first run.
++  *
++  * Semantics equal [[InMemoryVectorBackend]]: a put overwrites an existing key (the last line of a
++  * key wins when the file is read), a batch above `maxBatchVectors` is refused, and a query is by
++  * cosine distance with ties broken by key ([[VectorSearch]]).
++  *
++  * An index is read from its file the first time it is used, then served from memory. Embeddings
++  * are held as unboxed float arrays. One writer at a time: two live instances over the same
++  * directory do not see each other's later writes. The line of a vector is its key, the two
++  * non-filterable pointers, the filterable metadata and the embedding (floats in their shortest
++  * decimal form, which reads back to the same float).
++  */
++final class FileVectorBackend(root: Path, maxBatchVectors: Int = VectorLimits.MaxBatchVectors)
++    extends VectorIndexBackend {
++  private val dir = root.resolve("vectors")
++  private val IndexName = "^[A-Za-z0-9][A-Za-z0-9._-]*$".r
++  private val indexes = mutable.Map.empty[String, mutable.LinkedHashMap[String, VectorRecord]]
++
++  private def fileOf(index: String): Path = {
++    if (!IndexName.matches(index))
++      throw new MalformedItem("vector index name is not a safe file name: " + index)
++    dir.resolve(index + ".jsonl")
++  }
++
++  private def load(index: String): mutable.LinkedHashMap[String, VectorRecord] =
++    indexes.getOrElseUpdate(
++      index, {
++        val m = mutable.LinkedHashMap.empty[String, VectorRecord]
++        val f = fileOf(index)
++        if (Files.exists(f)) {
++          val br = Files.newBufferedReader(f, StandardCharsets.UTF_8)
++          try {
++            var n = 0L
++            var line = br.readLine()
++            while (line != null) {
++              n += 1
++              if (line.nonEmpty) {
++                val v =
++                  try FileVectorBackend.fromLine(line)
++                  catch {
++                    case scala.util.control.NonFatal(_) =>
++                      throw new MalformedItem(
++                        "vector file " + f.getFileName + " line " + n + " is malformed"
++                      )
++                  }
++                m(v.key) = v
++              }
++              line = br.readLine()
++            }
++          } finally br.close()
++        }
++        m
++      }
++    )
++
++  def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] = synchronized {
++    val m = load(index)
++    keys.flatMap(k => m.get(k).map(v => k -> v.metadata)).toMap
++  }
++
++  def putVectors(index: String, batch: Seq[VectorRecord]): Unit = synchronized {
++    if (batch.isEmpty || batch.size > maxBatchVectors)
++      throw new IllegalArgumentException(
++        "PutVectors takes 1 to " + maxBatchVectors + " vectors, got " + batch.size
++      )
++    val m = load(index)
++    val text = batch.map(FileVectorBackend.toLine).mkString("", "\n", "\n")
++    Files.createDirectories(dir)
++    Files.write(
++      fileOf(index),
++      text.getBytes(StandardCharsets.UTF_8),
++      StandardOpenOption.CREATE,
++      StandardOpenOption.APPEND
++    )
++    batch.foreach(v => m(v.key) = v)
++  }
++
++  def query(
++      index: String,
++      vector: IndexedSeq[Float],
++      topK: Int,
++      filter: Option[MetaFilter]
++  ): List[VectorHit] = synchronized {
++    VectorSearch.query(load(index).values, vector, topK, filter)
++  }
++
++  /** Vectors in the index. For tests and reports. */
++  def count(index: String): Int = synchronized(load(index).size)
++}
++
++object FileVectorBackend {
++
++  def open(root: Path): FileVectorBackend = new FileVectorBackend(root)
++
++  private[fake] def toLine(v: VectorRecord): String = {
++    val filterable = ujson.Obj()
++    v.metadata.filterable.toList.sortBy(_._1).foreach { case (k, value) =>
++      filterable(k) = value match {
++        case MetaValue.Text(s)  => ujson.Str(s)
++        case MetaValue.Whole(n) => ujson.Num(n.toDouble)
++        case MetaValue.Flag(b)  => ujson.Bool(b)
++      }
++    }
++    val head = ujson.write(
++      ujson.Obj(
++        "key" -> v.key,
++        "textS3Uri" -> v.metadata.textS3Uri,
++        "textHash" -> v.metadata.textHash,
++        "filterable" -> filterable
++      )
++    )
++    head.dropRight(1) + ",\"embedding\":[" + v.embedding
++      .map(f => java.lang.Float.toString(f))
++      .mkString(",") + "]}"
++  }
++
++  private[fake] def fromLine(line: String): VectorRecord = {
++    val j = ujson.read(line)
++    val filterable = j("filterable").obj.map {
++      case (k, ujson.Str(s))  => k -> (MetaValue.Text(s): MetaValue)
++      case (k, ujson.Num(d))  => k -> (MetaValue.Whole(d.toLong): MetaValue)
++      case (k, ujson.Bool(b)) => k -> (MetaValue.Flag(b): MetaValue)
++      case (k, _)             => throw new MalformedItem("metadata value of " + k + " has no type")
++    }.toMap
++    val embedding = ArraySeq.unsafeWrapArray(j("embedding").arr.map(_.num.toFloat).toArray)
++    VectorRecord(
++      j("key").str,
++      embedding,
++      VectorMetadata(filterable, j("textS3Uri").str, j("textHash").str)
++    )
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryVectorBackend.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryVectorBackend.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryVectorBackend.scala	2026-11-20 17:39:26.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryVectorBackend.scala	2026-11-21 00:16:13.330916132 -0600
+@@ -6,7 +6,8 @@
+ 
+ /** In-memory vector index. Like the service it overwrites an existing key on put and refuses a
+   * batch above the batch limit, so the store logic above it must stay within the limits. Distance
+-  * is cosine distance (1 - cosine similarity), smaller is nearer.
++  * is cosine distance (1 - cosine similarity), smaller is nearer ([[VectorSearch]], shared with
++  * [[FileVectorBackend]]).
+   */
+ class InMemoryVectorBackend(maxBatchVectors: Int = VectorLimits.MaxBatchVectors)
+     extends VectorIndexBackend {
+@@ -37,38 +38,8 @@
+       filter: Option[MetaFilter]
+   ): List[VectorHit] = synchronized {
+     val m = indexes.getOrElse(index, mutable.LinkedHashMap.empty[String, VectorRecord])
+-    m.values
+-      .filter(v => filter.forall(matches(v.metadata, _)))
+-      .map(v => VectorHit(v.key, cosineDistance(vector, v.embedding), v.metadata))
+-      .toList
+-      .sortBy(h => (h.distance, h.key))
+-      .take(topK)
++    VectorSearch.query(m.values, vector, topK, filter)
+   }
+ 
+   def count(index: String): Int = synchronized(indexes.get(index).map(_.size).getOrElse(0))
+-
+-  private def matches(md: VectorMetadata, f: MetaFilter): Boolean = f match {
+-    case MetaFilter.Eq(k, v)         => md.filterable.get(k).contains(v)
+-    case MetaFilter.In(k, vs)        => md.filterable.get(k).exists(vs.contains)
+-    case MetaFilter.Range(k, lo, hi) =>
+-      md.filterable.get(k) match {
+-        case Some(MetaValue.Whole(n)) => lo.forall(n >= _) && hi.forall(n <= _)
+-        case _                        => false
+-      }
+-    case MetaFilter.And(cs) => cs.forall(matches(md, _))
+-  }
+-
+-  private def cosineDistance(a: IndexedSeq[Float], b: IndexedSeq[Float]): Float = {
+-    var dot = 0.0
+-    var na = 0.0
+-    var nb = 0.0
+-    var i = 0
+-    while (i < a.size && i < b.size) {
+-      dot += a(i).toDouble * b(i)
+-      na += a(i).toDouble * a(i)
+-      nb += b(i).toDouble * b(i)
+-      i += 1
+-    }
+-    if (na == 0.0 || nb == 0.0) 1.0f else (1.0 - dot / (math.sqrt(na) * math.sqrt(nb))).toFloat
+-  }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/VectorSearch.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/VectorSearch.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/fake/VectorSearch.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/VectorSearch.scala	2026-11-21 00:16:12.961316120 -0600
+@@ -0,0 +1,48 @@
++package org.scholarchain.storage.fake
++
++import org.scholarchain.storage._
++
++/** The query semantics of the vector fakes, written once so the in-memory and the file-backed
++  * backend cannot drift: cosine distance (1 - cosine similarity, smaller is nearer), ties broken by
++  * key, and the metadata filter of [[MetaFilter]].
++  */
++private[fake] object VectorSearch {
++
++  def query(
++      records: Iterable[VectorRecord],
++      vector: IndexedSeq[Float],
++      topK: Int,
++      filter: Option[MetaFilter]
++  ): List[VectorHit] =
++    records
++      .filter(v => filter.forall(matches(v.metadata, _)))
++      .map(v => VectorHit(v.key, cosineDistance(vector, v.embedding), v.metadata))
++      .toList
++      .sortBy(h => (h.distance, h.key))
++      .take(topK)
++
++  def matches(md: VectorMetadata, f: MetaFilter): Boolean = f match {
++    case MetaFilter.Eq(k, v)         => md.filterable.get(k).contains(v)
++    case MetaFilter.In(k, vs)        => md.filterable.get(k).exists(vs.contains)
++    case MetaFilter.Range(k, lo, hi) =>
++      md.filterable.get(k) match {
++        case Some(MetaValue.Whole(n)) => lo.forall(n >= _) && hi.forall(n <= _)
++        case _                        => false
++      }
++    case MetaFilter.And(cs) => cs.forall(matches(md, _))
++  }
++
++  def cosineDistance(a: IndexedSeq[Float], b: IndexedSeq[Float]): Float = {
++    var dot = 0.0
++    var na = 0.0
++    var nb = 0.0
++    var i = 0
++    while (i < a.size && i < b.size) {
++      dot += a(i).toDouble * b(i)
++      na += a(i).toDouble * a(i)
++      nb += b(i).toDouble * b(i)
++      i += 1
++    }
++    if (na == 0.0 || nb == 0.0) 1.0f else (1.0 - dot / (math.sqrt(na) * math.sqrt(nb))).toFloat
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala	2026-11-20 18:19:05.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala	2026-11-21 00:16:39.118339751 -0600
+@@ -19,8 +19,17 @@
+   * allowlist, which comes from the core enums.
+   */
+ object GraphLabels {
+-  val nodeLabels: List[String] = NodeType.values.map(_.graphLabel)
+-  val edgeLabels: List[String] = EdgeType.values.map(_.graphLabel)
++
++  /** `TextChunk` vertices and `SUPPORTED_BY` edges are written by the Phase 8 embedding run
++    * ([[TextChunks]]). core's `NodeType` and `EdgeType` do not list them (its wire contract test
++    * pins that), so the storage allowlist adds them here. If core adds them later, `distinct` keeps
++    * each label once.
++    */
++  val TextChunk: String = "TextChunk"
++  val SupportedBy: String = "SUPPORTED_BY"
++
++  val nodeLabels: List[String] = (NodeType.values.map(_.graphLabel) :+ TextChunk).distinct
++  val edgeLabels: List[String] = (EdgeType.values.map(_.graphLabel) :+ SupportedBy).distinct
+   val DatasetSnapshot: String = NodeType.DatasetSnapshotNode.graphLabel
+   val Coauthored: String = EdgeType.Coauthor.graphLabel
+ 
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala	2026-11-20 22:10:31.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala	2026-11-21 00:20:06.175855082 -0600
+@@ -68,14 +68,19 @@
+ 
+   private final class Usage(msg: String) extends RuntimeException(msg)
+ 
++  /** `plan` and `load` take Spark's `load-manifest.json`. `plan-chunks` and `load-chunks` take the
++    * embedding run's own `embedding-load-manifest.json` (phase-08 D10).
++    */
++  private val Commands = List("plan", "load", "plan-chunks", "load-chunks")
++
+   private def parse(args: List[String]): (String, Map[String, String], Set[String]) = {
+     val valued = Set("--manifest", "--stores", "--fake", "--er", "--sample", "--seed")
+     val flags = Set("--reload")
+     args match {
+       case Nil         => throw new Usage("missing command: plan or load")
+       case cmd :: rest =>
+-        if (cmd != "plan" && cmd != "load")
+-          throw new Usage("unknown command " + cmd + ": plan or load")
++        if (!Commands.contains(cmd))
++          throw new Usage("unknown command " + cmd + ": " + Commands.mkString(", "))
+         var opts = Map.empty[String, String]
+         var fl = Set.empty[String]
+         var r = rest
+@@ -108,8 +113,22 @@
+       val fakeDir = opts.get("--fake").map(Paths.get(_))
+       if (cmd == "plan" && (opts.contains("--stores") || opts.contains("--fake") || flags.nonEmpty))
+         throw new Usage("plan takes only --manifest and --er")
++      if (
++        cmd == "plan-chunks" &&
++        (opts.keys.exists(k => k != "--manifest" && k != "--fake") || flags.nonEmpty)
++      ) throw new Usage("plan-chunks takes only --manifest and --fake")
++      if (cmd == "load-chunks" && opts.keys.exists(k => k != "--manifest" && k != "--fake"))
++        throw new Usage("load-chunks takes only --manifest, --fake and --reload")
+       val cfg = adjust(configFor(environment, fakeDir.isDefined))
+       cmd match {
++        case "plan-chunks" =>
++          val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(planEnv(cfg, manifest))
++          if (new LoadService(env, out).planChunks(manifest)) 0 else 2
++        case "load-chunks" =>
++          val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
++          new LoadService(env, out)
++            .loadChunks(ChunkLoadOptions(manifest, flags.contains("--reload")))
++            .exitCode
+         case "plan" =>
+           // plan reads files only. A throw-away environment over an empty in-memory object store
+           // is enough for local paths. s3:// manifests use the AWS object store.
+@@ -147,6 +166,12 @@
+         out(
+           "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload] [--er <dir>] [--sample <n>] [--seed <n>]"
+         )
++        out(
++          "       LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
++        )
++        out(
++          "       LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload]"
++        )
+         2
+       case e: MalformedItem =>
+         out("refused: " + e.getMessage)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala	2026-11-20 22:10:31.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala	2026-11-21 00:28:53.933114492 -0600
+@@ -36,8 +36,21 @@
+   val NeptuneVerify = "load#neptune#verify"
+   val Run = "load#run"
+   val Stores: Set[String] = Set("s3", "dynamodb", "neptune")
++
++  /** Stages of loading an embedding run's TextChunk set (phase-08 D10): `load#chunks#<set>#<part>`
++    * with `part` one of `vertices`, `edges`, `verify`, `run`. The set ID is in the name, so loading
++    * a later, larger set of the same run is not mistaken for the first one (a SUCCEEDED stage is
++    * skipped).
++    */
++  def chunks(set: String, part: String): String = "load#chunks#" + set + "#" + part
+ }
+ 
++/** Options of loading a TextChunk set: the embedding run's own manifest
++  * (`embedding-load-manifest.json`), and `reload`, which redoes the stages of a set whose latest
++  * attempt FAILED (every write is idempotent).
++  */
++final case class ChunkLoadOptions(manifest: String, reload: Boolean)
++
+ final case class LoadOptions(
+     manifest: String,
+     stores: Set[String],
+@@ -266,6 +279,243 @@
+     LoadOutcome(results.toList)
+   }
+ 
++  // ------------------------------------------------------------------------------ TextChunk sets
++
++  private def readChunkManifest(manifestUri: String): (EmbeddingLoadManifest, String) = {
++    val uri = UriFileSource.normalize(manifestUri)
++    (EmbeddingLoadManifest.parse(env.files.readText(uri)), UriFileSource.parent(uri))
++  }
++
++  /** Streams each listed CSV once and compares rows, bytes and sha256 with the manifest. */
++  private def checkChunkFiles(m: EmbeddingLoadManifest, root: String): ManifestCheckResult = {
++    val problems = ListBuffer.empty[String]
++    var n = 0
++    m.files.foreach { e =>
++      val uri = UriFileSource.child(root, e.path)
++      if (!env.files.exists(uri)) problems += (e.path + ": file is missing")
++      else {
++        val (rows, bytes, sha) = LoadManifestCheck.measure(env.files, uri, csv = true)
++        if (rows != e.rows) problems += (e.path + ": " + rows + " rows, manifest says " + e.rows)
++        if (bytes != e.bytes)
++          problems += (e.path + ": " + bytes + " bytes, manifest says " + e.bytes)
++        if (sha != e.sha256) problems += (e.path + ": sha256 differs from the manifest")
++        n += 1
++      }
++    }
++    ManifestCheckResult(n, problems.toList)
++  }
++
++  /** Validates the embedding run's manifest and its files and prints what a load would do. Writes
++    * nothing and opens no store.
++    */
++  def planChunks(manifestUri: String): Boolean = {
++    val (m, root) = readChunkManifest(manifestUri)
++    out(
++      "embedding manifest ok: run " + m.runId + ", model " + m.embeddingModel + ", set " + m.set +
++        ", " + m.summary.chunks + " chunks, " + m.summary.edges + " SUPPORTED_BY edges (" +
++        m.summary.edgesCut + " cut by maxSupportEdges " + m.maxSupportEdges + " in " +
++        m.summary.chunksCut + " chunks)"
++    )
++    val check = checkChunkFiles(m, root)
++    out(
++      "files checked: " + check.checked + " of " + m.files.size + ", problems " + check.problems.size
++    )
++    check.problems.take(20).foreach(p => out("  PROBLEM " + p))
++    out(
++      "store neptune: vertices job then edges job, same settings as the export load; stages " +
++        List("vertices", "edges", "verify", "run").map(LoadStages.chunks(m.set, _)).mkString(", ")
++    )
++    out("  source " + UriFileSource.child(root, "neptune/vertices/"))
++    out("  source " + UriFileSource.child(root, "neptune/edges/"))
++    out(
++      "  run guard: the graph must hold a DatasetSnapshot of run " + m.runId +
++        " and of no other run. Verification: counts of TextChunk and SUPPORTED_BY are at least the manifest's rows"
++    )
++    check.ok
++  }
++
++  /** Loads the TextChunk vertices and SUPPORTED_BY edges of one embedding run's set into the graph
++    * as separate ledger stages (phase-08 D10): the run guard (the graph holds this run, and no
++    * other), the file-equality check before each `StartLoaderJob`, the vertices job, the edges job,
++    * and a verification of the TextChunk and SUPPORTED_BY counts. Spark's `load-manifest.json` and
++    * its files are never read or changed here. An edge to a vertex that is not in the graph fails
++    * the edges job (`failOnError`), as it does for the export.
++    */
++  def loadChunks(opts: ChunkLoadOptions): LoadOutcome = {
++    val (m, root) = readChunkManifest(opts.manifest)
++    val check = checkChunkFiles(m, root)
++    out(
++      "embedding manifest ok: run " + m.runId + ", set " + m.set + "; " + check.checked + " files checked"
++    )
++    if (!check.ok) {
++      check.problems.take(20).foreach(p => out("  PROBLEM " + p))
++      return LoadOutcome(
++        List(
++          StageResult(
++            "manifest",
++            StageStatus.Refused,
++            Map.empty,
++            Some(s"${check.problems.size} files differ from the manifest")
++          )
++        )
++      )
++    }
++    val cfg = env.cfg.storage
++    val runner = new NeptuneLoadRunner(
++      env.graphLoader,
++      env.graphReader,
++      ledger,
++      env.sleeper,
++      cfg.neptune.pollIntervalSeconds,
++      cfg.neptune.loadTimeoutSeconds
++    )
++    val results = ListBuffer.empty[StageResult]
++    def add(r: StageResult): Unit = { results += r; out(describe(r)) }
++    def good(r: StageResult): Boolean =
++      r.status == StageStatus.Loaded || r.status == StageStatus.Skipped
++
++    val vBase = LoadStages.chunks(m.set, "vertices")
++    val eBase = LoadStages.chunks(m.set, "edges")
++    val verBase = LoadStages.chunks(m.set, "verify")
++    val runBase = LoadStages.chunks(m.set, "run")
++
++    def job(base: String, kind: GraphLoadKind, dir: String, entries: List[ManifestEntry]) =
++      resolve(m.runId, base, opts.reload) match {
++        case SkipStage =>
++          StageResult(
++            base,
++            StageStatus.Skipped,
++            Map.empty,
++            Some("already SUCCEEDED in the RunLedger")
++          )
++        case RefuseStage(reason) => StageResult(base, StageStatus.Refused, Map.empty, Some(reason))
++        case RunStage(stage)     =>
++          val prefixUri = UriFileSource.child(root, dir)
++          strayFilesOf(
++            entries.map(e => UriFileSource.child(root, e.path) -> e.bytes).toMap,
++            dir,
++            prefixUri
++          ) match {
++            case Some(problem) => StageResult(stage, StageStatus.Refused, Map.empty, Some(problem))
++            case None          =>
++              val o = runner.runJob(m.runId, stage, kind, prefixUri, Some(loadMainId))
++              StageResult(
++                stage,
++                if (o.ok) StageStatus.Loaded else StageStatus.Failed,
++                Map("totalRecords" -> o.totalRecords),
++                o.message.orElse(o.loadId.map("load " + _))
++              )
++          }
++      }
++
++    val needsLoad =
++      List(vBase, eBase).exists(b => opts.reload || resolve(m.runId, b, false) != SkipStage)
++    val guard: Option[String] =
++      if (!needsLoad) None
++      else
++        runner
++          .guard(m.runId)
++          .orElse(
++            if (env.graphReader.snapshotRunIds().contains(m.runId)) None
++            else
++              Some(
++                "the graph holds no DatasetSnapshot of run " + m.runId +
++                  ". Refused: load the run's export first."
++              )
++          )
++    guard match {
++      case Some(reason) =>
++        val stage = nextStage(m.runId, vBase, reload = true)
++        val extra = record(
++          m.runId,
++          stage,
++          Map("kind" -> "guard"),
++          RunStatus.Failed,
++          Map.empty,
++          Some(reason.take(1000))
++        )
++        add(
++          StageResult(
++            stage,
++            StageStatus.Refused,
++            Map.empty,
++            Some(reason + extra.map("; " + _).getOrElse(""))
++          )
++        )
++      case None =>
++        val v = job(vBase, GraphLoadKind.Vertices, "neptune/vertices/", m.vertexFiles)
++        add(v)
++        if (good(v)) {
++          val e =
++            if (m.edgeFiles.isEmpty)
++              StageResult(
++                eBase,
++                StageStatus.Skipped,
++                Map.empty,
++                Some("the set has no SUPPORTED_BY edges")
++              )
++            else job(eBase, GraphLoadKind.Edges, "neptune/edges/", m.edgeFiles)
++          add(e)
++          if (good(e)) add(verifyChunks(m, verBase, opts.reload))
++        }
++    }
++    val ran = results.count(_.status == StageStatus.Loaded)
++    val skipped = results.count(_.status == StageStatus.Skipped)
++    val failed =
++      results.count(r => r.status == StageStatus.Failed || r.status == StageStatus.Refused)
++    if (ran + failed > 0) {
++      val stage = nextStage(m.runId, runBase, reload = true)
++      val problem = record(
++        m.runId,
++        stage,
++        Map("set" -> m.set, "reload" -> opts.reload.toString),
++        if (failed == 0) RunStatus.Succeeded else RunStatus.Failed,
++        Map(
++          "stagesLoaded" -> ran.toLong,
++          "stagesSkipped" -> skipped.toLong,
++          "stagesFailed" -> failed.toLong
++        ),
++        if (failed == 0) None
++        else
++          Some(
++            results
++              .filter(r => r.status == StageStatus.Failed || r.status == StageStatus.Refused)
++              .map(r => r.stage + ": " + r.message.getOrElse(""))
++              .mkString("; ")
++              .take(1000)
++          )
++      )
++      problem.foreach(p => add(StageResult(stage, StageStatus.Failed, Map.empty, Some(p))))
++    }
++    LoadOutcome(results.toList)
++  }
++
++  /** The graph holds at least the manifest's TextChunk and SUPPORTED_BY rows. "At least", because
++    * an earlier, smaller set of the same run (a run that was stopped and resumed) may be loaded
++    * too: the vertex and edge IDs are stable, so the sets overlap and the graph never holds fewer.
++    */
++  private def verifyChunks(m: EmbeddingLoadManifest, base: String, reload: Boolean): StageResult =
++    runStage(m.runId, base, reload, Map("set" -> m.set)) { _ =>
++      val failures = ListBuffer.empty[String]
++      val counts = m.labelRows.toList
++        .sortBy(_._1)
++        .flatMap { case (label, expected) =>
++          val actual = env.graphReader.countByLabel(label)
++          if (actual < expected)
++            failures += ("label " + label + ": graph has " + actual + ", manifest " + expected)
++          List((label + "Expected") -> expected, (label + "InGraph") -> actual)
++        }
++        .toMap
++      out(
++        "verification of the TextChunk set: " + (if (failures.isEmpty) "counts ok"
++                                                 else failures.mkString("; "))
++      )
++      (
++        counts + ("failures" -> failures.size.toLong),
++        if (failures.isEmpty) None else Some(failures.mkString("; "))
++      )
++    }
++
+   /** A ledger record written in one step (start, then finish), for the run record and the guard.
+     * `Some(problem)` when the start was refused or the finish did not move a RUNNING record.
+     */
+@@ -793,10 +1043,21 @@
+       dir: String,
+       kind: GraphLoadKind,
+       prefixUri: String
++  ): Option[String] =
++    strayFilesOf(
++      (if (kind == GraphLoadKind.Vertices) m.vertexFiles else m.edgeFiles)
++        .map(e => UriFileSource.child(root, e.path) -> e.bytes)
++        .toMap,
++      dir,
++      prefixUri
++    )
++
++  /** `wanted`: the manifest's files under the prefix, as URI to size. */
++  private def strayFilesOf(
++      wanted: Map[String, Long],
++      dir: String,
++      prefixUri: String
+   ): Option[String] = {
+-    val wanted = (if (kind == GraphLoadKind.Vertices) m.vertexFiles else m.edgeFiles)
+-      .map(e => UriFileSource.child(root, e.path) -> e.bytes)
+-      .toMap
+     val found = env.files.listSized(prefixUri).toMap
+     val extra = (found.keySet -- wanted.keySet).toList.sorted
+     val missing = (wanted.keySet -- found.keySet).toList.sorted
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/SemanticUnit.scala modules/storage/src/main/scala/org/scholarchain/storage/SemanticUnit.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/SemanticUnit.scala	2026-11-20 18:39:11.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/SemanticUnit.scala	2026-11-21 00:28:53.936585856 -0600
+@@ -57,8 +57,10 @@
+     )
+   private val WholeFields = List("windowStartYear", "windowEndYear", "year", "pathLength")
+ 
+-  def parse(line: String): SemanticUnit = {
+-    val fields = (
++  private type Fields = upickle.core.LinkedHashMap[String, ujson.Value]
++
++  private def objectOf(line: String): Fields =
++    (
+       try ujson.read(line)
+       catch {
+         case NonFatal(e) => throw new MalformedItem("semantic unit is not JSON: " + e.getMessage)
+@@ -67,6 +69,37 @@
+       case o: ujson.Obj => o.value
+       case _            => throw new MalformedItem("semantic unit is not a JSON object")
+     }
++
++  def parse(line: String): SemanticUnit = unitOf(objectOf(line))
++
++  /** The unit with the parts the renderer needs (phase-08 D7): `fields`, and the top-level `runId`,
++    * `graphVersion` and `metricVersion`. `fields` is an empty object when the line has none. The
++    * unit itself is exactly what [[parse]] gives.
++    */
++  def parseRecord(line: String, source: UnitSource = UnitSource("", 0L)): SemanticUnitRecord = {
++    val top = objectOf(line)
++    val u = unitOf(top)
++    def optText(n: String): Option[String] = top.get(n) match {
++      case Some(ujson.Str(s)) if s.nonEmpty => Some(s)
++      case _                                => None
++    }
++    val fields = top.get("fields") match {
++      case Some(o: ujson.Obj)      => o
++      case None | Some(ujson.Null) => ujson.Obj()
++      case Some(_)                 =>
++        throw new MalformedItem("semantic unit field fields is not an object")
++    }
++    SemanticUnitRecord(
++      u,
++      optText("runId"),
++      optText("graphVersion"),
++      optText("metricVersion"),
++      fields,
++      source
++    )
++  }
++
++  private def unitOf(fields: Fields): SemanticUnit = {
+     def required(n: String): String = fields.get(n) match {
+       case Some(ujson.Str(s)) if s.nonEmpty => s
+       case _ => throw new MalformedItem("semantic unit has no string field " + n)
+@@ -111,6 +144,74 @@
+   }
+ }
+ 
++/** Where a unit came from: the file's base name and the 1-based line number. For reject lines. */
++final case class UnitSource(file: String, line: Long)
++
++/** A parsed unit with what the renderer needs (phase-08 D7). `fields` is the unit's `fields`
++  * object, the only input of a template (V5). `runId`, `graphVersion` and `metricVersion` are the
++  * unit's top-level values, when present.
++  */
++final case class SemanticUnitRecord(
++    unit: SemanticUnit,
++    runId: Option[String],
++    graphVersion: Option[String],
++    metricVersion: Option[String],
++    fields: ujson.Obj,
++    source: UnitSource
++)
++
++/** A line of a units file that could not be parsed. `reason` is a short message that holds no text
++  * of the line beyond what the JSON parser quotes in its error (at most 200 characters).
++  */
++final case class BadUnitLine(file: String, line: Long, reason: String)
++
++/** Streams the units of `semantic-units/<documentType>.jsonl` (a directory or prefix) or of one
++  * JSONL file (phase-08 D7). A file is read line by line and never held whole. A malformed line is
++  * handed to the consumer as a [[BadUnitLine]] with its line number, never dropped.
++  */
++object SemanticUnitReader {
++
++  /** The `.jsonl` files at `uri` in name order. A directory lists its files, a file is itself. */
++  def files(src: org.scholarchain.storage.fake.UriFileSource, uri: String): List[String] = {
++    val found = src.list(uri).filter(_.endsWith(".jsonl"))
++    if (found.isEmpty) throw new MalformedItem("no .jsonl semantic unit files at " + uri)
++    found.sorted
++  }
++
++  private def baseName(uri: String): String = uri.substring(uri.lastIndexOf('/') + 1)
++
++  private def clean(s: String): String =
++    s.filter(c => c >= ' ' && c != '\u007f').take(200)
++
++  def stream(src: org.scholarchain.storage.fake.UriFileSource, uri: String)(
++      consume: Either[BadUnitLine, SemanticUnitRecord] => Unit
++  ): Unit =
++    files(src, uri).foreach { f =>
++      val name = baseName(f)
++      val br = new java.io.BufferedReader(
++        new java.io.InputStreamReader(src.open(f), java.nio.charset.StandardCharsets.UTF_8),
++        1 << 16
++      )
++      try {
++        var lineNo = 0L
++        var line = br.readLine()
++        while (line != null) {
++          lineNo += 1
++          if (line.trim.nonEmpty)
++            consume(
++              try Right(SemanticUnit.parseRecord(line, UnitSource(name, lineNo)))
++              catch {
++                case e: MalformedItem => Left(BadUnitLine(name, lineNo, clean(e.getMessage)))
++                case NonFatal(e)      =>
++                  Left(BadUnitLine(name, lineNo, "unexpected " + e.getClass.getSimpleName))
++              }
++            )
++          line = br.readLine()
++        }
++      } finally br.close()
++    }
++}
++
+ /** Which configured index holds which document type. Index names come from configuration. */
+ object VectorIndexNames {
+   def forDocumentType(docType: String, ix: VectorIndexesConfig): String = docType match {
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/TextChunks.scala modules/storage/src/main/scala/org/scholarchain/storage/TextChunks.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/TextChunks.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/TextChunks.scala	2026-11-21 00:28:53.934188694 -0600
+@@ -0,0 +1,375 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.Hashing
++
++import java.nio.charset.StandardCharsets
++import scala.collection.mutable.ListBuffer
++import scala.util.control.NonFatal
++
++/** One embedded text as a graph vertex (phase-08 V9): the vector key is the vertex ID. `supportIds`
++  * are the IDs of the Researcher, Work, Topic or Institution vertices the rendered facts came from,
++  * in the renderer's order of importance. A community or a path lists its member researchers.
++  */
++final case class ChunkRow(
++    key: String,
++    documentType: String,
++    textS3Uri: String,
++    textHash: String,
++    embeddingModel: String,
++    templateVersion: String,
++    supportIds: List[String]
++)
++
++/** What the files of one chunk set hold. `edgesCut` is the number of `SUPPORTED_BY` edges left out
++  * by the cap `embedding.maxSupportEdges`, `chunksCut` the chunks that lost at least one.
++  */
++final case class ChunkSetSummary(chunks: Int, edges: Int, edgesCut: Long, chunksCut: Int)
++
++/** The embedding run's own load manifest (phase-08 D10), version 1. It is NOT Spark's
++  * `load-manifest.json` and never edits it. Paths are relative to the manifest's directory. It
++  * lists one TextChunk vertex file and, when any chunk has support, one SUPPORTED_BY edge file.
++  * `set` is a hash of the content, so the same chunks always give the same set directory and a
++  * different set (after a resume that wrote more vectors) gets its own directory.
++  */
++final case class EmbeddingLoadManifest(
++    runId: String,
++    embeddingModel: String,
++    set: String,
++    maxSupportEdges: Int,
++    summary: ChunkSetSummary,
++    chunksPerDocumentType: Map[String, Long],
++    files: List[ManifestEntry]
++) {
++  def vertexFiles: List[ManifestEntry] = files.filter(_.kind == "vertex")
++  def edgeFiles: List[ManifestEntry] = files.filter(_.kind == "edge")
++
++  /** Rows the graph must hold per label after the load. */
++  def labelRows: Map[String, Long] =
++    Map(
++      GraphLabels.TextChunk -> vertexFiles.map(_.rows).sum,
++      GraphLabels.SupportedBy -> edgeFiles.map(_.rows).sum
++    )
++}
++
++object EmbeddingLoadManifest {
++  val SchemaVersion = 1
++  val Kind = "embedding-text-chunks"
++  val FileName = "embedding-load-manifest.json"
++
++  private val Sha = "^[0-9a-f]{64}$".r
++  private val SetId = "^[0-9a-f]{16}$".r
++
++  private def fail(msg: String): Nothing =
++    throw new MalformedItem("embedding load manifest: " + msg)
++
++  def toJson(m: EmbeddingLoadManifest): String = {
++    def entry(e: ManifestEntry): ujson.Value =
++      ujson.Obj(
++        "path" -> e.path,
++        "format" -> e.format,
++        "kind" -> e.kind,
++        "label" -> e.label,
++        "rows" -> e.rows.toDouble,
++        "bytes" -> e.bytes.toDouble,
++        "sha256" -> e.sha256
++      )
++    val root = ujson.Obj(
++      "schemaVersion" -> SchemaVersion,
++      "kind" -> Kind,
++      "runId" -> m.runId,
++      "embeddingModel" -> m.embeddingModel,
++      "set" -> m.set,
++      "maxSupportEdges" -> m.maxSupportEdges,
++      "chunks" -> m.summary.chunks,
++      "supportEdges" -> m.summary.edges,
++      "supportEdgesCut" -> m.summary.edgesCut.toDouble,
++      "chunksWithCutEdges" -> m.summary.chunksCut,
++      "chunksPerDocumentType" -> ujson.Obj.from(
++        m.chunksPerDocumentType.toList.sortBy(_._1).map { case (k, v) =>
++          k -> ujson.Num(v.toDouble)
++        }
++      ),
++      "labels" -> ujson.Obj(
++        GraphLabels.TextChunk -> ujson.Obj("rows" -> m.labelRows(GraphLabels.TextChunk).toDouble),
++        GraphLabels.SupportedBy -> ujson.Obj(
++          "rows" -> m.labelRows(GraphLabels.SupportedBy).toDouble
++        )
++      ),
++      "files" -> ujson.Arr.from(m.files.map(entry))
++    )
++    ujson.write(root, indent = 2) + "\n"
++  }
++
++  def parse(text: String): EmbeddingLoadManifest = {
++    val root = (
++      try ujson.read(text)
++      catch { case NonFatal(e) => fail("not JSON: " + e.getMessage) }
++    ) match {
++      case o: ujson.Obj => o
++      case _            => fail("not an object")
++    }
++    def str(o: ujson.Obj, n: String): String = o.value.get(n) match {
++      case Some(ujson.Str(s)) if s.nonEmpty => s
++      case _                                => fail("field " + n + " is missing or not a string")
++    }
++    def whole(o: ujson.Obj, n: String): Long = o.value.get(n) match {
++      case Some(ujson.Num(d)) if d.isWhole && d >= 0 => d.toLong
++      case _ => fail("field " + n + " is missing or not a whole number")
++    }
++    root.value.get("schemaVersion") match {
++      case Some(ujson.Num(d)) if d.isWhole && d.toInt == SchemaVersion => ()
++      case other                                                       =>
++        fail(
++          "schemaVersion " + other.map(ujson.write(_)).getOrElse("(missing)") +
++            " is not supported, expected " + SchemaVersion
++        )
++    }
++    if (str(root, "kind") != Kind) fail("kind is not " + Kind)
++    val set = str(root, "set")
++    if (!SetId.matches(set)) fail("set is not 16 lowercase hex digits")
++    val files = root.value.get("files") match {
++      case Some(ujson.Arr(a)) =>
++        a.toList.map {
++          case o: ujson.Obj =>
++            val e = ManifestEntry(
++              str(o, "path"),
++              str(o, "format"),
++              str(o, "kind"),
++              str(o, "label"),
++              whole(o, "rows"),
++              whole(o, "bytes"),
++              str(o, "sha256")
++            )
++            val parts = e.path.split("/", -1).toList
++            if (!Sha.matches(e.sha256))
++              fail("sha256 of " + e.path + " is not 64 lowercase hex digits")
++            if (e.format != "CSV") fail("file " + e.path + " is not CSV")
++            if (
++              e.path.startsWith("/") || e.path.contains("\\") ||
++              parts.exists(p => p.isEmpty || p == "." || p == "..")
++            ) fail("path is not a clean relative path: " + e.path)
++            e.kind match {
++              case "vertex" =>
++                if (!e.path.startsWith("neptune/vertices/") || e.label != GraphLabels.TextChunk)
++                  fail(
++                    "vertex file " + e.path + " must be a TextChunk file under neptune/vertices/"
++                  )
++              case "edge" =>
++                if (!e.path.startsWith("neptune/edges/") || e.label != GraphLabels.SupportedBy)
++                  fail("edge file " + e.path + " must be a SUPPORTED_BY file under neptune/edges/")
++              case other => fail("file " + e.path + " has kind " + other)
++            }
++            e
++          case _ => fail("a file entry is not an object")
++        }
++      case _ => fail("files is missing")
++    }
++    if (files.map(_.path).distinct.size != files.size) fail("a path is listed twice")
++    if (!files.exists(_.kind == "vertex")) fail("no TextChunk vertex file")
++    val per = root.value.get("chunksPerDocumentType") match {
++      case Some(o: ujson.Obj) =>
++        o.value.toList.map {
++          case (k, ujson.Num(d)) => k -> d.toLong
++          case (k, _)            => fail("chunksPerDocumentType." + k + " is not a number")
++        }.toMap
++      case _ => Map.empty[String, Long]
++    }
++    EmbeddingLoadManifest(
++      str(root, "runId"),
++      str(root, "embeddingModel"),
++      set,
++      whole(root, "maxSupportEdges").toInt,
++      ChunkSetSummary(
++        whole(root, "chunks").toInt,
++        whole(root, "supportEdges").toInt,
++        whole(root, "supportEdgesCut"),
++        whole(root, "chunksWithCutEdges").toInt
++      ),
++      per,
++      files
++    )
++  }
++}
++
++/** The result of [[TextChunks.write]]: where the manifest is and what it holds. */
++final case class WrittenChunkSet(manifestUri: String, manifest: EmbeddingLoadManifest)
++
++/** The TextChunk vertex CSV and the SUPPORTED_BY edge CSV of an embedding run (phase-08 V9), in the
++  * Gremlin format with the Phase 7 L6 rules ([[org.scholarchain.storage.fake.GremlinCsv]]):
++  *   - every vertex property is declared `(single)`, so a reload replaces it and never grows a set;
++  *   - an edge has no array property and no cardinality;
++  *   - vertex ID = the vector key; edge ID = `sc-supported-by:v1:<sha256(from NUL to)>`, so the
++  *     same chunk and target always give the same edge, and a reload changes nothing.
++  *
++  * Rows are sorted, so the bytes do not depend on batch order or concurrency. The edges of one
++  * chunk are its distinct support IDs in the renderer's order, cut to `maxSupportEdges`.
++  */
++object TextChunks {
++  val VertexHeader: String =
++    "~id,~label,textS3Uri:String(single),textHash:String(single),embeddingModel:String(single)," +
++      "templateVersion:String(single),documentType:String(single),runId:String(single)"
++  val EdgeHeader: String = "~id,~from,~to,~label,runId:String"
++  val VertexPath: String = "neptune/vertices/TextChunk.csv"
++  val EdgePath: String = "neptune/edges/SUPPORTED_BY.csv"
++
++  def edgeId(from: String, to: String): String =
++    "sc-supported-by:v1:" +
++      Hashing.sha256Hex((from + "\u0000" + to).getBytes(StandardCharsets.UTF_8))
++
++  private def q(s: String): String =
++    if (s.exists(c => c == ',' || c == '"' || c == '\n' || c == '\r'))
++      "\"" + s.replace("\"", "\"\"") + "\""
++    else s
++
++  /** The supported vertex IDs of one chunk after dedup and cap, and how many were cut. */
++  def capped(supportIds: List[String], maxSupportEdges: Int): (List[String], Int) = {
++    val distinct = supportIds.filter(_.nonEmpty).distinct
++    (distinct.take(maxSupportEdges), math.max(0, distinct.size - maxSupportEdges))
++  }
++
++  final case class Built(
++      vertexCsv: Array[Byte],
++      edgeCsv: Array[Byte],
++      summary: ChunkSetSummary
++  )
++
++  def build(rows: Seq[ChunkRow], runId: String, maxSupportEdges: Int): Built = {
++    require(maxSupportEdges >= 0, "maxSupportEdges must not be negative")
++    val sorted = rows.sortBy(_.key)
++    val vs = new java.lang.StringBuilder(VertexHeader).append('\n')
++    val es = new java.lang.StringBuilder(EdgeHeader).append('\n')
++    var edges = 0
++    var cut = 0L
++    var chunksCut = 0
++    sorted.foreach { r =>
++      vs.append(
++        List(
++          r.key,
++          GraphLabels.TextChunk,
++          r.textS3Uri,
++          r.textHash,
++          r.embeddingModel,
++          r.templateVersion,
++          r.documentType,
++          runId
++        ).map(q).mkString(",")
++      ).append('\n')
++      val (kept, dropped) = capped(r.supportIds, maxSupportEdges)
++      if (dropped > 0) { cut += dropped; chunksCut += 1 }
++      kept.sorted.foreach { to =>
++        es.append(
++          List(edgeId(r.key, to), r.key, to, GraphLabels.SupportedBy, runId).map(q).mkString(",")
++        ).append('\n')
++        edges += 1
++      }
++    }
++    Built(
++      vs.toString.getBytes(StandardCharsets.UTF_8),
++      es.toString.getBytes(StandardCharsets.UTF_8),
++      ChunkSetSummary(sorted.size, edges, cut, chunksCut)
++    )
++  }
++
++  /** The set ID: a hash of both files, the model version and the run. */
++  def setId(built: Built, runId: String, model: String): String =
++    Hashing
++      .sha256Hex(
++        built.vertexCsv ++ Array[Byte](0) ++ built.edgeCsv ++ Array[Byte](0) ++
++          (model + "\u0000" + runId).getBytes(StandardCharsets.UTF_8)
++      )
++      .take(16)
++
++  /** Writes the two CSV files and the manifest, create-only, under
++    * `<graph prefix>/run=<runId>/embedding/set=<id>/` in the graph bucket. The same rows give the
++    * same set, and every file is then `Skipped`, so a second identical run writes nothing. `Left`
++    * when a key holds different content (nothing is overwritten).
++    */
++  def write(
++      objects: ObjectStore,
++      graphBucket: String,
++      graphSegment: String,
++      runId: String,
++      model: String,
++      rows: Seq[ChunkRow],
++      maxSupportEdges: Int
++  ): Either[String, Option[WrittenChunkSet]] =
++    if (rows.isEmpty) Right(None)
++    else {
++      val built = build(rows, runId, maxSupportEdges)
++      val set = setId(built, runId, model)
++      val dir = "embedding/set=" + set + "/"
++      def put(relative: String, bytes: Array[Byte]): Either[String, (Long, String)] =
++        objects.putIfAbsent(
++          graphBucket,
++          ObjectKeys.runKey(graphSegment, runId, dir + relative),
++          bytes,
++          "embedding-run"
++        ) match {
++          case w: ObjectPutResult.Written  => Right((w.sizeBytes, w.sha256))
++          case s: ObjectPutResult.Skipped  => Right((s.sizeBytes, s.sha256))
++          case _: ObjectPutResult.Conflict =>
++            Left(
++              "the object " + dir + relative + " already holds different content; nothing was overwritten"
++            )
++        }
++      val files = ListBuffer.empty[ManifestEntry]
++      val problem =
++        put(VertexPath, built.vertexCsv).map { case (size, sha) =>
++          files += ManifestEntry(
++            VertexPath,
++            "CSV",
++            "vertex",
++            GraphLabels.TextChunk,
++            built.summary.chunks.toLong,
++            size,
++            sha
++          )
++        } match {
++          case Left(p)  => Some(p)
++          case Right(_) =>
++            if (built.summary.edges == 0) None
++            else
++              put(EdgePath, built.edgeCsv).fold(
++                p => Some(p),
++                { case (size, sha) =>
++                  files += ManifestEntry(
++                    EdgePath,
++                    "CSV",
++                    "edge",
++                    GraphLabels.SupportedBy,
++                    built.summary.edges.toLong,
++                    size,
++                    sha
++                  )
++                  None
++                }
++              )
++        }
++      problem match {
++        case Some(p) => Left(p)
++        case None    =>
++          val manifest = EmbeddingLoadManifest(
++            runId,
++            model,
++            set,
++            maxSupportEdges,
++            built.summary,
++            rows.groupBy(_.documentType).map { case (k, v) => k -> v.size.toLong },
++            files.toList
++          )
++          val key = ObjectKeys.runKey(graphSegment, runId, dir + EmbeddingLoadManifest.FileName)
++          objects.putIfAbsent(
++            graphBucket,
++            key,
++            EmbeddingLoadManifest.toJson(manifest).getBytes(StandardCharsets.UTF_8),
++            "embedding-run"
++          ) match {
++            case _: ObjectPutResult.Conflict =>
++              Left(
++                "the embedding load manifest already holds different content; nothing was overwritten"
++              )
++            case _ => Right(Some(WrittenChunkSet("s3://" + graphBucket + "/" + key, manifest)))
++          }
++      }
++    }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala	2026-11-20 22:02:52.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala	2026-11-21 00:28:53.928644905 -0600
+@@ -25,6 +25,7 @@
+     case _                       => None
+   }
+   def embeddingModel: Option[String] = text(VectorMetadata.EmbeddingModel)
++  def templateVersion: Option[String] = text(VectorMetadata.TemplateVersion)
+   def documentType: Option[String] = text(VectorMetadata.DocumentType)
+ }
+ 
+@@ -32,6 +33,13 @@
+   val DocumentType = "documentType"
+   val RunId = "runId"
+   val EmbeddingModel = "embeddingModel"
++
++  /** Version of the rendering template that produced the text (phase-08 D3,
++    * `researcher-profile@1`). A filterable text key, so no index change is needed. Required on
++    * vectors that the embedding queue writes (the queue enforces it). It is not in [[Required]]:
++    * vectors of Phase 7 have none.
++    */
++  val TemplateVersion = "templateVersion"
+   val NonFilterable: Set[String] = Set("textS3Uri", "textHash")
+ 
+   /** Required filterable keys. */
+@@ -42,6 +50,7 @@
+     DocumentType,
+     RunId,
+     EmbeddingModel,
++    TemplateVersion,
+     "researcherId",
+     "communityId",
+     "topicId",
+@@ -128,6 +137,13 @@
+     */
+   def put(index: String, vectors: Seq[VectorRecord], replace: Option[String]): VectorPutResult
+ 
++  /** The metadata of the keys that exist in the index, read BEFORE embedding (phase-08 D2), so that
++    * an unchanged unit is never sent to the embedding service. Absent keys are absent from the map.
++    * Read in batches of `storage.batch.getVectors` with the store's retry policy. A failure that
++    * the retries do not clear is thrown: the caller must not treat a failed read as "absent".
++    */
++  def getMetadata(index: String, keys: Seq[String]): Map[String, VectorMetadata]
++
+   /** Nearest vectors. `filter` may use filterable keys only (checked before sending). */
+   def query(
+       index: String,
+@@ -326,6 +342,15 @@
+     VectorPutResult(written.toList, skipped.toList, replaced.toList, rejected.toList)
+   }
+ 
++  def getMetadata(index: String, keys: Seq[String]): Map[String, VectorMetadata] = {
++    if (!indexes.contains(index)) throw new MalformedItem("unknown vector index: " + index)
++    val out = scala.collection.mutable.Map.empty[String, VectorMetadata]
++    keys.distinct.grouped(getBatchSize).foreach { group =>
++      out ++= retry.run(isTransient)(backend.getVectors(index, group))
++    }
++    out.toMap
++  }
++
+   private def failureText(what: String, e: Throwable): String = e match {
+     case r: RetriesExhausted =>
+       "transient failure in " + what + " after " + r.attempts + " attempts"
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala	2026-11-21 00:28:54.683324611 -0600
+@@ -0,0 +1,755 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.Hashing
++import org.scholarchain.storage.fake.FakeEmbeddingPort
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.Files
++
++class EmbeddingQueueSpec extends munit.FunSuite {
++  import EmbedFixture._
++
++  private def sha(s: String): String = Hashing.sha256Hex(s.getBytes(StandardCharsets.UTF_8))
++
++  private def accounted(o: EmbedOutcome): Unit = {
++    val c = o.counts
++    assertEquals(
++      c.units,
++      c.written + c.skipped + c.rejected + c.notReached,
++      "every unit ends in exactly one of written, skipped, rejected, not reached"
++    )
++    o.perIndex.values.foreach(p => assert(p.accounted, p.line))
++  }
++
++  /** The text object of a unit, as the queue names it. */
++  private def textObject(fx: EmbedFixture, id: String): Option[StoredObject] =
++    objectOfKey(fx, keyOf(id))
++
++  private def objectOfKey(fx: EmbedFixture, vectorKey: String): Option[StoredObject] =
++    fx.objects.get(
++      fx.cfg.storage.buckets.rag,
++      "semantic-context/run=run-1/" + fx.researcherIndex + "/" + sha(vectorKey) + ".txt"
++    )
++
++  private def stored(fx: EmbedFixture, id: String): Option[VectorMetadata] =
++    fx.store.getMetadata(fx.researcherIndex, List(keyOf(id))).get(keyOf(id))
++
++  // ------------------------------------------------------------------ first run
++
++  test("a first run renders, writes text objects first, then vectors, and records the ledger") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val port = fx.newPort()
++    val units = researchers(List("R1", "R2", "R3", "R4", "R5"))
++    val o = fx.run(port, units)
++    accounted(o)
++    assertEquals(o.counts.units, 5L)
++    assertEquals(o.counts.rendered, 5L)
++    assertEquals(o.counts.embedded, 5L)
++    assertEquals(o.counts.written, 5L)
++    assertEquals(o.counts.textsWritten, 5L)
++    assertEquals(o.counts.tokens, 50L)
++    assert(o.ok, o.toString)
++    assertEquals(port.calls, 3, "5 units in batches of 2 is 3 calls")
++    assertEquals(port.batches.sorted, List(1, 2, 2))
++    assertEquals(port.inputTypes.distinct, List(InputType.Document))
++    // the text objects exist before their vector is put
++    assertEquals(fx.backend.puts, 3)
++    assertEquals(fx.backend.violations.toList, Nil)
++
++    val md = stored(fx, "R3").get
++    assertEquals(md.embeddingModel, Some(fx.model))
++    assertEquals(md.templateVersion, Some("researcher-profile@1"))
++    assertEquals(md.text("runId"), Some(Run))
++    assertEquals(md.documentType, Some("researcher-profile"))
++    assertEquals(md.text("researcherId"), Some("R3"))
++    assertEquals(md.textHash, sha(textOf("R3")))
++    assert(
++      md.textS3Uri.startsWith(
++        "s3://test-rag-bucket/semantic-context/run=run-1/researcher-profile-v1/"
++      ),
++      md.textS3Uri
++    )
++    // the pointer leads to the text, and the object's sha256 is the vector's textHash
++    val obj = textObject(fx, "R3").get
++    assertEquals(new String(obj.bytes, StandardCharsets.UTF_8), textOf("R3"))
++    assertEquals(obj.meta.sha256, Some(md.textHash))
++
++    // the ledger: one stage per batch and a run summary
++    val st = fx.stages()
++    assertEquals(
++      st.keySet,
++      Set(
++        "embed#researcher-profile-v1#00001",
++        "embed#researcher-profile-v1#00002",
++        "embed#researcher-profile-v1#00003",
++        "embed#run"
++      )
++    )
++    val b1 = st("embed#researcher-profile-v1#00001")
++    assertEquals(b1.status, RunStatus.Succeeded)
++    assertEquals(b1.attributes.get("embeddingModel"), Some(fx.model))
++    assertEquals(b1.counts("units"), 2L)
++    assertEquals(b1.counts("embedded"), 2L)
++    assertEquals(b1.counts("written"), 2L)
++    assertEquals(b1.counts("tokens"), 20L)
++    assertEquals(b1.counts("retries"), 0L)
++    assertEquals(b1.counts("failures"), 0L)
++    assertEquals(b1.attributes.get("templateVersions"), Some("researcher-profile@1"))
++    val run = st("embed#run")
++    assertEquals(run.status, RunStatus.Succeeded)
++    assertEquals(run.counts("written"), 5L)
++    assertEquals(run.counts("batches"), 3L)
++    assertEquals(run.attributes.get("embeddingModel"), Some(fx.model))
++    assertEquals(o.perIndex(fx.researcherIndex).written, 5L)
++  }
++
++  test("a second identical run makes 0 embedding calls and writes nothing new") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val units = researchers(List("R1", "R2", "R3", "R4", "R5"))
++    val first = fx.run(fx.newPort(), units)
++    val before = fx.objectListing
++    val vectorsBefore = fx.inner.asInstanceOf[fake.InMemoryVectorBackend].count(fx.researcherIndex)
++    val port2 = fx.newPort()
++    val second = fx.run(port2, units)
++    accounted(second)
++    assertEquals(port2.calls, 0)
++    assertEquals(port2.texts, 0L)
++    assertEquals(second.counts.skipped, 5L)
++    assertEquals(second.counts.written, 0L)
++    assertEquals(second.counts.textsWritten, 0L)
++    assertEquals(second.counts.tokens, 0L)
++    assert(second.ok, second.toString)
++    assertEquals(fx.objectListing, before, "no text object, reject file or chunk file is new")
++    assertEquals(
++      fx.inner.asInstanceOf[fake.InMemoryVectorBackend].count(fx.researcherIndex),
++      vectorsBefore
++    )
++    assertEquals(fx.backend.puts, 3, "the second run put no vector")
++    // the same chunk set
++    assertEquals(second.chunkSet.map(_.manifestUri), first.chunkSet.map(_.manifestUri))
++    // the ledger keeps both runs: attempt suffixes, as the loader does
++    val st = fx.stages()
++    assert(st.contains("embed#run") && st.contains("embed#run#attempt2"), st.keySet.toString)
++    assert(st.contains("embed#researcher-profile-v1#00001#attempt2"), st.keySet.toString)
++    assertEquals(st("embed#run#attempt2").counts("skipped"), 5L)
++    // a third run is attempt 3
++    fx.run(fx.newPort(), units)
++    assert(fx.stages().contains("embed#run#attempt3"))
++  }
++
++  // ------------------------------------------------------------------ refusal
++
++  test("a reused key with different text is rejected: not embedded, not overwritten") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val units = researchers(List("R1", "R2"))
++    fx.run(fx.newPort(), units)
++    val storedBefore = stored(fx, "R1").get
++    val textBefore = textObject(fx, "R1").get.bytes.toList
++    val port = fx.newPort()
++    val changed: EmbeddingQueue.Renderer = rec =>
++      if (rec.unit.entityId == "R1")
++        Right(RenderedUnit("CHANGED text", "researcher-profile@2", List("R1")))
++      else defaultRender(rec)
++    val o = fx.run(port, units, changed)
++    accounted(o)
++    assertEquals(o.counts.rejected, 1L)
++    assertEquals(o.counts.skipped, 1L)
++    assertEquals(port.texts, 0L, "neither the changed nor the unchanged unit is embedded")
++    assertEquals(port.calls, 0)
++    assertEquals(stored(fx, "R1"), Some(storedBefore), "the stored vector is unchanged")
++    assertEquals(textObject(fx, "R1").get.bytes.toList, textBefore, "the text object is unchanged")
++    // the first run had no rejects, so the first reject file name is free for this run
++    val lines = fx.rejectLines()
++    assertEquals(lines.size, 1)
++    assertEquals(lines.head("key").str, keyOf("R1"))
++    assertEquals(lines.head("reason").str, "key reused with different text")
++    assert(o.ok, "a unit-level reject is reported in the counts and the file, it is not a failure")
++  }
++
++  test("a reused key with another embedding model is rejected, not embedded") {
++    val shared = new EmbedFixture(batchSize = 2, schemaVersion = 1)
++    val units = researchers(List("R1"))
++    shared.run(shared.newPort(), units)
++    // schemaVersion 2 is another model version string over the same stores
++    val v2 = new EmbedFixture(
++      batchSize = 2,
++      schemaVersion = 2,
++      inner = shared.inner,
++      objects = shared.objects,
++      table = shared.table
++    )
++    assertNotEquals(v2.model, shared.model)
++    val port = v2.newPort()
++    val o = v2.run(port, units)
++    assertEquals(port.calls, 0)
++    assertEquals(o.counts.rejected, 1L)
++    assertEquals(
++      v2.rejectLines().head("reason").str,
++      "key reused with a different embedding model"
++    )
++    assertEquals(stored(shared, "R1").flatMap(_.embeddingModel), Some(shared.model))
++  }
++
++  test("a text object that holds other text for the key is a conflict: rejected, no vector") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val key = "semantic-context/run=run-1/" + fx.researcherIndex + "/" + sha(keyOf("R1")) + ".txt"
++    fx.objects.putIfAbsent(fx.cfg.storage.buckets.rag, key, "other".getBytes("UTF-8"), "seed")
++    val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
++    accounted(o)
++    assertEquals(o.counts.written, 1L)
++    assertEquals(o.counts.rejected, 1L)
++    assertEquals(stored(fx, "R1"), None)
++    assertEquals(
++      new String(objectOfKey(fx, keyOf("R1")).get.bytes, StandardCharsets.UTF_8),
++      "other",
++      "the existing object is not overwritten"
++    )
++    assert(fx.rejectLines().head("reason").str.contains("different text"))
++  }
++
++  // ------------------------------------------------------------------ resume and cap
++
++  test("resume after a partial run embeds only the missing units") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val units = researchers(List("R1", "R2", "R3", "R4"))
++    val broken = fx.newPort()
++    broken.failWhen(_ == 2, EmbeddingFailure.Transient(Some(503), 5, "server error"))
++    val first = fx.run(broken, units)
++    accounted(first)
++    assertEquals(first.counts.written, 2L)
++    assertEquals(first.counts.rejected, 2L)
++    assertEquals(first.counts.failures, 1L)
++    assert(!first.ok)
++    assertEquals(stored(fx, "R3"), None)
++
++    val healthy = fx.newPort()
++    val second = fx.run(healthy, units)
++    accounted(second)
++    assertEquals(healthy.embeddedTexts.sorted, List(textOf("R3"), textOf("R4")))
++    assertEquals(second.counts.skipped, 2L)
++    assertEquals(second.counts.written, 2L)
++    assert(second.ok, second.toString)
++    // the chunk set of the resumed run covers all four units (skipped ones included)
++    assertEquals(second.chunkSet.get.manifest.summary.chunks, 4)
++    assertEquals(first.chunkSet.get.manifest.summary.chunks, 2)
++    assertNotEquals(first.chunkSet.get.manifest.set, second.chunkSet.get.manifest.set)
++  }
++
++  test("the token cap stops embedding, records why, and counts the units not reached") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1, maxTokens = 25L)
++    val units = researchers((1 to 6).map("R" + _))
++    val port = fx.newPort(tokensPerText = 10L)
++    val o = fx.run(port, units)
++    accounted(o)
++    assertEquals(port.calls, 2, "no call once the tokens used (40) reached the cap (25)")
++    assertEquals(o.counts.written, 4L)
++    assertEquals(o.counts.notReached, 2L)
++    assertEquals(o.counts.tokens, 40L)
++    assert(o.stopReason.exists(_.contains("token cap reached")), o.stopReason.toString)
++    assert(!o.ok)
++    val st = fx.stages()
++    val run = st("embed#run")
++    assertEquals(run.status, RunStatus.Failed)
++    assert(run.attributes("stopReason").contains("token cap"), run.attributes.toString)
++    assertEquals(run.counts("notReached"), 2L)
++    val third = st("embed#researcher-profile-v1#00003")
++    assertEquals(third.status, RunStatus.Failed)
++    assertEquals(third.counts("notReached"), 2L)
++    assert(third.error.exists(_.contains("not reached")), third.error.toString)
++
++    // a run with a larger cap resumes: only the two units that were not reached are embedded
++    val fx2 = new EmbedFixture(
++      batchSize = 2,
++      maxConcurrency = 1,
++      maxTokens = 1000L,
++      inner = fx.inner,
++      objects = fx.objects,
++      table = fx.table
++    )
++    val port2 = fx2.newPort()
++    val o2 = fx2.run(port2, units)
++    assertEquals(port2.embeddedTexts.sorted, List(textOf("R5"), textOf("R6")))
++    assertEquals(o2.counts.skipped, 4L)
++    assert(o2.ok, o2.toString)
++  }
++
++  test("a cap of 0 makes no embedding call at all") {
++    val fx = new EmbedFixture(batchSize = 2, maxTokens = 0L)
++    val port = fx.newPort()
++    val o = fx.run(port, researchers(List("R1", "R2", "R3")))
++    accounted(o)
++    assertEquals(port.calls, 0)
++    assertEquals(o.counts.notReached, 3L)
++    assert(o.stopReason.isDefined)
++  }
++
++  test("at most embedding.maxConcurrency embedding calls run at once") {
++    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 2)
++    val port = fx.newPort(delayMillis = 40L)
++    val o = fx.run(port, researchers((1 to 8).map("R" + _)))
++    accounted(o)
++    assertEquals(port.calls, 8)
++    assertEquals(port.maxInFlight, 2)
++    assertEquals(o.counts.written, 8L)
++  }
++
++  test("the run stops after maxConsecutiveFailures failed calls; the rest is not reached") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val port = fx.newPort()
++    port.failWhen(_ => true, EmbeddingFailure.Permanent(Some(401), 1, "unauthorized"))
++    val o = fx.run(port, researchers((1 to 8).map("R" + _)), maxConsecutiveFailures = 2)
++    accounted(o)
++    assertEquals(port.calls, 2)
++    assertEquals(o.counts.failures, 2L)
++    assertEquals(o.counts.rejected, 4L)
++    assertEquals(o.counts.notReached, 4L)
++    assert(
++      o.stopReason.exists(_.contains("2 embedding calls failed in a row")),
++      o.stopReason.toString
++    )
++    assert(o.stopReason.exists(_.contains("http 401")), o.stopReason.toString)
++  }
++
++  // ------------------------------------------------------------------ rejects
++
++  test("a rejected vector (invalid metadata) is listed, counted, not embedded and not written") {
++    val fx = new EmbedFixture(batchSize = 3)
++    val long = "w" * 300
++    val lines = List(
++      unitLine("researcher-profile", "R1"),
++      unitLine("researcher-profile", "R2", extra = "\"workId\":\"" + long + "\","),
++      unitLine("researcher-profile", "R3")
++    )
++    val port = fx.newPort()
++    val o = fx.run(port, writeUnits(tmp(), "researcher-profile", lines))
++    accounted(o)
++    assertEquals(o.counts.written, 2L)
++    assertEquals(o.counts.rejected, 1L)
++    assertEquals(
++      port.texts,
++      2L,
++      "the invalid unit is checked before embedding, so it costs no tokens"
++    )
++    assertEquals(textObject(fx, "R2"), None, "and no text object is left behind")
++    assertEquals(stored(fx, "R2"), None)
++    val rejected = fx.rejectLines()
++    assertEquals(rejected.size, 1)
++    assertEquals(rejected.head("key").str, keyOf("R2"))
++    assert(rejected.head("reason").str.contains("over 256"), rejected.head.toString)
++    assertEquals(
++      o.rejectedUri,
++      Some("s3://test-reports-bucket/reports/run=run-1/rejected-vectors.jsonl")
++    )
++    // the same input again: no embedding call, and the same reject file is not written twice
++    val before = fx.objectListing
++    val again = fx.newPort()
++    fx.run(again, writeUnits(tmp(), "researcher-profile", lines))
++    assertEquals(again.calls, 0)
++    assertEquals(fx.objectListing, before)
++  }
++
++  test("a vector put that fails is rejected and counted as a failure (the store's own check)") {
++    final class FailingPut extends fake.InMemoryVectorBackend {
++      override def putVectors(index: String, batch: Seq[VectorRecord]): Unit =
++        throw new java.io.IOException("disk full: Profile of R1")
++    }
++    val fx = new EmbedFixture(batchSize = 2, inner = new FailingPut)
++    val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
++    accounted(o)
++    assertEquals(o.counts.written, 0L)
++    assertEquals(o.counts.rejected, 2L)
++    assertEquals(o.counts.failures, 0L, "the store reports it as a reject with its reason")
++    assert(fx.rejectLines().forall(_("reason").str.contains("non-transient failure in put")))
++    assert(!fx.rejectLines().exists(_.toString.contains("Profile of")))
++    assertEquals(o.chunkSet, None)
++  }
++
++  test("a malformed line is rejected with its line number and never dropped") {
++    val fx = new EmbedFixture(batchSize = 4)
++    val lines = List(
++      unitLine("researcher-profile", "R1"),
++      "{this is not json",
++      unitLine("researcher-profile", "R2"),
++      """{"documentType":"nope","entityId":"x","window":"all"}""",
++      ""
++    )
++    val o = fx.run(fx.newPort(), writeUnits(tmp(), "researcher-profile", lines))
++    accounted(o)
++    assertEquals(o.counts.units, 4L)
++    assertEquals(o.counts.written, 2L)
++    assertEquals(o.counts.rejected, 2L)
++    val rej = fx.rejectLines()
++    assertEquals(
++      rej.map(_("key").str),
++      List("researcher-profile.jsonl:2", "researcher-profile.jsonl:4")
++    )
++    assert(rej.head("reason").str.contains("line 2"), rej.head.toString)
++    assert(rej(1)("reason").str.contains("unknown documentType nope"), rej(1).toString)
++    assertEquals(o.perIndex("(malformed)").rejected, 2L)
++  }
++
++  test("the renderer's refusal, a renderer that throws, and another run's unit are rejected") {
++    val fx = new EmbedFixture(batchSize = 5)
++    val lines = List(
++      unitLine("researcher-profile", "R1"),
++      unitLine("researcher-profile", "R2"),
++      unitLine("researcher-profile", "R3"),
++      unitLine("researcher-profile", "R4", runId = Some("other-run")),
++      unitLine("researcher-profile", "R5")
++    )
++    val render: EmbeddingQueue.Renderer = rec =>
++      rec.unit.entityId match {
++        case "R2" => Left("no profile for this unit")
++        case "R3" => throw new IllegalStateException("secret text should not be recorded")
++        case "R5" => Right(RenderedUnit("text", "  ", Nil))
++        case _    => defaultRender(rec)
++      }
++    val o = fx.run(fx.newPort(), writeUnits(tmp(), "researcher-profile", lines), render)
++    accounted(o)
++    assertEquals(o.counts.written, 1L)
++    assertEquals(o.counts.rejected, 4L)
++    assertEquals(o.counts.rendered, 1L, "only R1 passed the renderer")
++    val reasons = fx.rejectLines().map(r => r("key").str -> r("reason").str).toMap
++    assertEquals(reasons(keyOf("R2")), "renderer refused the unit: no profile for this unit")
++    assertEquals(reasons(keyOf("R3")), "renderer failed (IllegalStateException)")
++    assertEquals(reasons(keyOf("R4")), "unit runId differs from the run")
++    assertEquals(reasons(keyOf("R5")), "renderer returned no templateVersion")
++    assert(!fx.rejectLines().exists(_.toString.contains("secret text")))
++  }
++
++  test("a later run with other rejects writes its own reject file; the first is never replaced") {
++    val fx = new EmbedFixture(batchSize = 4)
++    val units = researchers(List("R1", "R2"))
++    def refusing(id: String): EmbeddingQueue.Renderer =
++      rec => if (rec.unit.entityId == id) Left("refused") else defaultRender(rec)
++    fx.run(fx.newPort(), units, refusing("R1"))
++    val first = fx.rejectLines()
++    assertEquals(first.map(_("key").str), List(keyOf("R1")))
++    fx.run(fx.newPort(), units, refusing("R2"))
++    assertEquals(
++      fx.rejectLines().map(_("key").str),
++      List(keyOf("R1")),
++      "the first file is unchanged"
++    )
++    assertEquals(
++      fx.rejectLines(name = "rejected-vectors-attempt2.jsonl").map(_("key").str),
++      List(keyOf("R2"))
++    )
++  }
++
++  test("a repeated key in the input is rejected, never embedded twice") {
++    val fx = new EmbedFixture(batchSize = 4)
++    val lines = List(
++      unitLine("researcher-profile", "R1"),
++      unitLine("researcher-profile", "R1"),
++      unitLine("researcher-profile", "R1", fields = """{"n":2}"""),
++      unitLine("researcher-profile", "R2")
++    )
++    val port = fx.newPort()
++    val o = fx.run(port, writeUnits(tmp(), "researcher-profile", lines))
++    accounted(o)
++    assertEquals(port.texts, 2L)
++    assertEquals(o.counts.written, 2L)
++    assertEquals(o.counts.rejected, 2L)
++    assertEquals(
++      fx.rejectLines().map(_("reason").str),
++      List(
++        "duplicate key in the input (same text)",
++        "duplicate key in the input with different text"
++      )
++    )
++  }
++
++  test("an answer with the wrong count or another model version is a failure, not vectors") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val port = fx.newPort()
++    port.answerWith(_ == 1)(_ =>
++      Right(EmbeddingResult(Vector(Vector.fill(4)(1f)), fx.model, 10L, 1))
++    )
++    val o = fx.run(port, researchers(List("R1", "R2")))
++    accounted(o)
++    assertEquals(o.counts.failures, 1L)
++    assertEquals(o.counts.written, 0L)
++    assertEquals(o.counts.tokens, 10L, "billed tokens count even for an unusable answer")
++    assert(fx.rejectLines().head("reason").str.contains("vector count differs"))
++
++    val fx2 = new EmbedFixture(batchSize = 2)
++    val port2 = fx2.newPort()
++    port2.answerWith(_ => true)(ts =>
++      Right(EmbeddingResult(ts.map(_ => Vector.fill(4)(1f)).toVector, "some-other-model@1", 10L, 1))
++    )
++    val o2 = fx2.run(port2, researchers(List("R1", "R2")))
++    assertEquals(o2.counts.written, 0L)
++    assert(fx2.rejectLines().head("reason").str.contains("model version differs"))
++  }
++
++  test("a port that throws is a permanent failure and its message is not recorded") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val port = new EmbeddingPort {
++      def embed(texts: Seq[String], inputType: InputType) =
++        throw new RuntimeException("body: " + texts.head)
++    }
++    val o = fx.run(port, researchers(List("R1", "R2")))
++    assertEquals(o.counts.failures, 1L)
++    val all = fx.stages().values.flatMap(r => r.error.toList ++ r.attributes.values).mkString(" ")
++    assert(!all.contains("Profile of"), all)
++    assert(!fx.rejectLines().exists(_.toString.contains("Profile of")))
++  }
++
++  // ------------------------------------------------------------------ retries and leaks
++
++  test("retries and failures are counted in the ledger") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val port = fx.newPort()
++    port.respond = (n, ts) =>
++      if (n == 1)
++        Some(Right(EmbeddingResult(ts.toVector.map(port.vectorOf), fx.model, 20L, 3)))
++      else if (n == 2) Some(Left(EmbeddingFailure.Transient(Some(503), 5, "server error")))
++      else None
++    val o = fx.run(port, researchers(List("R1", "R2", "R3", "R4", "R5")))
++    accounted(o)
++    val st = fx.stages()
++    val b1 = st("embed#researcher-profile-v1#00001")
++    assertEquals(b1.status, RunStatus.Succeeded)
++    assertEquals(b1.counts("retries"), 2L)
++    val b2 = st("embed#researcher-profile-v1#00002")
++    assertEquals(b2.status, RunStatus.Failed)
++    assertEquals(b2.counts("retries"), 4L)
++    assertEquals(b2.counts("failures"), 1L)
++    assertEquals(b2.counts("rejected"), 2L)
++    assertEquals(
++      b2.error,
++      Some("transient embedding failure, http 503, 5 attempt(s): server error")
++    )
++    assertEquals(st("embed#run").counts("retries"), 6L)
++    assertEquals(o.counts.retries, 6L)
++    assert(fx.rejectLines().exists(_("reason").str.startsWith("embedding failed: transient")))
++  }
++
++  test("no text and no vector key appears in a log line, a ledger value or a problem") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val port = fx.newPort()
++    port.failWhen(_ == 2, EmbeddingFailure.Permanent(Some(400), 1, "bad request"))
++    val lines = List(
++      unitLine("researcher-profile", "R1"),
++      unitLine("researcher-profile", "R2"),
++      unitLine("researcher-profile", "R3"),
++      unitLine("researcher-profile", "R4", extra = "\"workId\":\"" + ("w" * 300) + "\",")
++    )
++    val o = fx.run(port, writeUnits(tmp(), "researcher-profile", lines))
++    val records = fx.ledger.stages(Run, 500)
++    val strings = records.flatMap(r =>
++      List(r.runId, r.stage) ++ r.error.toList ++ r.attributes.values ++ r.attributes.keys ++
++        r.counts.keys
++    ) ++ fx.logs ++ o.problems ++ o.stopReason.toList
++    val leaks = strings.filter(s => s.contains("Profile of") || s.contains("researcher-profile:R"))
++    assertEquals(leaks, Nil)
++    assert(fx.logs.nonEmpty)
++  }
++
++  test("a missing units location fails the run stage and is reported") {
++    val fx = new EmbedFixture()
++    intercept[MalformedItem](fx.run(fx.newPort(), tmp()))
++    assertEquals(fx.stages()("embed#run").status, RunStatus.Failed)
++  }
++
++  test("units of several document types go to their own indexes, in batches per index") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val dir = tmp()
++    writeUnits(
++      dir,
++      "researcher-profile",
++      List("R1", "R2", "R3").map(unitLine("researcher-profile", _))
++    )
++    writeUnits(
++      dir,
++      "collaboration-community",
++      List("C1", "C2").map(unitLine("collaboration-community", _, extra = "\"communityId\":\"c\","))
++    )
++    val port = fx.newPort()
++    val render: EmbeddingQueue.Renderer =
++      rec => Right(RenderedUnit("t " + rec.unit.vectorKey, "v@1", List("R1", "R2")))
++    val o = fx.run(port, dir, render)
++    accounted(o)
++    assertEquals(o.perIndex(fx.cfg.storage.vectorIndexes.researcherProfile).written, 3L)
++    assertEquals(o.perIndex(fx.cfg.storage.vectorIndexes.community).written, 2L)
++    val st = fx.stages().keySet
++    assert(st.contains("embed#collaboration-community-v1#00001"), st.toString)
++    assert(st.contains("embed#researcher-profile-v1#00002"), st.toString)
++    assertEquals(port.calls, 3)
++  }
++
++  test("the embedding queue refuses vectors without a templateVersion of its renderer") {
++    val fx = new EmbedFixture(batchSize = 2)
++    val render: EmbeddingQueue.Renderer =
++      rec => Right(RenderedUnit("x " + rec.unit.entityId, "", Nil))
++    val port = fx.newPort()
++    val o = fx.run(port, researchers(List("R1")), render)
++    assertEquals(port.calls, 0)
++    assertEquals(o.counts.rejected, 1L)
++  }
++
++  test("a FakeEmbeddingPort counts calls and texts, and equal texts give equal vectors") {
++    val p = new FakeEmbeddingPort(4, "m", 7L)
++    val r = p.embed(List("a", "b", "a"), InputType.Query).toOption.get
++    assertEquals(p.calls, 1)
++    assertEquals(p.texts, 3L)
++    assertEquals(r.tokens, 21L)
++    assertEquals(r.vectors(0), r.vectors(2))
++    assertNotEquals(r.vectors(0), r.vectors(1))
++    assertEquals(p.inputTypes, List(InputType.Query))
++  }
++
++  test("EmbeddingFailure.describe holds kind, status, attempts and reason only") {
++    assertEquals(
++      EmbeddingFailure.Permanent(Some(400), 1, "bad request").describe,
++      "permanent embedding failure, http 400, 1 attempt(s): bad request"
++    )
++    assertEquals(
++      EmbeddingFailure.Transient(None, 4, "timeout").describe,
++      "transient embedding failure, 4 attempt(s): timeout"
++    )
++    assert(EmbeddingFailure.Transient(None, 4, "timeout").isTransient)
++    assert(!EmbeddingFailure.Permanent(None, 1, "x").isTransient)
++    assertEquals(InputType.parse("query"), InputType.Query)
++    intercept[MalformedItem](InputType.parse("other"))
++  }
++
++  test("units are read from a directory or one file, streamed, with line numbers") {
++    val dir = tmp()
++    writeUnits(dir, "researcher-profile", List(unitLine("researcher-profile", "R1"), "{bad"))
++    writeUnits(dir, "collaboration-community", List(unitLine("collaboration-community", "C1")))
++    val src = new fake.UriFileSource(new fake.InMemoryObjectStore)
++    val seen = scala.collection.mutable.ListBuffer.empty[String]
++    SemanticUnitReader.stream(src, dir.toString) {
++      case Right(r) => seen += ("ok " + r.source.file + ":" + r.source.line + " " + r.unit.entityId)
++      case Left(b)  => seen += ("bad " + b.file + ":" + b.line)
++    }
++    assertEquals(
++      seen.toList,
++      List(
++        "ok collaboration-community.jsonl:1 C1",
++        "ok researcher-profile.jsonl:1 R1",
++        "bad researcher-profile.jsonl:2"
++      )
++    )
++    val one = scala.collection.mutable.ListBuffer.empty[String]
++    SemanticUnitReader.stream(src, dir.resolve("researcher-profile.jsonl").toString)(x =>
++      one += x.fold(_ => "bad", _ => "ok")
++    )
++    assertEquals(one.toList, List("ok", "bad"))
++    intercept[MalformedItem](SemanticUnitReader.stream(src, tmp().toString)(_ => ()))
++  }
++
++  test("parseRecord hands the renderer fields and top-level values; parse is unchanged") {
++    val line = unitLine("researcher-profile", "R1", fields = """{"n":3,"name":"A"}""")
++    val rec = SemanticUnit.parseRecord(line, UnitSource("f.jsonl", 9))
++    assertEquals(rec.fields("n").num, 3.0)
++    assertEquals(rec.fields("name").str, "A")
++    assertEquals(rec.runId, Some(Run))
++    assertEquals(rec.graphVersion, Some("g1"))
++    assertEquals(rec.metricVersion, Some("m1"))
++    assertEquals(rec.source, UnitSource("f.jsonl", 9))
++    assertEquals(rec.unit, SemanticUnit.parse(line))
++    val noFields = SemanticUnit.parseRecord(
++      """{"documentType":"paper-abstract","entityId":"w","window":"all"}"""
++    )
++    assertEquals(noFields.fields.value.size, 0)
++    assertEquals(noFields.runId, None)
++    intercept[MalformedItem](
++      SemanticUnit.parseRecord(
++        """{"documentType":"paper-abstract","entityId":"w","window":"all","fields":[1]}"""
++      )
++    )
++    // Phase 7 callers: parse still accepts a unit whose fields value is not an object
++    SemanticUnit.parse(
++      """{"documentType":"paper-abstract","entityId":"w","window":"all","fields":[1]}"""
++    )
++  }
++
++  test("VectorStore.getMetadata reads existing keys in getVectors-sized batches with retry") {
++    final class Counting extends fake.InMemoryVectorBackend {
++      var gets = 0
++      var failFirst = true
++      override def getVectors(index: String, keys: Seq[String]) = {
++        gets += 1
++        if (failFirst) { failFirst = false; throw new java.io.IOException("transient") }
++        super.getVectors(index, keys)
++      }
++    }
++    val backend = new Counting
++    val store = new BackedVectorStore(
++      backend,
++      Set("researcher-profile-v1"),
++      new VectorValidator(4),
++      500,
++      2,
++      TestRetry.policy(new RecordingSleeper, 3),
++      _.isInstanceOf[java.io.IOException]
++    )
++    def rec(id: String) = VectorRecord(
++      keyOf(id),
++      Vector(1f, 0f, 0f, 0f),
++      VectorMetadata(
++        Map(
++          "documentType" -> MetaValue.Text("researcher-profile"),
++          "runId" -> MetaValue.Text(Run),
++          "embeddingModel" -> MetaValue.Text("m"),
++          "templateVersion" -> MetaValue.Text("researcher-profile@1")
++        ),
++        "s3://b/k" + id,
++        "h" + id
++      )
++    )
++    assertEquals(store.put("researcher-profile-v1", List(rec("A"), rec("B")), None).written.size, 2)
++    backend.gets = 0
++    val got =
++      store.getMetadata("researcher-profile-v1", List("A", "B", "C", "D", "E").map(keyOf))
++    assertEquals(got.keySet, Set(keyOf("A"), keyOf("B")))
++    assertEquals(got(keyOf("A")).templateVersion, Some("researcher-profile@1"))
++    assertEquals(backend.gets, 3, "5 keys in batches of 2")
++    intercept[MalformedItem](store.getMetadata("no-such-index", List("x")))
++    // a failure the retries do not clear is thrown, never read as "absent"
++    val dead = new BackedVectorStore(
++      new fake.InMemoryVectorBackend {
++        override def getVectors(index: String, keys: Seq[String]) =
++          throw new java.io.IOException("x")
++      },
++      Set("researcher-profile-v1"),
++      new VectorValidator(4),
++      500,
++      2,
++      TestRetry.policy(new RecordingSleeper, 2),
++      _ => true
++    )
++    intercept[RetriesExhausted](dead.getMetadata("researcher-profile-v1", List("k")))
++  }
++
++  test("templateVersion is a filterable text key, and not required for Phase 7 vectors") {
++    assert(VectorMetadata.TextKeys.contains("templateVersion"))
++    assert(!VectorMetadata.Required.contains("templateVersion"))
++    assert(!VectorMetadata.NonFilterable.contains("templateVersion"))
++    val v = new VectorValidator(4)
++    val md = VectorMetadata(
++      Map(
++        "documentType" -> MetaValue.Text("researcher-profile"),
++        "runId" -> MetaValue.Text(Run),
++        "embeddingModel" -> MetaValue.Text("m"),
++        "templateVersion" -> MetaValue.Text("researcher-profile@1")
++      ),
++      "s3://b/k",
++      "h"
++    )
++    assertEquals(v.problems(VectorRecord(keyOf("A"), Vector(1f, 0f, 0f, 0f), md)), Nil)
++    assertEquals(v.filterProblems(MetaFilter.Eq("templateVersion", MetaValue.Text("x"))), Nil)
++  }
++
++  test("an empty units file is a run of zero units and writes no object") {
++    val fx = new EmbedFixture()
++    val o = fx.run(fx.newPort(), writeUnits(tmp(), "researcher-profile", Nil))
++    assertEquals(o.counts.units, 0L)
++    assert(o.ok)
++    assertEquals(o.chunkSet, None)
++    assertEquals(fx.objectListing, Nil)
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala	2026-11-21 00:28:54.682680590 -0600
+@@ -0,0 +1,181 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.ScholarChainConfig
++import org.scholarchain.storage.fake.{
++  FakeEmbeddingPort,
++  InMemoryItemTable,
++  InMemoryObjectStore,
++  InMemoryVectorBackend,
++  UriFileSource
++}
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import java.time.Instant
++import scala.collection.mutable.ListBuffer
++
++/** A vector backend that notes a vector whose text object does not exist yet when it is put (the
++  * text objects must be written first).
++  */
++final class TextFirstBackend(inner: VectorIndexBackend, objects: ObjectStore)
++    extends VectorIndexBackend {
++  val violations: ListBuffer[String] = ListBuffer.empty
++  var puts = 0
++
++  def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] =
++    inner.getVectors(index, keys)
++
++  def putVectors(index: String, batch: Seq[VectorRecord]): Unit = {
++    puts += 1
++    batch.foreach { v =>
++      val rest = v.metadata.textS3Uri.drop("s3://".length)
++      val bucket = rest.takeWhile(_ != '/')
++      val key = rest.drop(bucket.length + 1)
++      if (objects.head(bucket, key).isEmpty) violations += v.key
++    }
++    inner.putVectors(index, batch)
++  }
++
++  def query(index: String, v: IndexedSeq[Float], k: Int, f: Option[MetaFilter]): List[VectorHit] =
++    inner.query(index, v, k, f)
++}
++
++/** Everything the embedding queue tests share: the fake stores and ledger, and the units writer.
++  * Placeholder names only. One `EmbedFixture` can run the queue more than once (a second run, a
++  * resume), over the same stores.
++  */
++final class EmbedFixture(
++    val batchSize: Int = 2,
++    val maxConcurrency: Int = 2,
++    val maxTokens: Long = 5000000L,
++    val maxSupport: Int = 50,
++    val schemaVersion: Int = 1,
++    val inner: VectorIndexBackend = new InMemoryVectorBackend(),
++    val objects: InMemoryObjectStore = new InMemoryObjectStore,
++    val table: ItemTable = new InMemoryItemTable(TableSchemas.RunLedger, 25)
++) {
++  import EmbedFixture._
++
++  val cfg: ScholarChainConfig = {
++    val base = TestConfig.cfg
++    base.copy(
++      embedding = base.embedding.copy(
++        batchSize = batchSize,
++        maxConcurrency = maxConcurrency,
++        maxTokensPerRun = maxTokens,
++        maxSupportEdges = maxSupport,
++        schemaVersion = schemaVersion
++      )
++    )
++  }
++
++  val backend = new TextFirstBackend(inner, objects)
++  val store = new BackedVectorStore(
++    backend,
++    VectorIndexNames.all(cfg.storage.vectorIndexes),
++    new VectorValidator(cfg.embedding.dimension),
++    cfg.storage.batch.s3VectorsPut,
++    cfg.storage.batch.getVectors,
++    TestRetry.policy(new RecordingSleeper),
++    _ => false
++  )
++  val ledger = new TableRunLedger(table, () => Instant.parse("2026-11-21T00:00:00Z"))
++  val logs: ListBuffer[String] = ListBuffer.empty
++  val model: String = cfg.embedding.modelVersion
++  val researcherIndex: String = cfg.storage.vectorIndexes.researcherProfile
++
++  def newPort(tokensPerText: Long = 10L, delayMillis: Long = 0L): FakeEmbeddingPort =
++    new FakeEmbeddingPort(cfg.embedding.dimension, model, tokensPerText, delayMillis)
++
++  def queue(
++      port: EmbeddingPort,
++      render: EmbeddingQueue.Renderer = defaultRender
++  ): EmbeddingQueue =
++    new EmbeddingQueue(
++      cfg,
++      objects,
++      new UriFileSource(objects),
++      store,
++      ledger,
++      port,
++      render,
++      logs += _
++    )
++
++  def run(
++      port: EmbeddingPort,
++      units: Path,
++      render: EmbeddingQueue.Renderer = defaultRender,
++      runId: String = Run,
++      maxConsecutiveFailures: Int = 3
++  ): EmbedOutcome =
++    queue(port, render).run(
++      EmbedOptions(runId, units.toAbsolutePath.toString, maxConsecutiveFailures)
++    )
++
++  def stages(runId: String = Run): Map[String, LedgerRecord] =
++    ledger.stages(runId, 500).map(r => r.stage -> r).toMap
++
++  /** Every (bucket, key, size) the object store holds, in a stable order. */
++  def objectListing: List[(String, Long)] =
++    cfg.storage.buckets.productIterator
++      .collect { case b: String => b }
++      .toList
++      .distinct
++      .flatMap(b => objects.list(b, "", Int.MaxValue).map(e => (b + "/" + e.key, e.sizeBytes)))
++      .sorted
++
++  def rejectLines(runId: String = Run, name: String = "rejected-vectors.jsonl"): List[ujson.Value] =
++    objects
++      .get(cfg.storage.buckets.reports, "reports/run=" + runId.replace(':', '-') + "/" + name)
++      .map(o => new String(o.bytes, StandardCharsets.UTF_8).linesIterator.toList.map(ujson.read(_)))
++      .getOrElse(Nil)
++}
++
++object EmbedFixture {
++  val Run = "run-1"
++
++  def tmp(): Path = Files.createTempDirectory("embed-queue-")
++
++  /** One line of `semantic-units/<documentType>.jsonl`. */
++  def unitLine(
++      docType: String,
++      id: String,
++      runId: Option[String] = Some(Run),
++      fields: String = """{"n":1}""",
++      extra: String = ""
++  ): String =
++    "{\"documentType\":\"" + docType + "\",\"entityId\":\"" + id + "\",\"window\":\"all\"," +
++      "\"windowStartYear\":1,\"windowEndYear\":9999," +
++      (if (docType == "researcher-profile") "\"researcherId\":\"" + id + "\"," else "") +
++      runId.map(r => "\"runId\":\"" + r + "\",").getOrElse("") +
++      "\"graphVersion\":\"g1\",\"metricVersion\":\"m1\"," + extra + "\"fields\":" + fields + "}"
++
++  /** Writes `<dir>/<docType>.jsonl` and returns `dir`. */
++  def writeUnits(dir: Path, docType: String, lines: Seq[String]): Path = {
++    Files.write(
++      dir.resolve(docType + ".jsonl"),
++      lines.mkString("", "\n", "\n").getBytes(StandardCharsets.UTF_8)
++    )
++    dir
++  }
++
++  def researchers(ids: Seq[String], runId: Option[String] = Some(Run)): Path =
++    writeUnits(tmp(), "researcher-profile", ids.map(unitLine("researcher-profile", _, runId)))
++
++  /** The text of a unit under [[defaultRender]]. */
++  def textOf(id: String): String = "Profile of " + id + ", n=1"
++
++  /** Deterministic renderer: the text from `fields`, a fixed template version, support = the unit.
++    */
++  val defaultRender: EmbeddingQueue.Renderer = rec =>
++    Right(
++      RenderedUnit(
++        "Profile of " + rec.unit.entityId + ", n=" + rec.fields("n").num.toInt,
++        "researcher-profile@1",
++        List(rec.unit.entityId)
++      )
++    )
++
++  def keyOf(id: String): String = "researcher-profile:" + id + ":all"
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala	2026-11-21 00:28:54.682087513 -0600
+@@ -0,0 +1,148 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.fake.{FileVectorBackend, InMemoryVectorBackend}
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.Files
++
++class FileVectorBackendSpec extends munit.FunSuite {
++  import MetaValue._
++
++  private val Index = "researcher-profile-v1"
++
++  private def md(hash: String, extra: Map[String, MetaValue] = Map.empty): VectorMetadata =
++    VectorMetadata(
++      Map[String, MetaValue](
++        "documentType" -> Text("researcher-profile"),
++        "runId" -> Text("run-1"),
++        "embeddingModel" -> Text("m@4:float:v1"),
++        "templateVersion" -> Text("researcher-profile@1"),
++        "windowStartYear" -> Whole(1),
++        "windowEndYear" -> Whole(9999)
++      ) ++ extra,
++      "s3://rag/semantic-context/" + hash + ".txt",
++      hash
++    )
++
++  private def rec(id: String, e: Seq[Float], hash: String = "h"): VectorRecord =
++    VectorRecord("researcher-profile:" + id + ":all", e.toVector, md(hash + id))
++
++  private val records = List(
++    rec("a", List(1f, 0f, 0f, 0f)),
++    rec("b", List(0.9f, 0.1f, 0f, 0f)),
++    rec("c", List(0f, 1f, 0f, 0f)),
++    rec("d", List(0.1f, 0.2f, 0.3f, 0.123456789f))
++  )
++
++  test("vectors persist across instances over the same directory") {
++    val dir = Files.createTempDirectory("filevectors-")
++    val first = new FileVectorBackend(dir)
++    first.putVectors(Index, records.take(2))
++    first.putVectors(Index, records.drop(2))
++    assertEquals(first.count(Index), 4)
++
++    val second = FileVectorBackend.open(dir)
++    assertEquals(second.count(Index), 4)
++    val keys = records.map(_.key)
++    val got = second.getVectors(Index, keys :+ "researcher-profile:zz:all")
++    assertEquals(got.keySet, keys.toSet)
++    assertEquals(got(keys(0)), records(0).metadata)
++    assertEquals(got(keys(3)).filterable("windowEndYear"), Whole(9999))
++    assertEquals(got(keys(3)).templateVersion, Some("researcher-profile@1"))
++    // the embedding reads back exactly
++    val hit = second.query(Index, records(3).embedding, 1, None).head
++    assertEquals(hit.key, keys(3))
++    assert(hit.distance < 1e-6f, hit.distance.toString)
++    assert(Files.exists(dir.resolve("vectors").resolve(Index + ".jsonl")))
++  }
++
++  test("a later put of a key overwrites it, as the service does, and that survives a reopen") {
++    val dir = Files.createTempDirectory("filevectors-")
++    val a = new FileVectorBackend(dir)
++    a.putVectors(Index, List(rec("a", List(1f, 0f, 0f, 0f), "old")))
++    a.putVectors(Index, List(rec("a", List(0f, 1f, 0f, 0f), "new")))
++    assertEquals(a.count(Index), 1)
++    val b = new FileVectorBackend(dir)
++    assertEquals(b.count(Index), 1)
++    assertEquals(b.getVectors(Index, List("researcher-profile:a:all")).head._2.textHash, "newa")
++  }
++
++  test(
++    "query gives the same answers as the in-memory fake: cosine distance, ties by key, filters"
++  ) {
++    val mem = new InMemoryVectorBackend()
++    val file = new FileVectorBackend(Files.createTempDirectory("filevectors-"))
++    val all = records :+ rec("e", List(1f, 0f, 0f, 0f))
++    mem.putVectors(Index, all)
++    file.putVectors(Index, all)
++    val q = Vector(1f, 0.05f, 0f, 0f)
++    val filters = List(
++      None,
++      Some(MetaFilter.Eq("documentType", Text("researcher-profile"))),
++      Some(MetaFilter.In("researcherId", List(Text("a")))),
++      Some(MetaFilter.Range("windowStartYear", Some(1L), Some(5L))),
++      Some(MetaFilter.Range("windowStartYear", Some(2L), None)),
++      Some(
++        MetaFilter.And(
++          List(
++            MetaFilter.Eq("templateVersion", Text("researcher-profile@1")),
++            MetaFilter.Range("windowEndYear", None, Some(9999L))
++          )
++        )
++      )
++    )
++    filters.foreach { f =>
++      assertEquals(file.query(Index, q, 10, f), mem.query(Index, q, 10, f), f.toString)
++    }
++    assertEquals(file.query(Index, q, 2, None).size, 2)
++    // equal distances are ordered by key
++    assertEquals(
++      file.query(Index, Vector(1f, 0f, 0f, 0f), 5, None).take(2).map(_.key),
++      List("researcher-profile:a:all", "researcher-profile:e:all")
++    )
++  }
++
++  test("the batch limit and a safe index name are enforced like the other backends") {
++    val dir = Files.createTempDirectory("filevectors-")
++    val small = new FileVectorBackend(dir, maxBatchVectors = 2)
++    intercept[IllegalArgumentException](small.putVectors(Index, records.take(3)))
++    intercept[IllegalArgumentException](small.putVectors(Index, Nil))
++    assertEquals(small.count(Index), 0, "a refused batch writes nothing")
++    intercept[MalformedItem](small.getVectors("../escape", List("k")))
++    intercept[MalformedItem](small.putVectors(".hidden", records.take(1)))
++    assert(!Files.exists(dir.resolve("escape.jsonl")))
++  }
++
++  test("an unknown index is empty, and a corrupt file is refused with its line number") {
++    val dir = Files.createTempDirectory("filevectors-")
++    val b = new FileVectorBackend(dir)
++    assertEquals(b.getVectors("collaboration-path-v1", List("k")), Map.empty)
++    assertEquals(b.query("collaboration-path-v1", Vector(1f, 0f, 0f, 0f), 3, None), Nil)
++    Files.createDirectories(dir.resolve("vectors"))
++    Files.write(
++      dir.resolve("vectors").resolve("paper-abstract-v1.jsonl"),
++      "{not json\n".getBytes(StandardCharsets.UTF_8)
++    )
++    val e = intercept[MalformedItem](new FileVectorBackend(dir).count("paper-abstract-v1"))
++    assert(e.getMessage.contains("line 1"), e.getMessage)
++  }
++
++  test("a BackedVectorStore over the file backend skips on a second process") {
++    val dir = Files.createTempDirectory("filevectors-")
++    def store() = new BackedVectorStore(
++      new FileVectorBackend(dir),
++      Set(Index),
++      new VectorValidator(4),
++      500,
++      100,
++      TestRetry.policy(new RecordingSleeper),
++      _ => false
++    )
++    assertEquals(store().put(Index, records, None).written.size, 4)
++    val again = store().put(Index, records, None)
++    assertEquals(again.skipped.size, 4)
++    assertEquals(again.written, Nil)
++    val reuse = store().put(Index, List(rec("a", List(1f, 0f, 0f, 0f), "different")), None)
++    assertEquals(reuse.rejected.map(_.reason), List("key reused with different text"))
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala	2026-11-20 22:02:53.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala	2026-11-21 00:26:01.186634653 -0600
+@@ -15,6 +15,7 @@
+   FakeGraphLoader,
+   FileGraph,
+   FileItemTable,
++  FileVectorBackend,
+   FileObjectStore,
+   InMemoryGraph,
+   InMemoryItemTable,
+@@ -127,9 +128,9 @@
+ object FakeStoreHarness {
+   val Dim = 4
+ 
+-  private def vectorStore(): VectorStore =
++  private def vectorStore(backend: VectorIndexBackend = new InMemoryVectorBackend): VectorStore =
+     new BackedVectorStore(
+-      new InMemoryVectorBackend,
++      backend,
+       Set("researcher-profile-v1"),
+       new VectorValidator(Dim),
+       VectorLimits.MaxBatchVectors,
+@@ -160,7 +161,7 @@
+         .toMap,
+       graph.loader,
+       graph.reader,
+-      vectorStore()
++      vectorStore(new FileVectorBackend(dir))
+     )
+   }
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c189ed6-da2c-4fca-abeb-29c5eeccfc42/scratchpad/pre/tree/modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala	2026-11-21 00:28:54.681229675 -0600
+@@ -0,0 +1,484 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{ConfigLoader, ScholarChainConfig}
++import org.scholarchain.storage.fake.{
++  Csv,
++  FakeEmbeddingPort,
++  FileVectorBackend,
++  GremlinCsv,
++  InMemoryObjectStore,
++  UriFileSource
++}
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import scala.collection.mutable.ListBuffer
++import scala.jdk.CollectionConverters._
++
++class TextChunkSpec extends munit.FunSuite {
++  import EmbedFixture.{tmp, unitLine, writeUnits}
++
++  private val Model = "m@4:float:v1"
++
++  private def row(key: String, support: List[String], doc: String = "researcher-profile") =
++    ChunkRow(key, doc, "s3://b/" + key, "hash-" + key, Model, "researcher-profile@1", support)
++
++  private def text(b: Array[Byte]): String = new String(b, StandardCharsets.UTF_8)
++
++  // ------------------------------------------------------------------ the CSV
++
++  test("TextChunk vertices are all (single); SUPPORTED_BY edges have no array and no cardinality") {
++    val built = TextChunks.build(
++      List(row("k1", List("R1", "W1")), row("k2", List("R2"))),
++      "run-1",
++      50
++    )
++    val vertices = Csv.rows(text(built.vertexCsv))
++    val header = GremlinCsv.parseHeader(vertices.head)
++    // the same checks the file-backed graph makes: strict (single) on vertices, none on edges
++    GremlinCsv.validateHeader(header, GraphLoadKind.Vertices, "v", strictSingle = true)
++    assertEquals(
++      header.filterNot(_.system).map(c => c.name -> c.single),
++      List(
++        "textS3Uri" -> true,
++        "textHash" -> true,
++        "embeddingModel" -> true,
++        "templateVersion" -> true,
++        "documentType" -> true,
++        "runId" -> true
++      )
++    )
++    val edges = Csv.rows(text(built.edgeCsv))
++    val eh = GremlinCsv.parseHeader(edges.head)
++    GremlinCsv.validateHeader(eh, GraphLoadKind.Edges, "e", strictSingle = true)
++    assert(eh.forall(c => !c.array && !c.single), eh.toString)
++    assertEquals(vertices.size, 3)
++    assertEquals(edges.size, 4)
++    val first = vertices(1)
++    assertEquals(first.toList.take(2), List("k1", "TextChunk"))
++    assertEquals(first(4), Model)
++    assertEquals(first(5), "researcher-profile@1")
++    assertEquals(
++      edges.tail.map(r => (r(1), r(2), r(3))),
++      List(("k1", "R1", "SUPPORTED_BY"), ("k1", "W1", "SUPPORTED_BY"), ("k2", "R2", "SUPPORTED_BY"))
++    )
++    assertEquals(edges(1)(0), TextChunks.edgeId("k1", "R1"))
++    assert(edges(1)(0).startsWith("sc-supported-by:v1:"))
++    assertEquals(built.summary, ChunkSetSummary(2, 3, 0, 0))
++  }
++
++  test("the cap keeps the first maxSupportEdges distinct IDs and records how many were cut") {
++    val ids = List("A", "B", "A", "C", "D", "E", "")
++    assertEquals(TextChunks.capped(ids, 3), (List("A", "B", "C"), 2))
++    assertEquals(TextChunks.capped(ids, 50), (List("A", "B", "C", "D", "E"), 0))
++    val built = TextChunks.build(
++      List(row("k1", ids), row("k2", List("X", "Y")), row("k3", List("P", "Q", "R", "S"))),
++      "run-1",
++      3
++    )
++    assertEquals(built.summary, ChunkSetSummary(3, 3 + 2 + 3, 3, 2))
++    val perChunk = Csv.rows(text(built.edgeCsv)).tail.groupBy(_(1)).view.mapValues(_.size).toMap
++    assertEquals(perChunk, Map("k1" -> 3, "k2" -> 2, "k3" -> 3))
++    // a cap of 0 writes no edge
++    assertEquals(TextChunks.build(List(row("k", List("A"))), "r", 0).summary.edges, 0)
++  }
++
++  test("the files do not depend on the order of the rows, and quote what needs quoting") {
++    val a = row("k,1", List("a\"b", "c"))
++    val b = row("k2", List("c"))
++    val x = TextChunks.build(List(a, b), "run-1", 50)
++    val y = TextChunks.build(List(b, a), "run-1", 50)
++    assertEquals(x.vertexCsv.toList, y.vertexCsv.toList)
++    assertEquals(x.edgeCsv.toList, y.edgeCsv.toList)
++    assertEquals(TextChunks.setId(x, "run-1", Model), TextChunks.setId(y, "run-1", Model))
++    assertNotEquals(TextChunks.setId(x, "run-2", Model), TextChunks.setId(x, "run-1", Model))
++    val parsed = Csv.rows(text(x.vertexCsv))
++    assertEquals(parsed(1)(0), "k,1")
++    assertEquals(Csv.rows(text(x.edgeCsv)).tail.map(_(2)).sorted, List("a\"b", "c", "c"))
++  }
++
++  test("write is create-only and idempotent; the same rows give the same set, others a new one") {
++    val store = new InMemoryObjectStore
++    val rows = List(row("k1", List("R1")), row("k2", List("R2")))
++    val w1 = TextChunks.write(store, "g", "graph", "sc-run:v1:x", Model, rows, 50)
++    val ws = w1.toOption.get.get
++    val before = store.list("g", "", 100)
++    assertEquals(before.size, 3)
++    assert(ws.manifestUri.startsWith("s3://g/graph/run=sc-run-v1-x/embedding/set="), ws.manifestUri)
++    val w2 = TextChunks.write(store, "g", "graph", "sc-run:v1:x", Model, rows, 50).toOption.get.get
++    assertEquals(w2.manifestUri, ws.manifestUri)
++    assertEquals(store.list("g", "", 100), before, "nothing new on a second write")
++    val w3 =
++      TextChunks.write(store, "g", "graph", "sc-run:v1:x", Model, List(row("k3", Nil)), 50)
++    assertNotEquals(w3.toOption.get.get.manifestUri, ws.manifestUri)
++    assertEquals(store.list("g", "", 100).size, 5, "a set without edges has no edge file")
++    assertEquals(TextChunks.write(store, "g", "graph", "r", Model, Nil, 50), Right(None))
++    // the manifest holds rows, bytes and sha256, and parses back
++    val m = EmbeddingLoadManifest.parse(
++      text(store.get("g", ws.manifestUri.stripPrefix("s3://g/")).get.bytes)
++    )
++    assertEquals(m, ws.manifest)
++    assertEquals(m.labelRows, Map("TextChunk" -> 2L, "SUPPORTED_BY" -> 2L))
++    assertEquals(m.vertexFiles.map(_.path), List("neptune/vertices/TextChunk.csv"))
++    assertEquals(m.chunksPerDocumentType, Map("researcher-profile" -> 2L))
++    // a key that holds other content is a conflict, never overwritten
++    val conflict = new InMemoryObjectStore
++    val key = ws.manifestUri
++      .stripPrefix("s3://g/")
++      .replace(EmbeddingLoadManifest.FileName, "neptune/vertices/TextChunk.csv")
++    conflict.putIfAbsent("g", key, "other".getBytes("UTF-8"), "x")
++    assert(TextChunks.write(conflict, "g", "graph", "sc-run:v1:x", Model, rows, 50).isLeft)
++    assertEquals(text(conflict.get("g", key).get.bytes), "other")
++  }
++
++  test("a malformed embedding manifest is refused") {
++    val json = EmbeddingLoadManifest.toJson(
++      TextChunks
++        .write(new InMemoryObjectStore, "g", "graph", "r", Model, List(row("k", List("A"))), 5)
++        .toOption
++        .get
++        .get
++        .manifest
++    )
++    def good: ujson.Value = ujson.read(json)
++    def refused(f: ujson.Value => Unit, expect: String): Unit = {
++      val o = good
++      f(o)
++      val e = intercept[MalformedItem](EmbeddingLoadManifest.parse(ujson.write(o)))
++      assert(e.getMessage.contains(expect), e.getMessage)
++    }
++    EmbeddingLoadManifest.parse(json)
++    refused(_("schemaVersion") = ujson.Num(2), "schemaVersion 2 is not supported")
++    refused(_("kind") = ujson.Str("other"), "kind is not")
++    refused(_("set") = ujson.Str("XYZ"), "set is not 16 lowercase hex")
++    refused(
++      o => o("files")(0)("path") = ujson.Str("export/neptune/vertices/x.csv"),
++      "must be a TextChunk file"
++    )
++    refused(
++      o => o("files")(0)("path") = ujson.Str("neptune/vertices/../x.csv"),
++      "not a clean relative path"
++    )
++    refused(o => o("files")(0)("label") = ujson.Str("Researcher"), "must be a TextChunk file")
++    refused(o => o("files")(0)("sha256") = ujson.Str("abc"), "64 lowercase hex")
++    refused(o => o("files")(0)("format") = ujson.Str("JSONL"), "is not CSV")
++    refused(o => o("files") = ujson.Arr(), "no TextChunk vertex file")
++    intercept[MalformedItem](EmbeddingLoadManifest.parse("not json"))
++  }
++
++  test("the graph allowlist knows TextChunk and SUPPORTED_BY, so the loader can count them") {
++    assert(GraphLabels.isNodeLabel("TextChunk"))
++    assert(GraphLabels.isEdgeLabel("SUPPORTED_BY"))
++    assertEquals(GraphLabels.nodeLabels.distinct, GraphLabels.nodeLabels)
++    assertEquals(
++      new CypherTemplates(4).count("TextChunk").text,
++      "MATCH (n:TextChunk) RETURN count(n) AS c"
++    )
++    assert(new CypherTemplates(4).count("SUPPORTED_BY").text.contains("SUPPORTED_BY"))
++  }
++
++  // ------------------------------------------------------------------ queue to graph
++
++  private val Run = FixtureExport.DefaultRun
++  private val fakeCfg: ScholarChainConfig = {
++    val base = ConfigLoader.load(LoadMain.FakeEnv).toOption.get
++    base.copy(embedding = base.embedding.copy(batchSize = 2, maxSupportEdges = 3))
++  }
++
++  /** The Spark fixture graph loaded into the file-backed fake under `dir`. */
++  private final class World {
++    val dir: Path = tmp()
++    val fx: FixtureExport = FixtureExport.write(tmp(), Run)
++    val lines: ListBuffer[String] = ListBuffer.empty
++    def main(args: String*): Int = {
++      lines.clear()
++      LoadMain.run(args.toList, Map.empty, lines += _)
++    }
++    assertEquals(
++      main(
++        "load",
++        "--manifest",
++        fx.manifestPath.toString,
++        "--stores",
++        "neptune",
++        "--fake",
++        dir.toString
++      ),
++      0,
++      lines.mkString("\n")
++    )
++    def env: LoadEnv = LoadMain.fakeEnv(fakeCfg, dir)
++    def jobLines: Int = Files.readAllLines(dir.resolve("graph").resolve("jobs.jsonl")).size
++    def text: String = lines.mkString("\n")
++
++    /** Runs the embedding queue over the same fake stores. */
++    def embed(
++        units: Path,
++        runId: String = Run,
++        port: FakeEmbeddingPort = new FakeEmbeddingPort(1024, fakeCfg.embedding.modelVersion)
++    ): EmbedOutcome = {
++      val e = env
++      val store = new BackedVectorStore(
++        new FileVectorBackend(dir),
++        VectorIndexNames.all(fakeCfg.storage.vectorIndexes),
++        new VectorValidator(1024),
++        500,
++        100,
++        TestRetry.policy(new RecordingSleeper),
++        _ => false
++      )
++      new EmbeddingQueue(fakeCfg, e.objects, e.files, store, e.ports.runLedger, port, render)
++        .run(EmbedOptions(runId, units.toString))
++    }
++  }
++
++  private val render: EmbeddingQueue.Renderer = rec =>
++    Right(
++      RenderedUnit(
++        "text of " + rec.unit.vectorKey,
++        "t@1",
++        rec.fields("support").arr.toList.map(_.str)
++      )
++    )
++
++  private def supportUnits(
++      specs: (String, String, List[String])*
++  ): Path = {
++    val dir = tmp()
++    specs.groupBy(_._1).foreach { case (doc, us) =>
++      writeUnits(
++        dir,
++        doc,
++        us.map { case (_, id, support) =>
++          unitLine(
++            doc,
++            id,
++            runId = Some(Run),
++            fields = "{\"support\":" + support.map("\"" + _ + "\"").mkString("[", ",", "]") + "}",
++            extra = if (doc == "collaboration-community") "\"communityId\":\"" + id + "\"," else ""
++          )
++        }
++      )
++    }
++    dir
++  }
++
++  private def stageStatuses(w: World, set: String): Map[String, RunStatus] =
++    w.env.ports.runLedger
++      .stages(Run, 500)
++      .filter(_.stage.startsWith("load#chunks#" + set))
++      .map(r => r.stage -> r.status)
++      .toMap
++
++  test("TextChunk and SUPPORTED_BY load through the file-backed graph as separate ledger stages") {
++    val w = new World
++    val before = w.jobLines
++    val o = w.embed(
++      supportUnits(
++        ("researcher-profile", "R1", List("R1", "W1")),
++        ("researcher-profile", "R2", List("R2", "W2", "W2")),
++        ("collaboration-community", "C1", List("R1", "R2", "R3", "R4"))
++      )
++    )
++    assert(o.ok, o.toString)
++    val set = o.chunkSet.get
++    assertEquals(set.manifest.summary, ChunkSetSummary(3, 2 + 2 + 3, 1, 1))
++    assertEquals(set.manifest.maxSupportEdges, 3)
++
++    assertEquals(
++      w.main("plan-chunks", "--manifest", set.manifestUri, "--fake", w.dir.toString),
++      0,
++      w.text
++    )
++    assert(
++      w.text.contains("3 chunks, 7 SUPPORTED_BY edges (1 cut by maxSupportEdges 3 in 1 chunks)"),
++      w.text
++    )
++    assertEquals(w.jobLines, before, "plan loads nothing")
++
++    assertEquals(
++      w.main("load-chunks", "--manifest", set.manifestUri, "--fake", w.dir.toString),
++      0,
++      w.text
++    )
++    val g = w.env.graphReader
++    assertEquals(g.countByLabel("TextChunk"), 3L)
++    assertEquals(g.countByLabel("SUPPORTED_BY"), 7L)
++    assertEquals(g.countByLabel("Researcher"), 5L, "Spark's vertices are untouched")
++    assertEquals(w.jobLines, before + 2, "one vertices job and one edges job")
++    val s = set.manifest.set
++    assertEquals(
++      stageStatuses(w, s),
++      Map(
++        "load#chunks#" + s + "#vertices" -> RunStatus.Succeeded,
++        "load#chunks#" + s + "#edges" -> RunStatus.Succeeded,
++        "load#chunks#" + s + "#verify" -> RunStatus.Succeeded,
++        "load#chunks#" + s + "#run" -> RunStatus.Succeeded
++      )
++    )
++    val verify = w.env.ports.runLedger.get(Run, "load#chunks#" + s + "#verify").get
++    assertEquals(verify.counts("TextChunkInGraph"), 3L)
++    assertEquals(verify.counts("SUPPORTED_BYInGraph"), 7L)
++    assertEquals(verify.counts("failures"), 0L)
++
++    // a second load of the same set is a no-op
++    assertEquals(
++      w.main("load-chunks", "--manifest", set.manifestUri, "--fake", w.dir.toString),
++      0,
++      w.text
++    )
++    assert(w.text.contains("SKIPPED"), w.text)
++    assertEquals(w.jobLines, before + 2)
++
++    // Spark's own manifest and files were never touched
++    assert(!w.text.contains("load-manifest.json"))
++    assertEquals(
++      Files.walk(w.fx.root).iterator().asScala.count(_.getFileName.toString.contains("TextChunk")),
++      0
++    )
++  }
++
++  test("an endpoint that is not in the loaded graph fails the edges job and changes nothing") {
++    val w = new World
++    val o = w.embed(supportUnits(("researcher-profile", "R1", List("R1", "NOPE"))))
++    val set = o.chunkSet.get
++    assertEquals(
++      w.main("load-chunks", "--manifest", set.manifestUri, "--fake", w.dir.toString),
++      1,
++      w.text
++    )
++    assert(w.text.contains("FROM_OR_TO_VERTEX_ARE_MISSING"), w.text)
++    val s = set.manifest.set
++    val st = stageStatuses(w, s)
++    assertEquals(st("load#chunks#" + s + "#vertices"), RunStatus.Succeeded)
++    assertEquals(st("load#chunks#" + s + "#edges"), RunStatus.Failed)
++    assertEquals(st("load#chunks#" + s + "#run"), RunStatus.Failed)
++    assert(!st.contains("load#chunks#" + s + "#verify"))
++    assertEquals(w.env.graphReader.countByLabel("SUPPORTED_BY"), 0L)
++    // a reload is refused until --reload, then fails the same way: the endpoint is still missing
++    assertEquals(w.main("load-chunks", "--manifest", set.manifestUri, "--fake", w.dir.toString), 1)
++    assert(w.text.contains("--reload"), w.text)
++  }
++
++  test("the run guard refuses a run that the graph does not hold, and starts no job") {
++    val w = new World
++    val before = w.jobLines
++    val other = "sc-run:v1:another-run"
++    val dir = tmp()
++    writeUnits(
++      dir,
++      "researcher-profile",
++      List(
++        unitLine(
++          "researcher-profile",
++          "R1",
++          runId = Some(other),
++          fields = """{"support":["R1"]}"""
++        )
++      )
++    )
++    val o = w.embed(dir, runId = other)
++    assertEquals(
++      w.main("load-chunks", "--manifest", o.chunkSet.get.manifestUri, "--fake", w.dir.toString),
++      1
++    )
++    assert(w.text.contains("already holds run"), w.text)
++    assertEquals(w.jobLines, before, "no StartLoaderJob")
++    val rec = w.env.ports.runLedger.stages(other, 50).map(r => r.stage -> r.status).toMap
++    assert(
++      rec.exists { case (k, v) => k.endsWith("#vertices") && v == RunStatus.Failed },
++      rec.toString
++    )
++  }
++
++  test(
++    "a file under the load prefix that the manifest does not list stops the load before any job"
++  ) {
++    val w = new World
++    val before = w.jobLines
++    val o = w.embed(supportUnits(("researcher-profile", "R1", List("R1"))))
++    val m = o.chunkSet.get
++    val vertexDir = UriFileSource.child(UriFileSource.parent(m.manifestUri), "neptune/vertices/")
++    val rest = vertexDir.stripPrefix("s3://")
++    val bucket = rest.takeWhile(_ != '/')
++    val stray = w.dir
++      .resolve("objects")
++      .resolve(bucket)
++      .resolve(rest.drop(bucket.length + 1))
++      .resolve("stray.csv")
++    Files.write(stray, "~id,~label\nx,Researcher\n".getBytes(StandardCharsets.UTF_8))
++    // the manifest check reads the listed files only, so the stray file is caught by the prefix check
++    assertEquals(
++      w.main("load-chunks", "--manifest", m.manifestUri, "--fake", w.dir.toString),
++      1,
++      w.text
++    )
++    assert(w.text.contains("not the manifest's files"), w.text)
++    assert(w.text.contains("stray.csv"), w.text)
++    assertEquals(w.jobLines, before)
++  }
++
++  test("a changed CSV is refused before anything is loaded") {
++    val w = new World
++    val before = w.jobLines
++    val o = w.embed(supportUnits(("researcher-profile", "R1", List("R1"))))
++    val m = o.chunkSet.get
++    val csv = UriFileSource.child(UriFileSource.parent(m.manifestUri), TextChunks.VertexPath)
++    val rest = csv.stripPrefix("s3://")
++    val bucket = rest.takeWhile(_ != '/')
++    val path = w.dir.resolve("objects").resolve(bucket).resolve(rest.drop(bucket.length + 1))
++    Files.write(
++      path,
++      (Files.readString(path) + "extra,TextChunk,a,b,c,d,e,f\n").getBytes(StandardCharsets.UTF_8)
++    )
++    assertEquals(
++      w.main("load-chunks", "--manifest", m.manifestUri, "--fake", w.dir.toString),
++      1,
++      w.text
++    )
++    assert(w.text.contains("TextChunk.csv"), w.text)
++    assertEquals(w.jobLines, before)
++    assertEquals(w.main("plan-chunks", "--manifest", m.manifestUri, "--fake", w.dir.toString), 2)
++  }
++
++  test("a second embedding run over the same graph leaves the loaded TextChunks as they are") {
++    val w = new World
++    val o1 = w.embed(supportUnits(("researcher-profile", "R1", List("R1"))))
++    assertEquals(
++      w.main("load-chunks", "--manifest", o1.chunkSet.get.manifestUri, "--fake", w.dir.toString),
++      0
++    )
++    val after = w.jobLines
++    // a larger set (a resumed run): its own set ID, so its stages are not mistaken for the first
++    val o2 = w.embed(
++      supportUnits(
++        ("researcher-profile", "R1", List("R1")),
++        ("researcher-profile", "R2", List("R2"))
++      )
++    )
++    assertNotEquals(o2.chunkSet.get.manifest.set, o1.chunkSet.get.manifest.set)
++    assertEquals(o2.counts.skipped, 1L)
++    assertEquals(
++      w.main("load-chunks", "--manifest", o2.chunkSet.get.manifestUri, "--fake", w.dir.toString),
++      0,
++      w.text
++    )
++    assertEquals(w.jobLines, after + 2)
++    assertEquals(w.env.graphReader.countByLabel("TextChunk"), 2L)
++    assertEquals(w.env.graphReader.countByLabel("SUPPORTED_BY"), 2L)
++  }
++
++  test("load-chunks and plan-chunks reject options they do not take") {
++    val lines = ListBuffer.empty[String]
++    assertEquals(
++      LoadMain
++        .run(List("load-chunks", "--manifest", "x", "--stores", "neptune"), Map.empty, lines += _),
++      2
++    )
++    assertEquals(
++      LoadMain.run(List("plan-chunks", "--manifest", "x", "--reload"), Map.empty, lines += _),
++      2
++    )
++    assert(lines.exists(_.contains("load-chunks --manifest")), lines.toString)
++  }
++}

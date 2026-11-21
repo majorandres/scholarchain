@@ -1,0 +1,148 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.EmbeddingQueueSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma first run renders, writes text objects first, then vectors, and records the ledger[0m [90m0.443s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:57
+56:    assertEquals(fx.backend.puts, 3)
+[7m57:    assertEquals(fx.backend.violations.toList, Nil)[0m
+58:
+values are not the same
+[1m=> Obtained[0m
+List(
+  "researcher-profile:R1:all",
+  "researcher-profile:R2:all",
+  "researcher-profile:R3:all",
+  "researcher-profile:R4:all",
+  "researcher-profile:R5:all"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Nil[0m
+[92m+List([0m
+[92m+  "researcher-profile:R1:all",[0m
+[92m+  "researcher-profile:R2:all",[0m
+[92m+  "researcher-profile:R3:all",[0m
+[92m+  "researcher-profile:R4:all",[0m
+[92m+  "researcher-profile:R5:all"[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$1[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m57[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma second identical run makes 0 embedding calls and writes nothing new[0m [90m0.045s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:113
+112:    accounted(second)
+[7m113:    assertEquals(port2.calls, 0)[0m
+114:    assertEquals(port2.texts, 0L)
+values are not the same
+[1m=> Obtained[0m
+3
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-0[0m
+[92m+3[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$2[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m113[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma reused key with different text is rejected: not embedded, not overwritten[0m [90m0.01s[0m java.util.NoSuchElementException: None.get
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m627[0m[90m)[0m
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m626[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$3[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m145[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma reused key with another embedding model is rejected, not embedded[0m [90m0.015s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:182
+181:    val o = v2.run(port, units)
+[7m182:    assertEquals(port.calls, 0)[0m
+183:    assertEquals(o.counts.rejected, 1L)
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-0[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$4[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m182[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma text object that holds other text for the key is a conflict: rejected, no vector[0m [90m0.01s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:197
+196:    accounted(o)
+[7m197:    assertEquals(o.counts.written, 1L)[0m
+198:    assertEquals(o.counts.rejected, 1L)
+values are not the same
+[1m=> Obtained[0m
+2
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+2[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$5[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m197[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91mresume after a partial run embeds only the missing units[0m [90m0.03s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:226
+225:    accounted(second)
+[7m226:    assertEquals(healthy.embeddedTexts.sorted, List(textOf("R3"), textOf("R4")))[0m
+227:    assertEquals(second.counts.skipped, 2L)
+values are not the same
+[1m=> Obtained[0m
+List(
+  "Profile of R1, n=1",
+  "Profile of R2, n=1",
+  "Profile of R3, n=1",
+  "Profile of R4, n=1"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[92m+  "Profile of R1, n=1",[0m
+[92m+  "Profile of R2, n=1",[0m
+   "Profile of R3, n=1",
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$6[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m226[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91mthe token cap stops embedding, records why, and counts the units not reached[0m [90m0.017s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:242
+241:    accounted(o)
+[7m242:    assertEquals(port.calls, 2, "no call once the tokens used (40) reached the cap (25)")[0m
+243:    assertEquals(o.counts.written, 4L)
+no call once the tokens used (40) reached the cap (25)
+[1m=> Obtained[0m
+3
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+3[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$7[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m242[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma cap of 0 makes no embedding call at all[0m [90m0.011s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:279
+278:    accounted(o)
+[7m279:    assertEquals(port.calls, 0)[0m
+280:    assertEquals(o.counts.notReached, 3L)
+values are not the same
+[1m=> Obtained[0m
+2
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-0[0m
+[92m+2[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$8[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m279[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma rejected vector (invalid metadata) is listed, counted, not embedded and not written[0m [90m0.017s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:323
+322:    assertEquals(o.counts.rejected, 1L)
+[7m323:    assertEquals(port.texts, 2L, "the invalid unit is checked before embedding, so it costs no tokens")[0m
+324:    assertEquals(textObject(fx, "R2"), None, "and no text object is left behind")
+the invalid unit is checked before embedding, so it costs no tokens
+[1m=> Obtained[0m
+3
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+3[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$11[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m323[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91mretries and failures are counted in the ledger[0m [90m0.012s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:498
+497:    assertEquals(b1.status, RunStatus.Succeeded)
+[7m498:    assertEquals(b1.counts("retries"), 2L)[0m
+499:    val b2 = st("embed#researcher-profile-v1#00002")
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$19[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m498[0m[1m)[0m
+[32morg.scholarchain.storage.EmbeddingQueueSpec[0m: finished [90m1.026s[0m
+Test run [36morg.scholarchain.storage.EmbeddingQueueSpec[0m finished: [91m10 failed[0m, 0 ignored, 30 total [90m1.05s[0m
+[error] Failed: Total 30, Failed 10, Errors 0, Passed 20
+[error] Failed tests:
+[error] 	org.scholarchain.storage.EmbeddingQueueSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 11 s, completed Nov 21, 2026, 12:27:47 AM

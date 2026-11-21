@@ -1,0 +1,98 @@
+Phase 08 validation log (overnight run, 2026-11-20/21). Compiled by the orchestrator from the archived sbt logs in this directory.
+No AWS, Voyage or Anthropic call was made. No key was read. Wave 3 (the human's Voyage runs) has not happened yet.
+
+== sbt check runs (each: final [success], "Test marker updated after 9 passing test tasks", 0 failures) ==
+w0   domain-engineer   logs/w0-check.log             completed 2026-11-21 00:08:12  744 s  totals 200, 212, 57, 217 (1 ign), 333, 201, 191, 50 (1 ign)
+w1a  storage-engineer  logs/w1-storage-check.log     completed 2026-11-21 00:54:55  756 s  totals 200, 212, 266 (1 ign), 57, 333, 201, 191, 50 (1 ign)
+r1   domain-engineer   logs/r1-core-check.log        completed 2026-11-21 01:23:45  775 s  totals 50 (1 ign), 204, 212, 57, 266 (1 ign), 337, 201, 191
+w1   rag-engineer      logs/w1-check.log  (GATE)     completed 2026-11-21 02:08:14  774 s  totals 204, 212, 266 (1 ign), 77, 57, 337, 201, 191, 50 (1 ign)
+w2   rag-engineer      logs/w2-check.log  (GATE)     completed 2026-11-21 02:45:40  765 s  totals 50 (1 ign), 204, 57, 212, 104 (3 skipped: replay, no vectors file yet), 266 (1 ign), 337, 191, 201
+
+== Red runs (tests failing before their change) ==
+logs/w0-red.log                       core: 2 of 8 under mutation
+logs/r1-core-red.log                  core: compile failure (new keys absent)
+logs/w1-red-queue.log                 storage: 10 of 31
+logs/w1-red-chunks-files.log          storage: 11
+logs/w1-red-templates.log             rag: 13
+logs/w1-red-voyage-context-chunks.log rag: 16
+logs/w2-red-embedmain.log             rag: 20 of 27
+
+== After the last gate ==
+No checked source (modules, tests, prompts, project, build.sbt, .scalafmt.conf) is newer than logs/w2-check.log's source file; no sbt process is running (orchestrator check, 2026-11-21 03:20).
+
+== git status --short (2026-11-21 03:20) ==
+ M .claude/hooks/guard-dangerous.sh
+ M .claude/hooks/tests/cases.jsonl
+ M .mcp.json
+ M datasets/schemas/crossref.md
+ M datasets/schemas/dblp.md
+ M datasets/schemas/openalex.md
+ M datasets/schemas/orcid.md
+ M docs/agents.md
+ M modules/core/src/main/resources/scholarchain-defaults.conf
+ M modules/core/src/main/resources/scholarchain.conf
+ M modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+ M modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+ M modules/storage/README.md
+ M modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/SemanticUnit.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryVectorBackend.scala
+ M modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala
+?? docs/agent-runs/phase-07/ (housekeeping prompt, reports, diffs, logs, review)
+?? docs/agent-runs/phase-08/
+?? docs/agent-runs/phase-09/
+?? modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala
+?? modules/rag/
+?? modules/storage/src/main/scala/org/scholarchain/storage/{Embedding,EmbeddingQueue,TextChunks}.scala
+?? modules/storage/src/main/scala/org/scholarchain/storage/fake/{FakeEmbeddingPort,FileVectorBackend,VectorSearch}.scala
+?? modules/storage/src/test/scala/org/scholarchain/storage/{EmbedFixture,EmbeddingQueueSpec,FileVectorBackendSpec,TextChunkSpec}.scala
+?? prompts/
+
+== Wave 3 outputs (the human, plain shell, 2026-11-21; appended by the orchestrator) ==
+No agent read, printed or logged VOYAGE_API_KEY. The orchestrator counted lines in w3-run1.log and w3-run2.log that match a Voyage key pattern, `Bearer`, or `VOYAGE_API_KEY=`: 0 in each. The logs hold counts only, no unit text.
+
+1. record-fixture: wrote modules/rag/src/test/resources/fixture/vectors.jsonl at 10:09 -06:00 (51 lines: header plus 40 units plus 10 queries).
+   Header: fixture-vectors@1, modelVersion voyage-4-lite@1024:float:v1, dimension 1024, documentTokens 5,809, queryTokens 63, totalTokens 5,872.
+   The header's unitsSha256 and expectationsSha256 equal the frozen fixture-frozen-w1/SHA256SUMS values. The orchestrator re-hashed the live units.jsonl and expectations.json after wave 3, and both are unchanged.
+   No separate sbt check after recording (V-H3).
+
+2. EmbedMain run on the r4 tier-main units (9,550), with the file-backed fake store modules/rag/target/w3-store, twice.
+   Logs: logs/w3-run1.log and logs/w3-run2.log (copied from modules/rag/target/).
+   runId sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231; modelVersion voyage-4-lite@1024:float:v1
+
+   Run 1 (completed 10:10:53, exit 0, stopReason none, rejectedVectors none, problems none):
+     index                          units  skipped  embedded  written  rejected  notReached  tokens
+     collaboration-community-v1       500        0       500      500         0           0    128,621
+     collaboration-path-v1             50        0        50       50         0           0     15,215
+     paper-abstract-v1              4,000        0     4,000    4,000         0           0    808,117
+     researcher-profile-v1          4,000        0     4,000    4,000         0           0  1,744,552
+     topic-institution-summary-v1   1,000        0     1,000    1,000         0           0    268,153
+     total                          9,550        0     9,550    9,550         0           0  2,964,658
+     voyageCalls=77 retries=0 failures=0 batches=77
+     elapsedSeconds=60.018 unitsPerSecond=159.1 tokensPerSecond=49,396.0
+     The morning report estimated 1.9 to 2.7M tokens. The actual 2.96M is above that estimate but under the 5M cap (embedding.maxTokensPerRun).
+
+   Run 2 (completed 10:11:28, exit 0):
+     total units=9,550 skipped=9,550 embedded=0 written=0 rejected=0 tokens=0
+     voyageCalls=0 retries=0 failures=0 batches=77 (the batches=77 counter on a fully skipped run is a wave-4 review item)
+     elapsedSeconds=4.977 unitsPerSecond=1,918.7
+
+   Fake-store object counts after the two runs: 9,550 text objects under fake-rag/semantic-context/run=<id>/<index>/ (500, 50, 4,000, 4,000, 1,000), each with its .meta entry; 5 vector index files; 5 ledger table files; one embedding set set=9d27965edeb6e2c8 with neptune/vertices, neptune/edges and embedding-load-manifest.json.
+
+   Cost (V13, Voyage voyage-4-lite at $0.02 per 1M tokens): tokens 2,964,658 (run 1) + 5,872 (fixture) + 0 (run 2) = 2,970,530.
+   Cost is $0 inside the 200M free tokens, or about $0.059 without them. No AWS cost: there was no AWS call.
+
+== Wave 4 ==
+sbt check by the orchestrator, logs/w4-check.log: final [success] Total time 811 s, completed 2026-11-21 10:39:06, "Test marker updated after 9 passing test tasks", exit=0, 0 failures.
+  totals 204, 212, 266 (1 ign), 104, 57, 337, 201, 191, 50 (1 ign)
+  rag: "Passed: Total 104, Failed 0, Errors 0, Passed 104". The w2 line was "Passed 101, Skipped 3". There are 0 `==> s` lines in w4-check.log (6 in w2-check.log). FixtureReplaySpec reports 8 total, 0 failed, 0 ignored, so the 3 replay tests passed (V-H3).
+  No checked source is newer than the run's start; vectors.jsonl (10:09) predates it. No sbt process was left.
+  An orchestrator command was blocked by the guard (M1): a combined command that included `ls -la .claude/.last-test-run` was refused as a protected-generated-file target. That lexical match is a false block on a read. The orchestrator dropped the marker reference and reran only the log copies. The marker was never written, touched or read.
+
+code-reviewer: launched with docs/agent-runs/phase-08/review-prompt.md; verdict saved verbatim as review-report.md.
+  VERDICT: REQUEST_CHANGES. 1 MAJOR (put failures become rejects: failures=0, no consecutive-failure stop, exit 3 not 1), 5 MINOR (O2 hardcoded default 3; ambiguous batches counter; billed tokens of an unusable 2xx not counted; replay tests skip when vectors.jsonl is missing; rag README contradicts V-H1).
+  Orchestrator spot check of finding 1: Vectors.scala:331-341 catches NonFatal per batch into `rejected`; EmbeddingQueue.scala:611 catch unreachable for backend errors; EmbeddingQueueSpec.scala:361 asserts failures == 0. Confirmed.
+  Stopped at the human gate; no repair routed.

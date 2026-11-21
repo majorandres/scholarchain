@@ -1,0 +1,459 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/README.md modules/storage/README.md
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/README.md	2026-11-21 12:22:56.774717576 -0600
++++ modules/storage/README.md	2026-11-21 11:32:44.856590550 -0600
+@@ -234,7 +234,7 @@
+ 
+ ```scala
+ new EmbeddingQueue(cfg, objects, files, vectors, ledger, port, render, log = _ => (), owner = uuid)
+-  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = 3, writeChunkManifest = true)): EmbedOutcome
++  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures, writeChunkManifest = true)): EmbedOutcome
+ type Renderer = SemanticUnitRecord => Either[String, RenderedUnit]
+ final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
+ ```
+@@ -260,8 +260,13 @@
+ prepared, embedded in parallel, then committed in order). The hard cap `embedding.maxTokensPerRun` is checked
+ before each call: once the tokens used reach it, no further call is made and the reason is recorded. Calls
+ already in flight finish, so the tokens can pass the cap by at most one call per concurrent slot. The run also
+-stops embedding after `maxConsecutiveFailures` failed calls in a row (a wrong key would fail every batch); rag
+-supplies the value (no config key exists for it). After a stop the remaining batches are still read, skipped and
++stops embedding after `maxConsecutiveFailures` failures in a row (a wrong key would fail every batch). A failure
++is a failed embedding call, or a vector lookup, text write or vector put that still failed after its retries.
++The value is the configuration key `embedding.maxConsecutiveFailures` (default 3 in core); `EmbedOptions` has no
++default, so the caller (rag's `EmbedMain`) passes it. A storage failure is not a `RejectedVector`:
++`VectorPutResult.failed` lists the keys whose lookup or put failed, `getMetadata` throws, and the queue counts
++each in `failures`, so the run is not ok and exits 1. A `RejectedVector` stays for data problems only (an invalid
++vector, a reused key, a duplicate key). After a stop the remaining batches are still read, skipped and
+ rejected as usual, and their units that needed embedding are counted `notReached`.
+ 
+ Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected` or `notReached`
+@@ -271,10 +276,12 @@
+ 
+ RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<batchNo>` (5 digits, for example
+ `embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
+-tokens, retries, failures, textsWritten, textsSkipped`, attributes `index, batchNo, embeddingModel,
++tokens, retries, failures, textsWritten, textsSkipped, calls` (`calls` is the embedding, that is Voyage, call count
++of the batch or run), attributes `index, batchNo, embeddingModel,
+ templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
+ (unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
+-is `embed#run` with the same counts plus `batches`, and the attributes `embeddingModel, maxTokensPerRun, batchSize,
++is `embed#run` with the same counts plus `batches` (input batches of up to `embedding.batchSize` units of one
++index, counted whether skipped or not; not the call count, which is `calls`), and the attributes `embeddingModel, maxTokensPerRun, batchSize,
+ maxConcurrency` and, when set, `stopReason`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped,
+ had a failure, or could not write its outputs.
+ 
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala	2026-11-21 12:22:56.775076220 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala	2026-11-21 11:33:21.629848925 -0600
+@@ -25,8 +25,11 @@
+   *     same sha256.
+   *   - retries: HTTP retries reported by the embedding port (store and object retries are inside
+   *     those adapters and are not visible here).
+-  *   - failures: embedding calls that failed, plus lookups, text writes and vector writes that
+-  *     threw.
++  *   - failures: embedding calls that failed, plus lookups, text writes and vector puts that failed
++  *     after the retries (a store failure, never a reject; the units it hit are also counted as
++  *     `rejected`, with the reason in the reject file).
++  *   - calls: embedding calls sent to the port (the Voyage call count). A retry inside the port is
++  *     not a call; it is in `retries`.
+   */
+ final case class EmbedCounts(
+     units: Long = 0,
+@@ -40,7 +43,8 @@
+     retries: Long = 0,
+     failures: Long = 0,
+     textsWritten: Long = 0,
+-    textsSkipped: Long = 0
++    textsSkipped: Long = 0,
++    calls: Long = 0
+ ) {
+   def +(o: EmbedCounts): EmbedCounts = EmbedCounts(
+     units + o.units,
+@@ -54,7 +58,8 @@
+     retries + o.retries,
+     failures + o.failures,
+     textsWritten + o.textsWritten,
+-    textsSkipped + o.textsSkipped
++    textsSkipped + o.textsSkipped,
++    calls + o.calls
+   )
+ 
+   def accounted: Boolean = units == written + skipped + rejected + notReached
+@@ -72,7 +77,8 @@
+     "retries" -> retries,
+     "failures" -> failures,
+     "textsWritten" -> textsWritten,
+-    "textsSkipped" -> textsSkipped
++    "textsSkipped" -> textsSkipped,
++    "calls" -> calls
+   )
+ 
+   def line: String = toLedger.toList.map { case (k, v) => k + "=" + v }.sorted.mkString(" ")
+@@ -84,21 +90,25 @@
+   *     rejected.
+   *   - unitsUri: a `semantic-units/` directory, or one `.jsonl` file (`file://`, a path, or
+   *     `s3://`).
+-  *   - maxConsecutiveFailures: the run stops embedding after this many failed embedding calls in a
+-  *     row (a wrong key or a broken request would otherwise fail every batch). Units that are not
+-  *     embedded are counted as not reached. rag supplies the value.
++  *   - maxConsecutiveFailures: the run stops embedding after this many failures in a row: failed
++  *     embedding calls, and vector lookups, text writes or vector puts that failed after the
++  *     retries (a wrong key or a broken store would otherwise fail every batch). Units that are not
++  *     embedded are counted as not reached. No default: the caller passes the configuration value
++  *     `embedding.maxConsecutiveFailures` (rag's `EmbedMain` does).
+   *   - writeChunkManifest: write the TextChunk and SUPPORTED_BY CSV with the run's own manifest.
+   */
+ final case class EmbedOptions(
+     runId: String,
+     unitsUri: String,
+-    maxConsecutiveFailures: Int = 3,
++    maxConsecutiveFailures: Int,
+     writeChunkManifest: Boolean = true
+ )
+ 
+-/** How an embedding run ended. `stopReason` is set when the token cap or the failure limit stopped
+-  * the embedding. `problems` are ledger, reject-file and manifest write problems, in safe text (no
+-  * text of a unit, no vector key).
++/** How an embedding run ended. `batches` is the number of input batches of up to
++  * `embedding.batchSize` units of one index, counted whether the batch was skipped (nothing to
++  * embed) or not. It is not the call count: see `counts.calls`. `stopReason` is set when the token
++  * cap or the failure limit stopped the embedding. `problems` are ledger, reject-file and manifest
++  * write problems, in safe text (no text of a unit, no vector key).
+   */
+ final case class EmbedOutcome(
+     runId: String,
+@@ -199,6 +209,7 @@
+     var counts: EmbedCounts = EmbedCounts(units = items.size.toLong)
+     var toEmbed: List[Cand] = Nil
+     var embedded: Embedded = NothingToEmbed
++    var storageFailed: Boolean = false
+     val errors: ListBuffer[String] = ListBuffer.empty
+     val templateVersions: mutable.TreeSet[String] = mutable.TreeSet.empty
+   }
+@@ -280,6 +291,19 @@
+ 
+     private def className(e: Throwable): String = e.getClass.getSimpleName
+ 
++    /** A lookup, text write or vector put that failed after the retries. It is a failure, counts
++      * toward `maxConsecutiveFailures` and makes the run not ok (V-H13). The units stay accounted
++      * as rejects with the reason, so the counts add up.
++      */
++    private def storageFailure(job: Job, what: String): Unit = {
++      job.counts = job.counts.copy(failures = job.counts.failures + 1)
++      job.errors += what
++      job.storageFailed = true
++      consecutiveFailures += 1
++      if (consecutiveFailures >= opts.maxConsecutiveFailures)
++        setStop(s"$consecutiveFailures operations failed in a row; the last was: $what")
++    }
++
+     // ------------------------------------------------------------------ input
+ 
+     private def accept(item: Either[BadUnitLine, SemanticUnitRecord]): Unit = item match {
+@@ -362,8 +386,7 @@
+           try Some(vectors.getMetadata(job.index, cands.map(_.key).toList))
+           catch {
+             case NonFatal(e) =>
+-              job.counts = job.counts.copy(failures = job.counts.failures + 1)
+-              job.errors += ("vector lookup failed (" + className(e) + ")")
++              storageFailure(job, "vector lookup failed (" + className(e) + ")")
+               None
+           }
+         val toEmbed = ListBuffer.empty[Cand]
+@@ -425,6 +448,7 @@
+                 None
+               } else {
+                 val texts = job.toEmbed.map(_.text)
++                job.counts = job.counts.copy(calls = job.counts.calls + 1)
+                 Some(pool.submit(new Callable[Either[EmbeddingFailure, EmbeddingResult]] {
+                   def call(): Either[EmbeddingFailure, EmbeddingResult] =
+                     try port.embed(texts, InputType.Document)
+@@ -488,7 +512,7 @@
+                 .Permanent(None, r.attempts, "model version differs from the configured one")
+             )
+           else {
+-            consecutiveFailures = 0
++            // the streak resets in commit, once the vectors of this batch are stored too
+             job.embedded = Got(r.vectors)
+             job.counts = job.counts.copy(embedded = job.counts.embedded + r.vectors.size)
+             if (stop.isEmpty && tokens.get >= cap)
+@@ -523,7 +547,9 @@
+ 
+     private def commit(job: Job): Unit = {
+       job.embedded match {
+-        case Got(vecs)               => writeTextsAndVectors(job, vecs)
++        case Got(vecs) =>
++          writeTextsAndVectors(job, vecs)
++          if (!job.storageFailed) consecutiveFailures = 0
+         case CallFailed(description) =>
+           job.toEmbed.foreach(c => reject(job, c.key, "embedding failed: " + description))
+         case NotSent | NothingToEmbed => ()
+@@ -572,8 +598,7 @@
+           }
+         catch {
+           case NonFatal(e) =>
+-            job.counts = job.counts.copy(failures = job.counts.failures + 1)
+-            job.errors += ("text object write failed (" + className(e) + ")")
++            storageFailure(job, "text object write failed (" + className(e) + ")")
+             reject(job, c.key, "text object write failed (" + className(e) + ")")
+         }
+       }
+@@ -607,10 +632,13 @@
+           )
+           res.rejected.foreach(r => reject(job, r.key, r.reason))
+           res.replaced.foreach(r => reject(job, r.key, "unexpected replace by the queue"))
++          if (res.failed.nonEmpty) {
++            storageFailure(job, "vector store failed for " + res.failed.size + " unit(s)")
++            res.failed.foreach(r => reject(job, r.key, r.reason))
++          }
+         } catch {
+           case NonFatal(e) =>
+-            job.counts = job.counts.copy(failures = job.counts.failures + 1)
+-            job.errors += ("vector put failed (" + className(e) + ")")
++            storageFailure(job, "vector put failed (" + className(e) + ")")
+             records.foreach(r => reject(job, r.key, "vector put failed (" + className(e) + ")"))
+         }
+       }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala	2026-11-21 12:22:56.776321517 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Vectors.scala	2026-11-21 11:32:29.826408093 -0600
+@@ -120,12 +120,18 @@
+ 
+ /** Outcome of a batch of vectors. Nothing is dropped silently: every input key is in exactly one
+   * list.
++  *   - rejected: data problems only (an invalid vector, a reused key, a duplicate key in the call).
++  *   - failed: a storage failure. The lookup or the put of the key still failed after the retries
++  *     (or was not transient). The vector may be absent or, after a partial failure, present. A
++  *     caller counts these as failures, never as rejects (phase-08 V-H13). A separate list, not an
++  *     exception, so the keys written by earlier batches of the same call stay reported.
+   */
+ final case class VectorPutResult(
+     written: List[String],
+     skipped: List[String],
+     replaced: List[ReplacedVector],
+-    rejected: List[RejectedVector]
++    rejected: List[RejectedVector],
++    failed: List[RejectedVector] = Nil
+ )
+ 
+ trait VectorStore {
+@@ -277,6 +283,7 @@
+     val skipped = ListBuffer.empty[String]
+     val replaced = ListBuffer.empty[ReplacedVector]
+     val rejected = ListBuffer.empty[RejectedVector]
++    val failed = ListBuffer.empty[RejectedVector]
+ 
+     // 1. Validate, and collapse repeated keys inside this call.
+     val seen = scala.collection.mutable.LinkedHashMap.empty[String, VectorRecord]
+@@ -305,7 +312,7 @@
+     }
+     val toWrite = ListBuffer.empty[VectorRecord]
+     seen.values.foreach { v =>
+-      if (lookupFailure.nonEmpty) rejected += RejectedVector(v.key, lookupFailure.get)
++      if (lookupFailure.nonEmpty) failed += RejectedVector(v.key, lookupFailure.get)
+       else
+         existing.get(v.key) match {
+           case None => toWrite += v
+@@ -335,11 +342,11 @@
+       } catch {
+         case NonFatal(e) =>
+           val reason = failureText("put", e)
+-          batch.foreach(v => rejected += RejectedVector(v.key, reason))
++          batch.foreach(v => failed += RejectedVector(v.key, reason))
+           replaced --= replaced.filter(r => batch.exists(_.key == r.key))
+       }
+     }
+-    VectorPutResult(written.toList, skipped.toList, replaced.toList, rejected.toList)
++    VectorPutResult(written.toList, skipped.toList, replaced.toList, rejected.toList, failed.toList)
+   }
+ 
+   def getMetadata(index: String, keys: Seq[String]): Map[String, VectorMetadata] = {
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala	2026-11-21 12:22:56.776527825 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala	2026-11-21 11:42:11.067121543 -0600
+@@ -348,7 +348,7 @@
+     assertEquals(fx.objectListing, before)
+   }
+ 
+-  test("a vector put that fails is rejected and counted as a failure (the store's own check)") {
++  test("a vector put that fails is a failure, not a plain reject (V-H13): the run is not ok") {
+     final class FailingPut extends fake.InMemoryVectorBackend {
+       override def putVectors(index: String, batch: Seq[VectorRecord]): Unit =
+         throw new java.io.IOException("disk full: Profile of R1")
+@@ -357,13 +357,68 @@
+     val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
+     accounted(o)
+     assertEquals(o.counts.written, 0L)
+-    assertEquals(o.counts.rejected, 2L)
+-    assertEquals(o.counts.failures, 0L, "the store reports it as a reject with its reason")
++    assertEquals(o.counts.rejected, 2L, "the units are still accounted, with a reason")
++    assertEquals(o.counts.failures, 1L, "one failed put call")
++    assert(!o.ok)
++    assertEquals(o.exitCode, 1)
+     assert(fx.rejectLines().forall(_("reason").str.contains("non-transient failure in put")))
+     assert(!fx.rejectLines().exists(_.toString.contains("Profile of")))
+     assertEquals(o.chunkSet, None)
+   }
+ 
++  test("consecutive put failures stop the run before every batch is embedded") {
++    final class FailingPut extends fake.InMemoryVectorBackend {
++      override def putVectors(index: String, batch: Seq[VectorRecord]): Unit =
++        throw new java.io.IOException("down")
++    }
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1, inner = new FailingPut)
++    val port = fx.newPort()
++    val o = fx.run(port, researchers((1 to 8).map("R" + _)), maxConsecutiveFailures = 2)
++    accounted(o)
++    assertEquals(port.calls, 2, "4 batches, the run stopped after 2 failed puts")
++    assertEquals(o.counts.failures, 2L)
++    assertEquals(o.counts.rejected, 4L)
++    assertEquals(o.counts.notReached, 4L)
++    assertEquals(o.counts.calls, 2L)
++    assert(o.stopReason.exists(_.contains("2 operations failed in a row")), o.stopReason.toString)
++    assertEquals(o.exitCode, 1)
++  }
++
++  test("a vector lookup that fails after retries is a failure and counts toward the stop") {
++    final class DeadGet extends fake.InMemoryVectorBackend {
++      override def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] =
++        throw new java.io.IOException("down")
++    }
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1, inner = new DeadGet)
++    val port = fx.newPort()
++    val o = fx.run(port, researchers((1 to 8).map("R" + _)), maxConsecutiveFailures = 2)
++    accounted(o)
++    assertEquals(port.calls, 0)
++    assertEquals(o.counts.failures, 4L, "after the stop the remaining batches are still read")
++    assert(
++      o.stopReason.exists(_.contains("2 operations failed in a row")),
++      "the stop applies to lookups too: " + o.stopReason
++    )
++    assertEquals(o.exitCode, 1)
++  }
++
++  test("the ledger records the embedding call count per batch and per run; batches count all") {
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val port = fx.newPort()
++    val o = fx.run(port, researchers((1 to 5).map("R" + _)))
++    assertEquals(port.calls, 3)
++    assertEquals(o.counts.calls, 3L)
++    val st = fx.stages()
++    assertEquals(st(EmbeddingQueue.batchStage(fx.researcherIndex, 1)).counts("calls"), 1L)
++    assertEquals(st(EmbeddingQueue.RunStage).counts("calls"), 3L)
++    // a second run skips everything: 3 batches again, 0 calls
++    val port2 = fx.newPort()
++    val o2 = fx.run(port2, researchers((1 to 5).map("R" + _)))
++    assertEquals(port2.calls, 0)
++    assertEquals(o2.counts.calls, 0L)
++    assertEquals(o2.batches, 3, "batches are input batches, skipped or not")
++  }
++
+   test("a malformed line is rejected with its line number and never dropped") {
+     val fx = new EmbedFixture(batchSize = 4)
+     val lines = List(
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala	2026-11-21 12:22:56.736781209 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/S3VectorsAdapterSpec.scala	2026-11-21 11:31:03.446858131 -0600
+@@ -219,21 +219,22 @@
+     svc2.onPut = _ => throw AwsTestErrors.service(400, "ValidationException")
+     val r2 = storeOver(svc2).put(Index, Seq(vec("b"), vec("c")), None)
+     assertEquals(r2.written, Nil)
++    assertEquals(r2.rejected, Nil)
+     assertEquals(
+-      r2.rejected.map(_.key).toSet,
++      r2.failed.map(_.key).toSet,
+       Set("researcher-profile:b:all", "researcher-profile:c:all")
+     )
+     assert(
+-      r2.rejected.head.reason.startsWith("non-transient failure in put"),
+-      r2.rejected.head.reason
++      r2.failed.head.reason.startsWith("non-transient failure in put"),
++      r2.failed.head.reason
+     )
+     assertEquals(svc2.puts.size, 1)
+-    assert(r2.rejected.head.toJsonLine.contains("\"reason\""))
++    assert(r2.failed.head.toJsonLine.contains("\"reason\""))
+     val svc3 = new StubService
+     svc3.onPut = _ => throw AwsTestErrors.service(503, "ServiceUnavailableException")
+     val r3 = storeOver(svc3).put(Index, Seq(vec("d")), None)
+     assertEquals(svc3.puts.size, 3) // maxAttempts of the test policy
+-    assert(r3.rejected.head.reason.contains("after 3 attempts"))
++    assert(r3.failed.head.reason.contains("after 3 attempts"))
+   }
+ 
+   test("the validator runs before anything is sent: 4 vs 1024 dimensions, size and key limits") {
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala	2026-11-21 12:22:56.776867348 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala	2026-11-21 11:31:18.834341884 -0600
+@@ -228,7 +228,7 @@
+         _ => false
+       )
+       new EmbeddingQueue(fakeCfg, e.objects, e.files, store, e.ports.runLedger, port, render)
+-        .run(EmbedOptions(runId, units.toString))
++        .run(EmbedOptions(runId, units.toString, maxConsecutiveFailures = 3))
+     }
+   }
+ 
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/8c19c925-4241-4318-8d85-b7518439072f/scratchpad/base/modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala	2026-11-21 12:22:56.771447890 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/VectorStoreSpec.scala	2026-11-21 11:33:22.355216619 -0600
+@@ -201,7 +201,10 @@
+     f.store.put(Index, Seq(vec("old")), None)
+     val input = Seq(vec("old"), vec("new"), vec("bad", emb = Vector(1f)))
+     val r = f.store.put(Index, input, None)
+-    val all = r.written ++ r.skipped ++ r.replaced.map(_.key) ++ r.rejected.map(_.key)
++    val all =
++      r.written ++ r.skipped ++ r.replaced.map(_.key) ++ r.rejected.map(_.key) ++ r.failed.map(
++        _.key
++      )
+     assertEquals(all.sorted, input.map(_.key).sorted)
+   }
+ 
+@@ -229,10 +232,37 @@
+     val r = store.put(Index, Seq(vec("a"), vec("b")), None)
+     assertEquals(flaky.puts, 3)
+     assertEquals(r.written, Nil)
++    assertEquals(r.rejected, Nil, "a storage failure is not a reject (V-H13)")
+     assertEquals(
+-      r.rejected.map(_.reason).distinct,
++      r.failed.map(_.reason).distinct,
+       List("transient failure in put after 3 attempts")
+     )
++    assertEquals(r.failed.map(_.key).toSet, Set(vec("a").key, vec("b").key))
++  }
++
++  test("a lookup that fails after the retries is a failure of every key, and nothing is put") {
++    class DeadGet extends InMemoryVectorBackend {
++      var puts = 0
++      override def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] =
++        throw new IllegalStateException("throttled")
++      override def putVectors(index: String, batch: Seq[VectorRecord]): Unit = puts += 1
++    }
++    val dead = new DeadGet
++    val store = new BackedVectorStore(
++      dead,
++      Set(Index),
++      new VectorValidator(Dim),
++      500,
++      100,
++      TestRetry.policy(new RecordingSleeper, 2),
++      _.isInstanceOf[IllegalStateException]
++    )
++    val r = store.put(Index, Seq(vec("a"), vec("b"), vec("bad", emb = Vector(1f))), None)
++    assertEquals(dead.puts, 0)
++    assertEquals(r.written, Nil)
++    assertEquals(r.failed.map(_.key).toSet, Set(vec("a").key, vec("b").key))
++    assert(r.failed.forall(_.reason == "transient failure in lookup after 2 attempts"))
++    assertEquals(r.rejected.map(_.key), List(vec("bad").key), "the invalid vector stays a reject")
+   }
+ 
+   test("a non-transient backend error is recorded once and not retried") {
+@@ -255,7 +285,8 @@
+     )
+     val r = store.put(Index, Seq(vec("a")), None)
+     assertEquals(denied.puts, 1)
+-    assertEquals(r.rejected.map(_.reason), List("non-transient failure in put: SecurityException"))
++    assertEquals(r.rejected, Nil)
++    assertEquals(r.failed.map(_.reason), List("non-transient failure in put: SecurityException"))
+   }
+ 
+   test("an unknown index is refused") {

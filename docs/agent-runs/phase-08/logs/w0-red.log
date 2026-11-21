@@ -1,0 +1,39 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.core.EmbeddingConfigSpec[0m started
+[91m==> X [0m[91morg.scholarchain.core.EmbeddingConfigSpec[0m.[91mV12: embedding and rag defaults load without a model ID or dimension in the environment[0m [90m0.199s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala:46
+45:    assertEquals(e.modelId, "voyage-4-lite")
+[7m46:    assertEquals(e.dimension, 1024)[0m
+47:    assertEquals(e.dtype, "float")
+values are not the same
+[1m=> Obtained[0m
+768
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1024[0m
+[92m+768[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.EmbeddingConfigSpec.$init$$$anonfun$1[0m[1m([0m[1mEmbeddingConfigSpec.scala[0m:[1m46[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.EmbeddingConfigSpec[0m.[91mV12: embedding.batchSize must be between 1 and 1000[0m [90m0.021s[0m munit.FailException: modules/core/src/test/scala/org/scholarchain/core/EmbeddingConfigSpec.scala:34 SCHOLARCHAIN_EMBEDDING_BATCH_SIZE=1001 must be rejected
+33:      case Left(es) => es
+[7m34:      case Right(_) => fail(k + "=" + v + " must be rejected")[0m
+35:    }
+[90m    at [0m[90mmunit.Assertions.fail[0m[90m([0m[90mAssertions.scala[0m:[90m297[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.fail$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.fail[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.EmbeddingConfigSpec.errors[0m[1m([0m[1mEmbeddingConfigSpec.scala[0m:[1m34[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.core.EmbeddingConfigSpec.bad[0m[1m([0m[1mEmbeddingConfigSpec.scala[0m:[1m38[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.core.EmbeddingConfigSpec.$init$$$anonfun$3[0m[1m([0m[1mEmbeddingConfigSpec.scala[0m:[1m91[0m[1m)[0m
+[32morg.scholarchain.core.EmbeddingConfigSpec[0m: finished [90m0.378s[0m
+Test run [36morg.scholarchain.core.EmbeddingConfigSpec[0m finished: [91m2 failed[0m, 0 ignored, 8 total [90m0.407s[0m
+[error] Failed: Total 8, Failed 2, Errors 0, Passed 6
+[error] Failed tests:
+[error] 	org.scholarchain.core.EmbeddingConfigSpec
+[error] (core / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 3 s, completed Nov 20, 2026, 11:42:16 PM

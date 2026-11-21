@@ -1,0 +1,44 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+sha256 units.jsonl        dcff6bc79dde8bb81084bc10095a305d0fae3a70524b21a5f15a6b8089e1bde3
+sha256 expectations.json  a464e79a4ee2238866943ba23ceab2c6126e820deedc9afc3c822963800fb682
+Test run [36morg.scholarchain.rag.FixtureSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.FixtureSpec[0m.[91mthe sha256 of the two fixture files, as evidence that the expectations come first[0m [90m0.057s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/FixtureSpec.scala:77
+76:    // addition to the replay (finding 5). A deliberate new fixture means a new pinned pair.
+[7m77:    assertEquals(units, FixtureSpec.FrozenUnitsSha256)[0m
+78:    assertEquals(exp, FixtureSpec.FrozenExpectationsSha256)
+values are not the same
+[1m=> Obtained[0m
+dcff6bc79dde8bb81084bc10095a305d0fae3a70524b21a5f15a6b8089e1bde3
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-dcff6bc79dde8bb81084bc10095a305d0fae3a70524b21a5f15a6b8089e1bde4[0m
+[92m+dcff6bc79dde8bb81084bc10095a305d0fae3a70524b21a5f15a6b8089e1bde3[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.FixtureSpec.$init$$$anonfun$6[0m[1m([0m[1mFixtureSpec.scala[0m:[1m77[0m[1m)[0m
+[32morg.scholarchain.rag.FixtureSpec[0m: finished [90m0.467s[0m
+Test run [36morg.scholarchain.rag.FixtureSpec[0m finished: [91m1 failed[0m, 0 ignored, 6 total [90m0.493s[0m
+replay ranks (1 = best, 0 = missing): q01-gnn-researchers=2, q02-database-optimization-researcher=1, q03-crypto-researcher=1, q04-object-detection-paper=1, q05-translation-paper=1, q06-transactions-paper=1, q07-robotics-community=1, q08-database-path=1, q09-crypto-institution=1, q10-vision-topic=1
+Test run [36morg.scholarchain.rag.FixtureReplaySpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.FixtureReplaySpec[0m.[91mreplay: a missing vectors file fails with a message that names record-fixture[0m [90m0.053s[0m munit.FailException: intercept failed, exception 'org.junit.AssumptionViolatedException' is not a subtype of 'java.lang.AssertionError
+[90m    at [0m[90mmunit.Assertions.runIntercept[0m[90m([0m[90mAssertions.scala[0m:[90m252[0m[90m)[0m
+Caused by: org.junit.AssumptionViolatedException: FAILED: the recorded fixture vectors are not at /tmp/replay-9993434634965802032/no-such-vectors.jsonl. The replay tests no longer skip. The human records them once with the record-fixture command: sbt "rag/runMain org.scholarchain.rag.EmbedMain record-fixture" (with VOYAGE_API_KEY set, from the repository root)
+[1m    at [0m[1morg.scholarchain.rag.FixtureReplay$.load[0m[1m([0m[1mFixtureReplaySpec.scala[0m:[1m40[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.FixtureReplaySpec.$anonfun$9[0m[1m([0m[1mFixtureReplaySpec.scala[0m:[1m141[0m[1m)[0m
+[90m    at [0m[90mmunit.Assertions.runIntercept[0m[90m([0m[90mAssertions.scala[0m:[90m223[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept[0m[90m([0m[90mAssertions.scala[0m:[90m206[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.intercept[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.FixtureReplaySpec.$init$$$anonfun$1$$anonfun$1[0m[1m([0m[1mFixtureReplaySpec.scala[0m:[1m141[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.FixtureReplaySpec.withTemp[0m[1m([0m[1mFixtureReplaySpec.scala[0m:[1m185[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.FixtureReplaySpec.$init$$$anonfun$1[0m[1m([0m[1mFixtureReplaySpec.scala[0m:[1m139[0m[1m)[0m
+[32morg.scholarchain.rag.FixtureReplaySpec[0m: finished [90m1.327s[0m
+Test run [36morg.scholarchain.rag.FixtureReplaySpec[0m finished: [91m1 failed[0m, 0 ignored, 10 total [90m1.343s[0m
+[error] Failed: Total 16, Failed 2, Errors 0, Passed 14
+[error] Failed tests:
+[error] 	org.scholarchain.rag.FixtureReplaySpec
+[error] 	org.scholarchain.rag.FixtureSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 3 s, completed Nov 21, 2026, 12:26:09 PM

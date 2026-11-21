@@ -1,0 +1,182 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 5 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.FileVectorBackendSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.FileVectorBackendSpec[0m.[91mvectors persist across instances over the same directory[0m [90m0.086s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala:45
+44:    val second = FileVectorBackend.open(dir)
+[7m45:    assertEquals(second.count(Index), 4)[0m
+46:    val keys = records.map(_.key)
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-4[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.FileVectorBackendSpec.$init$$$anonfun$1[0m[1m([0m[1mFileVectorBackendSpec.scala[0m:[1m45[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.FileVectorBackendSpec[0m.[91ma later put of a key overwrites it, as the service does, and that survives a reopen[0m [90m0.003s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala:66
+65:    val b = new FileVectorBackend(dir)
+[7m66:    assertEquals(b.count(Index), 1)[0m
+67:    assertEquals(b.getVectors(Index, List("researcher-profile:a:all")).head._2.textHash, "newa")
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.FileVectorBackendSpec.$init$$$anonfun$2[0m[1m([0m[1mFileVectorBackendSpec.scala[0m:[1m66[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.FileVectorBackendSpec[0m.[91ma BackedVectorStore over the file backend skips on a second process[0m [90m0.02s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/FileVectorBackendSpec.scala:141
+140:    val again = store().put(Index, records, None)
+[7m141:    assertEquals(again.skipped.size, 4)[0m
+142:    assertEquals(again.written, Nil)
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-4[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.FileVectorBackendSpec.$init$$$anonfun$6[0m[1m([0m[1mFileVectorBackendSpec.scala[0m:[1m141[0m[1m)[0m
+[32morg.scholarchain.storage.FileVectorBackendSpec[0m: finished [90m0.169s[0m
+Test run [36morg.scholarchain.storage.FileVectorBackendSpec[0m finished: [91m3 failed[0m, 0 ignored, 6 total [90m0.196s[0m
+Test run [36morg.scholarchain.storage.EmbeddingQueueSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma malformed line is rejected with its line number and never dropped[0m [90m0.014s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:373
+372:    val rej = fx.rejectLines()
+[7m373:    assertEquals(rej.map(_("key").str), List("researcher-profile.jsonl:2", "researcher-profile.jsonl:4"))[0m
+374:    assert(rej.head("reason").str.contains("line 2"), rej.head.toString)
+values are not the same
+[1m=> Obtained[0m
+List(
+  "researcher-profile.jsonl:1",
+  "researcher-profile.jsonl:3"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "researcher-profile.jsonl:2",[0m
+[91m-  "researcher-profile.jsonl:4"[0m
+[92m+  "researcher-profile.jsonl:1",[0m
+[92m+  "researcher-profile.jsonl:3"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$13[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m373[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91munits are read from a directory or one file, streamed, with line numbers[0m [90m0.006s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:614
+613:      )
+[7m614:    )[0m
+615:    val one = scala.collection.mutable.ListBuffer.empty[String]
+values are not the same
+[1m=> Obtained[0m
+List(
+  "ok collaboration-community.jsonl:1 C1",
+  "ok researcher-profile.jsonl:1 R1",
+  "bad researcher-profile.jsonl:1"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   "ok researcher-profile.jsonl:1 R1",
+[91m-  "bad researcher-profile.jsonl:2"[0m
+[92m+  "bad researcher-profile.jsonl:1"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$26[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m614[0m[1m)[0m
+[32morg.scholarchain.storage.EmbeddingQueueSpec[0m: finished [90m0.836s[0m
+Test run [36morg.scholarchain.storage.EmbeddingQueueSpec[0m finished: [91m2 failed[0m, 0 ignored, 30 total [90m0.854s[0m
+Test run [36morg.scholarchain.storage.TextChunkSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.TextChunkSpec[0m.[91mTextChunk vertices are all (single); SUPPORTED_BY edges have no array and no cardinality[0m [90m0.039s[0m org.scholarchain.storage.fake.GremlinError: e: edge property runId declares a cardinality
+[1m    at [0m[1morg.scholarchain.storage.fake.GremlinCsv$.validateHeader$$anonfun$7[0m[1m([0m[1mGremlinCsv.scala[0m:[1m74[0m[1m)[0m
+[90m    at [0m[90mscala.Option.foreach[0m[90m([0m[90mOption.scala[0m:[90m437[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.fake.GremlinCsv$.validateHeader[0m[1m([0m[1mGremlinCsv.scala[0m:[1m73[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.TextChunkSpec.$init$$$anonfun$1[0m[1m([0m[1mTextChunkSpec.scala[0m:[1m53[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.TextChunkSpec[0m.[91mthe cap keeps the first maxSupportEdges distinct IDs and records how many were cut[0m [90m0.021s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala:72
+71:    val ids = List("A", "B", "A", "C", "D", "E", "")
+[7m72:    assertEquals(TextChunks.capped(ids, 3), (List("A", "B", "C"), 2))[0m
+73:    assertEquals(TextChunks.capped(ids, 50), (List("A", "B", "C", "D", "E"), 0))
+values are not the same
+[1m=> Obtained[0m
+Tuple2(
+  _1 = List(
+    "A",
+    "B",
+    "C",
+    "D",
+    "E"
+  ),
+  _2 = 0
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+     "B",
+[91m-    "C"[0m
+[92m+    "C",[0m
+[92m+    "D",[0m
+[92m+    "E"[0m
+   ),
+[91m-  _2 = 2[0m
+[92m+  _2 = 0[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.TextChunkSpec.$init$$$anonfun$2[0m[1m([0m[1mTextChunkSpec.scala[0m:[1m72[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.TextChunkSpec[0m.[91mTextChunk and SUPPORTED_BY load through the file-backed graph as separate ledger stages[0m [90m0.185s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala:275
+274:    val set = o.chunkSet.get
+[7m275:    assertEquals(set.manifest.summary, ChunkSetSummary(3, 2 + 2 + 3, 1, 1))[0m
+276:    assertEquals(set.manifest.maxSupportEdges, 3)
+values are not the same
+[1m=> Obtained[0m
+ChunkSetSummary(
+  chunks = 3,
+  edges = 8,
+  edgesCut = 0,
+  chunksCut = 0
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   chunks = 3,
+[91m-  edges = 7,[0m
+[91m-  edgesCut = 1,[0m
+[91m-  chunksCut = 1[0m
+[92m+  edges = 8,[0m
+[92m+  edgesCut = 0,[0m
+[92m+  chunksCut = 0[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.TextChunkSpec.$init$$$anonfun$8[0m[1m([0m[1mTextChunkSpec.scala[0m:[1m275[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.TextChunkSpec[0m.[91man endpoint that is not in the loaded graph fails the edges job and changes nothing[0m [90m0.098s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala:321
+320:    assertEquals(w.main("load-chunks", "--manifest", set.manifestUri, "--fake", w.dir.toString), 1, w.text)
+[7m321:    assert(w.text.contains("FROM_OR_TO_VERTEX_ARE_MISSING"), w.text)[0m
+322:    val s = set.manifest.set
+embedding manifest ok: run sc-run:v1:fixture-run-1, set 0a340d7b2057b708; 2 files checked
+load#chunks#0a340d7b2057b708#vertices: LOADED - load fake-load-3 totalRecords=1
+load#chunks#0a340d7b2057b708#edges: FAILED - s3://fake-graph/graph/run=sc-run-v1-fixture-run-1/embedding/set=0a340d7b2057b708/neptune/edges/SUPPORTED_BY.csv: edge property runId declares a cardinality; s3://fake-graph/graph/run=sc-run-v1-fixture-run-1/embedding/set=0a340d7b2057b708/neptune/edges/SUPPORTED_BY.csv: edge property runId declares a cardinality totalRecords=0
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.TextChunkSpec.$init$$$anonfun$9[0m[1m([0m[1mTextChunkSpec.scala[0m:[1m321[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.TextChunkSpec[0m.[91mthe run guard refuses a run that the graph does not hold, and starts no job[0m [90m0.091s[0m munit.FailException: modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala:356
+355:    )
+[7m356:    assert(w.text.contains("already holds run"), w.text)[0m
+357:    assertEquals(w.jobLines, before, "no StartLoaderJob")
+embedding manifest ok: run sc-run:v1:another-run, set 63ab171f46f8ba87; 2 files checked
+load#chunks#63ab171f46f8ba87#vertices: LOADED - load fake-load-3 totalRecords=1
+load#chunks#63ab171f46f8ba87#edges: FAILED - s3://fake-graph/graph/run=sc-run-v1-another-run/embedding/set=63ab171f46f8ba87/neptune/edges/SUPPORTED_BY.csv: edge property runId declares a cardinality; s3://fake-graph/graph/run=sc-run-v1-another-run/embedding/set=63ab171f46f8ba87/neptune/edges/SUPPORTED_BY.csv: edge property runId declares a cardinality totalRecords=0
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.TextChunkSpec.$init$$$anonfun$10[0m[1m([0m[1mTextChunkSpec.scala[0m:[1m356[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.TextChunkSpec[0m.[91ma second embedding run over the same graph leaves the loaded TextChunks as they are[0m [90m0.056s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/TextChunkSpec.scala:398
+397:    val o1 = w.embed(supportUnits(("researcher-profile", "R1", List("R1"))))
+[7m398:    assertEquals(w.main("load-chunks", "--manifest", o1.chunkSet.get.manifestUri, "--fake", w.dir.toString), 0)[0m
+399:    val after = w.jobLines
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-0[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.TextChunkSpec.$init$$$anonfun$13[0m[1m([0m[1mTextChunkSpec.scala[0m:[1m398[0m[1m)[0m
+[32morg.scholarchain.storage.TextChunkSpec[0m: finished [90m0.728s[0m
+Test run [36morg.scholarchain.storage.TextChunkSpec[0m finished: [91m6 failed[0m, 0 ignored, 13 total [90m0.729s[0m
+[error] Failed: Total 49, Failed 11, Errors 0, Passed 38
+[error] Failed tests:
+[error] 	org.scholarchain.storage.EmbeddingQueueSpec
+[error] 	org.scholarchain.storage.TextChunkSpec
+[error] 	org.scholarchain.storage.FileVectorBackendSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 11 s, completed Nov 21, 2026, 12:28:34 AM

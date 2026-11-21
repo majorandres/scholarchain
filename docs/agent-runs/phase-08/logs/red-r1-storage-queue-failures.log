@@ -1,0 +1,61 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+Test run [36morg.scholarchain.storage.EmbeddingQueueSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma vector put that fails is a failure, not a plain reject (V-H13): the run is not ok[0m [90m0.041s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:361
+360:    assertEquals(o.counts.rejected, 2L, "the units are still accounted, with a reason")
+[7m361:    assertEquals(o.counts.failures, 1L, "one failed put call")[0m
+362:    assert(!o.ok)
+one failed put call
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$12[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m361[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91mconsecutive put failures stop the run before every batch is embedded[0m [90m0.018s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:378
+377:    accounted(o)
+[7m378:    assertEquals(port.calls, 2, "4 batches, the run stopped after 2 failed puts")[0m
+379:    assertEquals(o.counts.failures, 2L)
+4 batches, the run stopped after 2 failed puts
+[1m=> Obtained[0m
+4
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+4[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$13[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m378[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91ma vector lookup that fails after retries is a failure and counts toward the stop[0m [90m0.016s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:397
+396:    assertEquals(port.calls, 0)
+[7m397:    assertEquals(o.counts.failures, 2L)[0m
+398:    assert(o.stopReason.isDefined, "the stop applies to lookups too")
+values are not the same
+[1m=> Obtained[0m
+4
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+4[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$14[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m397[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.EmbeddingQueueSpec[0m.[91mthe ledger records the embedding call count per batch and per run; batches count all[0m [90m0.022s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala:407
+406:    assertEquals(port.calls, 3)
+[7m407:    assertEquals(o.counts.calls, 3L)[0m
+408:    val st = fx.stages()
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-3[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.EmbeddingQueueSpec.$init$$$anonfun$15[0m[1m([0m[1mEmbeddingQueueSpec.scala[0m:[1m407[0m[1m)[0m
+[32morg.scholarchain.storage.EmbeddingQueueSpec[0m: finished [90m1.396s[0m
+Test run [36morg.scholarchain.storage.EmbeddingQueueSpec[0m finished: [91m4 failed[0m, 0 ignored, 33 total [90m1.434s[0m
+[error] Failed: Total 33, Failed 4, Errors 0, Passed 29
+[error] Failed tests:
+[error] 	org.scholarchain.storage.EmbeddingQueueSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 3 s, completed Nov 21, 2026, 11:32:04 AM
