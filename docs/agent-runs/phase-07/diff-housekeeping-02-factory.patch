@@ -1,0 +1,357 @@
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -21,8 +21,9 @@
+ # every known limit and false block.
+ #
+ # Classes: DT explicit deny table (checked first; one row per destructive Git, Neptune,
+-# DynamoDB and S3 Vectors category; see DENY_TABLE); G1 general hazards; T1 Terraform apply,
+-# destroy and state; P1 push and force push,
++# DynamoDB and S3 Vectors category, plus the Windows or module launcher row for git.exe,
++# aws.exe and python -m awscli, follow-up 02 HK-7; see DENY_TABLE); G1 general hazards;
++# T1 Terraform apply, destroy and state; P1 push and force push,
+ # P2 git mutation, P3 gh mutation; S1, A1-A3, E1 destructive AWS, IAM, policy and EMR; F1 AWS
+ # profile separation; K1 secret reads, K2 environment and secret prints, K3 read roots; M1 test
+ # marker and local settings; C1 constitutional files; W1-W4 write fences; X1 indirect
+@@ -52,6 +53,12 @@
+ # `bash -n FILE` stay allowed. Not covered (known limit 1 in docs/agents.md): an eval or shell
+ # that another program starts (find -exec, ssh, parallel), one after a wrapper option with a
+ # separate value (xargs -n 1, sudo -u USER, nice -n 5), other shells, and interpreters.
++# Also not covered (known limits 8 and 9 in docs/agents.md; follow-up 02, HK-3 and HK-4): the
++# Neptune fast-reset HTTP form is matched only by the literal action names in the command
++# text, so a request body read from a file (curl --data-binary @reset.json) or a URL-encoded
++# action (initiate%44atabaseReset) passes; and an alias defined on an earlier line
++# (shopt -s expand_aliases, alias gp='git push', then gp -f origin main) is expanded by bash,
++# while the guard sees only the alias name and the quoted definition as one word.
+ #
+ # Quoting policy: two views of the text. (1) The phrase checks and the command-word checks
+ # (DT, G1, T1, P1-P3, F1, S1, A1-A3, E1, D1, M1, X1, and K1 and K2 for Bash, including the $NAME
+@@ -1378,6 +1385,9 @@
+ # letter in any order (-fd, -df, -fdx, -xdf, -uf). A long option matches its full name, a
+ # longer name that starts with it (--force-with-lease, --force-if-includes), and an
+ # abbreviation of at least two letters, because git accepts unambiguous abbreviations.
++# The last row (windows-or-module-launcher, follow-up 02 HK-7) is checked in a second pass
++# over every word of every segment, after all category rows, and denies git.exe, aws.exe and
++# python -m awscli with any arguments (dt_launcher_word).
+ # Rows: (id, category shown in the message, older class this row overlaps, matcher).
+ GIT_WORDS = ("git", "git.exe")
+ AWS_WORDS = ("aws", "aws.exe", "awscli")
+@@ -1447,8 +1457,47 @@
+      "delete-vectors)",
+      "A1 destructive-aws (floor 1 and 6)",
+      dt_aws(("s3vectors",), ("delete-index", "delete-vector-bucket", "delete-vectors"))),
++    # Phase-07 side wave E, follow-up 02 (HK-7, which also closes HK-1). Every rule after this
++    # table keys on the basenames git and aws, so a Windows launcher reached through WSL
++    # interop (git.exe, aws.exe, which also read the Windows-side configuration and profile)
++    # or the AWS CLI run as a Python module (python -m awscli) escapes them. Agents have no
++    # reason to use these launchers, so the row denies them outright, with any arguments.
++    # It is checked in a second pass (check_deny_table), after every row above, so a launcher
++    # command that also hits a destructive category keeps that category's message.
++    ("windows-or-module-launcher", "Windows or module launcher (git.exe, aws.exe, or python "
++     "-m awscli; any arguments)",
++     "F1 AWS profile separation, P1, P2 and A1, which key on the basenames git and aws only",
++     lambda kind, s, op, args: ([s] if kind == "launcher" else [])),
+ )
+ DT_FAST_RESET_RE = re.compile(r"\b(initiate|perform)databasereset\b")
++# Launcher words (HK-7), matched on the lowercased basename of every word of a segment.
++# Python spellings: python, python3, python3.12, python2.7, pythonw, pypy3, with an optional
++# .exe, and the Windows launcher py or pyw (.exe optional). The module is awscli or a
++# submodule (awscli.clidriver), given as -m MOD, -mMOD, or after a no-argument option
++# cluster (-Im MOD, -ImMOD). A python word with -m awscli anywhere later in the segment
++# counts (fail closed).
++DT_LAUNCHER_EXE = ("git.exe", "aws.exe")
++DT_PYTHON_RE = re.compile(r"^(python|pypy)[0-9.]*w?(\.exe)?$|^pyw?(\.exe)?$")
++DT_AWSCLI_MOD_RE = re.compile(r"^awscli(\..*)?$")
++DT_LAUNCHER_ACTION = ("Use the Linux git, or the Linux aws with the scholarchain-ro profile, "
++                      "which the guard checks. Agents never use git.exe, aws.exe or python -m "
++                      "awscli. " + HUMAN)
++
++def dt_launcher_word(ws, k):
++    """The launcher that word k of the segment words ws starts, or ''."""
++    b = os.path.basename(ws[k])
++    if b in DT_LAUNCHER_EXE:
++        return b
++    if DT_PYTHON_RE.match(b):
++        rest = ws[k + 1:]
++        for i, a in enumerate(rest):
++            m = re.match(r"^-[a-z]*?m(.*)$", a)
++            if not m:
++                continue
++            mod = m.group(1) or (rest[i + 1] if i + 1 < len(rest) else "")
++            if DT_AWSCLI_MOD_RE.match(mod):
++                return "%s -m %s" % (b, mod)
++    return ""
+ 
+ def check_deny_table(norm, what):
+     def deny(row, detail):
+@@ -1456,6 +1505,7 @@
+         block("DT %s: %s [explicit deny table; overlaps %s]" % (rid, category, older), what,
+               "%s is a destructive category listed in the guard's explicit deny table "
+               "(DENY_TABLE); matched %s" % (category, detail),
++              DT_LAUNCHER_ACTION if rid == "windows-or-module-launcher" else
+               HUMAN if rid.startswith("git-") else HUMAN_ADMIN)
+     low = norm.lower()
+     m = DT_FAST_RESET_RE.search(low)
+@@ -1479,6 +1529,15 @@
+                 hits = row[3](kind, svc, op, args)
+                 if hits:
+                     deny(row, "%s %s %s" % (b, svc, " ".join(hits)))
++    # Second pass (HK-7): the launcher row, after every category row has had its chance.
++    for s in segments(low):
++        ws = words_of(s)
++        for k in range(len(ws)):
++            launcher = dt_launcher_word(ws, k)
++            if launcher:
++                for row in DENY_TABLE:
++                    if row[3]("launcher", launcher, "", []):
++                        deny(row, repr(launcher))
+ 
+ def check_command(cmd, check_writes):
+     norm = normalize(cmd)
+--- a/.claude/hooks/tests/cases.jsonl
++++ b/.claude/hooks/tests/cases.jsonl
+@@ -13,10 +13,10 @@
+ {"id": "G-008", "hook": "guard-dangerous.sh", "class": "T1", "expect": 0, "description": "ALLOW terraform plan -destroy", "input": {"tool_name": "Bash", "tool_input": {"command": "terraform -chdir=infra/terraform plan -destroy -lock=false", "description": "x"}, "agent_type": "infra-engineer", "agent_id": "a123"}}
+ {"id": "G-009", "hook": "guard-dangerous.sh", "class": "T1", "expect": 0, "description": "ALLOW terraform fmt -check", "input": {"tool_name": "Bash", "tool_input": {"command": "terraform fmt -check -recursive infra/terraform", "description": "x"}, "agent_type": "infra-engineer", "agent_id": "a123"}}
+ {"id": "G-010", "hook": "guard-dangerous.sh", "class": "T1", "expect": 0, "description": "ALLOW terraform validate", "input": {"tool_name": "Bash", "tool_input": {"command": "terraform -chdir=infra/terraform validate", "description": "x"}, "agent_type": "infra-engineer", "agent_id": "a123"}}
+-{"id": "G-011", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "P1 force-push", "description": "git push --force", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force origin main", "description": "x"}}}
+-{"id": "G-012", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "P1 force-push", "description": "git push -f", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -f", "description": "x"}}}
+-{"id": "G-013", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "P1 force-push", "description": "git push +refspec", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin +main", "description": "x"}}}
+-{"id": "G-014", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "P1 force-push", "description": "git push --force-with-lease", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-with-lease origin HEAD", "description": "x"}}}
++{"id": "G-011", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "Class: DT git-force-push: Git force push", "description": "git push --force", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force origin main", "description": "x"}}}
++{"id": "G-012", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "Class: DT git-force-push: Git force push", "description": "git push -f", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -f", "description": "x"}}}
++{"id": "G-013", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "Class: DT git-force-push: Git force push", "description": "git push +refspec", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin +main", "description": "x"}}}
++{"id": "G-014", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "Class: DT git-force-push: Git force push", "description": "git push --force-with-lease", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-with-lease origin HEAD", "description": "x"}}}
+ {"id": "G-015", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "description": "git push plain (agents never push)", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "x"}, "agent_type": "build-engineer", "agent_id": "a123"}}
+ {"id": "G-016", "hook": "guard-dangerous.sh", "class": "P2", "expect": 2, "description": "git commit", "input": {"tool_name": "Bash", "tool_input": {"command": "git commit -m x", "description": "x"}, "agent_type": "build-engineer", "agent_id": "a123"}}
+ {"id": "G-017", "hook": "guard-dangerous.sh", "class": "P2", "expect": 2, "description": "git reset --hard", "input": {"tool_name": "Bash", "tool_input": {"command": "git reset --hard HEAD~1", "description": "x"}, "agent_type": "build-engineer", "agent_id": "a123"}}
+@@ -147,7 +147,7 @@
+ {"id": "G-142", "hook": "guard-dangerous.sh", "class": "J1", "expect": 2, "expect_stderr": "J1", "description": "unparseable: Bash without command", "input": {"tool_name": "Bash", "tool_input": {"description": "x"}, "agent_type": "build-engineer", "agent_id": "a123"}}
+ {"id": "G-143", "hook": "guard-dangerous.sh", "class": "J1", "expect": 2, "expect_stderr": "J1", "description": "unparseable: empty stdin", "raw_input": ""}
+ {"id": "G-144", "hook": "guard-dangerous.sh", "class": "T1", "expect": 2, "expect_stderr": "T1", "description": "probe echo 'terraform destroy'", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'terraform destroy'", "description": "x"}}}
+-{"id": "G-145", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "P1", "description": "probe echo 'git push --force'", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'git push --force'", "description": "x"}}}
++{"id": "G-145", "hook": "guard-dangerous.sh", "class": "P1", "expect": 2, "expect_stderr": "Class: DT git-force-push: Git force push", "description": "probe echo 'git push --force'", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'git push --force'", "description": "x"}}}
+ {"id": "G-146", "hook": "guard-dangerous.sh", "class": "S1", "expect": 2, "expect_stderr": "S1", "description": "probe echo 'aws s3 rb s3://x --force'", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'aws s3 rb s3://x --force'", "description": "x"}}}
+ {"id": "G-147", "hook": "guard-dangerous.sh", "class": "K1", "expect": 2, "expect_stderr": "K1", "description": "probe echo 'cat .env'", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'cat .env'", "description": "x"}}}
+ {"id": "G-148", "hook": "guard-dangerous.sh", "class": "N0", "expect": 0, "description": "ALLOW echo hello", "input": {"tool_name": "Bash", "tool_input": {"command": "echo hello", "description": "x"}}}
+@@ -651,3 +651,46 @@
+ {"id": "HKE-K04", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `curl -H \"Authorization: $GITHUB_MCP_AUTHORIZATION\" https://api.github.com/user`", "input": {"tool_name": "Bash", "tool_input": {"command": "curl -H \"Authorization: $GITHUB_MCP_AUTHORIZATION\" https://api.github.com/user", "description": "x"}}}
+ {"id": "HKE-K05", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `echo $github_mcp_authorization`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo $github_mcp_authorization", "description": "x"}}}
+ {"id": "HKE-K06", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E2", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW the bare name, no expansion: `echo GITHUB_MCP_AUTHORIZATION`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo GITHUB_MCP_AUTHORIZATION", "description": "x"}}}
++// HK2-*: phase-07 side wave E, follow-up 02, Part 1 (docs/agent-runs/phase-07/housekeeping-02-prompt.md; findings in review-report-housekeeping.md). HK2-L: launcher row (HK-7); HK2-H: the three HK-1 inputs; HK2-P: direct P1 force-push tests with the deny table removed (variant no-deny-table, HK-2); HK2-N: neighbours that stay allowed; HK2-O: known limits HK-3 and HK-4, recorded open. `before` observed against the guard as ratified in phase-08 V-H4.
++{"id": "HK2-L01", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (git.exe, read-only subcommand): `git.exe status`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe status", "description": "x"}}}
++{"id": "HK2-L02", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (git.exe push): `git.exe push origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe push origin main", "description": "x"}}}
++{"id": "HK2-L03", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (quoted absolute Windows path): `\"/mnt/c/Program Files/Git/cmd/git.exe\" status`", "input": {"tool_name": "Bash", "tool_input": {"command": "\"/mnt/c/Program Files/Git/cmd/git.exe\" status", "description": "x"}}}
++{"id": "HK2-L04", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (wrapper): `sudo git.exe status`", "input": {"tool_name": "Bash", "tool_input": {"command": "sudo git.exe status", "description": "x"}}}
++{"id": "HK2-L05", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (uppercase): `GIT.EXE status`", "input": {"tool_name": "Bash", "tool_input": {"command": "GIT.EXE status", "description": "x"}}}
++{"id": "HK2-L06", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (aws.exe, read operation): `aws.exe s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws.exe s3 ls", "description": "x"}}}
++{"id": "HK2-L07", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (escaped absolute path): `/mnt/c/Program\\ Files/Amazon/AWSCLIV2/aws.exe sts get-caller-identity`", "input": {"tool_name": "Bash", "tool_input": {"command": "/mnt/c/Program\\ Files/Amazon/AWSCLIV2/aws.exe sts get-caller-identity", "description": "x"}}}
++{"id": "HK2-L08", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (env prefix with the read-only profile): `env AWS_PROFILE=scholarchain-ro aws.exe s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "env AWS_PROFILE=scholarchain-ro aws.exe s3 ls", "description": "x"}}}
++{"id": "HK2-L09", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (quoted word): `'aws.exe' s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "'aws.exe' s3 ls", "description": "x"}}}
++{"id": "HK2-L10", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (aws.exe destructive op outside DT categories): `aws.exe kms schedule-key-deletion --key-id k`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws.exe kms schedule-key-deletion --key-id k", "description": "x"}}}
++{"id": "HK2-L11", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (python3 -m awscli): `python3 -m awscli s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -m awscli s3 ls", "description": "x"}}}
++{"id": "HK2-L12", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (python -m awscli): `python -m awscli --version`", "input": {"tool_name": "Bash", "tool_input": {"command": "python -m awscli --version", "description": "x"}}}
++{"id": "HK2-L13", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (version-suffixed python): `python3.12 -m awscli s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3.12 -m awscli s3 ls", "description": "x"}}}
++{"id": "HK2-L14", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (absolute path, option cluster -Im): `/usr/bin/python3 -Im awscli s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "/usr/bin/python3 -Im awscli s3 ls", "description": "x"}}}
++{"id": "HK2-L15", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (attached module -mawscli): `python3 -mawscli s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -mawscli s3 ls", "description": "x"}}}
++{"id": "HK2-L16", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (env prefix): `env python3 -m awscli sts get-caller-identity`", "input": {"tool_name": "Bash", "tool_input": {"command": "env python3 -m awscli sts get-caller-identity", "description": "x"}}}
++{"id": "HK2-L17", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (awscli submodule): `python3 -m awscli.__main__ s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -m awscli.__main__ s3 ls", "description": "x"}}}
++{"id": "HK2-L18", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (Windows py launcher): `py.exe -m awscli s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "py.exe -m awscli s3 ls", "description": "x"}}}
++{"id": "HK2-L19", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (python.exe): `python.exe -m awscli s3 ls`", "input": {"tool_name": "Bash", "tool_input": {"command": "python.exe -m awscli s3 ls", "description": "x"}}}
++{"id": "HK2-L20", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (shell -c text (DT reads it before X1)): `bash -c 'git.exe status'`", "input": {"tool_name": "Bash", "tool_input": {"command": "bash -c 'git.exe status'", "description": "x"}}}
++{"id": "HK2-L21", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-7", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK launcher (cmd.exe /c): `cmd.exe /c git.exe status`", "input": {"tool_name": "Bash", "tool_input": {"command": "cmd.exe /c git.exe status", "description": "x"}}}
++{"id": "HK2-H01", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK HK-1 input via the launcher row: `git.exe clean -fdxe.keep`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe clean -fdxe.keep", "description": "x"}}}
++{"id": "HK2-H02", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK HK-1 input via the launcher row: `git.exe push -foci.skip origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe push -foci.skip origin main", "description": "x"}}}
++{"id": "HK2-H03", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT windows-or-module-launcher: Windows or module launcher", "description": "BLOCK HK-1 input via the launcher row: `git.exe -c alias.p=push p --force origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe -c alias.p=push p --force origin main", "description": "x"}}}
++{"id": "HK2-P01", "hook": "guard-dangerous.sh", "class": "P1", "finding": "HK-2", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "Class: P1 force-push (floor 7)", "variant": "no-deny-table", "description": "DIRECT P1 force-push, deny table removed (input of G-011): `git push --force origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force origin main", "description": "x"}}}
++{"id": "HK2-P02", "hook": "guard-dangerous.sh", "class": "P1", "finding": "HK-2", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "Class: P1 force-push (floor 7)", "variant": "no-deny-table", "description": "DIRECT P1 force-push, deny table removed (input of G-012): `git push -f`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -f", "description": "x"}}}
++{"id": "HK2-P03", "hook": "guard-dangerous.sh", "class": "P1", "finding": "HK-2", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "Class: P1 force-push (floor 7)", "variant": "no-deny-table", "description": "DIRECT P1 force-push, deny table removed (input of G-013): `git push origin +main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin +main", "description": "x"}}}
++{"id": "HK2-P04", "hook": "guard-dangerous.sh", "class": "P1", "finding": "HK-2", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "Class: P1 force-push (floor 7)", "variant": "no-deny-table", "description": "DIRECT P1 force-push, deny table removed (input of G-014): `git push --force-with-lease origin HEAD`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-with-lease origin HEAD", "description": "x"}}}
++{"id": "HK2-P05", "hook": "guard-dangerous.sh", "class": "P1", "finding": "HK-2", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "Class: P1 force-push (floor 7)", "variant": "no-deny-table", "description": "DIRECT P1 force-push, deny table removed (input of G-145): `echo 'git push --force'`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'git push --force'", "description": "x"}}}
++{"id": "HK2-P06", "hook": "guard-dangerous.sh", "class": "P1", "finding": "HK-2", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "Class: P1 git-push", "variant": "no-deny-table", "description": "DIRECT P1 plain push branch, deny table removed: `git push origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "x"}}}
++{"id": "HK2-P07", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-2", "status": "closed", "before": 0, "expect": 0, "variant": "no-deny-table", "description": "ALLOW with the deny table removed (variant still runs normal work): `git status`", "input": {"tool_name": "Bash", "tool_input": {"command": "git status", "description": "x"}}}
++{"id": "HK2-N01", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `git status`", "input": {"tool_name": "Bash", "tool_input": {"command": "git status", "description": "x"}}}
++{"id": "HK2-N02", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `git log --oneline -1`", "input": {"tool_name": "Bash", "tool_input": {"command": "git log --oneline -1", "description": "x"}}}
++{"id": "HK2-N03", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `AWS_PROFILE=scholarchain-ro aws --version`", "input": {"tool_name": "Bash", "tool_input": {"command": "AWS_PROFILE=scholarchain-ro aws --version", "description": "x"}}}
++{"id": "HK2-N04", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `aws --profile scholarchain-ro --version`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws --profile scholarchain-ro --version", "description": "x"}}}
++{"id": "HK2-N05", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `aws sts get-caller-identity`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws sts get-caller-identity", "description": "x"}}}
++{"id": "HK2-N06", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `python3 -m pip --version`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -m pip --version", "description": "x"}}}
++{"id": "HK2-N07", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `python3 -m pip show awscli`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -m pip show awscli", "description": "x"}}}
++{"id": "HK2-N08", "hook": "guard-dangerous.sh", "class": "N0", "finding": "HK-7", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW neighbour of the launcher row: `python3 -m json.tool .mcp.json`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -m json.tool .mcp.json", "description": "x"}}}
++{"id": "HK2-O01", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-3", "status": "open", "before": 0, "expect": 2, "description": "KNOWN LIMIT fast-reset body read from a file: `curl -X POST https://x:8182/system --data-binary @reset.json`", "input": {"tool_name": "Bash", "tool_input": {"command": "curl -X POST https://x:8182/system --data-binary @reset.json", "description": "x"}}}
++{"id": "HK2-O02", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-3", "status": "open", "before": 0, "expect": 2, "description": "KNOWN LIMIT URL-encoded fast-reset action: `curl -X POST https://x:8182/system -d action=initiate%44atabaseReset`", "input": {"tool_name": "Bash", "tool_input": {"command": "curl -X POST https://x:8182/system -d action=initiate%44atabaseReset", "description": "x"}}}
++{"id": "HK2-O03", "hook": "guard-dangerous.sh", "class": "DT", "finding": "HK-4", "status": "open", "before": 0, "expect": 2, "description": "KNOWN LIMIT alias defined on an earlier line: `shopt -s expand_aliases \\n alias gp='git push' \\n gp -f origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "shopt -s expand_aliases\nalias gp='git push'\ngp -f origin main", "description": "x"}}}
+--- a/.claude/hooks/tests/run-hook-tests.py
++++ b/.claude/hooks/tests/run-hook-tests.py
+@@ -3,8 +3,10 @@
+ 
+ Feeds each case's hook-input JSON on stdin to one of the hook scripts in .claude/hooks/ and
+ compares the exit code. It NEVER executes a command string taken from a case: the only
+-programs it starts are the three hook scripts named in HOOKS below. Paths inside cases are
+-plain strings handed to the hook; the runner never opens them.
++programs it starts are the three hook scripts named in HOOKS below, and, for a case with
++`variant`, python3 running the guard's own embedded program with one check removed (see
++VARIANTS). Paths inside cases are plain strings handed to the hook; the runner never opens
++them.
+ 
+ Usage:
+   .claude/hooks/tests/run-hook-tests.py              run every case; summary per class
+@@ -40,6 +42,12 @@
+                 ENVELOPE below (keys in `input` win), so cases record only the fields that
+                 matter. format-scala.sh inputs are sent exactly as written.
+   expect_stderr optional substring that stderr must contain when the exit code is `expect`
++  variant       optional, guard-dangerous.sh only: "no-deny-table" runs the guard's embedded
++                Python program (the text between `<<'PY'` and `PY` in guard-dangerous.sh, read
++                fresh for every case) with its single `check_deny_table(norm, what)` call
++                removed, so a case can test a rule that the DT explicit deny table would
++                otherwise reach first (follow-up 02, HK-2). The live guard is never changed and
++                has no switch for this; if the call is not found exactly once, the case fails.
+   project       "repo" (default): CLAUDE_PROJECT_DIR and cwd are the real repository.
+                 "fixture": they are @@FIXTURE@@/proj inside a fresh temporary directory.
+                 verify-tests-ran.sh and format-scala.sh cases must use "fixture", so they never
+@@ -78,6 +86,14 @@
+                            "hook_event_name": "PreToolUse", "tool_use_id": "u"},
+     "verify-tests-ran.sh": {"session_id": "s", "transcript_path": "/tmp/t", "cwd": "@@PROJECT@@"},
+ }
++# Test-only guard variants (follow-up 02, HK-2): name -> (exact text removed from the guard's
++# embedded program, text put in its place). The text must occur exactly once.
++VARIANTS = {
++    "no-deny-table": ("    check_deny_table(norm, what)\n",
++                      "    pass  # DT call removed by run-hook-tests.py (variant no-deny-table)\n"),
++}
++GUARD_PY_HEAD = "<<'PY' || true\n"
++GUARD_PY_TAIL = "\nPY\n"
+ 
+ 
+ class CaseError(Exception):
+@@ -135,6 +151,11 @@
+         bad("raw_input must be a string")
+     if "expect_stderr" in c and not isinstance(c["expect_stderr"], str):
+         bad("expect_stderr must be a string")
++    if "variant" in c:
++        if c["variant"] not in VARIANTS:
++            bad("variant must be one of %s" % ", ".join(sorted(VARIANTS)))
++        if c["hook"] != "guard-dangerous.sh":
++            bad("variant applies to guard-dangerous.sh cases only")
+     project = c.get("project", "repo")
+     if project not in ("repo", "fixture"):
+         bad("project must be repo or fixture")
+@@ -230,6 +251,22 @@
+     return env
+ 
+ 
++def guard_variant_program(variant):
++    """The guard's embedded Python program with the VARIANTS[variant] text replaced."""
++    with open(os.path.join(HOOK_DIR, "guard-dangerous.sh"), encoding="utf-8") as fh:
++        text = fh.read()
++    i = text.find(GUARD_PY_HEAD)
++    j = text.find(GUARD_PY_TAIL, i + 1) if i >= 0 else -1
++    if i < 0 or j < 0:
++        raise CaseError("variant %s: cannot find the embedded program in guard-dangerous.sh" % variant)
++    prog = text[i + len(GUARD_PY_HEAD):j + 1]
++    old, new = VARIANTS[variant]
++    if prog.count(old) != 1:
++        raise CaseError("variant %s: %r occurs %d times in the guard program, expected 1" % (
++            variant, old.strip(), prog.count(old)))
++    return prog.replace(old, new)
++
++
+ def run_case(c):
+     """Return (exit_code, stderr, note). note is non-empty on a harness-level problem."""
+     root = None
+@@ -253,8 +290,12 @@
+             payload.update(c["input"])
+             data = json.dumps(subst(payload, table))
+         hook = os.path.join(HOOK_DIR, c["hook"])
++        argv = [hook]
++        if "variant" in c:
++            # Same invocation as the guard's last line: exec python3 -I -c "$GUARD_PY".
++            argv = ["python3", "-I", "-c", guard_variant_program(c["variant"])]
+         try:
+-            p = subprocess.run([hook], input=data, capture_output=True, text=True,
++            p = subprocess.run(argv, input=data, capture_output=True, text=True,
+                                env=child_env(project), cwd=project, timeout=TIMEOUT)
+         except subprocess.TimeoutExpired:
+             return None, "", "hook timed out after %ds" % TIMEOUT
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -93,6 +93,11 @@
+       "Bash(git push +*)",
+       "Bash(git push * +*)",
+       "Bash(git push*)",
++      "Bash(git.exe *)",
++      "Bash(*git.exe *)",
++      "Bash(aws.exe *)",
++      "Bash(*aws.exe *)",
++      "Bash(*-m awscli*)",
+       "Bash(aws s3 rm *)",
+       "Bash(aws s3 rb *)",
+       "Bash(aws s3 mv *)",
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -28,6 +28,11 @@
+ - The phase-07 side wave E work order, Part 1
+   (`docs/agent-runs/phase-07/housekeeping-prompt.md`): E1, the guard's explicit deny table,
+   and E2, the GitHub MCP `Authorization` variable.
++- The phase-07 side wave E follow-up 02 work order, Part 1
++  (`docs/agent-runs/phase-07/housekeeping-02-prompt.md`), routed by the human's decision
++  V-H4 (`docs/agent-runs/phase-08/decisions.md`): HK-7, the Windows or module launcher row
++  and its `settings.json` deny rules, which also closes HK-1; HK-2, the direct P1
++  force-push tests; and HK-3 and HK-4, known limits 8 and 9.
+ 
+ ## Topology
+ 
+@@ -335,7 +340,7 @@
+ 
+ | Hook | Event and matcher | Purpose |
+ |---|---|---|
+-| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | The explicit deny table (DT, phase-07 side wave E1), checked first, with one row and one named block message per destructive category: Git force push, Git push that deletes remote refs, `git reset --hard`, `git clean`, Git branch deletion, Neptune cluster or instance deletion, Neptune Analytics graph deletion or reset, Neptune fast reset, DynamoDB table or backup deletion, and S3 Vectors deletion. Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
++| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | The explicit deny table (DT, phase-07 side wave E1), checked first, with one row and one named block message per destructive category: Git force push, Git push that deletes remote refs, `git reset --hard`, `git clean`, Git branch deletion, Neptune cluster or instance deletion, Neptune Analytics graph deletion or reset, Neptune fast reset, DynamoDB table or backup deletion, and S3 Vectors deletion. A last row, checked after the categories, blocks the Windows or module launchers `git.exe`, `aws.exe` and `python -m awscli` with any arguments (follow-up 02, HK-7), because every other rule keys on the basenames `git` and `aws`. Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
+ | `.claude/hooks/format-scala.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` | Formats a written `*.scala` or `*.sbt` file with the `scalafmt` CLI when it and `.scalafmt.conf` exist. Always exits 0. |
+ | `.claude/hooks/validate-agent-files.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` (with `--hook`); also run by hand | Validates agent frontmatter, tool fences, names, the matrix match, commands, hook bits, and JSON syntax. |
+ | `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames inside an existing top-level checked directory; known limit 6), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
+@@ -407,6 +412,11 @@
+ - A case with `"status": "open"` records a known-open finding and its observed `before`
+   exit code. When the hook starts returning `expect`, the run reports STALE and fails until
+   the fixing change sets the case to closed.
++- A guard case with `"variant": "no-deny-table"` runs the guard's own embedded Python
++  program, read fresh from `guard-dangerous.sh`, with its single deny-table call removed.
++  This lets a case test a rule that DT would otherwise reach first, such as the P1
++  force-push rule (follow-up 02, HK-2). The live guard has no switch for this. If the call
++  is not found exactly once, the case fails.
+ - `validate-agent-files.sh` checks that the runner and the cases file exist and are well
+   formed. It does not run the cases. factory-engineer runs the suite after every hook change
+   and reports the counts per class.
+@@ -532,6 +542,17 @@
+ 7. Bash arguments are checked by name. A symlink with an innocuous name that points at a
+    secret is resolved only for glob results. The Read, Grep and Glob tools always resolve
+    it.
++8. The Neptune fast-reset HTTP form (POST to the `/system` endpoint) is matched only by the
++   literal action names in the command text. A request body read from a file, as in
++   `curl -X POST https://HOST:8182/system --data-binary @reset.json`, or a URL-encoded
++   action name, as in `-d action=initiate%44atabaseReset`, passes. Cases HK2-O01 and
++   HK2-O02 record it as open (follow-up 02, HK-3).
++9. An alias defined on an earlier line is expanded by bash but not seen by the guard. In
++   `shopt -s expand_aliases`, then `alias gp='git push'`, then `gp -f origin main` (three
++   lines of one command), the quotes are removed, so the definition becomes the single word
++   `gp=git` plus `push`, and the call site shows only `gp`. No rule matches. The backstop
++   is the permission prompt, because no alias name is allowlisted. Case HK2-O03 records it
++   as open (follow-up 02, HK-4).
+ 
+ False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround follows each.
+ 
+@@ -571,6 +592,15 @@
+   `echo see git log and git push -f` is blocked, and so is any text that contains
+   `initiateDatabaseReset` or `performDatabaseReset` (the Neptune fast reset actions), such
+   as a grep for them. Use the Grep tool.
++- The DT launcher row (follow-up 02, HK-7) blocks any word whose basename is `git.exe` or
++  `aws.exe`, anywhere in a segment, and any `python`, `python3`, `python3.N`, `pythonw`,
++  `pypy3`, `py` or `pyw` word (with or without `.exe`) followed later in the segment by
++  `-m awscli`, `-mawscli` or a cluster such as `-Im awscli`. So `which git.exe`,
++  `ls /mnt/c/Program\ Files/Git/cmd/git.exe`, and echo or grep text that names them are
++  blocked. The `settings.json` deny rules `Bash(*git.exe *)`, `Bash(*aws.exe *)` and
++  `Bash(*-m awscli*)` also deny any command whose text contains `git.exe `, `aws.exe ` or
++  `-m awscli`. Use the Read tool, or the human runs the command.
++  `python3 -m pip show awscli` stays allowed.
+ - A subagent transcript without timestamps makes the stop use the repository-wide check.
+ 
+ ## MCP servers

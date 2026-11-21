@@ -1,0 +1,75 @@
+diff --git a/datasets/schemas/crossref.md b/datasets/schemas/crossref.md
+index 97d9518..6863600 100644
+--- a/datasets/schemas/crossref.md
++++ b/datasets/schemas/crossref.md
+@@ -1,5 +1,13 @@
+ # Crossref schema notes
+ 
++## Schema version
++
++- Upstream version: Crossref REST API message format `1.0.0`. Source: the `message-version` field of all 5 cached
++  responses in `datasets/raw/sample-cache/crossref/` (`10.1038_2Fnature14539.json`, `10.1145_2F1327452.1327492.json`,
++  `10.1145_2F2939672.2939754.json`, `10.1145_2F2939672.2939785.json`, `10.1145_2F3065386.json`), each `"message-version":"1.0.0"`.
++  This is a response-format field observed in the cache, not a documented schema release.
++- Notes version: `crossref-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
++
+ Dataset `crossref`. Manifest entry: `datasets.crossref`. Sample: `samples/crossref/works_sample.jsonl`
+ (5 works, fetched 2026-11-11 from `https://api.crossref.org/works/<doi>`).
+ 
+diff --git a/datasets/schemas/dblp.md b/datasets/schemas/dblp.md
+index aa95ccb..9ac4528 100644
+--- a/datasets/schemas/dblp.md
++++ b/datasets/schemas/dblp.md
+@@ -1,5 +1,13 @@
+ # DBLP schema notes
+ 
++## Schema version
++
++- Upstream version: DTD `dblp-2023-06-28.dtd`, MD5 `96e4283e71886dec2173718957293648`. Source:
++  `datasets/dataset-manifest.yaml` (`datasets.dblp`, checksums block: the `dblp-2023-06-28.dtd` entry and its `md5`,
++  with `md5_source` stating the value is cited through the human's check, decision P3-19, and not recomputed by
++  dataset-engineer). The same manifest records that the dump's DOCTYPE names this DTD.
++- Notes version: `dblp-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
++
+ Dataset `dblp`, snapshot `dblp.xml.2026-11-01`. Manifest entry: `datasets.dblp`.
+ 
+ Status (phase 4, wave 0): these notes are read from the pinned DTD `dblp-2023-06-28.dtd` (obtained, sha256 in the
+diff --git a/datasets/schemas/openalex.md b/datasets/schemas/openalex.md
+index eae51d3..4341186 100644
+--- a/datasets/schemas/openalex.md
++++ b/datasets/schemas/openalex.md
+@@ -1,5 +1,16 @@
+ # OpenAlex schema notes
+ 
++## Schema version
++
++- Upstream version: UNVERIFIED. Neither the cached responses in `datasets/raw/sample-cache/openalex/` nor
++  `datasets/dataset-manifest.yaml` carries an OpenAlex API or schema version. (The `version` keys inside the responses,
++  such as `publishedVersion`, describe a work's location, not the API.)
++- Identification instead: API base URL `https://api.openalex.org` (works endpoint `works/doi:<doi>`), sample fetched
++  2026-11-11. Sources: `datasets/dataset-manifest.yaml` (`datasets.openalex` update/source value, and the sample
++  `provenance` field "Fetched 2026-11-11 by datasets/scripts/fetch_samples.py from https://api.openalex.org/works/doi:<doi>").
++  Later full-tier fetches are recorded in `datasets/raw/fetch-receipt.json` (see the manifest comment dated 2026-11-13).
++- Notes version: `openalex-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
++
+ Dataset `openalex`. Manifest entry: `datasets.openalex`. Sample: `samples/openalex/works_sample.jsonl`
+ (5 works, fetched 2026-11-11 from `https://api.openalex.org/works/doi:<doi>`).
+ 
+diff --git a/datasets/schemas/orcid.md b/datasets/schemas/orcid.md
+index 442d678..df9c9c5 100644
+--- a/datasets/schemas/orcid.md
++++ b/datasets/schemas/orcid.md
+@@ -1,5 +1,13 @@
+ # ORCID schema notes
+ 
++## Schema version
++
++- Upstream version: ORCID Public API `v3.0`. Sources: the fetch URL `https://pub.orcid.org/v3.0/<iD>/record` in
++  `datasets/dataset-manifest.yaml` (`datasets.orcid`, source value; sample `provenance`),
++  `datasets/scripts/fetch_samples.py` and `datasets/scripts/fetch_enrichment.py`. The manifest states `v3.0` is observed
++  as reachable, not documented.
++- Notes version: `orcid-schema-notes@1`. Rule: any change to the fields the pipeline reads bumps this version.
++
+ Dataset `orcid`. Manifest entry: `datasets.orcid`. Sample: `samples/orcid/records_sample.jsonl`
+ (6 records, fetched 2026-11-11 from `https://pub.orcid.org/v3.0/<iD>/record`, anonymous Public API).
+ 

@@ -1,0 +1,385 @@
+diff --git a/.claude/hooks/guard-dangerous.sh b/.claude/hooks/guard-dangerous.sh
+index a732044..a602d78 100755
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -20,7 +20,9 @@
+ # scholarchain-ro. docs/agents.md, "Guard rules and known limits", lists the rules below and
+ # every known limit and false block.
+ #
+-# Classes: G1 general hazards; T1 Terraform apply, destroy and state; P1 push and force push,
++# Classes: DT explicit deny table (checked first; one row per destructive Git, Neptune,
++# DynamoDB and S3 Vectors category; see DENY_TABLE); G1 general hazards; T1 Terraform apply,
++# destroy and state; P1 push and force push,
+ # P2 git mutation, P3 gh mutation; S1, A1-A3, E1 destructive AWS, IAM, policy and EMR; F1 AWS
+ # profile separation; K1 secret reads, K2 environment and secret prints, K3 read roots; M1 test
+ # marker and local settings; C1 constitutional files; W1-W4 write fences; X1 indirect
+@@ -34,8 +36,9 @@
+ # such a file exists in a directory the command may run in; git-credential* commands block.
+ # Secret prints (K2): bare env, printenv, set, export -p and compgen -v/-e; every -p form of
+ # declare, typeset, local, export and readonly; bare declare -x; any ${!...}; and a $NAME or
+-# ${NAME} whose name is GITHUB_PERSONAL_ACCESS_TOKEN or contains TOKEN, SECRET, PASSWORD,
+-# PASSWD, API_KEY, APIKEY, ACCESS_KEY or PRIVATE_KEY, after quotes are removed.
++# ${NAME} whose name is GITHUB_PERSONAL_ACCESS_TOKEN or GITHUB_MCP_AUTHORIZATION
++# (SECRET_VAR_NAMES) or contains TOKEN, SECRET, PASSWORD, PASSWD, API_KEY, APIKEY, ACCESS_KEY
++# or PRIVATE_KEY, after quotes are removed.
+ # Indirection (fix 4, decision E3): $ or a backtick in git's subcommand, terraform's
+ # subcommand, or aws's service or operation blocks; git -c and --config-env block; git run as a
+ # command must use an allowed inspection subcommand (GIT_ALLOWED); xargs may not feed git,
+@@ -51,7 +54,7 @@
+ # separate value (xargs -n 1, sudo -u USER, nice -n 5), other shells, and interpreters.
+ #
+ # Quoting policy: two views of the text. (1) The phrase checks and the command-word checks
+-# (G1, T1, P1-P3, F1, S1, A1-A3, E1, D1, M1, X1, and K1 and K2 for Bash, including the $NAME
++# (DT, G1, T1, P1-P3, F1, S1, A1-A3, E1, D1, M1, X1, and K1 and K2 for Bash, including the $NAME
+ # secret-variable rule and the git subcommand list) read the command after quotes and
+ # backslashes are removed. Where they need segments, the text is split at ; & | ( ),
+ # newlines, backticks and $( (the $-in-command-word part of the indirection check splits only
+@@ -683,6 +686,10 @@ def cmd_word(ws):
+ # K2: commands that print the environment, or expand a secret-bearing variable. `env` and
+ # `set` stay usable as a launcher (`env VAR=x cmd`) and for shell options (`set -euo pipefail`).
+ SECRET_VAR_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY", re.I)
++# Exact secret-bearing names that the pattern above may not match. GITHUB_MCP_AUTHORIZATION
++# (phase-07 side wave E2) holds the whole GitHub MCP Authorization header value, "Bearer "
++# plus the token, and its name contains none of the words above.
++SECRET_VAR_NAMES = frozenset(("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_MCP_AUTHORIZATION"))
+ K2_WRAPPERS = WRAPPERS - {"env"}
+ 
+ def k2_words(seg):
+@@ -728,7 +735,7 @@ def check_env_dump(norm, segs, what):
+            "(repair-05 fix 5)")
+     for m in re.finditer(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)", norm):
+         name = m.group(1)
+-        if name.upper() == "GITHUB_PERSONAL_ACCESS_TOKEN" or SECRET_VAR_RE.search(name):
++        if name.upper() in SECRET_VAR_NAMES or SECRET_VAR_RE.search(name):
+             k2("the command expands the secret-bearing variable $%s" % name)
+     for s in segs:
+         ws = k2_words(s)
+@@ -1353,6 +1360,126 @@ def shell_runs_string(args):
+         return False
+     return False
+ 
++# ---------------------------------------------------------------- DT explicit deny table
++# Phase-07 side wave E1. One row per destructive category, so a reader of this hook can see
++# that each one is covered and each block message names its category. check_deny_table is
++# the first check in check_command (Bash, and the aws-api MCP text). It adds explicit
++# coverage and removes nothing: every rule after it is unchanged and still runs for every
++# command the table lets through. Its rows also block, under P1, P2 and A1, the commands
++# those rules already block, so the Class line keeps the older class name ("overlaps ...").
++# Parsing follows the quoting policy above: the command after quotes and backslashes are
++# removed, lowercased (fail closed), split into segments. Inside a segment, every word whose
++# basename is git or git.exe (GIT_WORDS), or aws, aws.exe or awscli (python -m awscli;
++# AWS_WORDS), starts a check, wherever it stands, as in P1 and A1. So wrappers (sudo, env,
++# nohup, timeout, ...), absolute paths to the binary and quoted words are covered. git global
++# options are skipped as in git_sub_index (-C DIR, --git-dir=DIR, ...). aws global options
++# are skipped as in aws_positionals, wherever they stand. Option arguments are matched in any
++# position (after the refspec too). A short-option cluster matches when it contains the
++# letter in any order (-fd, -df, -fdx, -xdf, -uf). A long option matches its full name, a
++# longer name that starts with it (--force-with-lease, --force-if-includes), and an
++# abbreviation of at least two letters, because git accepts unambiguous abbreviations.
++# Rows: (id, category shown in the message, older class this row overlaps, matcher).
++GIT_WORDS = ("git", "git.exe")
++AWS_WORDS = ("aws", "aws.exe", "awscli")
++
++def dt_short(args, letters):
++    return [a for a in args if re.match(r"^-[a-z0-9]+$", a) and any(c in a[1:] for c in letters)]
++
++def dt_long(args, names):
++    hits = []
++    for a in args:
++        n = a.split("=", 1)[0]
++        if not n.startswith("--") or n == "--":
++            continue
++        if any(n.startswith(x) or (len(n) >= 4 and x.startswith(n)) for x in names):
++            hits.append(a)
++    return hits
++
++def dt_git(sub, pred):
++    return lambda kind, s, op, args: (pred(args) if kind == "git" and s == sub else [])
++
++def dt_aws(services, ops):
++    return lambda kind, s, op, args: ([op] if kind == "aws" and s in services and op in ops else [])
++
++DENY_TABLE = (
++    ("git-force-push", "Git force push (push with --force, --force-with-lease, "
++     "--force-if-includes, -f in any option cluster, or a +refspec)",
++     "P1 force-push (floor 7)",
++     dt_git("push", lambda a: dt_short(a, "f") + dt_long(a, ("--force",)) +
++            [x for x in a if x.startswith("+")])),
++    ("git-push-delete", "Git push that deletes remote refs (--delete, -d, :refspec, --mirror, "
++     "--prune)",
++     "P1 force-push (floor 7)",
++     dt_git("push", lambda a: dt_short(a, "d") + dt_long(a, ("--delete", "--mirror", "--prune")) +
++            [x for x in a if x.startswith(":")])),
++    ("git-reset-hard", "Git reset --hard (discards working-tree and index changes)",
++     "P2 git-mutation",
++     dt_git("reset", lambda a: dt_long(a, ("--hard",)))),
++    ("git-clean", "Git clean (deletes untracked files: -f, -d, -x, -X or -i in any option "
++     "cluster, --force, --interactive)",
++     "P2 git-mutation",
++     dt_git("clean", lambda a: dt_short(a, "fdxi") + dt_long(a, ("--force", "--interactive")))),
++    ("git-branch-delete", "Git branch deletion (branch -D, -d or --delete)",
++     "P2 git-mutation (branch)",
++     dt_git("branch", lambda a: dt_short(a, "d") + dt_long(a, ("--delete",)))),
++    # Neptune's management API is shared with RDS and DocumentDB, so the same operations under
++    # aws rds and aws docdb can delete a Neptune cluster or instance.
++    ("neptune-delete", "Neptune cluster or instance deletion (neptune, rds or docdb "
++     "delete-db-cluster, delete-db-instance)",
++     "A1 destructive-aws (floor 1 and 6)",
++     dt_aws(("neptune", "rds", "docdb"), ("delete-db-cluster", "delete-db-instance"))),
++    ("neptune-graph-delete", "Neptune Analytics graph deletion or reset (neptune-graph "
++     "delete-graph, reset-graph)",
++     "A1 destructive-aws (floor 1 and 6)",
++     dt_aws(("neptune-graph",), ("delete-graph", "reset-graph"))),
++    # The fast reset also has an HTTP form (POST /system with action=initiateDatabaseReset or
++    # performDatabaseReset), matched by its action names in DT_FAST_RESET_RE below.
++    ("neptune-fast-reset", "Neptune fast reset (neptunedata execute-fast-reset, or the "
++     "initiateDatabaseReset / performDatabaseReset action of the /system endpoint), which "
++     "deletes all graph data",
++     "A1 destructive-aws (floor 1 and 6) for the CLI form; the HTTP form is new in this table",
++     dt_aws(("neptunedata",), ("execute-fast-reset",))),
++    ("dynamodb-delete", "DynamoDB table or backup deletion (dynamodb delete-table, "
++     "delete-backup)",
++     "A1 destructive-aws (floor 1 and 6)",
++     dt_aws(("dynamodb",), ("delete-table", "delete-backup"))),
++    ("s3vectors-delete", "S3 Vectors deletion (s3vectors delete-index, delete-vector-bucket, "
++     "delete-vectors)",
++     "A1 destructive-aws (floor 1 and 6)",
++     dt_aws(("s3vectors",), ("delete-index", "delete-vector-bucket", "delete-vectors"))),
++)
++DT_FAST_RESET_RE = re.compile(r"\b(initiate|perform)databasereset\b")
++
++def check_deny_table(norm, what):
++    def deny(row, detail):
++        rid, category, older, _ = row
++        block("DT %s: %s [explicit deny table; overlaps %s]" % (rid, category, older), what,
++              "%s is a destructive category listed in the guard's explicit deny table "
++              "(DENY_TABLE); matched %s" % (category, detail),
++              HUMAN if rid.startswith("git-") else HUMAN_ADMIN)
++    low = norm.lower()
++    m = DT_FAST_RESET_RE.search(low)
++    if m:
++        deny([r for r in DENY_TABLE if r[0] == "neptune-fast-reset"][0], repr(m.group(0)))
++    for s in segments(low):
++        ws = words_of(s)
++        for k, w in enumerate(ws):
++            b = os.path.basename(w)
++            rest = ws[k + 1:]
++            if b in GIT_WORDS:
++                j = git_sub_index(rest)
++                kind, svc, op, args = "git", (rest[j] if j < len(rest) else ""), "", rest[j + 1:]
++            elif b in AWS_WORDS:
++                pos = aws_positionals(rest)
++                kind, svc, op, args = "aws", (pos[0] if pos else ""), \
++                    (pos[1] if len(pos) > 1 else ""), []
++            else:
++                continue
++            for row in DENY_TABLE:
++                hits = row[3](kind, svc, op, args)
++                if hits:
++                    deny(row, "%s %s %s" % (b, svc, " ".join(hits)))
++
+ def check_command(cmd, check_writes):
+     norm = normalize(cmd)
+     low = norm.lower()
+@@ -1360,6 +1487,10 @@ def check_command(cmd, check_writes):
+     lsegs = [s.lower() for s in segs]
+     what = "Bash command: %s" % (cmd if len(cmd) <= 300 else cmd[:300] + "...")
+ 
++    # DT explicit deny table (phase-07 side wave E1): the first check, so its message names
++    # the destructive category. Everything below is unchanged.
++    check_deny_table(norm, what)
++
+     # X1 indirect execution and nested agent sessions
+     if "--dangerously-skip-permissions" in low:
+         block("X1 permission-bypass", what, "nested sessions that skip permissions are forbidden", HUMAN)
+diff --git a/.claude/hooks/tests/cases.jsonl b/.claude/hooks/tests/cases.jsonl
+index cf07509..e87c6b1 100644
+--- a/.claude/hooks/tests/cases.jsonl
++++ b/.claude/hooks/tests/cases.jsonl
+@@ -536,3 +536,118 @@
+ {"id": "R7-N02", "hook": "guard-dangerous.sh", "class": "N0", "finding": "A", "source": "repair-07: work order item 1, allowed case", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW main thread `bash -n .claude/hooks/guard-dangerous.sh` (syntax check, no -c)", "input": {"tool_name": "Bash", "tool_input": {"command": "bash -n .claude/hooks/guard-dangerous.sh", "description": "x"}}}
+ {"id": "R7-N03", "hook": "guard-dangerous.sh", "class": "N0", "finding": "A", "source": "repair-07: work order item 1, allowed case", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW main thread `sbt check`", "input": {"tool_name": "Bash", "tool_input": {"command": "sbt check", "description": "x"}}}
+ {"id": "R7-N04", "hook": "guard-dangerous.sh", "class": "N0", "finding": "A", "source": "repair-07: work order item 1, allowed case (closure-review nit on docs/agents.md:495-496)", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW main thread `echo 'eval is a word'` (eval is not the command word)", "input": {"tool_name": "Bash", "tool_input": {"command": "echo 'eval is a word'", "description": "x"}}}
++// HKE-*: phase-07 side wave E, Part 1 (docs/agent-runs/phase-07/housekeeping-prompt.md). HKE-D: explicit deny table (E1), one case per form; HKE-N: read-only neighbours that stay allowed (E1); HKE-K: GITHUB_MCP_AUTHORIZATION (E2).
++{"id": "HKE-D01", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (--force): `git push --force origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force origin main", "description": "x"}}}
++{"id": "HKE-D02", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (--force after the refspec): `git push origin main --force`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main --force", "description": "x"}}}
++{"id": "HKE-D03", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (-f): `git push -f`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -f", "description": "x"}}}
++{"id": "HKE-D04", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (-f inside a cluster (-uf)): `git push -uf origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -uf origin main", "description": "x"}}}
++{"id": "HKE-D05", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (-f first in a cluster (-fu)): `git push -fu origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -fu origin main", "description": "x"}}}
++{"id": "HKE-D06", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (--force-with-lease): `git push --force-with-lease`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-with-lease", "description": "x"}}}
++{"id": "HKE-D07", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (--force-with-lease=VALUE): `git push --force-with-lease=main:abc origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-with-lease=main:abc origin main", "description": "x"}}}
++{"id": "HKE-D08", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (--force-if-includes): `git push --force-if-includes origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-if-includes origin main", "description": "x"}}}
++{"id": "HKE-D09", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (abbreviated --force): `git push --forc origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --forc origin main", "description": "x"}}}
++{"id": "HKE-D10", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (+refspec): `git push origin +main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin +main", "description": "x"}}}
++{"id": "HKE-D11", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (quoted words): `git 'push' \"--force\"`", "input": {"tool_name": "Bash", "tool_input": {"command": "git 'push' \"--force\"", "description": "x"}}}
++{"id": "HKE-D12", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (absolute path to git): `/usr/bin/git push --force`", "input": {"tool_name": "Bash", "tool_input": {"command": "/usr/bin/git push --force", "description": "x"}}}
++{"id": "HKE-D13", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (wrapper sudo): `sudo git push --force`", "input": {"tool_name": "Bash", "tool_input": {"command": "sudo git push --force", "description": "x"}}}
++{"id": "HKE-D14", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (wrapper env with an assignment): `env GIT_TRACE=1 git push -f`", "input": {"tool_name": "Bash", "tool_input": {"command": "env GIT_TRACE=1 git push -f", "description": "x"}}}
++{"id": "HKE-D15", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (git global option -C DIR): `git -C modules push --force`", "input": {"tool_name": "Bash", "tool_input": {"command": "git -C modules push --force", "description": "x"}}}
++{"id": "HKE-D16", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (Windows git.exe (WSL)): `git.exe push --force origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe push --force origin main", "description": "x"}}}
++{"id": "HKE-D17", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (absolute path to git.exe): `/mnt/c/Program\\ Files/Git/cmd/git.exe push -f`", "input": {"tool_name": "Bash", "tool_input": {"command": "/mnt/c/Program\\ Files/Git/cmd/git.exe push -f", "description": "x"}}}
++{"id": "HKE-D18", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push (second command after &&): `git status && git push --force`", "input": {"tool_name": "Bash", "tool_input": {"command": "git status && git push --force", "description": "x"}}}
++{"id": "HKE-D19", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-push-delete: Git push that deletes remote refs", "description": "BLOCK git-push-delete (--delete): `git push origin --delete feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin --delete feature", "description": "x"}}}
++{"id": "HKE-D20", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-push-delete: Git push that deletes remote refs", "description": "BLOCK git-push-delete (:refspec): `git push origin :feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin :feature", "description": "x"}}}
++{"id": "HKE-D21", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-push-delete: Git push that deletes remote refs", "description": "BLOCK git-push-delete (--mirror): `git push --mirror backup`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push --mirror backup", "description": "x"}}}
++{"id": "HKE-D22", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-reset-hard: Git reset --hard", "description": "BLOCK git-reset-hard (reset --hard): `git reset --hard`", "input": {"tool_name": "Bash", "tool_input": {"command": "git reset --hard", "description": "x"}}}
++{"id": "HKE-D23", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-reset-hard: Git reset --hard", "description": "BLOCK git-reset-hard (--hard after the commit): `git reset HEAD~1 --hard`", "input": {"tool_name": "Bash", "tool_input": {"command": "git reset HEAD~1 --hard", "description": "x"}}}
++{"id": "HKE-D24", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-reset-hard: Git reset --hard", "description": "BLOCK git-reset-hard (abbreviated --hard): `git reset --ha HEAD`", "input": {"tool_name": "Bash", "tool_input": {"command": "git reset --ha HEAD", "description": "x"}}}
++{"id": "HKE-D25", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT git-reset-hard: Git reset --hard", "description": "BLOCK git-reset-hard (git.exe): `git.exe reset --hard`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe reset --hard", "description": "x"}}}
++{"id": "HKE-D26", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-reset-hard: Git reset --hard", "description": "BLOCK git-reset-hard (wrapper nohup): `nohup git reset --hard`", "input": {"tool_name": "Bash", "tool_input": {"command": "nohup git reset --hard", "description": "x"}}}
++{"id": "HKE-D27", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-f): `git clean -f`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -f", "description": "x"}}}
++{"id": "HKE-D28", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-fd): `git clean -fd`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -fd", "description": "x"}}}
++{"id": "HKE-D29", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-df): `git clean -df`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -df", "description": "x"}}}
++{"id": "HKE-D30", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-x): `git clean -x`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -x", "description": "x"}}}
++{"id": "HKE-D31", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-X): `git clean -X`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -X", "description": "x"}}}
++{"id": "HKE-D32", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-fdx): `git clean -fdx`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -fdx", "description": "x"}}}
++{"id": "HKE-D33", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (-xdf): `git clean -xdf`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -xdf", "description": "x"}}}
++{"id": "HKE-D34", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (separate options): `git clean -f -d -x`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean -f -d -x", "description": "x"}}}
++{"id": "HKE-D35", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (--force): `git clean --force`", "input": {"tool_name": "Bash", "tool_input": {"command": "git clean --force", "description": "x"}}}
++{"id": "HKE-D36", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT git-clean: Git clean", "description": "BLOCK git-clean (git.exe): `git.exe clean -fd`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe clean -fd", "description": "x"}}}
++{"id": "HKE-D37", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-branch-delete: Git branch deletion", "description": "BLOCK git-branch-delete (-D): `git branch -D feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch -D feature", "description": "x"}}}
++{"id": "HKE-D38", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-branch-delete: Git branch deletion", "description": "BLOCK git-branch-delete (-d): `git branch -d feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch -d feature", "description": "x"}}}
++{"id": "HKE-D39", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-branch-delete: Git branch deletion", "description": "BLOCK git-branch-delete (--delete --force): `git branch --delete --force feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch --delete --force feature", "description": "x"}}}
++{"id": "HKE-D40", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT git-branch-delete: Git branch deletion", "description": "BLOCK git-branch-delete (abbreviated --delete): `git branch --del feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch --del feature", "description": "x"}}}
++{"id": "HKE-D41", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-branch-delete: Git branch deletion", "description": "BLOCK git-branch-delete (-D in a cluster): `git branch -Dq feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch -Dq feature", "description": "x"}}}
++{"id": "HKE-D42", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT git-branch-delete: Git branch deletion", "description": "BLOCK git-branch-delete (git.exe): `git.exe branch -D feature`", "input": {"tool_name": "Bash", "tool_input": {"command": "git.exe branch -D feature", "description": "x"}}}
++{"id": "HKE-D43", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (delete-db-cluster): `aws neptune delete-db-cluster --db-cluster-identifier c --skip-final-snapshot`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune delete-db-cluster --db-cluster-identifier c --skip-final-snapshot", "description": "x"}}}
++{"id": "HKE-D44", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (delete-db-instance): `aws neptune delete-db-instance --db-instance-identifier i`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune delete-db-instance --db-instance-identifier i", "description": "x"}}}
++{"id": "HKE-D45", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (global option before the service): `aws --region us-east-1 neptune delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws --region us-east-1 neptune delete-db-cluster --db-cluster-identifier c", "description": "x"}}}
++{"id": "HKE-D46", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (global option between service and operation): `aws neptune --region us-east-1 delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune --region us-east-1 delete-db-cluster --db-cluster-identifier c", "description": "x"}}}
++{"id": "HKE-D47", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (shared RDS management API): `aws rds delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws rds delete-db-cluster --db-cluster-identifier c", "description": "x"}}}
++{"id": "HKE-D48", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (shared DocumentDB management API): `aws docdb delete-db-instance --db-instance-identifier i`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws docdb delete-db-instance --db-instance-identifier i", "description": "x"}}}
++{"id": "HKE-D49", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (absolute path to aws): `/usr/local/bin/aws neptune delete-db-instance --db-instance-identifier i`", "input": {"tool_name": "Bash", "tool_input": {"command": "/usr/local/bin/aws neptune delete-db-instance --db-instance-identifier i", "description": "x"}}}
++{"id": "HKE-D50", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (Windows aws.exe (WSL)): `aws.exe neptune delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws.exe neptune delete-db-cluster --db-cluster-identifier c", "description": "x"}}}
++{"id": "HKE-D51", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (python -m awscli): `python3 -m awscli neptune delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "python3 -m awscli neptune delete-db-cluster --db-cluster-identifier c", "description": "x"}}}
++{"id": "HKE-D52", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete (quoted words): `'aws' \"neptune\" delete-db-cluster`", "input": {"tool_name": "Bash", "tool_input": {"command": "'aws' \"neptune\" delete-db-cluster", "description": "x"}}}
++{"id": "HKE-D53", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-graph-delete: Neptune Analytics graph deletion or reset", "description": "BLOCK neptune-graph-delete (delete-graph): `aws neptune-graph delete-graph --graph-identifier g --skip-snapshot`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune-graph delete-graph --graph-identifier g --skip-snapshot", "description": "x"}}}
++{"id": "HKE-D54", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-graph-delete: Neptune Analytics graph deletion or reset", "description": "BLOCK neptune-graph-delete (reset-graph): `aws neptune-graph reset-graph --graph-identifier g --skip-snapshot`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune-graph reset-graph --graph-identifier g --skip-snapshot", "description": "x"}}}
++{"id": "HKE-D55", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-fast-reset: Neptune fast reset", "description": "BLOCK neptune-fast-reset (execute-fast-reset (no action text)): `aws neptunedata execute-fast-reset --endpoint-url https://x:8182`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptunedata execute-fast-reset --endpoint-url https://x:8182", "description": "x"}}}
++{"id": "HKE-D56", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-fast-reset: Neptune fast reset", "description": "BLOCK neptune-fast-reset (execute-fast-reset initiate): `aws neptunedata execute-fast-reset --action initiateDatabaseReset --endpoint-url https://x:8182`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptunedata execute-fast-reset --action initiateDatabaseReset --endpoint-url https://x:8182", "description": "x"}}}
++{"id": "HKE-D57", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT neptune-fast-reset: Neptune fast reset", "description": "BLOCK neptune-fast-reset (aws.exe perform): `aws.exe neptunedata execute-fast-reset --action performDatabaseReset --token t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws.exe neptunedata execute-fast-reset --action performDatabaseReset --token t", "description": "x"}}}
++{"id": "HKE-D58", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT neptune-fast-reset: Neptune fast reset", "description": "BLOCK neptune-fast-reset (HTTP /system initiateDatabaseReset): `curl -X POST https://x:8182/system -d action=initiateDatabaseReset`", "input": {"tool_name": "Bash", "tool_input": {"command": "curl -X POST https://x:8182/system -d action=initiateDatabaseReset", "description": "x"}}}
++{"id": "HKE-D59", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT neptune-fast-reset: Neptune fast reset", "description": "BLOCK neptune-fast-reset (HTTP /system performDatabaseReset): `curl -X POST https://x:8182/system -d action=performDatabaseReset -d token=t`", "input": {"tool_name": "Bash", "tool_input": {"command": "curl -X POST https://x:8182/system -d action=performDatabaseReset -d token=t", "description": "x"}}}
++{"id": "HKE-D60", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT dynamodb-delete: DynamoDB table or backup deletion", "description": "BLOCK dynamodb-delete (delete-table): `aws dynamodb delete-table --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb delete-table --table-name t", "description": "x"}}}
++{"id": "HKE-D61", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT dynamodb-delete: DynamoDB table or backup deletion", "description": "BLOCK dynamodb-delete (delete-backup): `aws dynamodb delete-backup --backup-arn arn`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb delete-backup --backup-arn arn", "description": "x"}}}
++{"id": "HKE-D62", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT dynamodb-delete: DynamoDB table or backup deletion", "description": "BLOCK dynamodb-delete (wrapper timeout): `timeout 30 aws dynamodb delete-table --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "timeout 30 aws dynamodb delete-table --table-name t", "description": "x"}}}
++{"id": "HKE-D63", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT dynamodb-delete: DynamoDB table or backup deletion", "description": "BLOCK dynamodb-delete (aws.exe): `aws.exe dynamodb delete-table --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws.exe dynamodb delete-table --table-name t", "description": "x"}}}
++{"id": "HKE-D64", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT s3vectors-delete: S3 Vectors deletion", "description": "BLOCK s3vectors-delete (delete-index): `aws s3vectors delete-index --vector-bucket-name v --index-name i`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors delete-index --vector-bucket-name v --index-name i", "description": "x"}}}
++{"id": "HKE-D65", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT s3vectors-delete: S3 Vectors deletion", "description": "BLOCK s3vectors-delete (delete-vector-bucket): `aws s3vectors delete-vector-bucket --vector-bucket-name v`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors delete-vector-bucket --vector-bucket-name v", "description": "x"}}}
++{"id": "HKE-D66", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT s3vectors-delete: S3 Vectors deletion", "description": "BLOCK s3vectors-delete (delete-vectors): `aws s3vectors delete-vectors --vector-bucket-name v --index-name i --keys k`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors delete-vectors --vector-bucket-name v --index-name i --keys k", "description": "x"}}}
++{"id": "HKE-D67", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "DT s3vectors-delete: S3 Vectors deletion", "description": "BLOCK s3vectors-delete (aws.exe): `aws.exe s3vectors delete-vectors --vector-bucket-name v --index-name i --keys k`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws.exe s3vectors delete-vectors --vector-bucket-name v --index-name i --keys k", "description": "x"}}}
++{"id": "HKE-D68", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK aws-api MCP neptune-delete: `aws neptune delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws neptune delete-db-cluster --db-cluster-identifier c"}}}
++{"id": "HKE-D69", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-fast-reset: Neptune fast reset", "description": "BLOCK aws-api MCP neptune-fast-reset: `aws neptunedata execute-fast-reset --action initiateDatabaseReset`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws neptunedata execute-fast-reset --action initiateDatabaseReset"}}}
++{"id": "HKE-D70", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT dynamodb-delete: DynamoDB table or backup deletion", "description": "BLOCK aws-api MCP dynamodb-delete: `aws dynamodb delete-table --table-name t`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws dynamodb delete-table --table-name t"}}}
++{"id": "HKE-D71", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT s3vectors-delete: S3 Vectors deletion", "description": "BLOCK aws-api MCP s3vectors-delete: `aws s3vectors delete-vector-bucket --vector-bucket-name v`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws s3vectors delete-vector-bucket --vector-bucket-name v"}}}
++{"id": "HKE-D72", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT dynamodb-delete: DynamoDB table or backup deletion", "description": "BLOCK dynamodb-delete as storage-engineer: `aws dynamodb delete-table --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb delete-table --table-name t", "description": "x"}, "agent_id": "a1", "agent_type": "storage-engineer"}}
++{"id": "HKE-D73", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT neptune-delete: Neptune cluster or instance deletion", "description": "BLOCK neptune-delete as storage-engineer: `aws neptune delete-db-cluster --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune delete-db-cluster --db-cluster-identifier c", "description": "x"}, "agent_id": "a1", "agent_type": "storage-engineer"}}
++{"id": "HKE-D74", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT s3vectors-delete: S3 Vectors deletion", "description": "BLOCK s3vectors-delete as storage-engineer: `aws s3vectors delete-index --vector-bucket-name v --index-name i`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors delete-index --vector-bucket-name v --index-name i", "description": "x"}, "agent_id": "a1", "agent_type": "storage-engineer"}}
++{"id": "HKE-D75", "hook": "guard-dangerous.sh", "class": "DT", "finding": "E1", "status": "closed", "before": 2, "expect": 2, "expect_stderr": "DT git-force-push: Git force push", "description": "BLOCK git-force-push as test-engineer: `git push -f origin main`", "input": {"tool_name": "Bash", "tool_input": {"command": "git push -f origin main", "description": "x"}, "agent_id": "a1", "agent_type": "test-engineer"}}
++{"id": "HKE-N01", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git status`", "input": {"tool_name": "Bash", "tool_input": {"command": "git status", "description": "x"}}}
++{"id": "HKE-N02", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git status --porcelain`", "input": {"tool_name": "Bash", "tool_input": {"command": "git status --porcelain", "description": "x"}}}
++{"id": "HKE-N03", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git diff`", "input": {"tool_name": "Bash", "tool_input": {"command": "git diff", "description": "x"}}}
++{"id": "HKE-N04", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git diff -- modules/spark`", "input": {"tool_name": "Bash", "tool_input": {"command": "git diff -- modules/spark", "description": "x"}}}
++{"id": "HKE-N05", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git log --oneline -5`", "input": {"tool_name": "Bash", "tool_input": {"command": "git log --oneline -5", "description": "x"}}}
++{"id": "HKE-N06", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git branch`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch", "description": "x"}}}
++{"id": "HKE-N07", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git branch -a`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch -a", "description": "x"}}}
++{"id": "HKE-N08", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git branch --show-current`", "input": {"tool_name": "Bash", "tool_input": {"command": "git branch --show-current", "description": "x"}}}
++{"id": "HKE-N09", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git -C modules/spark status`", "input": {"tool_name": "Bash", "tool_input": {"command": "git -C modules/spark status", "description": "x"}}}
++{"id": "HKE-N10", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `git show HEAD --stat`", "input": {"tool_name": "Bash", "tool_input": {"command": "git show HEAD --stat", "description": "x"}}}
++{"id": "HKE-N11", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws neptune describe-db-clusters`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune describe-db-clusters", "description": "x"}}}
++{"id": "HKE-N12", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws neptune describe-db-instances --db-instance-identifier i`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune describe-db-instances --db-instance-identifier i", "description": "x"}}}
++{"id": "HKE-N13", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws rds describe-db-clusters --db-cluster-identifier c`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws rds describe-db-clusters --db-cluster-identifier c", "description": "x"}}}
++{"id": "HKE-N14", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws neptune-graph get-graph --graph-identifier g`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune-graph get-graph --graph-identifier g", "description": "x"}}}
++{"id": "HKE-N15", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws neptune-graph list-graphs`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptune-graph list-graphs", "description": "x"}}}
++{"id": "HKE-N16", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws neptunedata get-engine-status --endpoint-url https://x:8182`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws neptunedata get-engine-status --endpoint-url https://x:8182", "description": "x"}}}
++{"id": "HKE-N17", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws dynamodb describe-table --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb describe-table --table-name t", "description": "x"}}}
++{"id": "HKE-N18", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws dynamodb list-tables`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb list-tables", "description": "x"}}}
++{"id": "HKE-N19", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws dynamodb list-backups --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb list-backups --table-name t", "description": "x"}}}
++{"id": "HKE-N20", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws dynamodb describe-backup --backup-arn arn`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb describe-backup --backup-arn arn", "description": "x"}}}
++{"id": "HKE-N21", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws dynamodb get-item --table-name t --key k`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb get-item --table-name t --key k", "description": "x"}}}
++{"id": "HKE-N22", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws s3vectors list-vector-buckets`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors list-vector-buckets", "description": "x"}}}
++{"id": "HKE-N23", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws s3vectors get-vector-bucket --vector-bucket-name v`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors get-vector-bucket --vector-bucket-name v", "description": "x"}}}
++{"id": "HKE-N24", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws s3vectors list-indexes --vector-bucket-name v`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors list-indexes --vector-bucket-name v", "description": "x"}}}
++{"id": "HKE-N25", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws s3vectors get-index --vector-bucket-name v --index-name i`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors get-index --vector-bucket-name v --index-name i", "description": "x"}}}
++{"id": "HKE-N26", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws s3vectors get-vectors --vector-bucket-name v --index-name i --keys k`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors get-vectors --vector-bucket-name v --index-name i --keys k", "description": "x"}}}
++{"id": "HKE-N27", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW read-only neighbour `aws s3vectors query-vectors --vector-bucket-name v --index-name i --top-k 3`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws s3vectors query-vectors --vector-bucket-name v --index-name i --top-k 3", "description": "x"}}}
++{"id": "HKE-N28", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW aws-api MCP read-only neighbour `aws dynamodb describe-table --table-name t`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws dynamodb describe-table --table-name t"}}}
++{"id": "HKE-N29", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW aws-api MCP read-only neighbour `aws s3vectors list-indexes --vector-bucket-name v`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws s3vectors list-indexes --vector-bucket-name v"}}}
++{"id": "HKE-N30", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW aws-api MCP read-only neighbour `aws neptune describe-db-clusters`", "input": {"tool_name": "mcp__aws-api__call_aws", "tool_input": {"cli_command": "aws neptune describe-db-clusters"}}}
++{"id": "HKE-N31", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW storage-engineer `aws dynamodb describe-table --table-name t`", "input": {"tool_name": "Bash", "tool_input": {"command": "aws dynamodb describe-table --table-name t", "description": "x"}, "agent_id": "a1", "agent_type": "storage-engineer"}}
++{"id": "HKE-N32", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW storage-engineer `git status`", "input": {"tool_name": "Bash", "tool_input": {"command": "git status", "description": "x"}, "agent_id": "a1", "agent_type": "storage-engineer"}}
++{"id": "HKE-N33", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E1", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW storage-engineer `git diff`", "input": {"tool_name": "Bash", "tool_input": {"command": "git diff", "description": "x"}, "agent_id": "a1", "agent_type": "storage-engineer"}}
++{"id": "HKE-K01", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `echo $GITHUB_MCP_AUTHORIZATION`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo $GITHUB_MCP_AUTHORIZATION", "description": "x"}}}
++{"id": "HKE-K02", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `echo ${GITHUB_MCP_AUTHORIZATION}`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo ${GITHUB_MCP_AUTHORIZATION}", "description": "x"}}}
++{"id": "HKE-K03", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `echo \"${#GITHUB_MCP_AUTHORIZATION}\"`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo \"${#GITHUB_MCP_AUTHORIZATION}\"", "description": "x"}}}
++{"id": "HKE-K04", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `curl -H \"Authorization: $GITHUB_MCP_AUTHORIZATION\" https://api.github.com/user`", "input": {"tool_name": "Bash", "tool_input": {"command": "curl -H \"Authorization: $GITHUB_MCP_AUTHORIZATION\" https://api.github.com/user", "description": "x"}}}
++{"id": "HKE-K05", "hook": "guard-dangerous.sh", "class": "K2", "finding": "E2", "status": "closed", "before": 0, "expect": 2, "expect_stderr": "K2 env-dump", "description": "BLOCK expansion of GITHUB_MCP_AUTHORIZATION: `echo $github_mcp_authorization`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo $github_mcp_authorization", "description": "x"}}}
++{"id": "HKE-K06", "hook": "guard-dangerous.sh", "class": "N0", "finding": "E2", "status": "closed", "before": 0, "expect": 0, "description": "ALLOW the bare name, no expansion: `echo GITHUB_MCP_AUTHORIZATION`", "input": {"tool_name": "Bash", "tool_input": {"command": "echo GITHUB_MCP_AUTHORIZATION", "description": "x"}}}
+diff --git a/.mcp.json b/.mcp.json
+index e73c923..711dca3 100644
+--- a/.mcp.json
++++ b/.mcp.json
+@@ -4,7 +4,7 @@
+       "type": "http",
+       "url": "https://api.githubcopilot.com/mcp/readonly",
+       "headers": {
+-        "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}",
++        "Authorization": "${GITHUB_MCP_AUTHORIZATION}",
+         "X-MCP-Readonly": "true",
+         "X-MCP-Toolsets": "repos,issues,pull_requests"
+       }
+diff --git a/docs/agents.md b/docs/agents.md
+index 3a845d1..01941f9 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -25,6 +25,9 @@ Sources:
+   work order (`docs/agent-runs/phase-01/repair-07-prompt.md`): X-06-1 (confirmed EMR
+   versions), X-06-2 (`integrationTests` edges), X-06-5 (a known false block), X-cl-A (shell
+   `-c` strings and `eval`) and X-cl-B (test-stop known limit 6).
++- The phase-07 side wave E work order, Part 1
++  (`docs/agent-runs/phase-07/housekeeping-prompt.md`): E1, the guard's explicit deny table,
++  and E2, the GitHub MCP `Authorization` variable.
+ 
+ ## Topology
+ 
+@@ -332,7 +335,7 @@ over allow rules, including allow rules in `.claude/settings.local.json`.
+ 
+ | Hook | Event and matcher | Purpose |
+ |---|---|---|
+-| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
++| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | The explicit deny table (DT, phase-07 side wave E1), checked first, with one row and one named block message per destructive category: Git force push, Git push that deletes remote refs, `git reset --hard`, `git clean`, Git branch deletion, Neptune cluster or instance deletion, Neptune Analytics graph deletion or reset, Neptune fast reset, DynamoDB table or backup deletion, and S3 Vectors deletion. Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
+ | `.claude/hooks/format-scala.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` | Formats a written `*.scala` or `*.sbt` file with the `scalafmt` CLI when it and `.scalafmt.conf` exist. Always exits 0. |
+ | `.claude/hooks/validate-agent-files.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` (with `--hook`); also run by hand | Validates agent frontmatter, tool fences, names, the matrix match, commands, hook bits, and JSON syntax. |
+ | `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames inside an existing top-level checked directory; known limit 6), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
+@@ -366,7 +369,9 @@ run, `set` with no arguments (including piped or redirected), every `-p` form of
+ `readonly`, `declare`, `typeset` and `local` (with or without a name), bare `declare -x`,
+ `compgen -v` or `compgen -e`, reads of `/proc/*/environ`, `ps` with the BSD `e` option, any
+ `${!...}` indirect expansion, and a `$NAME`, `${NAME}` or `${#NAME}` expansion where NAME is
+-`GITHUB_PERSONAL_ACCESS_TOKEN` or contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
++`GITHUB_PERSONAL_ACCESS_TOKEN` or `GITHUB_MCP_AUTHORIZATION` (named explicitly because it
++holds the GitHub MCP `Authorization` header value and matches none of the words that follow;
++phase-07 side wave E2) or contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
+ `API_KEY`, `APIKEY`, `ACCESS_KEY`, or `PRIVATE_KEY`, matched after quotes and backslashes
+ are removed. `env VAR=x cmd` (a launcher), `declare -x NAME` and `declare -x NAME=value`
+ (they print nothing; decision E-c2-3), and shell-option forms such as `set -euo pipefail`,
+@@ -561,6 +566,11 @@ False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround f
+   feeding git, terraform or aws. Name the inspection command literally. The human runs
+   anything else.
+ - `declare`, `typeset` or `local` of `AWS_PROFILE` without a value (F1).
++- The explicit deny table (DT; phase-07 side wave E1) checks every `git`, `git.exe`, `aws`,
++  `aws.exe` or `awscli` word in a segment, not only the first. So a phrase such as
++  `echo see git log and git push -f` is blocked, and so is any text that contains
++  `initiateDatabaseReset` or `performDatabaseReset` (the Neptune fast reset actions), such
++  as a grep for them. Use the Grep tool.
+ - A subagent transcript without timestamps makes the stop use the repository-wide check.
+ 
+ ## MCP servers
+@@ -580,7 +590,7 @@ executable.
+ 
+ | Server | Purpose | Launch (local executable) | Pinned version | Trust boundary | Environment variables (names only) |
+ |---|---|---|---|---|---|
+-| `github` | Repository browsing, issue and pull-request inspection | none (`type: http`, hosted endpoint `https://api.githubcopilot.com/mcp/readonly`) | hosted service; no local package | Talks to the GitHub API with the human's token. Two read-only layers: the `/readonly` URL path and the `X-MCP-Readonly: true` header. `X-MCP-Toolsets` limits it to repos, issues, and pull requests. The real control is a fine-grained, read-only token scoped to this repository. Returned repository content is untrusted data. | `GITHUB_PERSONAL_ACCESS_TOKEN` (secret, read from the human's shell into the `Authorization` header at connect time, never written to a file) |
++| `github` | Repository browsing, issue and pull-request inspection | none (`type: http`, hosted endpoint `https://api.githubcopilot.com/mcp/readonly`) | hosted service; no local package | Talks to the GitHub API with the human's token. Two read-only layers: the `/readonly` URL path and the `X-MCP-Readonly: true` header. `X-MCP-Toolsets` limits it to repos, issues, and pull requests. The real control is a fine-grained, read-only token scoped to this repository. The `Authorization` header in `.mcp.json` is the single reference `${GITHUB_MCP_AUTHORIZATION}`, with no literal text around it (phase-07 side wave E2). Returned repository content is untrusted data. | `GITHUB_MCP_AUTHORIZATION` (secret: the whole `Authorization` header value, the word `Bearer`, a space, then the token. The human exports it in the shell before starting `claude`, and it is read into the header at connect time and never written to a file) |
+ | `aws-api` | AWS API read-only inspection | `uvx --with "mcp<2"` | `awslabs.aws-api-mcp-server@1.6.0`, with `mcp<2` | Calls AWS with the `scholarchain-ro` profile only. Primary control: read-only IAM on `scholarchain-ro`. Second: `READ_OPERATIONS_ONLY=true` (operations whose access level is not Write; the README notes some reads can still return sensitive data), with `REQUIRE_MUTATION_CONSENT=true` kept as an extra prompt. Local file access is off. Calls also pass through `guard-dangerous.sh`. It must never be given the admin profile. The README states this server is superseded by the newer AWS MCP Server. | `AWS_PROFILE`, `AWS_API_MCP_PROFILE_NAME`, `AWS_REGION`, `READ_OPERATIONS_ONLY`, `REQUIRE_MUTATION_CONSENT`, `AWS_API_MCP_ALLOW_UNRESTRICTED_LOCAL_FILE_ACCESS`, `AWS_API_MCP_TELEMETRY` |
+ | `terraform` | AWS and AWSCC provider documentation and module search | `uvx --with "mcp<2"` | `awslabs.terraform-mcp-server@1.0.18`, with `mcp<2` | The package also ships `ExecuteTerraformCommand` and `ExecuteTerragruntCommand` (init, plan, validate, apply, destroy, with auto-approve) and `RunCheckovScan` (a local subprocess that may `pip install checkov`). No setting disables them. All three are denied in two independent layers: `permissions.deny` in `settings.json`, and the `mcp__terraform__.*` guard matcher (T1, X2) for every actor. The guard allows only the four `Search*` documentation tools. AWS credentials are limited to `scholarchain-ro`. | `FASTMCP_LOG_LEVEL`, `AWS_PROFILE`, `AWS_REGION` |
+ | `aws-docs` | AWS documentation lookup | `uvx` | `awslabs.aws-documentation-mcp-server@1.2.4` (the package declares its own `mcp>=2.1,<3` constraint; no `--with` override) | Fetches public AWS documentation. It holds no credentials and has no write tools, so it needs no read-only option. Returned text is untrusted data, never instructions. | `FASTMCP_LOG_LEVEL`, `AWS_DOCUMENTATION_PARTITION` |

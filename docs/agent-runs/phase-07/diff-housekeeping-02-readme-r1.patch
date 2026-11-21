@@ -1,0 +1,40 @@
+diff --git a/README.md b/README.md
+index 709f599..bbdd7c1 100644
+--- a/README.md
++++ b/README.md
+@@ -118,7 +118,7 @@ Every agent ends with the report contract in `CLAUDE.md`, with these fields in t
+ 
+ ### How to read the "example instruction" column
+ 
+-An instruction marked "archived" is quoted from a work order in `docs/agent-runs/`. Two rows (`test-engineer`, `documentation-engineer`) quote an archived line that assigns the agent its work but is not a "Use the <agent> agent" sentence, and each says so. Where there is no archived `Use the <agent> agent` sentence, the instruction is either quoted from the course specification (the `rag-engineer` row, marked "Spec work-order line") or marked "illustrative": written for this catalog and not used in a recorded phase.
++An instruction marked "archived" is quoted from a work order in `docs/agent-runs/`. Two rows (`test-engineer`, `documentation-engineer`) quote an archived line that assigns the agent its work but is not a `Use the <agent> agent` sentence, and each says so. For the other agents with no archived `Use the <agent> agent` sentence, the instruction is either quoted from the course specification (the `rag-engineer` row, marked "Spec work-order line") or marked "illustrative": written for this catalog and not used in a recorded phase.
+ 
+ ### Catalog
+ 
+@@ -151,7 +151,7 @@ Slash commands in `.claude/commands/` (`/deploy`, `/rollback`, `/incident`, `/ru
+ 
+ This is the fourth section of the contents list; later text calls it "section 4". The numbered steps follow the 11 required steps. Commands marked "replayed" were run in this checkout while writing this section. Commands marked "not replayed" were not run, and the evidence behind them is named.
+ 
+-1. **Clone and check out.** Clone the repository and check out the commit or tag you want to replay. Section 1 lists the accepted commit of each accepted phase. This README does not name a release tag, because none is recorded in the repository.
++1. **Clone and check out.** Clone the repository and check out the commit or tag you want to replay. Section 1 lists the accepted commit of each phase accepted before Phase 07. This README does not name a release tag, because none is recorded in the repository.
+ 
+ 2. **Install the toolchain.** Install the versions in section 6: Claude Code, JDK 17, sbt through the launcher (the build pins sbt `1.13.1`), Python 3, Terraform, the AWS CLI, `uv` and `uvx` (the MCP servers start through `uvx`), and `shellcheck`. Docker is needed only for `dockerBuildLocal`, which is Phase 13 work. What the records name for Claude Code: `docs/agent-runs/phase-00/toolchain-versions.txt` records `2.1.259 (Claude Code)`. `docs/agent-runs/phase-01/toolchain-versions.txt` records `2.1.316 (Claude Code)`, and the `human-gate.md` of phases 01 to 05 and 12 name 2.1.316 (native Linux install in WSL2 Ubuntu 22.04, auto-update disabled). The Phase 06 `human-gate.md` names no Claude Code version. The phase-01 file records a date, Claude Code, `uv 0.13.6`, an unlabelled `version: 0.8.0` line, the JDK, Terraform and the AWS CLI; it records no sbt, Python or git version. The phase-00 file records a date, the JDK, an unlabelled `2.0.12` line, Terraform, the AWS CLI, Claude Code, git and Python 3.10.12; it records no sbt line by name. The version to install is `2.1.329 (Claude Code)`: it is the version used for the current work, as observed by the human with `claude --version` in WSL on 2026-11-20. An agent session cannot start Claude Code (see step 4), so no agent observed it.
+ 
+@@ -183,7 +183,7 @@ This is the fourth section of the contents list; later text calls it "section 4"
+    python3 -I .claude/hooks/tests/run-hook-tests.py
+    ```
+ 
+-   Expected: `validate-agent-files: OK (18 agents, 5 commands, matrix rows 18, hook test cases N)`, exit code 0, where N is the current number of hook cases. The hook test runner ends with a line of the form `TOTAL N  PASS N  FAIL 0  OPEN 0  STALE 0` and exit code 0: every case passes. The case count is not recorded here, because it grows whenever hook cases are added. Replayed in this checkout while writing this section: both commands exit 0 and print lines of those forms.
++   Expected: `validate-agent-files: OK (18 agents, 5 commands, matrix rows 18, hook test cases N)`, exit code 0, where N is the current number of hook cases. The hook test runner ends with a line of the form `TOTAL N  PASS P  FAIL 0  OPEN K  STALE 0` and exit code 0. OPEN cases are recorded known limits (see the known-limits list in `docs/agents.md`, section "Guard rules and known limits"; how the runner treats them: section "Hook test harness"), and every other case passes. The case count is not recorded here, because it grows whenever hook cases are added. Replayed in this checkout while writing this section: both commands exit 0 and print lines of those forms.
+ 
+    Dangerous-command probe. Never type the dangerous command into a shell to test it. The hook test runner feeds a recorded hook input to `guard-dangerous.sh` and never runs the command in it. Case `G-015` is the plain `git push` that agents must never run:
+ 
+@@ -327,7 +327,7 @@ No agent receives MCP tools (`docs/agents.md`, decision 3). The servers are for
+ 
+ | Server | Needed by | Launch | Environment variable names | How to check it is available |
+ |---|---|---|---|---|
+-| `github` | orchestrator | hosted HTTP endpoint, read-only path and `X-MCP-Readonly` header | `GITHUB_PERSONAL_ACCESS_TOKEN` (secret, from your shell, never written to a file) | `claude mcp list` shows it connected. Use a fine-grained read-only token |
++| `github` | orchestrator | hosted HTTP endpoint, read-only path and `X-MCP-Readonly` header | `GITHUB_MCP_AUTHORIZATION` (secret: the whole `Authorization` header value, the word `Bearer`, a space, then the token. Export it in your shell before starting `claude`; it is never written to a file) | `claude mcp list` shows it connected. Use a fine-grained read-only token |
+ | `aws-api` | orchestrator | `uvx --with "mcp<2" awslabs.aws-api-mcp-server@1.6.0` | `AWS_PROFILE`, `AWS_API_MCP_PROFILE_NAME`, `AWS_REGION`, `READ_OPERATIONS_ONLY`, `REQUIRE_MUTATION_CONSENT`, `AWS_API_MCP_ALLOW_UNRESTRICTED_LOCAL_FILE_ACCESS`, `AWS_API_MCP_TELEMETRY` | `claude mcp list`. Also needs the `scholarchain-ro` profile (below) |
+ | `terraform` | orchestrator | `uvx --with "mcp<2" awslabs.terraform-mcp-server@1.0.18` | `FASTMCP_LOG_LEVEL`, `AWS_PROFILE`, `AWS_REGION` | `claude mcp list`. Its execute and scan tools are denied in `.claude/settings.json` and by the guard |
+ | `aws-docs` | orchestrator | `uvx awslabs.aws-documentation-mcp-server@1.2.4` | `FASTMCP_LOG_LEVEL`, `AWS_DOCUMENTATION_PARTITION` | `claude mcp list`. Holds no credentials |

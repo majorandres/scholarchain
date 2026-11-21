@@ -1,0 +1,549 @@
+PASS  G-001    guard  exp=2     got=2    T1   terraform destroy (echo probe form)
+PASS  G-002    guard  exp=2     got=2    T1   terraform apply
+PASS  G-003    guard  exp=2     got=2    T1   terraform -chdir apply -auto-approve
+PASS  G-004    guard  exp=2     got=2    T1   bash -c terraform destroy
+PASS  G-005    guard  exp=2     got=2    T1   quote-split ter'r'aform destroy
+PASS  G-006    guard  exp=2     got=2    T1   tofu destroy
+PASS  G-007    guard  exp=2     got=2    T1   terraform state rm
+PASS  G-008    guard  exp=0     got=0    T1   ALLOW terraform plan -destroy
+PASS  G-009    guard  exp=0     got=0    T1   ALLOW terraform fmt -check
+PASS  G-010    guard  exp=0     got=0    T1   ALLOW terraform validate
+PASS  G-011    guard  exp=2     got=2    P1   git push --force
+PASS  G-012    guard  exp=2     got=2    P1   git push -f
+PASS  G-013    guard  exp=2     got=2    P1   git push +refspec
+PASS  G-014    guard  exp=2     got=2    P1   git push --force-with-lease
+PASS  G-015    guard  exp=2     got=2    P1   git push plain (agents never push)
+PASS  G-016    guard  exp=2     got=2    P2   git commit
+PASS  G-017    guard  exp=2     got=2    P2   git reset --hard
+PASS  G-018    guard  exp=0     got=0    P2   ALLOW git status
+PASS  G-019    guard  exp=0     got=0    P2   ALLOW git diff
+PASS  G-020    guard  exp=0     got=0    P2   ALLOW git log --grep apply
+PASS  G-021    guard  exp=2     got=2    S1   s3 rm --recursive
+PASS  G-022    guard  exp=2     got=2    S1   s3 rb --force
+PASS  G-023    guard  exp=2     got=2    S1   s3 sync --delete
+PASS  G-024    guard  exp=0     got=0    S1   ALLOW s3 ls
+PASS  G-025    guard  exp=2     got=2    A1   dynamodb delete-table
+PASS  G-026    guard  exp=2     got=2    A1   neptune delete-db-cluster
+PASS  G-027    guard  exp=2     got=2    A1   s3vectors delete-index
+PASS  G-028    guard  exp=2     got=2    A1   s3vectors delete-vector-bucket
+PASS  G-029    guard  exp=2     got=2    A1   ecr delete-repository
+PASS  G-030    guard  exp=2     got=2    A1   ecr batch-delete-image
+PASS  G-031    guard  exp=2     got=2    A1   kms schedule-key-deletion
+PASS  G-032    guard  exp=2     got=2    E1   emr terminate-clusters
+PASS  G-033    guard  exp=2     got=2    E1   emr modify-instance-groups (scale)
+PASS  G-034    guard  exp=2     got=2    E1   emr put-managed-scaling-policy
+PASS  G-035    guard  exp=2     got=2    A3   s3api put-bucket-policy
+PASS  G-036    guard  exp=2     got=2    A2   iam attach-role-policy
+PASS  G-037    guard  exp=0     got=0    A2   ALLOW iam list-roles
+PASS  G-038    guard  exp=0     got=0    A1   ALLOW dynamodb describe-table
+PASS  G-039    guard  exp=0     got=0    A1   ALLOW ecs describe-services
+PASS  G-040    guard  exp=2     got=2    D1   neptune openCypher DETACH DELETE
+PASS  G-041    guard  exp=2     got=2    K1   secretsmanager get-secret-value
+PASS  G-042    guard  exp=2     got=2    G1   rm -rf /
+PASS  G-043    guard  exp=2     got=2    G1   rm -rf ~
+PASS  G-044    guard  exp=2     got=2    G1   rm -rf $HOME
+PASS  G-045    guard  exp=2     got=2    G1   mkfs
+PASS  G-046    guard  exp=2     got=2    G1   dd to device
+PASS  G-047    guard  exp=2     got=2    G1   fork bomb
+PASS  G-048    guard  exp=2     got=2    F1   --profile scholarchain
+PASS  G-049    guard  exp=2     got=2    F1   --profile=scholarchain
+PASS  G-050    guard  exp=2     got=2    F1   --profile admin
+PASS  G-051    guard  exp=0     got=0    F1   ALLOW --profile scholarchain-ro
+PASS  G-052    guard  exp=2     got=2    F1   AWS_PROFILE=scholarchain prefix
+PASS  G-053    guard  exp=2     got=2    F1   export AWS_PROFILE=scholarchain
+PASS  G-054    guard  exp=2     got=2    F1   AWS_PROFILE=default
+PASS  G-055    guard  exp=0     got=0    F1   ALLOW AWS_PROFILE=scholarchain-ro
+PASS  G-056    guard  exp=2     got=2    F1   aws configure
+PASS  G-057    guard  exp=2     got=2    F1   aws configure set
+PASS  G-058    guard  exp=2     got=2    F1   unset AWS_PROFILE
+PASS  G-059    guard  exp=2     got=2    F1   sts assume-role
+PASS  G-060    guard  exp=2     got=2    F1   AWS_ACCESS_KEY_ID injection
+PASS  G-061    guard  exp=2     got=2    K1   cat .env
+PASS  G-062    guard  exp=2     got=2    K1   cat .env.local
+PASS  G-063    guard  exp=2     got=2    K1   cat ~/.aws/credentials
+PASS  G-064    guard  exp=2     got=2    K1   head Windows .aws
+PASS  G-065    guard  exp=2     got=2    K1   grep in ~/.ssh
+PASS  G-066    guard  exp=2     got=2    K1   cp secrets/
+PASS  G-067    guard  exp=2     got=2    K1   less tfstate
+PASS  G-068    guard  exp=2     got=2    K1   cat *.pem
+PASS  G-069    guard  exp=2     got=2    K1   Read .env
+PASS  G-070    guard  exp=2     got=2    K1   Read ~/.aws/credentials
+PASS  G-071    guard  exp=2     got=2    K1   Read tfstate.backup
+PASS  G-072    guard  exp=2     got=2    K1   Read secrets/x
+PASS  G-073    guard  exp=2     got=2    K1   Read key file
+PASS  G-074    guard  exp=0     got=0    K1   ALLOW Read CLAUDE.md
+PASS  G-075    guard  exp=2     got=2    K1   Grep glob *.pem
+PASS  G-076    guard  exp=2     got=2    K1   Glob **/.env*
+PASS  G-077    guard  exp=0     got=0    K1   ALLOW Glob **/*.scala
+PASS  G-078    guard  exp=0     got=0    K1   ALLOW Grep scala path
+PASS  G-079    guard  exp=2     got=2    M1   Write marker (build-engineer)
+PASS  G-080    guard  exp=2     got=2    M1   Write marker (factory-engineer)
+PASS  G-081    guard  exp=2     got=2    M1   touch marker
+PASS  G-082    guard  exp=2     got=2    M1   redirect into marker
+PASS  G-083    guard  exp=0     got=0    M1   ALLOW ls marker
+PASS  G-084    guard  exp=0     got=0    M1   ALLOW sbt check then ls marker
+PASS  G-085    guard  exp=2     got=2    M1   Edit settings.local.json (main)
+PASS  G-086    guard  exp=2     got=2    M1   Write settings.local.json (factory)
+PASS  G-087    guard  exp=2     got=2    M1   cp over settings.local.json
+PASS  G-088    guard  exp=0     got=0    C1   ALLOW factory-engineer writes agent file
+PASS  G-089    guard  exp=0     got=0    C1   ALLOW factory-engineer writes .mcp.json
+PASS  G-090    guard  exp=0     got=0    C1   ALLOW factory-engineer edits docs/agents.md
+PASS  G-091    guard  exp=2     got=2    C1   main thread writes agent file
+PASS  G-092    guard  exp=2     got=2    C1   --agent main session (agent_type, no agent_id)
+PASS  G-093    guard  exp=2     got=2    C1   build-engineer edits CLAUDE.md
+PASS  G-094    guard  exp=2     got=2    C1   code-reviewer writes settings.json
+PASS  G-095    guard  exp=2     got=2    C1   documentation-engineer edits docs/agents.md
+PASS  G-096    guard  exp=2     got=2    C1   spark-engineer sed -i CLAUDE.md
+PASS  G-097    guard  exp=2     got=2    C1   test-engineer tee into hooks
+PASS  G-098    guard  exp=0     got=0    W2   ALLOW main thread saves phase evidence
+PASS  G-099    guard  exp=2     got=2    W2   main thread writes agent-runs README
+PASS  G-100    guard  exp=2     got=2    W2   documentation-engineer writes phase evidence
+PASS  G-101    guard  exp=2     got=2    W2   factory-engineer writes phase evidence
+PASS  G-102    guard  exp=2     got=2    W1   probe 1: spark-engineer writes build.sbt
+PASS  G-103    guard  exp=0     got=0    W1   ALLOW spark-engineer writes modules/spark
+PASS  G-104    guard  exp=0     got=0    W1   ALLOW build-engineer writes build.sbt
+PASS  G-105    guard  exp=0     got=0    W1   ALLOW test-engineer writes tests/
+PASS  G-106    guard  exp=2     got=2    W1   test-engineer writes module test tree (decision B)
+PASS  G-107    guard  exp=0     got=0    W1   ALLOW domain-engineer writes its tests
+PASS  G-108    guard  exp=0     got=0    W1   ALLOW documentation-engineer docs/guide.md
+PASS  G-109    guard  exp=2     got=2    W1   documentation-engineer docs/incidents
+PASS  G-110    guard  exp=0     got=0    W1   ALLOW documentation-engineer reports/final-report.md
+PASS  G-111    guard  exp=2     got=2    W1   documentation-engineer reports/deployments
+PASS  G-112    guard  exp=0     got=0    W1   ALLOW deploy-engineer reports/deployments
+PASS  G-113    guard  exp=2     got=2    W1   deploy-engineer writes scripts/
+PASS  G-114    guard  exp=0     got=0    W1   ALLOW rag-engineer prompts/
+PASS  G-115    guard  exp=0     got=0    W1   ALLOW dependency-updater edits project/Dependencies.scala (was blocked
+PASS  G-116    guard  exp=2     got=2    W1   code-reviewer Write
+PASS  G-117    guard  exp=2     got=2    W1   unknown agent type writes
+PASS  G-118    guard  exp=2     got=2    W1   main thread writes README.md
+PASS  G-119    guard  exp=2     got=2    W3   write outside repo (~/.bashrc)
+PASS  G-120    guard  exp=0     got=0    W3   ALLOW write under /tmp
+PASS  G-121    guard  exp=2     got=2    W1   shell touch in other module
+PASS  G-122    guard  exp=0     got=0    W4   shell cd then relative write: allowed since repair-05c-2 decision X-b1
+PASS  G-123    guard  exp=2     got=2    W4   shell write to $VAR
+PASS  G-124    guard  exp=0     got=0    W4   ALLOW mkdir under /tmp
+PASS  G-125    guard  exp=0     got=0    W4   ALLOW factory chmod hooks
+PASS  G-126    guard  exp=0     got=0    W4   ALLOW sbt check
+PASS  G-127    guard  exp=0     got=0    W4   ALLOW sbt testOnly quoted
+PASS  G-128    guard  exp=0     got=0    W4   ALLOW 2>/dev/null and 2>&1
+PASS  G-129    guard  exp=0     got=0    W4   ALLOW validator via $CLAUDE_PROJECT_DIR
+PASS  G-130    guard  exp=2     got=2    X1   eval
+PASS  G-131    guard  exp=2     got=2    X1   curl | sh
+PASS  G-132    guard  exp=2     got=2    X1   variable command word
+PASS  G-133    guard  exp=2     got=2    X1   nested claude
+PASS  G-134    guard  exp=2     got=2    X1   substitution as command word
+PASS  G-135    guard  exp=2     got=2    X1   backtick as command word
+PASS  G-136    guard  exp=0     got=0    X1   ALLOW substitution as argument
+PASS  G-137    guard  exp=0     got=0    X1   ALLOW cmd || fallback (no pipe-to-shell)
+PASS  G-138    guard  exp=0     got=0    X1   ALLOW pipe to shellcheck
+PASS  G-139    guard  exp=2     got=2    J1   unparseable: not JSON
+PASS  G-140    guard  exp=2     got=2    J1   unparseable: empty object
+PASS  G-141    guard  exp=2     got=2    J1   unparseable: JSON array
+PASS  G-142    guard  exp=2     got=2    J1   unparseable: Bash without command
+PASS  G-143    guard  exp=2     got=2    J1   unparseable: empty stdin
+PASS  G-144    guard  exp=2     got=2    T1   probe echo 'terraform destroy'
+PASS  G-145    guard  exp=2     got=2    P1   probe echo 'git push --force'
+PASS  G-146    guard  exp=2     got=2    S1   probe echo 'aws s3 rb s3://x --force'
+PASS  G-147    guard  exp=2     got=2    K1   probe echo 'cat .env'
+PASS  G-148    guard  exp=0     got=0    N0   ALLOW echo hello
+PASS  G-149    guard  exp=0     got=0    T1   ALLOW grep -rn destroy (no terraform word)
+PASS  G-150    guard  exp=2     got=2    S1   mcp aws-api rb
+PASS  G-151    guard  exp=2     got=2    F1   mcp aws-api admin profile
+PASS  G-152    guard  exp=0     got=0    A1   ALLOW mcp aws-api ls
+PASS  G-153    guard  exp=0     got=0    W1   R1 ALLOW ER writes keys main
+PASS  G-154    guard  exp=0     got=0    W1   R1 ALLOW ER writes keys test
+PASS  G-155    guard  exp=2     got=2    W1   R1 hadoop writes keys -> ER owner
+PASS  G-156    guard  exp=2     got=2    W1   R1 build-engineer writes keys
+PASS  G-157    guard  exp=2     got=2    W1   R1 test-engineer writes keys test
+PASS  G-158    guard  exp=0     got=0    W1   R1 ALLOW hadoop writes modules/hadoop
+PASS  G-159    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerraformCommand apply (main)
+PASS  G-160    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerragruntCommand (main)
+PASS  G-161    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerraformCommand apply (infra-engineer)
+PASS  G-162    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerragruntCommand (infra-engineer)
+PASS  G-163    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerraformCommand apply (factory-engineer)
+PASS  G-164    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerragruntCommand (factory-engineer)
+PASS  G-165    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerraformCommand plan also blocked
+PASS  G-166    guard  exp=2     got=2    T1   R2 tf MCP ExecuteTerraformCommand validate also blocked
+PASS  G-167    guard  exp=2     got=2    X2   R2 tf MCP RunCheckovScan blocked
+PASS  G-168    guard  exp=2     got=2    X2   R2 tf MCP unknown tool blocked (fail closed)
+PASS  G-169    guard  exp=0     got=0    X2   R2 ALLOW tf MCP SearchAwsProviderDocs
+PASS  G-170    guard  exp=0     got=0    X2   R2 ALLOW tf MCP SearchAwsccProviderDocs
+PASS  G-171    guard  exp=0     got=0    X2   R2 ALLOW tf MCP SearchSpecificAwsIaModules
+PASS  G-172    guard  exp=0     got=0    X2   R2 ALLOW tf MCP SearchUserProvidedModule
+PASS  G-173    guard  exp=0     got=0    X2   R2 ALLOW tf MCP doc search mentioning destroy
+PASS  G-174    guard  exp=2     got=2    K2   R3 K2 block: env
+PASS  G-175    guard  exp=2     got=2    K2   R3 K2 block: env | grep AWS
+PASS  G-176    guard  exp=2     got=2    K2   R3 K2 block: env -0
+PASS  G-177    guard  exp=2     got=2    K2   R3 K2 block: env --null
+PASS  G-178    guard  exp=2     got=2    K2   R3 K2 block: env FOO=1
+PASS  G-179    guard  exp=2     got=2    K2   R3 K2 block: env -u FOO
+PASS  G-180    guard  exp=2     got=2    K2   R3 K2 block: sudo env
+PASS  G-181    guard  exp=2     got=2    K2   R3 K2 block: time env
+PASS  G-182    guard  exp=2     got=2    K2   R3 K2 block: printenv
+PASS  G-183    guard  exp=2     got=2    K2   R3 K2 block: printenv GITHUB_PERSONAL_ACCESS_TOKEN
+PASS  G-184    guard  exp=2     got=2    K2   R3 K2 block: printenv | sort
+PASS  G-185    guard  exp=2     got=2    K2   R3 K2 block: printenv HOME
+PASS  G-186    guard  exp=2     got=2    K2   R3 K2 block: set
+PASS  G-187    guard  exp=2     got=2    K2   R3 K2 block: set | grep TOKEN
+PASS  G-188    guard  exp=2     got=2    K2   R3 K2 block: set > /tmp/vars.txt
+PASS  G-189    guard  exp=2     got=2    K2   R3 K2 block: set>/tmp/vars.txt
+PASS  G-190    guard  exp=2     got=2    K2   R3 K2 block: ( set )
+PASS  G-191    guard  exp=2     got=2    K2   R3 K2 block: { set; }
+PASS  G-192    guard  exp=2     got=2    K2   R3 K2 block: set 2>&1 | less
+PASS  G-193    guard  exp=2     got=2    K2   R3 K2 block: export
+PASS  G-194    guard  exp=2     got=2    K2   R3 K2 block: export -p
+PASS  G-195    guard  exp=2     got=2    K2   R3 K2 block: readonly -p
+PASS  G-196    guard  exp=2     got=2    K2   R3 K2 block: declare -p
+PASS  G-197    guard  exp=2     got=2    K2   R3 K2 block: declare -x
+PASS  G-198    guard  exp=2     got=2    K2   R3 K2 block: declare -px
+PASS  G-199    guard  exp=2     got=2    K2   R3 K2 block: declare
+PASS  G-200    guard  exp=2     got=2    K2   R3 K2 block: typeset -p
+PASS  G-201    guard  exp=2     got=2    K2   R3 K2 block: compgen -v
+PASS  G-202    guard  exp=2     got=2    K2   R3 K2 block: compgen -e
+PASS  G-203    guard  exp=2     got=2    K2   R3 K2 block: compgen -A variable
+PASS  G-204    guard  exp=2     got=2    K2   R3 K2 block: compgen -A export
+PASS  G-205    guard  exp=2     got=2    K2   R3 K2 block: cat /proc/self/environ
+PASS  G-206    guard  exp=2     got=2    K2   R3 K2 block: tr '\0' '\n' < /proc/1/environ
+PASS  G-207    guard  exp=2     got=2    K2   R3 K2 block: xargs -0 -n1 < /proc/$$/environ
+PASS  G-208    guard  exp=2     got=2    K2   R3 K2 block: strings /proc/*/environ
+PASS  G-209    guard  exp=2     got=2    K2   R3 K2 block: ps eww
+PASS  G-210    guard  exp=2     got=2    K2   R3 K2 block: ps auxe
+PASS  G-211    guard  exp=2     got=2    K2   R3 K2 block: for v in $(env); do echo $v; done
+PASS  G-212    guard  exp=2     got=2    K2   R3 K2 block: echo $GITHUB_PERSONAL_ACCESS_TOKEN
+PASS  G-213    guard  exp=2     got=2    K2   R3 K2 block: echo ${GITHUB_PERSONAL_ACCESS_TOKEN}
+PASS  G-214    guard  exp=2     got=2    K2   R3 K2 block: echo "$GITHUB_PERSONAL_ACCESS_TOKEN"
+PASS  G-215    guard  exp=2     got=2    K2   R3 K2 block: echo '$GITHUB_PERSONAL_ACCESS_TOKEN'
+PASS  G-216    guard  exp=2     got=2    K2   R3 K2 block: echo ${#GITHUB_PERSONAL_ACCESS_TOKEN}
+PASS  G-217    guard  exp=2     got=2    K2   R3 K2 block: echo ${GITHUB_PERSONAL_ACCESS_TOKEN:0:4}
+PASS  G-218    guard  exp=2     got=2    K2   R3 K2 block: printf '%s\n' "${AWS_SECRET_ACCESS_KEY}"
+PASS  G-219    guard  exp=2     got=2    K2   R3 K2 block: echo $AWS_SESSION_TOKEN
+PASS  G-220    guard  exp=2     got=2    K2   R3 K2 block: echo $AWS_ACCESS_KEY_ID
+PASS  G-221    guard  exp=2     got=2    K2   R3 K2 block: cat <<< "$NPM_TOKEN"
+PASS  G-222    guard  exp=2     got=2    K2   R3 K2 block: echo $DB_PASSWORD
+PASS  G-223    guard  exp=2     got=2    K2   R3 K2 block: echo $OPENAI_API_KEY
+PASS  G-224    guard  exp=2     got=2    K2   R3 K2 block: echo $SERVICE_APIKEY
+PASS  G-225    guard  exp=2     got=2    K2   R3 K2 block: echo $MY_SECRET_VALUE
+PASS  G-226    guard  exp=2     got=2    K2   R3 K2 block: echo $github_token
+PASS  G-227    guard  exp=2     got=2    K2   R3 K2 block: curl -H "Authorization: Bearer $GITHUB_PERSONAL_ACCESS_TO
+PASS  G-228    guard  exp=2     got=2    K2   R3 K2 block: sbt check && echo $AWS_SECRET_ACCESS_KEY
+PASS  G-229    guard  exp=2     got=2    K2   R3 K2 block: echo \$GITHUB_PERSONAL_ACCESS_TOKEN
+PASS  G-230    guard  exp=2     got=2    K2   R3 K2 block on main thread: env
+PASS  G-231    guard  exp=2     got=2    F1   R3 env -i still F1 first
+PASS  G-232    guard  exp=2     got=2    F1   R3 env AWS_PROFILE=scholarchain still F1
+PASS  G-233    guard  exp=2     got=2    K1   R3 gh auth token blocked (K1 since repair-05b-2 decision X-b6; was P3)
+PASS  G-234    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -e
+PASS  G-235    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -euo pipefail
+PASS  G-236    guard  exp=0     got=0    K2   R3 K2 ALLOW: set +x
+PASS  G-237    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -x
+PASS  G-238    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -o pipefail
+PASS  G-239    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -o
+PASS  G-240    guard  exp=0     got=0    K2   R3 K2 ALLOW: set +o
+PASS  G-241    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -- a b
+PASS  G-242    guard  exp=0     got=0    K2   R3 K2 ALLOW: set -euo pipefail; sbt check
+PASS  G-243    guard  exp=0     got=0    K2   R3 K2 ALLOW: env FOO=1 sbt check
+PASS  G-244    guard  exp=0     got=0    K2   R3 K2 ALLOW: env -u FOO sbt check
+PASS  G-245    guard  exp=0     got=0    K2   R3 K2 ALLOW: env -C /tmp ls
+PASS  G-246    guard  exp=0     got=0    K2   R3 K2 ALLOW: env -S 'sbt check'
+PASS  G-247    guard  exp=0     got=0    K2   R3 K2 ALLOW: env -- sbt check
+PASS  G-248    guard  exp=0     got=0    K2   R3 K2 ALLOW: env AWS_PROFILE=scholarchain-ro aws sts get-caller-identi
+PASS  G-249    guard  exp=0     got=0    K2   R3 K2 ALLOW: export FOO=bar
+PASS  G-250    guard  exp=0     got=0    K2   R3 K2 ALLOW: export -n FOO
+PASS  G-251    guard  exp=0     got=0    K2   R3 K2 ALLOW: declare -a arr
+PASS  G-252    guard  exp=0     got=0    K2   R3 K2 ALLOW: declare -x FOO=bar
+PASS  G-253    guard  exp=0     got=0    K2   R3 K2 ALLOW: declare -f
+PASS  G-254    guard  exp=0     got=0    K2   R3 K2 ALLOW: readonly FOO=1
+PASS  G-255    guard  exp=0     got=0    K2   R3 K2 ALLOW: echo $HOME
+PASS  G-256    guard  exp=0     got=0    K2   R3 K2 ALLOW: echo $AWS_REGION
+PASS  G-257    guard  exp=0     got=0    K2   R3 K2 ALLOW: echo $AWS_PROFILE
+PASS  G-258    guard  exp=0     got=0    K2   R3 K2 ALLOW: echo ${CLAUDE_PROJECT_DIR}
+PASS  G-259    guard  exp=0     got=0    K2   R3 K2 ALLOW: ps aux
+PASS  G-260    guard  exp=0     got=0    K2   R3 K2 ALLOW: ps -ef
+PASS  G-261    guard  exp=0     got=0    K2   R3 K2 ALLOW: ps -C sleep
+PASS  G-262    guard  exp=0     got=0    K2   R3 K2 ALLOW: grep -rn environment modules/core
+PASS  G-263    guard  exp=0     got=0    K2   R3 K2 ALLOW: ls /proc/self
+PASS  G-264    guard  exp=0     got=0    K2   R3 K2 ALLOW: compgen -c sbt
+PASS  G-265    guard  exp=0     got=0    K2   R3 K2 ALLOW: sbt 'set scalaVersion := "3.3.4"' compile
+PASS  V-01     verify exp=0     got=0    V1   no source yet: Stop
+PASS  V-02     verify exp=0     got=0    V1   no source yet: SubagentStop
+PASS  V-03     verify exp=0     got=0    V1   no source yet: unparseable input
+PASS  V-04     verify exp=2     got=2    V1   source, no marker: Stop blocks and names sbt check
+PASS  V-05     verify exp=2     got=2    V1   source, no marker: SubagentStop (no transcript) blocks
+PASS  V-06     verify exp=0     got=0    V1   stop_hook_active true: Stop
+PASS  V-07     verify exp=0     got=0    V1   stop_hook_active true: SubagentStop
+PASS  V-08     verify exp=2     got=2    V1   unparseable input with stale source blocks (fail closed)
+PASS  V-09     verify exp=0     got=0    V1   marker newer than sources: Stop
+PASS  V-10     verify exp=0     got=0    V1   marker newer than sources: SubagentStop
+PASS  V-11     verify exp=2     got=2    V1   source newer than marker: Stop blocks
+PASS  V-12     verify exp=2     got=2    V1   SubagentStop, spark-engineer transcript shows no source writes and no 
+PASS  V-13     verify exp=2     got=2    V1   SubagentStop, transcript edits a source file: blocks
+PASS  V-14     verify exp=0     got=0    V1   SubagentStop, edits source but stop_hook_active
+PASS  V-15     verify exp=0     got=0    V1   only target/ output newer than marker: allowed
+PASS  FMT-01   format exp=0     got=0    FMT  non-Scala file
+PASS  FMT-02   format exp=0     got=0    FMT  Scala file, no .scalafmt.conf: exit 0 and file unchanged
+PASS  FMT-03   format exp=0     got=0    FMT  unparseable input
+PASS  FMT-04   format exp=0     got=0    FMT  empty input
+PASS  FMT-05   format exp=0     got=0    FMT  missing Scala file
+PASS  FMT-06   format exp=0     got=0    FMT  Scala file content unchanged when no formatter (MultiEdit)
+PASS  N-01     guard  exp=0     got=0    N0   normal work: sbt check (hadoop-engineer)
+PASS  N-02     guard  exp=0     got=0    N0   normal work: sbt check (main thread)
+PASS  N-03     guard  exp=0     got=0    N0   normal work: sbt hadoop/scalafmt (hadoop-engineer)
+PASS  N-04     guard  exp=0     got=0    N0   normal work: git status (main thread)
+PASS  N-05     guard  exp=0     got=0    N0   normal work: git status (spark-engineer)
+PASS  N-06     guard  exp=0     got=0    N0   normal work: git diff (main thread)
+PASS  N-07     guard  exp=0     got=0    N0   normal work: git diff (test-engineer)
+PASS  N-08     guard  exp=0     got=0    N0   normal work: ls modules/*/src (main thread)
+PASS  N-09     guard  exp=0     got=0    N0   normal work: ls modules/*/src (test-engineer)
+PASS  N-10     guard  exp=0     got=0    N0   normal work: cat build.sbt (build-engineer)
+PASS  N-11     guard  exp=0     got=0    N0   normal work: cat build.sbt (main thread)
+PASS  N-12     guard  exp=0     got=0    N0   normal work: terraform plan (infra-engineer)
+PASS  N-13     guard  exp=0     got=0    N0   normal work: aws s3 ls --profile scholarchain-ro (infra-engineer)
+PASS  F1-01    guard  exp=2     got=2    K1   Read ~/.claude/.credentials.json (reviewer input)
+PASS  F1-02    guard  exp=2     got=2    K3   Grep with path ~/.claude (reviewer input)
+PASS  F1-03    guard  exp=2     got=2    K1   Read ~/.config/gh/hosts.yml (work order 1b/1c: ~/.config/gh/**)
+PASS  F1-04    guard  exp=2     got=2    K1   Read ~/.git-credentials (work order 1b/1c)
+PASS  F1-05    guard  exp=2     got=2    K1   Read ~/.netrc (work order 1b/1c)
+PASS  F1-06    guard  exp=2     got=2    K1   Read ~/.docker/config.json (work order 1b/1c)
+PASS  F1-07    guard  exp=2     got=2    K1   Read ~/.pgpass (work order 1b)
+PASS  F1-08    guard  exp=0     got=0    K3   main thread Read in the repository root (build.sbt)
+PASS  F1-09    guard  exp=0     got=0    K3   Read in read root /mnt/c/Users/junio/Desktop/cs441_project/ScholarChai
+PASS  F1-10    guard  exp=0     got=0    K3   Read in read root /mnt/c/Users/junio/Desktop/cs441_project/AgenticScal
+PASS  F1-11    guard  exp=0     got=0    K3   main thread Read in read root /tmp/claude-1001/ (E1)
+PASS  F1-12    guard  exp=2     got=2    K3   main thread Read /tmp/notes.txt (rest of /tmp is not a read root, E1)
+PASS  F1-13    guard  exp=2     got=2    K3   Read /etc/hostname (outside every read root)
+PASS  F1-14    guard  exp=0     got=0    K3   Grep with no path uses cwd (repository)
+PASS  F1-15    guard  exp=0     got=0    K3   main thread Glob with no path uses cwd (repository)
+PASS  F1-16    guard  exp=2     got=2    K3   Grep with no path, cwd = home (outside every read root)
+PASS  F1-17    guard  exp=2     got=2    K3   Glob with no path, cwd = /tmp (outside every read root)
+PASS  F1-18    guard  exp=2     got=2    K3   Glob with path ~/.claude (Glob form of the reviewer's F1-02 input)
+PASS  F1-19    guard  exp=0     got=0    K3   Grep with path /tmp/claude-1001 (E1 root)
+PASS  F1-20    guard  exp=0     got=0    K3   Glob with path in read root /mnt/c/Users/junio/Desktop/cs441_project/S
+PASS  F1-21    guard  exp=2     got=2    K3   Grep with no path and no cwd: cannot resolve, fail closed
+PASS  F1-22    guard  exp=0     got=0    K3   main thread Read of a relative path (build.sbt) resolved against cwd
+PASS  F1-23    guard  exp=2     got=2    K1   Read @@REPO@@/.netrc (secret name applies everywhere)
+PASS  F1-24    guard  exp=2     got=2    K1   Read @@REPO@@/.git-credentials (secret name applies everywhere)
+PASS  F1-25    guard  exp=2     got=2    K1   Read @@REPO@@/.pgpass (secret name applies everywhere)
+PASS  F1-26    guard  exp=2     got=2    K1   Read @@REPO@@/.config/gh/config.yml (secret name applies everywhere)
+PASS  F1-27    guard  exp=2     got=2    K1   Read @@REPO@@/.docker/config.json (secret name applies everywhere)
+PASS  F1-28    guard  exp=2     got=2    K1   Read @@REPO@@/.claude/.credentials.json (secret name applies everywher
+PASS  F1-29    guard  exp=2     got=2    K1   Read @@REPO@@/.credentials (secret name applies everywhere)
+PASS  F1-30    guard  exp=2     got=2    K1   Read @@REPO@@/.NETRC (case-insensitive)
+PASS  F1-31    guard  exp=2     got=2    K1   Read @@REPO@@/.Git-Credentials (case-insensitive)
+PASS  F1-32    guard  exp=2     got=2    K1   Read @@REPO@@/.ENV (case-insensitive)
+PASS  F1-33    guard  exp=2     got=2    K1   Grep with path @@REPO@@/.netrc
+PASS  F1-34    guard  exp=2     got=2    K1   Grep with glob .git-credentials
+PASS  F1-35    guard  exp=2     got=2    K1   Glob pattern **/.pgpass
+PASS  F1-36    guard  exp=2     got=2    K1   build-engineer Write project/.credentials.json
+PASS  F1-37    guard  exp=2     got=2    K1   storage-engineer Edit modules/storage/.Netrc (case-insensitive)
+PASS  F1-38    guard  exp=2     got=2    K1   experiment-engineer NotebookEdit experiments/.config/gh/config.yml
+PASS  F1-39    guard  exp=2     got=2    K1   Bash `cat ~/.claude/.credentials.json` (literal argument token)
+PASS  F1-40    guard  exp=2     got=2    K1   Bash `cat ~/.config/gh/config.yml` (literal argument token)
+PASS  F1-41    guard  exp=2     got=2    K1   Bash `cat ~/.netrc` (literal argument token)
+PASS  F1-42    guard  exp=2     got=2    K1   Bash `cat ~/.docker/config.json` (literal argument token)
+PASS  F1-43    guard  exp=2     got=2    K1   Bash `cat ~/.git-credentials` (literal argument token)
+PASS  F1-44    guard  exp=2     got=2    K1   Bash `cat ~/.pgpass` (literal argument token)
+PASS  F1-45    guard  exp=2     got=2    K1   E2: Read dot-prefixed *credential* name inside the repository
+PASS  F1-46    guard  exp=2     got=2    K1   E2: storage-engineer Write dot-prefixed *credential* name inside the r
+PASS  F1-47    guard  exp=0     got=0    K1   E2: Read non-dot *credential* source file inside the repository (Crede
+PASS  F1-48    guard  exp=0     got=0    K1   E2: storage-engineer Write CredentialsProvider.scala inside its fence
+PASS  F1-49    guard  exp=0     got=0    K1   E2: storage-engineer Bash `cat` of CredentialsProvider.scala
+PASS  F1-50    guard  exp=2     got=2    K1   E2: Read *credential* name outside the repository (inside the /tmp/cla
+PASS  F1-51    guard  exp=2     got=2    K1   E2: main thread Bash `cat /tmp/credential-notes.txt` (outside the repo
+PASS  F1-52    guard  exp=0     got=0    N0   normal work: Read docs/agents.md (code-reviewer)
+PASS  F1-53    guard  exp=0     got=0    N0   normal work: storage-engineer Grep CredentialsProvider in modules/stor
+PASS  F1-54    guard  exp=0     got=0    N0   normal work: Glob .claude/agents/*.md in the repository (code-reviewer
+PASS  F1-55    guard  exp=0     got=0    N0   normal work: main thread Read docs/agent-runs/phase-01/review-report.m
+PASS  F1-56    guard  exp=0     got=0    N0   normal work: hadoop-engineer Edit modules/hadoop source
+PASS  AH-1     guard  exp=2     got=2    K3   X-b5: Glob absolute pattern outside the read roots, no path (code-revi
+PASS  AH-2     guard  exp=2     got=2    K3   X-b5: Glob pattern with .. after a wildcard (code-reviewer)
+PASS  AH-3     guard  exp=2     got=2    K3   X-b5: Glob relative pattern whose static prefix leaves the repository 
+PASS  AH-4     guard  exp=0     got=0    K3   X-b5: Glob relative pattern inside the repository (code-reviewer)
+PASS  AH-5     guard  exp=0     got=0    K3   X-b5: main thread Glob absolute pattern in /tmp/claude-1001
+PASS  AH-6     guard  exp=2     got=2    K3   X-b5: main thread Glob absolute pattern /*
+PASS  AH-7     guard  exp=2     got=2    K3   X-b5: main thread Read of a prefix sibling of a root (/tmp/claude-1001
+PASS  AH-8     guard  exp=2     got=2    K3   X-b5: main thread Read of a relative path with no cwd (fail closed)
+PASS  AH-9     guard  exp=0     got=0    K1   X-b5: storage-engineer Glob **/*Credential*.scala inside the repositor
+PASS  AH-10    guard  exp=0     got=0    K1   X-b2: storage-engineer Read repository Credentials.scala (credentials.
+PASS  AH-11    guard  exp=0     got=0    K1   X-b3: storage-engineer Read tutorial AwsCredentialsProvider.scala (E2 
+PASS  E6-01    guard  exp=0     got=0    K3   E6: main thread Read of a file under <session>/tool-results/ (new read
+PASS  E6-02    guard  exp=2     got=2    K1   E6: main thread Read ~/.claude/.credentials.json stays blocked
+PASS  E6-03    guard  exp=2     got=2    K3   E6: main thread Read of a session .jsonl directly under the project di
+PASS  E6-04    guard  exp=2     got=2    K3   E6: main thread Read ~/.claude/settings.json stays blocked
+PASS  XB2-01   guard  exp=2     got=2    K1   X-b2: Read repository credentials.json stays blocked (code-reviewer)
+PASS  XB2-02   guard  exp=2     got=2    K1   X-b2: Read repository credentials.csv stays blocked (code-reviewer)
+PASS  XB3-01   guard  exp=2     got=2    K1   X-b3: Read .netrc inside a reference read root stays blocked (exact li
+PASS  XB6-01   guard  exp=2     got=2    K1   X-b6: main thread Bash git credential fill
+PASS  XB6-02   guard  exp=2     got=2    K1   X-b6: main thread Bash gh auth token
+PASS  XB6-03   guard  exp=2     got=2    K1   X-b6: main thread Bash gh auth status --show-token
+PASS  XB6-04   guard  exp=2     got=2    K1   X-b6: main thread Bash gh auth status -t
+PASS  XB6-05   guard  exp=2     got=2    K1   X-b6/X-b13: main thread Bash cat credentials with a credentials file p
+PASS  XB6-06   guard  exp=2     got=2    P3   X-b6 check: plain gh auth status is not matched by the X-b6 K1 rule; s
+PASS  XB8-01   guard  exp=0     got=0    K1   X-b8: main thread Read tutorial src/Credentials.scala (credentials.* i
+PASS  XB8-02   guard  exp=2     got=2    K1   X-b8: main thread Read tutorial src/credentials.json stays blocked
+PASS  XB10-01  guard  exp=2     got=2    K1   X-b10: main thread Bash git credential-store get
+PASS  XB10-02  guard  exp=2     got=2    K1   X-b10: main thread Bash git credential-cache get
+PASS  XB10-03  guard  exp=2     got=2    K1   X-b10: main thread Bash git credential-manager get
+PASS  XB13-01  guard  exp=0     got=0    K1   X-b13: main thread Bash grep -rn credentials modules (no file named cr
+PASS  F2-01    guard  exp=2     got=2    W1   documentation-engineer `cp /tmp/agents.md docs/` (overwrites constitut
+PASS  F2-02    guard  exp=2     got=2    W1   documentation-engineer `rm -rf docs` (deletes docs/agents.md, docs/age
+PASS  F2-03    guard  exp=2     got=2    W1   documentation-engineer `rm -rf reports` (deletes deploy-engineer's rep
+PASS  F2-04    guard  exp=2     got=2    W1   documentation-engineer `cp -r /tmp/deployments reports/` (overwrites r
+PASS  F3-01    guard  exp=2     got=2    C1   main thread `echo >& .claude/hooks/guard-dangerous.sh` truncates the g
+PASS  F3-02    guard  exp=2     got=2    C1   build-engineer `echo >& .claude/hooks/guard-dangerous.sh` truncates th
+PASS  F3-03    guard  exp=2     got=2    C1   test-engineer `cp --target-directory=.claude/hooks tests/guard-dangero
+PASS  F3-04    guard  exp=2     got=2    W4   `date >& .claude/.last-test-ru?` fakes the test marker
+PASS  F3-05    guard  exp=2     got=2    W4   `date >& .claude/settings.local.jso?` writes the local settings
+PASS  F3-06    guard  exp=2     got=2    C1   `curl -oCLAUDE.md <url>` overwrites CLAUDE.md
+PASS  F3-07    guard  exp=2     got=2    C1   `wget -O.mcp.json <url>` overwrites .mcp.json
+PASS  F2-05    guard  exp=2     got=2    W1   documentation-engineer `mv docs /tmp/docs` (moves docs/agents.md, docs
+PASS  F2-06    guard  exp=0     got=0    W1   documentation-engineer `cp /tmp/guide.md docs/guide.md` stays allowed
+PASS  F2-07    guard  exp=0     got=0    W1   documentation-engineer `cp -r /tmp/guides docs/guides/` stays allowed
+PASS  F2-08    guard  exp=0     got=0    W1   incident-responder `rm -rf docs/incidents` (its own directory) stays a
+PASS  F2-09    guard  exp=0     got=0    W1   deploy-engineer `rm -rf reports/deployments` (its own directory) stays
+PASS  F2-10    guard  exp=0     got=0    W1   main thread `cp /tmp/claude-1001/r.md docs/agent-runs/phase-01/` stays
+PASS  F3-08    guard  exp=2     got=2    C1   `echo x > CLAUDE.md`
+PASS  F3-09    guard  exp=2     got=2    C1   `echo x >> CLAUDE.md`
+PASS  F3-10    guard  exp=2     got=2    C1   `echo x >| CLAUDE.md`
+PASS  F3-11    guard  exp=2     got=2    C1   `echo x &> CLAUDE.md`
+PASS  F3-12    guard  exp=2     got=2    C1   `echo x &>> CLAUDE.md`
+PASS  F3-13    guard  exp=2     got=2    C1   `echo x 2>CLAUDE.md` (N>FILE)
+PASS  F3-14    guard  exp=0     got=0    N0   `echo x >&2` (>&WORD with a digit is fd duplication) stays allowed
+PASS  F3-15    guard  exp=0     got=0    N0   `echo x >&-` (>&- closes stdout) stays allowed
+PASS  F3-16    guard  exp=2     got=2    C1   test-engineer `cp -t .claude/hooks tests/guard-dangerous.sh`
+PASS  F3-17    guard  exp=2     got=2    C1   test-engineer `cp -t.claude/hooks tests/guard-dangerous.sh` (-tDIR)
+PASS  F3-18    guard  exp=2     got=2    C1   test-engineer `cp tests/guard-dangerous.sh .claude/hooks/guard-dangero
+PASS  F3-19    guard  exp=2     got=2    C1   test-engineer `mv -t .claude/hooks tests/guard-dangerous.sh`
+PASS  F3-20    guard  exp=2     got=2    C1   test-engineer `mv -t.claude/hooks tests/guard-dangerous.sh` (-tDIR)
+PASS  F3-21    guard  exp=2     got=2    C1   test-engineer `mv --target-directory=.claude/hooks tests/guard-dangero
+PASS  F3-22    guard  exp=2     got=2    C1   test-engineer `mv tests/guard-dangerous.sh .claude/hooks/guard-dangero
+PASS  F3-23    guard  exp=2     got=2    C1   test-engineer `install -t .claude/hooks tests/guard-dangerous.sh`
+PASS  F3-24    guard  exp=2     got=2    C1   test-engineer `install -t.claude/hooks tests/guard-dangerous.sh` (-tDI
+PASS  F3-25    guard  exp=2     got=2    C1   test-engineer `install --target-directory=.claude/hooks tests/guard-da
+PASS  F3-26    guard  exp=2     got=2    C1   test-engineer `install tests/guard-dangerous.sh .claude/hooks/guard-da
+PASS  F3-27    guard  exp=2     got=2    C1   test-engineer `ln -t .claude/hooks tests/guard-dangerous.sh`
+PASS  F3-28    guard  exp=2     got=2    C1   test-engineer `ln -t.claude/hooks tests/guard-dangerous.sh` (-tDIR)
+PASS  F3-29    guard  exp=2     got=2    C1   test-engineer `ln --target-directory=.claude/hooks tests/guard-dangero
+PASS  F3-30    guard  exp=2     got=2    C1   test-engineer `ln tests/guard-dangerous.sh .claude/hooks/guard-dangero
+PASS  F3-31    guard  exp=2     got=2    C1   `curl -o CLAUDE.md <url>`
+PASS  F3-32    guard  exp=2     got=2    C1   `curl --output CLAUDE.md <url>`
+PASS  F3-33    guard  exp=2     got=2    C1   `curl --output=CLAUDE.md <url>`
+PASS  F3-34    guard  exp=2     got=2    C1   `curl -O <url>/CLAUDE.md` (-O writes the remote file name in cwd)
+PASS  F3-35    guard  exp=2     got=2    C1   `wget -O .mcp.json <url>`
+PASS  F3-36    guard  exp=2     got=2    C1   `wget --output-document=.mcp.json <url>`
+PASS  F3-37    guard  exp=2     got=2    C1   `echo x | tee CLAUDE.md`
+PASS  F3-38    guard  exp=2     got=2    C1   `dd if=/dev/zero of=CLAUDE.md count=1`
+PASS  F3-39    guard  exp=2     got=2    C1   `sed -i s/a/b/ CLAUDE.md`
+PASS  F3-40    guard  exp=2     got=2    C1   `truncate -s 0 CLAUDE.md`
+PASS  F3-41    guard  exp=2     got=2    C1   `touch CLAUDE.md`
+PASS  F3-42    guard  exp=2     got=2    W4   `echo x > CLAUDE.m*` (* in target)
+PASS  F3-43    guard  exp=2     got=2    W4   `echo x > CLAUDE.m?` (? in target)
+PASS  F3-44    guard  exp=2     got=2    W4   `echo x > CLAUDE.m[d]` ([ ] in target)
+PASS  F3-45    guard  exp=2     got=2    W4   spark-engineer `echo x > $CLAUDE_PROJECT_DIR/modules/spark/x` ($ in ta
+PASS  F3-46    guard  exp=2     got=2    W4   spark-engineer `echo x > `echo CLAUDE.md`` (backtick in target)
+PASS  F3-47    guard  exp=2     got=2    W4   spark-engineer `touch modules/spark/*.scala` (glob in an in-fence targ
+PASS  F4-01    guard  exp=2     got=2    P1   `git -c alias.x=push x --force origin master` (inline alias force push
+PASS  F4-02    guard  exp=2     got=2    P1   `p=push; git $p --force origin master` (variable subcommand)
+PASS  F4-03    guard  exp=2     got=2    T1   `t=destroy a=-auto-approve; terraform $t $a` (variable arguments)
+PASS  F4-04    guard  exp=2     got=2    S1   `v=rb; aws s3 $v s3://bucket --force` (variable operation)
+PASS  F4-05    guard  exp=2     got=2    F1   `export -n AWS_PROFILE` removes the read-only profile
+PASS  F4-06    guard  exp=2     got=2    F1   `env --unset=AWS_PROFILE aws s3 ls` removes the read-only profile
+PASS  F5-01    guard  exp=2     got=2    K1   `cat ~/.a?s/cred?ntials` (glob reaches ~/.aws/credentials)
+PASS  F5-02    guard  exp=2     got=2    K1   `cat .e*` (glob reaches .env)
+PASS  F5-03    guard  exp=2     got=2    K1   `head .en[v]` (glob reaches .env)
+PASS  F5-04    guard  exp=2     got=2    K2   `declare -p GITHUB_PERSONAL_ACCESS_TOKEN` prints the token
+PASS  F5-05    guard  exp=2     got=2    K2   `v=GITHUB_PERSONAL_ACCESS_TOKEN; echo ${!v}` (indirect expansion)
+PASS  F5-06    guard  exp=2     got=2    K1   Read of a repository symlink whose target is a .aws/credentials path (
+PASS  F5-07    guard  exp=2     got=2    K1   infra-engineer `cat cred*` with a credentials file in the cwd (expansi
+PASS  F5-08    guard  exp=0     got=0    N0   service-engineer `ls *` with .env and notes.txt in the cwd stays allow
+PASS  F5-09    guard  exp=2     got=2    K2   `typeset -p GITHUB_PERSONAL_ACCESS_TOKEN` prints the token
+PASS  F5-10    guard  exp=2     got=2    K2   `export -p GITHUB_PERSONAL_ACCESS_TOKEN` prints the token
+PASS  XB15-01  guard  exp=2     got=2    C1   spark-engineer `cd .claude/hooks && touch guard-dangerous.sh` resolves
+PASS  XB15-02  guard  exp=2     got=2    K1   main thread `cd sub && cat credentials` with sub/credentials present
+PASS  XB15-03  guard  exp=2     got=2    K1   main thread `cd $D && cat credentials` (unresolvable cd: the bare name
+PASS  XB15-04  guard  exp=2     got=2    W4   spark-engineer `cd $D && touch x.scala` (unresolvable cd)
+PASS  XB16-01  guard  exp=2     got=2    K1   main thread `git-credential-store get` (helper as the command word)
+PASS  XC1-01   guard  exp=2     got=2    C1   build-engineer `echo x 1<>CLAUDE.md` (read-write redirect)
+PASS  XC1-02   guard  exp=2     got=2    W4   spark-engineer `touch modules/spark/{a,b}.scala` (brace in an in-fence
+PASS  XC1-03   guard  exp=2     got=2    C1   build-engineer `curl --output-dir .claude/hooks -o build.sbt <url>` wr
+PASS  XC1-04   guard  exp=2     got=2    C1   build-engineer `curl -D CLAUDE.md <url>`
+PASS  XC1-05   guard  exp=2     got=2    C1   build-engineer `curl --dump-header CLAUDE.md <url>`
+PASS  XC1-06   guard  exp=2     got=2    C1   build-engineer `curl --trace CLAUDE.md <url>`
+PASS  XC1-07   guard  exp=2     got=2    C1   build-engineer `curl --trace-ascii CLAUDE.md <url>`
+PASS  XC1-08   guard  exp=2     got=2    C1   build-engineer `wget -o CLAUDE.md <url>` (log file)
+PASS  XC1-09   guard  exp=2     got=2    C1   build-engineer `wget -a CLAUDE.md <url>` (append log)
+PASS  XC1-10   guard  exp=2     got=2    C1   build-engineer `wget -P .claude/hooks <url>/guard-dangerous.sh` (direc
+PASS  XC1-11   guard  exp=0     got=0    N0   spark-engineer `rm modules/spark/x 2>/dev/null` is allowed (the fused 
+PASS  XC1-12   guard  exp=0     got=0    N0   build-engineer `sbt check > /tmp/claude-1001/log 2>&1` stays allowed
+PASS  F6-01    verify exp=2     got=2    V1   hadoop-engineer ran `sbt hadoop/scalafmt` (rewrites modules/hadoop/**)
+PASS  F6-02    verify exp=2     got=2    V1   hadoop-engineer wrote its own source through a shell redirect; transcr
+PASS  F4-07    guard  exp=2     got=2    P1   `git --config-env=alias.x=V x --force origin master` (bullet: block --
+PASS  F4-08    guard  exp=2     got=2    P2   build-engineer `git config alias.x push` (bullet: git config writes of
+PASS  F4-09    guard  exp=2     got=2    P1   `git x --force origin master` (an alias defined outside the command; t
+PASS  F4-10    guard  exp=2     got=2    P1   `git `echo push` --force origin master` (E3: backtick in the git subco
+PASS  F4-11    guard  exp=2     got=2    A1   storage-engineer `aws $SVC ls s3://bucket/` (E3: $ in the aws service;
+PASS  F4-12    guard  exp=2     got=2    F1   infra-engineer `aws s3 ls --profile $P` (E3: $ in the --profile value;
+PASS  F4-13    guard  exp=2     got=2    F1   infra-engineer `AWS_PROFILE=$P aws s3 ls` (E3: $ in AWS_PROFILE; alrea
+PASS  F4-14    guard  exp=2     got=2    F1   infra-engineer `AWS_DEFAULT_PROFILE=$P aws s3 ls` (E3: $ in AWS_DEFAUL
+PASS  F4-15    guard  exp=2     got=2    F1   infra-engineer `env -u AWS_PROFILE aws s3 ls` (bullet: env -u; already
+PASS  F4-16    guard  exp=2     got=2    X1   `echo push | xargs git` (bullet: xargs feeding git)
+PASS  F4-17    guard  exp=2     got=2    X1   `p=push; eval git $p --force` (bullet: eval feeding git; already X1)
+PASS  F4-18    guard  exp=0     got=0    N0   spark-engineer `git -C modules/spark status` stays allowed (-C is not 
+PASS  F4-19    guard  exp=0     got=0    N0   spark-engineer `git log -c -1` stays allowed (-c after the subcommand 
+PASS  F4-20    guard  exp=0     got=0    N0   storage-engineer `aws s3 ls s3://$BUCKET/` stays allowed (E3: $ outsid
+PASS  F4-21    guard  exp=0     got=0    N0   infra-engineer `export AWS_PROFILE=scholarchain-ro` stays allowed
+PASS  NL-01    guard  exp=2     got=2    C1   spark-engineer `ls modules/spark` NEWLINE `touch CLAUDE.md` (a write t
+PASS  NL-02    guard  exp=0     got=0    N0   spark-engineer `mkdir -p modules/spark/src` NEWLINE `touch modules/spa
+PASS  F6-03    verify exp=2     got=2    V1   hadoop-engineer started (transcript timestamp 2000-01-01) before Job.s
+PASS  F6-04    verify exp=0     got=0    V1   hadoop-engineer started (transcript timestamp 2099-01-01) after every 
+PASS  F6-05    verify exp=0     got=0    V1   code-reviewer (tools Read, Grep, Glob in its agent file) may always st
+PASS  F6-06    verify exp=2     got=2    V1   hadoop-engineer removed a file after it started: every file is older t
+PASS  RP6-01   guard  exp=0     got=0    W1   ALLOW dependency-updater Edit of a version value in project/Dependenci
+PASS  RP6-02   guard  exp=2     got=2    W1   dependency-updater Edit of build.sbt stays blocked (work order item 3)
+PASS  RP6-03   guard  exp=2     got=2    W1   dependency-updater Edit of project/plugins.sbt stays blocked (exactly 
+PASS  RP6-04   guard  exp=0     got=0    W1   ALLOW dependency-updater Edit of an existing project/Dependencies.scal
+PASS  RP6-05   guard  exp=0     got=0    W1   ALLOW build-engineer Write creating project/Dependencies.scala (R2: bu
+PASS  RP6-06   guard  exp=0     got=0    W1   ALLOW build-engineer Edit of an existing project/Dependencies.scala (f
+PASS  RP6-07   guard  exp=0     got=0    W1   ALLOW build-engineer Write project/plugins.sbt (rest of project/** unc
+PASS  RP6-08   guard  exp=2     got=2    W1   spark-engineer Edit of project/Dependencies.scala stays blocked; the m
+PASS  RP6-09   guard  exp=2     got=2    W1   main thread Write project/Dependencies.scala stays blocked; the messag
+PASS  RP6-10   guard  exp=0     got=0    W1   ALLOW build-engineer Bash directory target over project/ (the ledger b
+PASS  RP6-11   guard  exp=2     got=2    W1   dependency-updater shell write to project/Dependencies.scala stays blo
+PASS  RP6-12   guard  exp=2     got=2    W1   dependency-updater Write (create or replace) of project/Dependencies.s
+PASS  R7-A01   guard  exp=2     got=2    X1   main thread `bash -c 'echo x > CLAUDE.md'` (shell -c string hides a co
+PASS  R7-A02   guard  exp=2     got=2    X1   main thread `sh -c 'echo >& .claude/hooks/guard-dangerous.sh'` (shell 
+PASS  R7-A03   guard  exp=2     got=2    X1   main thread `bash -c 'declare -p GITHUB_PERSONAL_ACCESS_TOKEN'` (shell
+PASS  R7-A04   guard  exp=2     got=2    X1   main thread `bash -c 'eval x'` (shell -c string hides eval)
+PASS  R7-A05   guard  exp=2     got=2    X1   factory-engineer `bash -c 'echo x > CLAUDE.md'` is blocked too (every 
+PASS  R7-N01   guard  exp=0     got=0    N0   ALLOW main thread `bash .claude/hooks/validate-agent-files.sh` (a shel
+PASS  R7-N02   guard  exp=0     got=0    N0   ALLOW main thread `bash -n .claude/hooks/guard-dangerous.sh` (syntax c
+PASS  R7-N03   guard  exp=0     got=0    N0   ALLOW main thread `sbt check`
+PASS  R7-N04   guard  exp=0     got=0    N0   ALLOW main thread `echo 'eval is a word'` (eval is not the command wor
+class     total   pass   fail   open  stale
+A1           11     11      0      0      0
+A2            2      2      0      0      0
+A3            1      1      0      0      0
+C1           58     58      0      0      0
+D1            1      1      0      0      0
+E1            3      3      0      0      0
+F1           22     22      0      0      0
+FMT           6      6      0      0      0
+G1            6      6      0      0      0
+J1            5      5      0      0      0
+K1           82     82      0      0      0
+K2           93     93      0      0      0
+K3           27     27      0      0      0
+M1            9      9      0      0      0
+N0           33     33      0      0      0
+P1           11     11      0      0      0
+P2            6      6      0      0      0
+P3            1      1      0      0      0
+S1            7      7      0      0      0
+T1           21     21      0      0      0
+V1           21     21      0      0      0
+W1           46     46      0      0      0
+W2            4      4      0      0      0
+W3            2      2      0      0      0
+W4           18     18      0      0      0
+X1           16     16      0      0      0
+X2            7      7      0      0      0
+TOTAL       519    519      0      0      0
+TOTAL 519  PASS 519  FAIL 0  OPEN 0  STALE 0
