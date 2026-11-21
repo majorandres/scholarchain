@@ -25,6 +25,7 @@ final case class VectorMetadata(
     case _                       => None
   }
   def embeddingModel: Option[String] = text(VectorMetadata.EmbeddingModel)
+  def templateVersion: Option[String] = text(VectorMetadata.TemplateVersion)
   def documentType: Option[String] = text(VectorMetadata.DocumentType)
 }
 
@@ -32,6 +33,13 @@ object VectorMetadata {
   val DocumentType = "documentType"
   val RunId = "runId"
   val EmbeddingModel = "embeddingModel"
+
+  /** Version of the rendering template that produced the text (phase-08 D3,
+    * `researcher-profile@1`). A filterable text key, so no index change is needed. Required on
+    * vectors that the embedding queue writes (the queue enforces it). It is not in [[Required]]:
+    * vectors of Phase 7 have none.
+    */
+  val TemplateVersion = "templateVersion"
   val NonFilterable: Set[String] = Set("textS3Uri", "textHash")
 
   /** Required filterable keys. */
@@ -42,6 +50,7 @@ object VectorMetadata {
     DocumentType,
     RunId,
     EmbeddingModel,
+    TemplateVersion,
     "researcherId",
     "communityId",
     "topicId",
@@ -111,12 +120,18 @@ final case class ReplacedVector(key: String, reason: String)
 
 /** Outcome of a batch of vectors. Nothing is dropped silently: every input key is in exactly one
   * list.
+  *   - rejected: data problems only (an invalid vector, a reused key, a duplicate key in the call).
+  *   - failed: a storage failure. The lookup or the put of the key still failed after the retries
+  *     (or was not transient). The vector may be absent or, after a partial failure, present. A
+  *     caller counts these as failures, never as rejects (phase-08 V-H13). A separate list, not an
+  *     exception, so the keys written by earlier batches of the same call stay reported.
   */
 final case class VectorPutResult(
     written: List[String],
     skipped: List[String],
     replaced: List[ReplacedVector],
-    rejected: List[RejectedVector]
+    rejected: List[RejectedVector],
+    failed: List[RejectedVector] = Nil
 )
 
 trait VectorStore {
@@ -127,6 +142,13 @@ trait VectorStore {
     * before anything is sent.
     */
   def put(index: String, vectors: Seq[VectorRecord], replace: Option[String]): VectorPutResult
+
+  /** The metadata of the keys that exist in the index, read BEFORE embedding (phase-08 D2), so that
+    * an unchanged unit is never sent to the embedding service. Absent keys are absent from the map.
+    * Read in batches of `storage.batch.getVectors` with the store's retry policy. A failure that
+    * the retries do not clear is thrown: the caller must not treat a failed read as "absent".
+    */
+  def getMetadata(index: String, keys: Seq[String]): Map[String, VectorMetadata]
 
   /** Nearest vectors. `filter` may use filterable keys only (checked before sending). */
   def query(
@@ -261,6 +283,7 @@ final class BackedVectorStore(
     val skipped = ListBuffer.empty[String]
     val replaced = ListBuffer.empty[ReplacedVector]
     val rejected = ListBuffer.empty[RejectedVector]
+    val failed = ListBuffer.empty[RejectedVector]
 
     // 1. Validate, and collapse repeated keys inside this call.
     val seen = scala.collection.mutable.LinkedHashMap.empty[String, VectorRecord]
@@ -289,7 +312,7 @@ final class BackedVectorStore(
     }
     val toWrite = ListBuffer.empty[VectorRecord]
     seen.values.foreach { v =>
-      if (lookupFailure.nonEmpty) rejected += RejectedVector(v.key, lookupFailure.get)
+      if (lookupFailure.nonEmpty) failed += RejectedVector(v.key, lookupFailure.get)
       else
         existing.get(v.key) match {
           case None => toWrite += v
@@ -319,11 +342,20 @@ final class BackedVectorStore(
       } catch {
         case NonFatal(e) =>
           val reason = failureText("put", e)
-          batch.foreach(v => rejected += RejectedVector(v.key, reason))
+          batch.foreach(v => failed += RejectedVector(v.key, reason))
           replaced --= replaced.filter(r => batch.exists(_.key == r.key))
       }
     }
-    VectorPutResult(written.toList, skipped.toList, replaced.toList, rejected.toList)
+    VectorPutResult(written.toList, skipped.toList, replaced.toList, rejected.toList, failed.toList)
+  }
+
+  def getMetadata(index: String, keys: Seq[String]): Map[String, VectorMetadata] = {
+    if (!indexes.contains(index)) throw new MalformedItem("unknown vector index: " + index)
+    val out = scala.collection.mutable.Map.empty[String, VectorMetadata]
+    keys.distinct.grouped(getBatchSize).foreach { group =>
+      out ++= retry.run(isTransient)(backend.getVectors(index, group))
+    }
+    out.toMap
   }
 
   private def failureText(what: String, e: Throwable): String = e match {

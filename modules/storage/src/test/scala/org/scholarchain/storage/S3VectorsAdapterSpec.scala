@@ -219,21 +219,22 @@ class S3VectorsAdapterSpec extends munit.FunSuite {
     svc2.onPut = _ => throw AwsTestErrors.service(400, "ValidationException")
     val r2 = storeOver(svc2).put(Index, Seq(vec("b"), vec("c")), None)
     assertEquals(r2.written, Nil)
+    assertEquals(r2.rejected, Nil)
     assertEquals(
-      r2.rejected.map(_.key).toSet,
+      r2.failed.map(_.key).toSet,
       Set("researcher-profile:b:all", "researcher-profile:c:all")
     )
     assert(
-      r2.rejected.head.reason.startsWith("non-transient failure in put"),
-      r2.rejected.head.reason
+      r2.failed.head.reason.startsWith("non-transient failure in put"),
+      r2.failed.head.reason
     )
     assertEquals(svc2.puts.size, 1)
-    assert(r2.rejected.head.toJsonLine.contains("\"reason\""))
+    assert(r2.failed.head.toJsonLine.contains("\"reason\""))
     val svc3 = new StubService
     svc3.onPut = _ => throw AwsTestErrors.service(503, "ServiceUnavailableException")
     val r3 = storeOver(svc3).put(Index, Seq(vec("d")), None)
     assertEquals(svc3.puts.size, 3) // maxAttempts of the test policy
-    assert(r3.rejected.head.reason.contains("after 3 attempts"))
+    assert(r3.failed.head.reason.contains("after 3 attempts"))
   }
 
   test("the validator runs before anything is sent: 4 vs 1024 dimensions, size and key limits") {

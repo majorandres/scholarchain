@@ -57,8 +57,10 @@ object SemanticUnit {
     )
   private val WholeFields = List("windowStartYear", "windowEndYear", "year", "pathLength")
 
-  def parse(line: String): SemanticUnit = {
-    val fields = (
+  private type Fields = upickle.core.LinkedHashMap[String, ujson.Value]
+
+  private def objectOf(line: String): Fields =
+    (
       try ujson.read(line)
       catch {
         case NonFatal(e) => throw new MalformedItem("semantic unit is not JSON: " + e.getMessage)
@@ -67,6 +69,37 @@ object SemanticUnit {
       case o: ujson.Obj => o.value
       case _            => throw new MalformedItem("semantic unit is not a JSON object")
     }
+
+  def parse(line: String): SemanticUnit = unitOf(objectOf(line))
+
+  /** The unit with the parts the renderer needs (phase-08 D7): `fields`, and the top-level `runId`,
+    * `graphVersion` and `metricVersion`. `fields` is an empty object when the line has none. The
+    * unit itself is exactly what [[parse]] gives.
+    */
+  def parseRecord(line: String, source: UnitSource = UnitSource("", 0L)): SemanticUnitRecord = {
+    val top = objectOf(line)
+    val u = unitOf(top)
+    def optText(n: String): Option[String] = top.get(n) match {
+      case Some(ujson.Str(s)) if s.nonEmpty => Some(s)
+      case _                                => None
+    }
+    val fields = top.get("fields") match {
+      case Some(o: ujson.Obj)      => o
+      case None | Some(ujson.Null) => ujson.Obj()
+      case Some(_)                 =>
+        throw new MalformedItem("semantic unit field fields is not an object")
+    }
+    SemanticUnitRecord(
+      u,
+      optText("runId"),
+      optText("graphVersion"),
+      optText("metricVersion"),
+      fields,
+      source
+    )
+  }
+
+  private def unitOf(fields: Fields): SemanticUnit = {
     def required(n: String): String = fields.get(n) match {
       case Some(ujson.Str(s)) if s.nonEmpty => s
       case _ => throw new MalformedItem("semantic unit has no string field " + n)
@@ -109,6 +142,74 @@ object SemanticUnit {
     }
     SemanticUnit(docType, required("entityId"), required("window"), md.toMap)
   }
+}
+
+/** Where a unit came from: the file's base name and the 1-based line number. For reject lines. */
+final case class UnitSource(file: String, line: Long)
+
+/** A parsed unit with what the renderer needs (phase-08 D7). `fields` is the unit's `fields`
+  * object, the only input of a template (V5). `runId`, `graphVersion` and `metricVersion` are the
+  * unit's top-level values, when present.
+  */
+final case class SemanticUnitRecord(
+    unit: SemanticUnit,
+    runId: Option[String],
+    graphVersion: Option[String],
+    metricVersion: Option[String],
+    fields: ujson.Obj,
+    source: UnitSource
+)
+
+/** A line of a units file that could not be parsed. `reason` is a short message that holds no text
+  * of the line beyond what the JSON parser quotes in its error (at most 200 characters).
+  */
+final case class BadUnitLine(file: String, line: Long, reason: String)
+
+/** Streams the units of `semantic-units/<documentType>.jsonl` (a directory or prefix) or of one
+  * JSONL file (phase-08 D7). A file is read line by line and never held whole. A malformed line is
+  * handed to the consumer as a [[BadUnitLine]] with its line number, never dropped.
+  */
+object SemanticUnitReader {
+
+  /** The `.jsonl` files at `uri` in name order. A directory lists its files, a file is itself. */
+  def files(src: org.scholarchain.storage.fake.UriFileSource, uri: String): List[String] = {
+    val found = src.list(uri).filter(_.endsWith(".jsonl"))
+    if (found.isEmpty) throw new MalformedItem("no .jsonl semantic unit files at " + uri)
+    found.sorted
+  }
+
+  private def baseName(uri: String): String = uri.substring(uri.lastIndexOf('/') + 1)
+
+  private def clean(s: String): String =
+    s.filter(c => c >= ' ' && c != '\u007f').take(200)
+
+  def stream(src: org.scholarchain.storage.fake.UriFileSource, uri: String)(
+      consume: Either[BadUnitLine, SemanticUnitRecord] => Unit
+  ): Unit =
+    files(src, uri).foreach { f =>
+      val name = baseName(f)
+      val br = new java.io.BufferedReader(
+        new java.io.InputStreamReader(src.open(f), java.nio.charset.StandardCharsets.UTF_8),
+        1 << 16
+      )
+      try {
+        var lineNo = 0L
+        var line = br.readLine()
+        while (line != null) {
+          lineNo += 1
+          if (line.trim.nonEmpty)
+            consume(
+              try Right(SemanticUnit.parseRecord(line, UnitSource(name, lineNo)))
+              catch {
+                case e: MalformedItem => Left(BadUnitLine(name, lineNo, clean(e.getMessage)))
+                case NonFatal(e)      =>
+                  Left(BadUnitLine(name, lineNo, "unexpected " + e.getClass.getSimpleName))
+              }
+            )
+          line = br.readLine()
+        }
+      } finally br.close()
+    }
 }
 
 /** Which configured index holds which document type. Index names come from configuration. */

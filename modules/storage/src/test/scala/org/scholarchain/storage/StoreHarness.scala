@@ -15,6 +15,7 @@ import org.scholarchain.storage.fake.{
   FakeGraphLoader,
   FileGraph,
   FileItemTable,
+  FileVectorBackend,
   FileObjectStore,
   InMemoryGraph,
   InMemoryItemTable,
@@ -127,9 +128,9 @@ final class FakeStoreHarness(
 object FakeStoreHarness {
   val Dim = 4
 
-  private def vectorStore(): VectorStore =
+  private def vectorStore(backend: VectorIndexBackend = new InMemoryVectorBackend): VectorStore =
     new BackedVectorStore(
-      new InMemoryVectorBackend,
+      backend,
       Set("researcher-profile-v1"),
       new VectorValidator(Dim),
       VectorLimits.MaxBatchVectors,
@@ -160,7 +161,7 @@ object FakeStoreHarness {
         .toMap,
       graph.loader,
       graph.reader,
-      vectorStore()
+      vectorStore(new FileVectorBackend(dir))
     )
   }
 }

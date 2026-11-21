@@ -68,14 +68,19 @@ object LoadMain {
 
   private final class Usage(msg: String) extends RuntimeException(msg)
 
+  /** `plan` and `load` take Spark's `load-manifest.json`. `plan-chunks` and `load-chunks` take the
+    * embedding run's own `embedding-load-manifest.json` (phase-08 D10).
+    */
+  private val Commands = List("plan", "load", "plan-chunks", "load-chunks")
+
   private def parse(args: List[String]): (String, Map[String, String], Set[String]) = {
     val valued = Set("--manifest", "--stores", "--fake", "--er", "--sample", "--seed")
     val flags = Set("--reload")
     args match {
       case Nil         => throw new Usage("missing command: plan or load")
       case cmd :: rest =>
-        if (cmd != "plan" && cmd != "load")
-          throw new Usage("unknown command " + cmd + ": plan or load")
+        if (!Commands.contains(cmd))
+          throw new Usage("unknown command " + cmd + ": " + Commands.mkString(", "))
         var opts = Map.empty[String, String]
         var fl = Set.empty[String]
         var r = rest
@@ -108,8 +113,22 @@ object LoadMain {
       val fakeDir = opts.get("--fake").map(Paths.get(_))
       if (cmd == "plan" && (opts.contains("--stores") || opts.contains("--fake") || flags.nonEmpty))
         throw new Usage("plan takes only --manifest and --er")
+      if (
+        cmd == "plan-chunks" &&
+        (opts.keys.exists(k => k != "--manifest" && k != "--fake") || flags.nonEmpty)
+      ) throw new Usage("plan-chunks takes only --manifest and --fake")
+      if (cmd == "load-chunks" && opts.keys.exists(k => k != "--manifest" && k != "--fake"))
+        throw new Usage("load-chunks takes only --manifest, --fake and --reload")
       val cfg = adjust(configFor(environment, fakeDir.isDefined))
       cmd match {
+        case "plan-chunks" =>
+          val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(planEnv(cfg, manifest))
+          if (new LoadService(env, out).planChunks(manifest)) 0 else 2
+        case "load-chunks" =>
+          val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
+          new LoadService(env, out)
+            .loadChunks(ChunkLoadOptions(manifest, flags.contains("--reload")))
+            .exitCode
         case "plan" =>
           // plan reads files only. A throw-away environment over an empty in-memory object store
           // is enough for local paths. s3:// manifests use the AWS object store.
@@ -146,6 +165,12 @@ object LoadMain {
         out("usage: LoadMain plan --manifest <uri|path> [--er <dir>]")
         out(
           "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload] [--er <dir>] [--sample <n>] [--seed <n>]"
+        )
+        out(
+          "       LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
+        )
+        out(
+          "       LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload]"
         )
         2
       case e: MalformedItem =>

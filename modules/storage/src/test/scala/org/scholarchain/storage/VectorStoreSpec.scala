@@ -201,7 +201,10 @@ class VectorStoreSpec extends munit.FunSuite {
     f.store.put(Index, Seq(vec("old")), None)
     val input = Seq(vec("old"), vec("new"), vec("bad", emb = Vector(1f)))
     val r = f.store.put(Index, input, None)
-    val all = r.written ++ r.skipped ++ r.replaced.map(_.key) ++ r.rejected.map(_.key)
+    val all =
+      r.written ++ r.skipped ++ r.replaced.map(_.key) ++ r.rejected.map(_.key) ++ r.failed.map(
+        _.key
+      )
     assertEquals(all.sorted, input.map(_.key).sorted)
   }
 
@@ -229,10 +232,37 @@ class VectorStoreSpec extends munit.FunSuite {
     val r = store.put(Index, Seq(vec("a"), vec("b")), None)
     assertEquals(flaky.puts, 3)
     assertEquals(r.written, Nil)
+    assertEquals(r.rejected, Nil, "a storage failure is not a reject (V-H13)")
     assertEquals(
-      r.rejected.map(_.reason).distinct,
+      r.failed.map(_.reason).distinct,
       List("transient failure in put after 3 attempts")
     )
+    assertEquals(r.failed.map(_.key).toSet, Set(vec("a").key, vec("b").key))
+  }
+
+  test("a lookup that fails after the retries is a failure of every key, and nothing is put") {
+    class DeadGet extends InMemoryVectorBackend {
+      var puts = 0
+      override def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] =
+        throw new IllegalStateException("throttled")
+      override def putVectors(index: String, batch: Seq[VectorRecord]): Unit = puts += 1
+    }
+    val dead = new DeadGet
+    val store = new BackedVectorStore(
+      dead,
+      Set(Index),
+      new VectorValidator(Dim),
+      500,
+      100,
+      TestRetry.policy(new RecordingSleeper, 2),
+      _.isInstanceOf[IllegalStateException]
+    )
+    val r = store.put(Index, Seq(vec("a"), vec("b"), vec("bad", emb = Vector(1f))), None)
+    assertEquals(dead.puts, 0)
+    assertEquals(r.written, Nil)
+    assertEquals(r.failed.map(_.key).toSet, Set(vec("a").key, vec("b").key))
+    assert(r.failed.forall(_.reason == "transient failure in lookup after 2 attempts"))
+    assertEquals(r.rejected.map(_.key), List(vec("bad").key), "the invalid vector stays a reject")
   }
 
   test("a non-transient backend error is recorded once and not retried") {
@@ -255,7 +285,8 @@ class VectorStoreSpec extends munit.FunSuite {
     )
     val r = store.put(Index, Seq(vec("a")), None)
     assertEquals(denied.puts, 1)
-    assertEquals(r.rejected.map(_.reason), List("non-transient failure in put: SecurityException"))
+    assertEquals(r.rejected, Nil)
+    assertEquals(r.failed.map(_.reason), List("non-transient failure in put: SecurityException"))
   }
 
   test("an unknown index is refused") {

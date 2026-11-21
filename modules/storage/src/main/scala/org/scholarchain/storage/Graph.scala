@@ -19,8 +19,17 @@ final case class OpenCypherQuery(text: String, parameters: Map[String, ParamValu
   * allowlist, which comes from the core enums.
   */
 object GraphLabels {
-  val nodeLabels: List[String] = NodeType.values.map(_.graphLabel)
-  val edgeLabels: List[String] = EdgeType.values.map(_.graphLabel)
+
+  /** `TextChunk` vertices and `SUPPORTED_BY` edges are written by the Phase 8 embedding run
+    * ([[TextChunks]]). core's `NodeType` and `EdgeType` do not list them (its wire contract test
+    * pins that), so the storage allowlist adds them here. If core adds them later, `distinct` keeps
+    * each label once.
+    */
+  val TextChunk: String = "TextChunk"
+  val SupportedBy: String = "SUPPORTED_BY"
+
+  val nodeLabels: List[String] = (NodeType.values.map(_.graphLabel) :+ TextChunk).distinct
+  val edgeLabels: List[String] = (EdgeType.values.map(_.graphLabel) :+ SupportedBy).distinct
   val DatasetSnapshot: String = NodeType.DatasetSnapshotNode.graphLabel
   val Coauthored: String = EdgeType.Coauthor.graphLabel
 

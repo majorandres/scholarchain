@@ -36,7 +36,20 @@ object LoadStages {
   val NeptuneVerify = "load#neptune#verify"
   val Run = "load#run"
   val Stores: Set[String] = Set("s3", "dynamodb", "neptune")
+
+  /** Stages of loading an embedding run's TextChunk set (phase-08 D10): `load#chunks#<set>#<part>`
+    * with `part` one of `vertices`, `edges`, `verify`, `run`. The set ID is in the name, so loading
+    * a later, larger set of the same run is not mistaken for the first one (a SUCCEEDED stage is
+    * skipped).
+    */
+  def chunks(set: String, part: String): String = "load#chunks#" + set + "#" + part
 }
+
+/** Options of loading a TextChunk set: the embedding run's own manifest
+  * (`embedding-load-manifest.json`), and `reload`, which redoes the stages of a set whose latest
+  * attempt FAILED (every write is idempotent).
+  */
+final case class ChunkLoadOptions(manifest: String, reload: Boolean)
 
 final case class LoadOptions(
     manifest: String,
@@ -265,6 +278,243 @@ final class LoadService(
     }
     LoadOutcome(results.toList)
   }
+
+  // ------------------------------------------------------------------------------ TextChunk sets
+
+  private def readChunkManifest(manifestUri: String): (EmbeddingLoadManifest, String) = {
+    val uri = UriFileSource.normalize(manifestUri)
+    (EmbeddingLoadManifest.parse(env.files.readText(uri)), UriFileSource.parent(uri))
+  }
+
+  /** Streams each listed CSV once and compares rows, bytes and sha256 with the manifest. */
+  private def checkChunkFiles(m: EmbeddingLoadManifest, root: String): ManifestCheckResult = {
+    val problems = ListBuffer.empty[String]
+    var n = 0
+    m.files.foreach { e =>
+      val uri = UriFileSource.child(root, e.path)
+      if (!env.files.exists(uri)) problems += (e.path + ": file is missing")
+      else {
+        val (rows, bytes, sha) = LoadManifestCheck.measure(env.files, uri, csv = true)
+        if (rows != e.rows) problems += (e.path + ": " + rows + " rows, manifest says " + e.rows)
+        if (bytes != e.bytes)
+          problems += (e.path + ": " + bytes + " bytes, manifest says " + e.bytes)
+        if (sha != e.sha256) problems += (e.path + ": sha256 differs from the manifest")
+        n += 1
+      }
+    }
+    ManifestCheckResult(n, problems.toList)
+  }
+
+  /** Validates the embedding run's manifest and its files and prints what a load would do. Writes
+    * nothing and opens no store.
+    */
+  def planChunks(manifestUri: String): Boolean = {
+    val (m, root) = readChunkManifest(manifestUri)
+    out(
+      "embedding manifest ok: run " + m.runId + ", model " + m.embeddingModel + ", set " + m.set +
+        ", " + m.summary.chunks + " chunks, " + m.summary.edges + " SUPPORTED_BY edges (" +
+        m.summary.edgesCut + " cut by maxSupportEdges " + m.maxSupportEdges + " in " +
+        m.summary.chunksCut + " chunks)"
+    )
+    val check = checkChunkFiles(m, root)
+    out(
+      "files checked: " + check.checked + " of " + m.files.size + ", problems " + check.problems.size
+    )
+    check.problems.take(20).foreach(p => out("  PROBLEM " + p))
+    out(
+      "store neptune: vertices job then edges job, same settings as the export load; stages " +
+        List("vertices", "edges", "verify", "run").map(LoadStages.chunks(m.set, _)).mkString(", ")
+    )
+    out("  source " + UriFileSource.child(root, "neptune/vertices/"))
+    out("  source " + UriFileSource.child(root, "neptune/edges/"))
+    out(
+      "  run guard: the graph must hold a DatasetSnapshot of run " + m.runId +
+        " and of no other run. Verification: counts of TextChunk and SUPPORTED_BY are at least the manifest's rows"
+    )
+    check.ok
+  }
+
+  /** Loads the TextChunk vertices and SUPPORTED_BY edges of one embedding run's set into the graph
+    * as separate ledger stages (phase-08 D10): the run guard (the graph holds this run, and no
+    * other), the file-equality check before each `StartLoaderJob`, the vertices job, the edges job,
+    * and a verification of the TextChunk and SUPPORTED_BY counts. Spark's `load-manifest.json` and
+    * its files are never read or changed here. An edge to a vertex that is not in the graph fails
+    * the edges job (`failOnError`), as it does for the export.
+    */
+  def loadChunks(opts: ChunkLoadOptions): LoadOutcome = {
+    val (m, root) = readChunkManifest(opts.manifest)
+    val check = checkChunkFiles(m, root)
+    out(
+      "embedding manifest ok: run " + m.runId + ", set " + m.set + "; " + check.checked + " files checked"
+    )
+    if (!check.ok) {
+      check.problems.take(20).foreach(p => out("  PROBLEM " + p))
+      return LoadOutcome(
+        List(
+          StageResult(
+            "manifest",
+            StageStatus.Refused,
+            Map.empty,
+            Some(s"${check.problems.size} files differ from the manifest")
+          )
+        )
+      )
+    }
+    val cfg = env.cfg.storage
+    val runner = new NeptuneLoadRunner(
+      env.graphLoader,
+      env.graphReader,
+      ledger,
+      env.sleeper,
+      cfg.neptune.pollIntervalSeconds,
+      cfg.neptune.loadTimeoutSeconds
+    )
+    val results = ListBuffer.empty[StageResult]
+    def add(r: StageResult): Unit = { results += r; out(describe(r)) }
+    def good(r: StageResult): Boolean =
+      r.status == StageStatus.Loaded || r.status == StageStatus.Skipped
+
+    val vBase = LoadStages.chunks(m.set, "vertices")
+    val eBase = LoadStages.chunks(m.set, "edges")
+    val verBase = LoadStages.chunks(m.set, "verify")
+    val runBase = LoadStages.chunks(m.set, "run")
+
+    def job(base: String, kind: GraphLoadKind, dir: String, entries: List[ManifestEntry]) =
+      resolve(m.runId, base, opts.reload) match {
+        case SkipStage =>
+          StageResult(
+            base,
+            StageStatus.Skipped,
+            Map.empty,
+            Some("already SUCCEEDED in the RunLedger")
+          )
+        case RefuseStage(reason) => StageResult(base, StageStatus.Refused, Map.empty, Some(reason))
+        case RunStage(stage)     =>
+          val prefixUri = UriFileSource.child(root, dir)
+          strayFilesOf(
+            entries.map(e => UriFileSource.child(root, e.path) -> e.bytes).toMap,
+            dir,
+            prefixUri
+          ) match {
+            case Some(problem) => StageResult(stage, StageStatus.Refused, Map.empty, Some(problem))
+            case None          =>
+              val o = runner.runJob(m.runId, stage, kind, prefixUri, Some(loadMainId))
+              StageResult(
+                stage,
+                if (o.ok) StageStatus.Loaded else StageStatus.Failed,
+                Map("totalRecords" -> o.totalRecords),
+                o.message.orElse(o.loadId.map("load " + _))
+              )
+          }
+      }
+
+    val needsLoad =
+      List(vBase, eBase).exists(b => opts.reload || resolve(m.runId, b, false) != SkipStage)
+    val guard: Option[String] =
+      if (!needsLoad) None
+      else
+        runner
+          .guard(m.runId)
+          .orElse(
+            if (env.graphReader.snapshotRunIds().contains(m.runId)) None
+            else
+              Some(
+                "the graph holds no DatasetSnapshot of run " + m.runId +
+                  ". Refused: load the run's export first."
+              )
+          )
+    guard match {
+      case Some(reason) =>
+        val stage = nextStage(m.runId, vBase, reload = true)
+        val extra = record(
+          m.runId,
+          stage,
+          Map("kind" -> "guard"),
+          RunStatus.Failed,
+          Map.empty,
+          Some(reason.take(1000))
+        )
+        add(
+          StageResult(
+            stage,
+            StageStatus.Refused,
+            Map.empty,
+            Some(reason + extra.map("; " + _).getOrElse(""))
+          )
+        )
+      case None =>
+        val v = job(vBase, GraphLoadKind.Vertices, "neptune/vertices/", m.vertexFiles)
+        add(v)
+        if (good(v)) {
+          val e =
+            if (m.edgeFiles.isEmpty)
+              StageResult(
+                eBase,
+                StageStatus.Skipped,
+                Map.empty,
+                Some("the set has no SUPPORTED_BY edges")
+              )
+            else job(eBase, GraphLoadKind.Edges, "neptune/edges/", m.edgeFiles)
+          add(e)
+          if (good(e)) add(verifyChunks(m, verBase, opts.reload))
+        }
+    }
+    val ran = results.count(_.status == StageStatus.Loaded)
+    val skipped = results.count(_.status == StageStatus.Skipped)
+    val failed =
+      results.count(r => r.status == StageStatus.Failed || r.status == StageStatus.Refused)
+    if (ran + failed > 0) {
+      val stage = nextStage(m.runId, runBase, reload = true)
+      val problem = record(
+        m.runId,
+        stage,
+        Map("set" -> m.set, "reload" -> opts.reload.toString),
+        if (failed == 0) RunStatus.Succeeded else RunStatus.Failed,
+        Map(
+          "stagesLoaded" -> ran.toLong,
+          "stagesSkipped" -> skipped.toLong,
+          "stagesFailed" -> failed.toLong
+        ),
+        if (failed == 0) None
+        else
+          Some(
+            results
+              .filter(r => r.status == StageStatus.Failed || r.status == StageStatus.Refused)
+              .map(r => r.stage + ": " + r.message.getOrElse(""))
+              .mkString("; ")
+              .take(1000)
+          )
+      )
+      problem.foreach(p => add(StageResult(stage, StageStatus.Failed, Map.empty, Some(p))))
+    }
+    LoadOutcome(results.toList)
+  }
+
+  /** The graph holds at least the manifest's TextChunk and SUPPORTED_BY rows. "At least", because
+    * an earlier, smaller set of the same run (a run that was stopped and resumed) may be loaded
+    * too: the vertex and edge IDs are stable, so the sets overlap and the graph never holds fewer.
+    */
+  private def verifyChunks(m: EmbeddingLoadManifest, base: String, reload: Boolean): StageResult =
+    runStage(m.runId, base, reload, Map("set" -> m.set)) { _ =>
+      val failures = ListBuffer.empty[String]
+      val counts = m.labelRows.toList
+        .sortBy(_._1)
+        .flatMap { case (label, expected) =>
+          val actual = env.graphReader.countByLabel(label)
+          if (actual < expected)
+            failures += ("label " + label + ": graph has " + actual + ", manifest " + expected)
+          List((label + "Expected") -> expected, (label + "InGraph") -> actual)
+        }
+        .toMap
+      out(
+        "verification of the TextChunk set: " + (if (failures.isEmpty) "counts ok"
+                                                 else failures.mkString("; "))
+      )
+      (
+        counts + ("failures" -> failures.size.toLong),
+        if (failures.isEmpty) None else Some(failures.mkString("; "))
+      )
+    }
 
   /** A ledger record written in one step (start, then finish), for the run record and the guard.
     * `Some(problem)` when the start was refused or the finish did not move a RUNNING record.
@@ -793,10 +1043,21 @@ final class LoadService(
       dir: String,
       kind: GraphLoadKind,
       prefixUri: String
+  ): Option[String] =
+    strayFilesOf(
+      (if (kind == GraphLoadKind.Vertices) m.vertexFiles else m.edgeFiles)
+        .map(e => UriFileSource.child(root, e.path) -> e.bytes)
+        .toMap,
+      dir,
+      prefixUri
+    )
+
+  /** `wanted`: the manifest's files under the prefix, as URI to size. */
+  private def strayFilesOf(
+      wanted: Map[String, Long],
+      dir: String,
+      prefixUri: String
   ): Option[String] = {
-    val wanted = (if (kind == GraphLoadKind.Vertices) m.vertexFiles else m.edgeFiles)
-      .map(e => UriFileSource.child(root, e.path) -> e.bytes)
-      .toMap
     val found = env.files.listSized(prefixUri).toMap
     val extra = (found.keySet -- wanted.keySet).toList.sorted
     val missing = (wanted.keySet -- found.keySet).toList.sorted

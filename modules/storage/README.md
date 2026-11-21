@@ -93,7 +93,7 @@ Repair 01 (wave R1) rules of the loader:
   text is an explicit chain of exactly h `COAUTHORED_WITH` relationships with `window` tested on every one, and
   `boundedPath` runs hop counts 1, 2, ... k and stops at the first answer (no `*1..k`, no `ORDER BY length(p)`).
 - Unresolved mentions have no AuthorMention vertex: a `COAUTHORED_WITH` endpoint can be an `sc-mention:` ID, which
-  is a `Researcher` vertex. `SUPPORTED_BY` needs `TextChunk` nodes and comes in Phase 8.
+  is a `Researcher` vertex. `SUPPORTED_BY` needs `TextChunk` nodes and is written by the Phase 8 embedding run (below).
 - The file-backed graph (`FileGraph`) refuses what Neptune would (arrays and cardinalities on edges, ragged rows,
   wrong types, missing endpoints, a `~id` reused with another label or endpoints) and what the project requires
   (vertex properties without `(single)`). A failed job changes nothing (stricter than Neptune, which may keep rows
@@ -105,7 +105,8 @@ Repair 01 (wave R1) rules of the loader:
   non-filterable); `embeddingModel` in the filterable metadata.
 - Filterable metadata: `documentType, runId, embeddingModel, windowStartYear, windowEndYear, researcherId,
   communityId, topicId, institutionId, workId, year, venueId, source, startResearcherId, endResearcherId,
-  pathLength`. `source` is a JSON array in the units and is stored as one string, the sorted distinct names joined
+  pathLength, templateVersion` (`templateVersion` is new in Phase 8, D3; the queue requires it, Phase 7
+  vectors have none). `source` is a JSON array in the units and is stored as one string, the sorted distinct names joined
   by `,` (the service's rules for list values are unverified here).
 - Validator before sending: filterable JSON at most 2 KB, at most 50 keys, each value at most 256 characters,
   dimension equal to `embedding.dimension`. The deployed dimension is 1024 (Terraform `dimension`, decision T9); the
@@ -180,3 +181,182 @@ throttling only.
 - S3 Vectors: `BackedVectorStore` reads existing keys first. Same `textHash` and `embeddingModel`
   is skipped. Different text or model is rejected unless `replace` has a reason.
 - The loader: a RunLedger record per stage (`attribute_not_exists` on start, RUNNING to SUCCEEDED or FAILED only).
+
+## Phase 8: embedding queue, vector fakes, TextChunk (wave 1, storage part)
+
+`rag` depends on `storage`, so everything rag-specific reaches the queue through interfaces or function
+parameters: `EmbeddingPort` (the provider) and `EmbeddingQueue.Renderer` (templates). Storage has no Voyage, no
+Anthropic and no network code.
+
+### EmbeddingPort (`Embedding.scala`)
+
+```scala
+trait EmbeddingPort {
+  def embed(texts: Seq[String], inputType: InputType): Either[EmbeddingFailure, EmbeddingResult]
+}
+final case class EmbeddingResult(vectors: IndexedSeq[IndexedSeq[Float]], modelVersion: String,
+                                 tokens: Long, attempts: Int)
+sealed trait EmbeddingFailure { httpStatus: Option[Int]; attempts: Int; reason: String; isTransient: Boolean }
+EmbeddingFailure.Transient(httpStatus, attempts, reason)   // 429, 5xx, timeout, I/O after the port's retries
+EmbeddingFailure.Permanent(httpStatus, attempts, reason)   // other 4xx, count or dimension mismatch
+```
+
+Vectors are in input order. `modelVersion` is the one-string version (`voyage-4-lite@1024:float:v1`); the queue
+refuses vectors whose version is not `embedding.modelVersion`. `tokens` is Voyage's `usage.total_tokens`.
+`attempts` is the HTTP attempts made (1 = no retry); the ledger records `attempts - 1` as `retries`. The port
+does its own retries with `storage.retry.*` (D1), and is called from up to `embedding.maxConcurrency` threads, so
+it must be thread-safe. A failure never carries request text: `reason` is a short fixed phrase. An exception
+from `embed` is treated as a permanent failure with one attempt, and its message is never recorded.
+`FakeEmbeddingPort` (`fake/`) counts calls, texts and the peak number of concurrent calls, gives deterministic
+vectors (from the text's SHA-256), and can be told to fail or answer wrongly (`failWhen`, `answerWith`,
+`respond`).
+
+### Read before embedding (D2)
+
+`VectorStore.getMetadata(index, keys)` returns the existing metadata for keys. It is implemented once in
+`BackedVectorStore` over `backend.getVectors`, in batches of `storage.batch.getVectors`, with the store's retry. A
+failure that the retries do not clear is thrown, never read as "absent". The put-time skip/reject check is
+unchanged and stays as the second line of defence. `templateVersion` is a filterable text key (D3), required by
+the queue, not by `VectorValidator` (Phase 7 vectors have none).
+
+### Units with their fields (D7)
+
+`SemanticUnit.parseRecord(line)` gives a `SemanticUnitRecord(unit, runId, graphVersion, metricVersion, fields,
+source)`; `fields` is the unit's `fields` object (empty when absent). `SemanticUnit.parse` is unchanged.
+`SemanticUnitReader.stream(files, uri)(consume)` reads a `semantic-units/` directory (its `.jsonl` files in name
+order) or one `.jsonl` file, line by line, never whole. A malformed line reaches the consumer as
+`BadUnitLine(file, lineNo, reason)` and ends in the reject file with the key `<file>:<lineNo>`.
+
+### The queue: manifest-driven, no SQS
+
+SQS is not used. One bounded batch job (at most 10,000 units, A5) needs no message queue: the units file is the
+queue, RunLedger holds the state, and the vector store is the authority on what is already done. Entry point:
+
+```scala
+new EmbeddingQueue(cfg, objects, files, vectors, ledger, port, render, log = _ => (), owner = uuid)
+  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures, writeChunkManifest = true)): EmbedOutcome
+type Renderer = SemanticUnitRecord => Either[String, RenderedUnit]
+final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
+```
+
+Per batch of `embedding.batchSize` units of one index (units are grouped by document type, then by index):
+
+1. Render (rag). `Left(reason)`, an exception, an empty text or a blank `templateVersion` rejects the unit. A unit
+   whose `runId` is not the run's is rejected. A repeated key in the input is rejected (same text or different).
+2. `textHash` = sha256 of the UTF-8 text (`ContentHash`).
+3. `vectors.getMetadata` for the keys. Same `textHash` and same `embeddingModel`: skipped, no `EmbeddingPort`
+   call. The key exists with other text: rejected ("key reused with different text"), never overwritten and not
+   embedded. Other model: rejected ("key reused with a different embedding model"). The queue has no replace path.
+4. The metadata of a new vector is validated BEFORE embedding (the same `VectorValidator`), so an invalid unit
+   costs no tokens and leaves no orphan text object. The store checks again at put.
+5. Embed the rest (`InputType.Document`). Count and model version of the answer are checked.
+6. Text objects first: `ObjectPurpose.SemanticContext`, bucket `storage.buckets.rag`, key
+   `semantic-context/run=<runId>/<index>/<sha256 of the vector key>.txt`, create-only `putIfAbsent`. A 412 with
+   the same sha256 is skipped, a different one is a conflict and rejects the unit.
+7. Then the vectors: `textS3Uri`, `textHash`, `embeddingModel` (= `embedding.modelVersion`), `templateVersion`,
+   `runId`, and the unit's filterable fields.
+
+Limits. At most `embedding.maxConcurrency` embedding calls run at once (a group of that many batches is
+prepared, embedded in parallel, then committed in order). The hard cap `embedding.maxTokensPerRun` is checked
+before each call: once the tokens used reach it, no further call is made and the reason is recorded. Calls
+already in flight finish, so the tokens can pass the cap by at most one call per concurrent slot. The run also
+stops embedding after `maxConsecutiveFailures` failures in a row (a wrong key would fail every batch). A failure
+is a failed embedding call, or a vector lookup, text write or vector put that still failed after its retries.
+The value is the configuration key `embedding.maxConsecutiveFailures` (default 3 in core); `EmbedOptions` has no
+default, so the caller (rag's `EmbedMain`) passes it. A storage failure is not a `RejectedVector`:
+`VectorPutResult.failed` lists the keys whose lookup or put failed, `getMetadata` throws, and the queue counts
+each in `failures`, so the run is not ok and exits 1. A `RejectedVector` stays for data problems only (an invalid
+vector, a reused key, a duplicate key). After a stop the remaining batches are still read, skipped and
+rejected as usual, and their units that needed embedding are counted `notReached`.
+
+Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected` or `notReached`
+(`units == written + skipped + rejected + notReached`, checked at the end of the run). `EmbedCounts` also has
+`rendered, embedded, tokens, retries, failures, textsWritten, textsSkipped`. A malformed line counts as one unit,
+rejected, under the pseudo-index `(malformed)`.
+
+RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<batchNo>` (5 digits, for example
+`embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
+tokens, retries, failures, textsWritten, textsSkipped, calls` (`calls` is the embedding, that is Voyage, call count
+of the batch or run), attributes `index, batchNo, embeddingModel,
+templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
+(unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
+is `embed#run` with the same counts plus `batches` (input batches of up to `embedding.batchSize` units of one
+index, counted whether skipped or not; not the call count, which is `calls`), and the attributes `embeddingModel, maxTokensPerRun, batchSize,
+maxConcurrency` and, when set, `stopReason`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped,
+had a failure, or could not write its outputs.
+
+Resume and repeat. `RunLedger.start` is `attribute_not_exists`, so a stage that exists is never overwritten. The
+queue uses an attempt suffix as the loader does: `embed#...` first, then `#attempt2`, `#attempt3`... (the first
+free name, found by conditional create; a RUNNING record that carries this queue's own owner ID counts as its
+own). It does NOT skip a batch because the ledger says SUCCEEDED: the vector store, not the ledger, is the
+authority on what is written, so a ledger from another store or a half-lost write cannot hide a missing vector.
+A resumed run therefore re-reads every batch and skips what exists (0 calls for it). A second identical run makes
+0 `EmbeddingPort` calls and writes no text object, vector, reject file or chunk file; it adds `#attemptN` ledger
+stages (the audit trail that it skipped everything).
+
+No text and no key in any log line, ledger value or error message: counts, stage names, index names, model and
+template versions only. The reject file holds keys and reasons, never text. Store and object-store retries happen
+inside those adapters and are not visible, so `retries` counts the port's retries only. A text object written for
+a unit whose vector is later rejected at put stays (there is no delete); a rerun finds it `Skipped`.
+
+### Rejected vectors
+
+`<reports prefix>/run=<runId>/rejected-vectors.jsonl`, one `RejectedVector.toJsonLine` per line, create-only. A
+second run with identical rejects finds the same content (`Skipped`, nothing new). Different content goes to
+`rejected-vectors-attempt<N>.jsonl` (first free name up to the run's own attempt number); the first file is never
+replaced. More than `storage.load.rejectListCap` lines are cut and a `{"truncated":true,"omitted":N}` line says
+how many.
+
+### File-backed vector fake (D13)
+
+`FileVectorBackend(root)` persists `<root>/vectors/<index>.jsonl` (append-only, one line per put vector, the last
+line of a key wins; embeddings as shortest-decimal floats, which read back exactly; unboxed float arrays in
+memory). It is a `VectorIndexBackend` with the semantics of `InMemoryVectorBackend` (overwrite on put, batch limit
+refused), and both use the same `VectorSearch` for queries: cosine distance, ties by key, the same filters. One
+writer at a time. `EmbedMain run --fake-store <dir>` passes `<dir>` as `root`, so a second run sees the first
+run's vectors. It runs in the contract suite (`FileBackedStoresContractSuite` uses it).
+
+### TextChunk and SUPPORTED_BY (V9, D10)
+
+Each vector that the queue wrote, or found already present with the same text and model, becomes a `TextChunk`
+vertex: ID = the vector key; properties `textS3Uri, textHash, embeddingModel, templateVersion, documentType,
+runId`, all `(single)`. `SUPPORTED_BY` edges go from the chunk to each support vertex ID (distinct, in the
+renderer's order, cut to `embedding.maxSupportEdges`); edge ID `sc-supported-by:v1:<sha256(chunk NUL target)>`,
+properties `runId` only (no array, no cardinality). Rows are sorted, so the bytes do not depend on batch order or
+concurrency. The number of edges cut is recorded (`supportEdgesCut`, `chunksWithCutEdges`). Spark's
+`load-manifest.json` and every file Spark wrote are never read for this or changed.
+
+Location (graph bucket, graph prefix), create-only, content-addressed:
+
+```text
+graph/run=<runId>/embedding/set=<16 hex>/embedding-load-manifest.json
+graph/run=<runId>/embedding/set=<16 hex>/neptune/vertices/TextChunk.csv
+graph/run=<runId>/embedding/set=<16 hex>/neptune/edges/SUPPORTED_BY.csv      (absent when no chunk has support)
+```
+
+`set` is a hash of both files, the model version and the run, so the same chunks always give the same directory
+(a repeat writes nothing) and a resumed run that has more chunks gets its own directory. The manifest
+(`EmbeddingLoadManifest`, schemaVersion 1, `kind: embedding-text-chunks`) holds `runId, embeddingModel, set,
+maxSupportEdges, chunks, supportEdges, supportEdgesCut, chunksWithCutEdges, chunksPerDocumentType, labels (rows per
+label)` and `files` (path relative to the manifest, CSV, kind, label, rows, bytes, sha256).
+
+Loading (own loader, Phase 7 code of this module):
+
+```text
+sbt "storage/runMain org.scholarchain.storage.LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
+sbt "storage/runMain org.scholarchain.storage.LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload]"
+```
+
+`load-chunks` checks rows, bytes and sha256 of every listed file, then the run guard (the graph must hold a
+`DatasetSnapshot` of this run and of no other run: load the run's export first), then before each
+`StartLoaderJob` the files under `neptune/vertices/` and `neptune/edges/` must equal the manifest's by name and
+size. Same job settings as the export load. Ledger stages: `load#chunks#<set>#vertices`, `#edges`, `#verify`,
+`#run` (the set ID in the name, so a later, larger set is not skipped as "already loaded"; `--reload` and the
+`#attemptN` rules are the loader's). Verification: the graph holds at least the manifest's TextChunk rows and
+SUPPORTED_BY rows ("at least", because an earlier, smaller set of the same run may be loaded as well; IDs are
+stable, so sets overlap). An edge to a vertex that is not in the loaded graph fails the edges job
+(`FROM_OR_TO_VERTEX_ARE_MISSING` in the file-backed graph, `failOnError` in Neptune): `supportIds` must be IDs of
+vertices the Spark export loaded.
+
+Labels. core's `NodeType` and `EdgeType` do not list `TextChunk` and `SUPPORTED_BY` (its wire contract test pins
+that), so `GraphLabels` (storage) adds them to the count allowlist. If core adds them, `distinct` keeps each once.
