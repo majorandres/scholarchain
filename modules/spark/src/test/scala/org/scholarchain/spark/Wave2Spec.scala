@@ -838,7 +838,7 @@ class Wave2Spec extends munit.FunSuite {
   }
 
   test("job 10: the split bounds each type, and the selection is deterministic") {
-    val c2 = fctx.copy(cfg = fctx.cfg.copy(summarySplit = SummarySplit(2, 1, 1, 2)))
+    val c2 = fctx.copy(cfg = fctx.cfg.copy(summarySplit = SummarySplit(2, 1, 1, 2, 1)))
     val rep = new RunReport
     val res = run.result
     def build() = SemanticSummaries.build(

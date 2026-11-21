@@ -304,7 +304,13 @@ class RunSpec extends munit.FunSuite {
     buf.toList
   }
 
-  test("S8: the Neptune CSV is in Gremlin format, with typed headers and the counted rows") {
+  // Phase 7 (L6, P6-02): this is the Phase 6 export, kept as written. Its coauthor edge has the
+  // `supportingWorkIds:String[]` column that Neptune cannot load as an edge property, and its
+  // vertex files have `String[]`. It is superseded by the exports job (`ExportSpec`), whose
+  // `load-manifest.json` (schema 2) does not list these files. What changed in this test is that
+  // it pins the array column as legacy; the exports have none.
+  test("S8 (legacy Phase 6 export): the Neptune CSV has typed headers and the counted rows") {
+    val legacyEdgeHeader = "supportingWorkIds:String[]"
     val (outA, a, _, _) = twoRuns
     val root = outA.resolve("run=" + HadoopConfig.runSegment(a.ctx.runId))
     val researchers = csvLines(root.resolve("neptune/vertices/researcher"))
@@ -329,6 +335,7 @@ class RunSpec extends munit.FunSuite {
     assert(
       co.exists(_.startsWith("~id,~from,~to,~label,window:String,windowStart:Int,windowEnd:Int"))
     )
+    assert(co.exists(_.contains(legacyEdgeHeader)), "the legacy file keeps its array column")
     assertEquals(co.count(!_.startsWith("~id")), 23) // 11 + 7 + 5 edges
     assert(co.filter(!_.startsWith("~id")).forall(_.contains(",COAUTHOR,")))
     // R01-R02 in window all: 2 joint publications, years 2023 and 2024, works W01 and W02

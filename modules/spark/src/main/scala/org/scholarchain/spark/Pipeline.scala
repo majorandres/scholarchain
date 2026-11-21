@@ -504,7 +504,8 @@ object RunManifestWriter {
           "researcher" -> ujson.Num(cfg.summarySplit.researcher.toDouble),
           "community" -> ujson.Num(cfg.summarySplit.community.toDouble),
           "path" -> ujson.Num(cfg.summarySplit.path.toDouble),
-          "work" -> ujson.Num(cfg.summarySplit.work.toDouble)
+          "work" -> ujson.Num(cfg.summarySplit.work.toDouble),
+          "topicInstitution" -> ujson.Num(cfg.summarySplit.topicInstitution.toDouble)
         ),
         "includeOversizePairs" -> ujson.Bool(ctx.params.includeOversizePairs),
         "effectiveDiameterPercentile" -> ujson.Num(ctx.params.effectiveDiameterPercentile),

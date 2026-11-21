@@ -131,7 +131,8 @@ object RunContext {
         cfg.summarySplit.researcher,
         cfg.summarySplit.community,
         cfg.summarySplit.path,
-        cfg.summarySplit.work
+        cfg.summarySplit.work,
+        cfg.summarySplit.topicInstitution
       ).mkString(","),
       "benchmark=" + List(
         cfg.benchmark.pairCount.toString,

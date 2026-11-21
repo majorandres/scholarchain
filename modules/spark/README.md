@@ -160,8 +160,10 @@ never over the cap.
 Known limits of the oversize label (repair-02, P6-13):
 - The cap is read from `hadoop.maxTeamSize`. The J09 `_export-manifest.json` does not record the cap that
   J08 used. Spark's `hadoop.maxTeamSize` must therefore equal it. If the two differ, the labels are wrong.
-  The invariant above shows it when Spark's cap is the smaller one (an oversize-labelled work that has
-  pairs); it cannot show it when Spark's cap is the larger one.
+  The invariant above *can* reveal a mismatch, and it does not always: it shows one when Spark's cap is the
+  smaller one (an oversize-labelled work that has pairs), and it cannot show one when Spark's cap is the
+  larger one. A run with zero violations therefore does not prove that the two caps are equal (Phase 6
+  gate, F3).
 - A canonical work that merges a source version over the cap with one that is not is not labelled oversize.
   The version over the cap made no pair. A researcher whose mention in that work comes only from that
   version therefore has no coauthor from it, although the work is not labelled and is not in their
@@ -362,8 +364,11 @@ Inclusion rule and limits (also in the manifest, `configuration.comparison.inclu
 
 ### Job 10 (semantic summaries, S7)
 
-Four types, bounded by `cfg.spark.summarySplit` (default 4000, 500, 500, 5000; the sum must not exceed
-`cfg.spark.maxSemanticSummaries`, 10000, because S3 Vectors holds at most 10k vectors):
+Four types, bounded by `cfg.spark.summarySplit` (Phase 7 default 4000, 500, 500, 4000 and a fifth field
+`topicInstitution` = 1000; the r4 run used 4000, 500, 500, 5000; the sum must not exceed
+`cfg.spark.maxSemanticSummaries`, 10000, because S3 Vectors holds at most 10k vectors). Job 10 reads
+`researcher`, `community`, `path` and `work` only and ignores `topicInstitution`: the Phase 6 summary text
+stays Phase 6 evidence and nothing loads it. The fifth field is part of the run ID (see "Job 12"):
 
 | Type | Selection (deterministic) |
 |---|---|
@@ -423,6 +428,106 @@ equal to a work ID would be one vertex with two labels; repair-01, finding 12).
 format, row count, schema version, partition columns, key columns and purpose. Plain S3 lists every
 table. `missingTables` names any table that a store expects and that was not written. The loaders are
 Phase 7; nothing is loaded by this run.
+
+Legacy (Phase 7): the `neptune/` CSV above is the Phase 6 export, kept as written. Its coauthor edge has a
+`supportingWorkIds:String[]` column, which Neptune cannot load as an edge property (P6-02, L6). It is
+superseded by job 12, whose `load-manifest.json` (schema 2) does not list it. Job 11 still writes it; dropping
+it from the pipeline is a separate decision (it is about 1 GB on r4).
+
+### Job 12 (exports-only job, Phase 7 L6 and L9)
+
+`org.scholarchain.spark.ExportsMain --run <run root> [--er <ER output>] [--rows-per-file N] [--master M]
+[--shuffle-partitions N] [--event-log-dir D]` reads an existing Phase 6 run's Parquet and writes, under
+`<run root>/export/`, without recomputing a graph or a metric. The run ID is the Phase 6 run ID, read from
+`run-manifest.json` and never recomputed, so the accepted run keeps its identity. The export parameters
+change no metric, so `SparkVersions.Metric` stays `spark-metrics-v1` and they are not in the run ID
+(F1: a change to a metric definition bumps the version, with a test that the run ID changes).
+
+```text
+export/neptune/vertices/<Label>-<nnnnn>.csv     Researcher Work Venue Institution Topic AuthorMention DatasetSnapshot
+export/neptune/edges/<LABEL>-<nnnnn>.csv        AUTHORED COAUTHORED_WITH PUBLISHED_IN AFFILIATED_WITH HAS_TOPIC
+                                                RESOLVES_TO DERIVED_FROM
+export/evidence/coauthor/shard=<nnnn>.jsonl     full supporting-work list of every coauthor edge
+export/semantic-units/<documentType>.jsonl      the five document types
+export/export-report.json                       counters, invariants, timings (differs from run to run)
+load-manifest.phase6.json                       the Phase 6 manifest, byte for byte
+load-manifest.json                              schemaVersion 2
+```
+
+The job refuses to run when `export/` or `load-manifest.phase6.json` exists, and when `load-manifest.json`
+is not schema 1 or names another run. No Phase 6 file is changed except `load-manifest.json`, after its backup
+is written and checked by SHA-256.
+
+Neptune CSV (Gremlin format, L14): vertex properties are declared `name:Type(single)`; edge properties have no
+cardinality; no property anywhere is an array or a set (a test fails on any `[` or `]` in a header, or any value
+that is a list). A list that Phase 6 wrote as `String[]` is one string with the items joined by `;` (a `;`
+inside an item becomes `,`). Labels follow core's `graphLabel`. `AUTHORED` runs from the researcher to the work.
+`~id` values are the Spark IDs: the node IDs of the Phase 6 tables, the job 2 edge IDs for `COAUTHORED_WITH`
+(one edge per pair per window, the window is a property and is hashed into the ID), the run ID for the
+`DatasetSnapshot` vertex, and `StableIds.graphEdgeId` (type, endpoints, graph version) for the other edges.
+Files are written by the executors with deterministic names: rows go to a file by hash of the ID, sorted by ID in
+the file, `--rows-per-file` rows per file on average (default 500,000, a layout parameter recorded in the
+manifest; there is no configuration key for it). Equal inputs give byte-identical files (tested).
+
+The coauthor edge (L6 fix): `supportingWorkIds:String` is the first `k` IDs in sorted order joined by `;`
+(`k` = `cfg.spark.exports.supportingWorkIdsInline`), `supportingWorkCount:Int` is the number of all of them,
+`evidencePointer:String` is `export/evidence/coauthor/shard=<nnnn>.jsonl#<edge ID>` (relative to the run root).
+The shard is the first 8 bytes of the SHA-256 of the edge ID, as an unsigned number, modulo
+`cfg.spark.exports.evidenceShards`. A shard file has one line per edge, `{"edgeId","window","src","dst",
+"supportingWorkIds":[all, sorted]}`, sorted by edge ID. `jointPublicationCount`, `firstCollaborationYear` and
+`lastCollaborationYear` are kept. A shard is sorted in memory by one task, so the shard count must make a shard
+small (1,024 shards: about 2,500 edges each on r4).
+
+Researcher metrics are on the `Researcher` vertex, one property per metric per window, `<metric>_<window label>`
+(for example `publicationCount_2023`): P_r, C_r, T_r, A_r, M_r, W_r, `oversizeWorkCount`, the bridge measures,
+`coreness`, and the component and community (scope `all`) ID and size. A researcher with no work in a window has
+no value for it (absent, not zero). There is no ResearcherMetricCache table, because the vertex already answers
+a runtime lookup of one researcher's metrics in one openCypher query and the metrics are immutable per run, so a
+second store would be a second source of truth with no access pattern of its own. M_r's list of works is not a
+property (it is a list); it is in the researcher unit.
+
+Labels with no data are not written and are listed in `notExported` of the manifest with the reason: a label
+whose Phase 6 table is missing or empty, `AuthorMention` and `RESOLVES_TO` when the ER output of the run is not
+usable, and `SUPPORTED_BY` (needs `TextChunk` nodes, Phase 8). Phase 6 wrote no mention table, so the mention
+vertices come from the ER assignments that the run read (`inputs.erDir`, checked against `inputs.erRunId`) with the
+job 1 rule: an accepting match path resolves a mention to its canonical ID. A mention that is not resolved is
+already a `Researcher` vertex under its own ID, so it has no `AuthorMention` vertex and no edge (counted:
+`export.mentions.notExportedBecauseTheyAreTheirOwnResearcherVertex`), because Neptune vertex IDs are global.
+
+Counted invariants (must be 0): vertex IDs unique across all vertex files; edge IDs unique across all edge files;
+every edge endpoint is a vertex of the label that the edge type says (`export.edgeEndpointsMissing[label=…]`);
+`supportingWorkCount` equals `jointPublicationCount`; the inline list is the first `k` IDs; no work ID contains
+`;`; the evidence lines equal the coauthor edges; CSV rows written equal table rows; the tables read have the
+row counts of the run manifest; every semantic unit key is unique; every ID a unit names exists as a vertex; unit
+counts are within the split.
+
+Semantic units (L9): one JSON line per unit with `documentType`, `entityId`, `window`, `windowStartYear`,
+`windowEndYear`, the filter fields that apply, `runId`, `graphVersion`, `metricVersion` and `fields` (computed
+values and source records). No rendered text. The vector key is `<documentType>:<entityId>:<window>`. The
+document types are the index names without `-v1`:
+
+| documentType | entity | filters | selection (widest window; ties by ID) | limit |
+|---|---|---|---|---|
+| `researcher-profile` | researcher | `researcherId`, `communityId` | weighted degree W_r descending | `summarySplit.researcher` |
+| `collaboration-community` | community (scope `all`) | `communityId` | size descending | `community` |
+| `paper-abstract` | work | `workId`, `year`, `venueId`, `source` (array) | most selected researchers as authors | `work` |
+| `collaboration-path` | benchmark pair | `startResearcherId`, `endResearcherId`, `pathLength` | found paths, hops descending | `path` |
+| `topic-institution-summary` | topic or institution | `topicId` or `institutionId` | see below | `topicInstitution` |
+
+Topics are ranked by their number of works in the window, institutions by their number of researchers with a
+work in the window; the two rankings are interleaved by rank (topic 1, institution 1, topic 2, …) and the first
+`topicInstitution` are kept, so the code chooses no ratio between the kinds. Lists are cut at the run's
+`summaryListSize` (from the run manifest), inline work IDs at `supportingWorkIdsInline`, and each cut list is
+followed by its uncut total. An absent list means none. The Phase 6 data has no abstract text, so a
+`paper-abstract` unit carries the title, venue, team size, authors and topics. A researcher's profile has the
+metrics of every window the researcher is in. Limits: only the widest window is selected; a topic or institution
+counts a researcher by authorship of a work in the window, not by affiliation date; communities are the job 6
+label-propagation communities, which may not have converged.
+
+Run ID and the fifth split field: `RunContext.configText` now hashes all five `summarySplit` fields
+(`researcher,community,path,work,topicInstitution`). A new Phase 6 run with the Phase 7 defaults has a different
+run ID from r4 for that reason alone (the work split also moved from 5000 to 4000). Job 10 ignores
+`topicInstitution`. The r4 run ID `sc-run:v1:08187dc4…8231` is unchanged and is read, not derived, by job 12.
 
 ## Partitioning and shuffle boundaries (jobs 1 to 11)
 
@@ -547,11 +652,17 @@ spill directory) to a directory under `target/` as well.
 
 ```text
 export SCHOLARCHAIN_AWS_REGION=…            # names only; values are placeholders for a local run
-export SCHOLARCHAIN_DATA_BUCKET=…           # ConfigLoader requires these although a local run uses none:
-export SCHOLARCHAIN_VECTOR_BUCKET=…         # REGION, DATA_BUCKET, VECTOR_BUCKET, VECTOR_INDEX, NEPTUNE_ENDPOINT,
-export SCHOLARCHAIN_VECTOR_INDEX=…          # DYNAMODB_TABLE, LLM_SYNTHESIS_MODEL_ID, ANTHROPIC_SECRET_ID,
-export SCHOLARCHAIN_NEPTUNE_ENDPOINT=…      # EMBEDDING_MODEL_ID, EMBEDDING_DIMENSION, VOYAGE_SECRET_ID
-export SCHOLARCHAIN_DYNAMODB_TABLE=…        # (the last two secret IDs are names of secrets, not secret values)
+export SCHOLARCHAIN_BUCKET_RAW=…            # ConfigLoader requires these although a local run uses none (Phase 7, L4):
+export SCHOLARCHAIN_BUCKET_CURATED=…        # BUCKET_RAW, _CURATED, _GRAPH, _RAG, _ARTIFACTS, _LOGS, _REPORTS,
+export SCHOLARCHAIN_BUCKET_GRAPH=…          # VECTOR_BUCKET, TABLE_PREFIX, NEPTUNE_ENDPOINT, NEPTUNE_LOAD_ROLE_ARN,
+export SCHOLARCHAIN_BUCKET_RAG=…            # LLM_SYNTHESIS_MODEL_ID, ANTHROPIC_SECRET_ID, EMBEDDING_MODEL_ID,
+export SCHOLARCHAIN_BUCKET_ARTIFACTS=…      # EMBEDDING_DIMENSION, VOYAGE_SECRET_ID (the two secret IDs are names of
+export SCHOLARCHAIN_BUCKET_LOGS=…           # secrets, not secret values). The removed names SCHOLARCHAIN_DATA_BUCKET,
+export SCHOLARCHAIN_BUCKET_REPORTS=…        # SCHOLARCHAIN_VECTOR_INDEX and SCHOLARCHAIN_DYNAMODB_TABLE are not read.
+export SCHOLARCHAIN_VECTOR_BUCKET=…
+export SCHOLARCHAIN_TABLE_PREFIX=…
+export SCHOLARCHAIN_NEPTUNE_ENDPOINT=…
+export SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN=…
 export SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID=…
 export SCHOLARCHAIN_ANTHROPIC_SECRET_ID=…
 export SCHOLARCHAIN_EMBEDDING_MODEL_ID=…
