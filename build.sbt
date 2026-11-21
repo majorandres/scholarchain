@@ -26,10 +26,14 @@ lazy val scala212Options = Seq("-deprecation", "-feature", "-unchecked", "-relea
 
 lazy val commonSettings = Seq(
   scalacOptions ++= (if (scalaBinaryVersion.value == "3") scala3Options else scala212Options),
-  // One test framework: MUnit. Tests tagged munit.Tag("Aws") need AWS and never run in check.
+  // One test framework: MUnit. Tests tagged munit.Tag("Aws") or munit.Tag("AwsIntegration") need
+  // AWS and never run in check. storageAwsIt (see the aliases) runs only the latter.
   libraryDependencies += munit,
   testFrameworks += new TestFramework("munit.Framework"),
-  Test / testOptions += Tests.Argument(new TestFramework("munit.Framework"), "--exclude-tags=Aws")
+  Test / testOptions += Tests.Argument(
+    new TestFramework("munit.Framework"),
+    "--exclude-tags=Aws,AwsIntegration"
+  )
 )
 
 // Decision H9: tests that run real MapReduce jobs on the LocalJobRunner run in a forked JVM with an
@@ -97,7 +101,14 @@ lazy val storage = (project in file("modules/storage"))
   .settings(commonSettings, scala3Only)
   .settings(
     name := "scholarchain-storage",
-    libraryDependencies += slf4jApi
+    libraryDependencies ++= Seq(
+      slf4jApi,
+      awsS3,
+      awsDynamoDb,
+      awsS3Vectors,
+      awsNeptuneData,
+      awsUrlConnectionClient
+    )
   )
 
 // entityResolution depends on storage for ports only. The build cannot restrict that, so
@@ -302,8 +313,16 @@ markTestRun := {
 // ---------------------------------------------------------------------------------------------
 
 addCommandAlias("fmt", "scalafmtAll; scalafmtSbt")
-// Contract suites are named *ContractSuite. The Aws tag is excluded, so no AWS is needed.
-addCommandAlias("contractTests", "testOnly *ContractSuite -- --exclude-tags=Aws")
+// Contract suites are named *ContractSuite. The Aws and AwsIntegration tags are excluded, so no
+// AWS is needed.
+addCommandAlias("contractTests", "testOnly *ContractSuite -- --exclude-tags=Aws,AwsIntegration")
+// Human-run only (phase-07 L13), never part of check. Replaces storage's test options for this sbt
+// session so that only tests tagged AwsIntegration run. The tests also gate themselves on
+// SCHOLARCHAIN_AWS_IT=1 and AWS_PROFILE.
+addCommandAlias(
+  "storageAwsIt",
+  "set storage / Test / testOptions := Seq(Tests.Argument(new TestFramework(\"munit.Framework\"), \"--include-tags=AwsIntegration\")); storage / test"
+)
 addCommandAlias(
   "check",
   "scalafmtCheckAll; scalafmtSbtCheck; Test/compile; test; contractTests; markTestRun"
