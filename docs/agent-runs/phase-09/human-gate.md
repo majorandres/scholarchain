@@ -66,3 +66,5 @@ Keep these until the Phase 10 gate, because Phase 10's optional human run uses t
 - `modules/rag/target/ask-audit`.
 
 Deleting any of them is the human's action.
+
+**Accepted commit (as recorded in commit.txt):** f71f9d840483a6cd2c1091b4ff5abdfbd7981342
