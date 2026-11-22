@@ -1,9 +1,9 @@
 # modules/rag
 
 The runtime Graph-RAG module (owner: rag-engineer). It depends on `core` and on the `storage`
-ports only. Wave 1 of Phase 8 adds the semantic side that feeds S3 Vectors and the semantic
-context that the synthesis agent will read. The query-plan, retrieval-fusion, evidence-bundle and
-claim-verification stages come in Phase 9.
+ports only. Phase 8 added the semantic side that feeds S3 Vectors and the semantic context that
+the synthesis stage reads. Phase 9 adds the runtime workflow, `Runtime.answer(question)`: see
+"Phase 9: the runtime workflow" at the end of this file.
 
 Package `org.scholarchain.rag`. No test in this module makes an AWS, model or network call. The only
 code that can is `EmbedMain` (wave 2), which is run by the human.
@@ -357,3 +357,260 @@ and `expectations.json` and the model version, and checks that each expected key
 tests on the real file FAIL when `vectors.jsonl` is missing (no skip), with a message that names
 the `record-fixture` command; the same harness is tested against a file recorded through `EmbedMain` with a fake
 port (a file that retrieves correctly passes, a file that retrieves wrongly and edited inputs fail).
+
+## Phase 9: the runtime workflow
+
+`Runtime.answer(question)` runs ten stages in a fixed order (Q1). Nothing in `rag` knows about HTTP.
+Only stages 1 and 8 call the model; everything else is deterministic code.
+
+| # | Stage | Class (file) | Model |
+|---|---|---|---|
+| 1 | QueryPlanner | `QueryPlanner`, `PlanValidator` (`Planner.scala`) | yes |
+| 2 | ResearcherResolver | `ResearcherResolver` (`Resolver.scala`) | no |
+| 3 | CollaborationMetrics | `CollaborationMetrics` (`Retrieval.scala`) | no |
+| 4 | PathFinder | `PathFinder` (`Retrieval.scala`) | no |
+| 5 | CommunityAnalyst | `CommunityAnalyst` (`Retrieval.scala`) | no |
+| 6 | SemanticContext | `SemanticRetrieval` (`SemanticStage.scala`), `SemanticContextBuilder` | no |
+| 7 | EvidenceBuilder | `EvidenceBuilder` (`EvidenceBuilder.scala`) | no |
+| 8 | AnswerSynthesis | `AnswerSynthesis` (`Synthesis.scala`) | yes |
+| 9 | ClaimVerification | `ClaimVerifier`, `AnswerAssembler` (`Verifier.scala`) | no |
+| 10 | Audit | `AuditRecords`, `AuditWriter` (`Audit.scala`) | no |
+
+`Runtime` (`Runtime.scala`) wires them. `Runtime.answerWithPlans` skips the planner call, and
+`Runtime.gather` runs stages 2 to 7 with no model call; both exist for the benchmark's graph layer and
+for cross-module tests. `LlmPort` (`Llm.scala`) is the one seam to the model:
+`def complete(request: LlmRequest): Either[LlmFailure, LlmReply]`. `BenchmarkWorld.load` builds the
+fixture graph and the semantic fixture, so a test in another module can run `Runtime.answer` on the
+fixture fakes with a scripted `LlmPort`.
+
+### Prompts and schemas (Q10, K4)
+
+Versioned files under `prompts/`, loaded by `PromptAssets` (version from the file name, checked
+against the file's own title; sha256 of the bytes, recorded in every audit record). The runtime uses
+the planner on v1 and the synthesis on v2:
+`prompts/runtime/query-planner.v1.md` (`query-planner@1`), `prompts/runtime/answer-synthesis.v2.md`
+(`answer-synthesis@2`), `prompts/schemas/query-plan.v1.schema.json` (`query-plan@1`),
+`prompts/schemas/answer.v2.schema.json` (`answer@2`), `evidence-bundle.v1.schema.json`
+(`evidence-bundle@1`). The v1 synthesis prompt and `answer.v1.schema.json` stay in the repository
+because the first recording used them; the runtime no longer loads them. A changed prompt is a new
+`.vN.` file; a file that a run has used is not edited. The recording
+`src/test/resources/benchmark/recording-v1.jsonl` pins the prompt version, the schema sha256 and the
+sha256 of each request, so a change to a prompt, a schema or the text of a model request makes the
+replay refuse it. The two model-output schemas use only keywords that structured output accepts.
+`SchemaCheck` validates every model reply against them before use, and `PlanValidator` and
+`ClaimVerifier` check it again in code.
+
+### Allowed plan operations (Q3, K1)
+
+The closed enum `QueryOperation` has 11 members and is code: `RESEARCHER_RANKING`, `MAX_TEAM_SIZE`,
+`DIRECT_COAUTHORS`, `SHORTEST_PATH`, `COMPONENT_LOOKUP`, `COMMUNITY_COMPARISON`, `BRIDGE_RANKING`,
+`TEMPORAL_COMPARISON`, `TOPIC_FILTER`, `INSTITUTION_FILTER`, `SEMANTIC_EXPLANATION`. A plan is one
+operation. A question gives at most `rag.limits.maxOperations` plans. `PlanValidator` refuses an
+operation outside the enum, a window that is not a configured `spark.windows` label (case-sensitive),
+a metric that is not `P_r` to `W_r`, a property stem of one of them, or a bridge stem (a ranking takes
+the kind that fits it), a wrong number of researcher names, and a blank, control-character or
+over-long text. `limit` is at least 1, clamped to `rag.limits.maxResults`, default
+`rag.limits.maxCandidates`. A question with no window gets the widest configured window and the
+answer says so. A plan that fails after the bounded retry abstains NO_VALID_PLAN.
+
+### Graph reads per operation (Q5, K7)
+
+Each operation uses only the storage `GraphReader` reads below (constant parameterized openCypher
+templates in `CypherTemplates`); `OperationReadsSpec` proves it with a logging proxy. Every
+operation that names a researcher first uses `researchersByNameKey` and `researcherProfile`.
+
+| Operation | Reads |
+|---|---|
+| RESEARCHER_RANKING | `topResearchers` |
+| BRIDGE_RANKING | `topResearchers` (the bridge stem, default `rag.ranking.bridgeMetric`), `researcherProfiles` (C_r and W_r of the ranked rows) |
+| MAX_TEAM_SIZE | `largestTeams`, and the stored M_r from the profile |
+| DIRECT_COAUTHORS | `strongestCoauthors`, `researcherProfiles`, `worksByIds` |
+| SHORTEST_PATH | `boundedPath` (bounded by `algorithms.bridge.maxPathLength`), `researcherProfiles`, `worksByIds` |
+| COMPONENT_LOOKUP | `componentMembers` |
+| COMMUNITY_COMPARISON | `communityMembers`, `crossCommunityEdges`, `neighboringCommunities` |
+| TEMPORAL_COMPARISON | `researcherProfile` (every window) |
+| TOPIC_FILTER | `findTopics`, `researchersWithTopic` |
+| INSTITUTION_FILTER | `findInstitutions`, `researchersAtInstitution` |
+| SEMANTIC_EXPLANATION | none (the semantic stage only) |
+
+### Identity resolution (Q4, D9, D17)
+
+`Hashing.normalizeKey(name)`, then `researchersByNameKey(key, maxCandidates + 1)`, which matches
+`nameKey` and `baseNameKey` directly or through an `AuthorMention` that `RESOLVES_TO` the researcher.
+None found: RESEARCHER_NOT_FOUND. The matches fall in three tiers (H9): resolved researchers,
+unresolved real researchers (`sc-researcher:`, `dblp:`, `orcid:`, `openalex:` IDs), and mention-only
+vertices (`sc-mention:`), which are never a candidate. A page that holds a mention-only vertex is read
+again with the largest limit, because mention vertices could hide a resolved researcher. One resolved
+researcher is chosen and the other matches are counted in the answer's limits note, which names
+unresolved researcher records and unresolved author mentions apart. With no resolved researcher, one
+unresolved real researcher is chosen and shown as `resolved: false`; only mention-only vertices give
+RESEARCHER_NOT_FOUND. More than one in the tier: only what the question states narrows it
+(institution, topic, coauthor, a stated window); a hint that matches nobody is ignored; popularity
+never decides. If more than one remains the answer abstains AMBIGUOUS_RESEARCHER with at most
+`maxCandidates` core `ResearcherCandidate`s and says "more than N" when more exist (on r4, "Wei Wang"
+has 134). Two rules guard against an incomplete read (review finding 3):
+
+- When the matches were cut at the read limit (the set is incomplete), one resolved researcher among
+  them is not chosen, because a second one may lie beyond the cut. The answer abstains
+  AMBIGUOUS_RESEARCHER with "more than N" and lists the real researchers it saw. If it saw only one,
+  core cannot list one candidate, so it abstains INSUFFICIENT_EVIDENCE with the same sentence.
+- A topic, institution or coauthor hint whose narrowing read came back full (its limit reached) is
+  not used, and the answer says so in a limits note, because a cut read could remove the very match.
+
+A candidate whose own ID is an ORCID carries it in `orcid`. The entity-resolution status shown is what
+the graph stores: the resolved flag and the match paths of the resolving mentions. No numeric
+confidence exists in the Phase 5 outputs, so none is shown.
+
+### Evidence (Q7, K3, D1, D3)
+
+Core `EvidenceItem`s with `StableIds.evidenceId` IDs. An item's `text` is a compact JSON fact whose
+`kind` is one of `identity`, `metric`, `bridge`, `metricAbsent`, `edge`, `path`, `work`, `membership`,
+`group`, `crossEdges`, `neighbors`, `topicResearcher`, `affiliation`, `semantic` (fields in
+`Facts.scala`). Types: METRIC, PATH, COAUTHOR_EDGE, COMMUNITY, BRIDGE, PUBLICATION, IDENTITY, SEMANTIC;
+PROFILE is not used. Bounded by `rag.limits.maxEvidenceItems` and `rag.limits.maxContextChars`: items
+are kept in order (graph first, semantic last) until a limit would be passed, and the core
+`TruncationNote` says which limit and how many items of each type were dropped. The semantic part has
+its own `rag.semanticContext.maxChars` budget. Team size and M_r are separate facts (D19): a `work`
+fact's `teamSize` is the number of authors; M_r is the maximum number of coauthors on one paper.
+
+### Claim verification (Q8, K2, D4)
+
+Deterministic (`ClaimVerifier`). A cited ID that is not in the bundle, or no citation: UNSUPPORTED. A
+typed value that differs, or another window: CONFLICTING (exact comparison; no record states a rounded
+precision, so `equalAtPrecision` is unused). A typed claim with no matching evidence: UNSUPPORTED (a
+metric of another researcher, a TEAM_SIZE claim that only cites M_r, a path hop in no cited path or
+edge, an unknown community metric). A descriptive claim that cites only SEMANTIC items:
+PARTIALLY_SUPPORTED; SEMANTIC items never support a number, edge, hop or team size. Every figure in a
+claim's text must be a numeric field of a cited graph fact (a value, count, size, rank, hop count,
+year or window bound), a typed field of the claim (`value`, `window`), else UNSUPPORTED
+(`figure-not-in-evidence`). IDs, hashes, pointers, DOIs, titles and display names contribute nothing
+(finding 1). An identifier or a name quoted in the claim text (`dblp:homepages/r/R01`, a display name
+such as `Wei Wang 0115`, a title) is read as a name, not as a figure; a figure beside it still counts.
+A TEAM_SIZE claim with no `workId` must equal the largest `teamSize` among the cited works
+(finding 8). A claim whose text names a metric (a wire name, a property or bridge stem, or an alias) and
+none of the names it uses is the metric of `metricName` is UNSUPPORTED `metric-label-differs`. A WINDOW
+"metric absent" claim with several researchers needs absence for every one of them (finding 7).
+
+UNSUPPORTED and CONFLICTING claims are removed from the final text (with a count note);
+PARTIALLY_SUPPORTED claims stay with a label. **H14:** the answer status is the weakest status over the
+claims kept in the answer (VERIFIED or PARTIALLY_SUPPORTED), and absent when none is kept; a removed
+claim does not lower it, and it stays in `claims` with its own status. If no claim verifies, the answer
+abstains INSUFFICIENT_EVIDENCE, and the abstaining response keeps those claims, each with its status
+(finding 9). A claim that the core validator refuses (for example a hop to a `sc-mention` ID) is kept
+as an unsupported DESCRIPTIVE record with the fixed reason `core-validation-failed` (finding 4).
+
+**Model notes (finding 2).** The model's `limitations` are free text that no evidence backs. A
+limitation that holds a figure, in digits or in number words (zero to twenty, the tens, hundred,
+thousand, million, dozen, first to tenth, once, twice, half, as whole words in any case), is dropped.
+The others appear only after the label "Model notes (not verified against the evidence): ", never as
+plain answer text. The deterministic notes (unresolved name matches, a skipped hint, truncation, the
+window used, the removed-claim count) are written by code. The audit records how many limitations were
+kept and dropped (`limitations.kept`, `limitations.dropped`).
+
+**Data blocks (finding 10).** Retrieved text and the question go into the model request inside
+`<<<NAME ... NAME>>>` blocks. Every run of three `<` or three `>` in them is broken until none is left
+(`Facts.neutralize`), so `<<<<<EVIDENCE` cannot forge a block opener. A text with no such run is passed
+unchanged, which keeps the recorded request hashes valid.
+
+Not checked: titles or names in the claim text that are not typed fields, relations beyond the typed
+fields.
+
+### Abstentions
+
+NO_VALID_PLAN, AMBIGUOUS_RESEARCHER, RESEARCHER_NOT_FOUND, INSUFFICIENT_EVIDENCE (no evidence, a
+graph timeout or refused read, a topic or institution that is missing or ambiguous, no claim
+verified), TOKEN_BUDGET_EXCEEDED (per question `llm.maxTokensPerQuery`, said with its reason),
+MODEL_FAILURE (a failed call: the status code only, never text; or output that stayed invalid after
+`llm.maxStructuredRetries`). An abstention is an `AnswerResponse` with an `Abstention`, not an
+exception. The one exception that escapes is `NoServedRun` (the graph holds no snapshot).
+
+### Models (Q9, Q11)
+
+`SdkLlm` over the Anthropic Java SDK: model `llm.synthesisModelId` (default `claude-haiku-5-5`) for both
+stages, effort `llm.plannerEffort` / `llm.synthesisEffort`, per-call `max_tokens`
+`llm.runtimeMaxOutputTokens`, JSON schema through `output_config.format`, no prefill, only text blocks
+parsed (thinking is never read, stored, logged or returned). 429 and 5xx are left to the SDK. The key is
+read only by the SDK from `ANTHROPIC_API_KEY`. `llm.provider = bedrock` selects `BedrockLlm`, built on
+`BedrockMantleBackend`, with the `anthropic.` model prefix. It has never run (Bedrock quotas are 0, A9);
+only its request construction is tested.
+
+### Audit (Q12, D10)
+
+One `rag-audit@1` JSON record per question, written once through `EvidenceBundles` (keyed by query ID and
+bundle ID) with a compact summary in `QuerySessions` (TTL `RuntimeOptions.sessionTtlSeconds`, default
+86,400). It holds the plans, resolved IDs, evidence IDs (type, window, pointer, content hash, no text),
+metric versions and run ID, prompt and schema versions with sha256, the provider, model and effort,
+tokens per call, latency per stage, the verification of each claim, and the sha256 of the answer. No
+thinking, no key, no retrieved text.
+
+### Command line (`AskMain`)
+
+Run from the repository root, in a plain shell, with `export XDG_RUNTIME_DIR=/tmp/sbt-run-$(id -u)` and a
+fresh `sbt` (not `--client`). No agent runs these.
+
+```
+AskMain ask --question <q> [--fake <graph dir>] [--vectors <dir>] [--audit <dir>] [--prompts <dir>]
+AskMain record-benchmark --out <file> [--questions <file>] [--prompts <dir>] [--price-in <usd/Mtok>] [--price-out <usd/Mtok>]
+AskMain replay-benchmark --in <file> [--questions <file>] [--prompts <dir>]
+```
+
+`ask` needs `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. It reads the graph from `--fake` (default
+`modules/storage/target/w3-fake-r1`) through `FileGraph`, read only and WITHOUT the graph timeout (D18),
+the vectors and semantic text from `--vectors` (default `modules/rag/target/w3-store`), read only, and
+writes the audit record under `--audit` (default `modules/rag/target/ask-audit`). `record-benchmark`
+needs only `ANTHROPIC_API_KEY`, runs the 52 `benchmark-v1` questions on the fixture fakes and writes the
+recording (it never overwrites a file). `replay-benchmark` needs no key and no network. Every mode prints,
+per question, the tokens per call, the latency per stage, the verification statuses and the answer;
+never a key or thinking. Exit codes: 0 done (an abstention is an answer); 1 failure (a model call
+failed, a replay request was refused, a graph-layer question failed, no run in the graph, an unexpected
+error); 2 usage, configuration or key problem, or a file that must not be overwritten.
+
+### Benchmark `benchmark-v1` (Q13, D14)
+
+`src/test/resources/benchmark/benchmark-v1.jsonl` (52 questions, written by hand before any code or
+recording) and `world.json` (the Phase 6 fixture, plus two DBLP homonyms and a two-community extension,
+because the Phase 6 fixture has no cross-community edge). Graph layer (in `sbt check`, no model): the
+expected plan goes through the validator, resolver, graph stages and evidence builder; every expected
+value must be in the bundle, and claims written from the expected values must verify. Model layer (in
+`sbt check`, replay): the recorded planner and synthesis replies run through a fake `LlmPort`; it is
+skipped with a message naming the human's command until `src/test/resources/benchmark/recording-v1.jsonl`
+exists, and it refuses a recording whose prompt version, schema sha256 or input hash differs. Semantic
+retrieval is reported apart, as recall@k on the Phase 8 fixture.
+
+### Known limits (end of Phase 9)
+
+- **Planner misses (H11).** The planner prompt stays on v1; it picks the wrong operation for three
+  benchmark questions, b37, b38 and b44 (94.2 %, 49 of 52). A new planner prompt would need a new
+  recording, so it was not adopted. No test depends on those three: the graph layer feeds the expected
+  plan.
+- **The budget check does not reserve the output cap (review finding 5).** The pre-call check compares
+  tokens used plus an estimate with the budget; a call can return up to `llm.runtimeMaxOutputTokens`
+  more, so a question can pass the stated per-question ceiling by up to that amount. The human decides
+  whether to reserve it, because it could make a recorded retry abstain.
+- **Affiliation claims check only the researcher (review finding 6).** An IDENTITY claim "X is
+  affiliated with an institution" with `subjectIds` of the researcher is VERIFIED by any `identity`
+  fact of that researcher; the institution is not checked. IDENTITY claims for institutions need the
+  institution ID in `subjectIds`, which is a prompt or schema change and a new recording.
+- **The "Dacheng Tao" split.** On r4 one person appears as two resolved Researcher vertices,
+  `dblp:homepages/46/3391` and `orcid:0000-0002-5979-578X` (the ORCID is one of the two on the DBLP
+  record, which entity resolution treats as conflicting authoritative IDs). The resolver correctly
+  abstains AMBIGUOUS_RESEARCHER with both; merging them at runtime would be a silent merge. The split is
+  upstream of Phase 9 (entity resolution, A8).
+- **Hop endpoints that are `sc-mention` IDs.** The verifier can pass a PATH_HOP claim whose endpoint is
+  a mention-only vertex, because the edge in the bundle has it. Core refuses a mention ID as a hop
+  endpoint, so the claim is kept as an unsupported DESCRIPTIVE record with the reason
+  `core-validation-failed` and removed from the text, although the hop is true. Whether such endpoints
+  may be allowed is core's and the human's decision.
+- **Text not checked.** Names and titles in a claim's text that are not typed fields, and relations the
+  text states beyond its typed fields, are not verified. The model notes are unverified text under an
+  explicit label.
+- **Verdicts of the recording.** The recording `recording-v1.jsonl` was made before the repair round;
+  its verdict and accuracy figures are recomputed by the current verifier on replay.
+
+### Tests
+
+`AssetsSpec`, `SchemaCheckSpec`, `PlannerSpec` (validator, planner, budgets), `ResolverSpec`,
+`EvidenceBuilderSpec`, `VerifierSpec`, `RuntimeSpec` (stages, abstentions, retrieved-text data blocks,
+audit), `StagesSpec` (reads per operation, semantic stage), `LlmSpec` (request construction, a stub
+server on localhost with a dummy key, recording and replay), `BenchmarkSpec`, `AskMainSpec`. No test
+makes a model, Voyage, AWS or Neptune call.

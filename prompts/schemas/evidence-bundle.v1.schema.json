@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scholarchain.invalid/schemas/evidence-bundle.v1.schema.json",
+  "title": "evidence-bundle@1",
+  "description": "The evidence bundle (Phase 9, Q7): the wire form of core EvidenceBundle as the runtime builds it. Deterministic graph and metric evidence is kept apart from descriptive semantic context by evidenceType: SEMANTIC items are never evidence for a number or an edge. An item's `text` is a compact JSON object (its `kind` field says which fact it states); long text stays in ordinary S3 behind `s3Pointer`. A bundle is bounded by rag.limits.maxEvidenceItems and rag.limits.maxContextChars, and says what it dropped in `truncation`. This file is version 1 and is never edited in place once a run has used it; a change is a new file evidence-bundle.v2.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "bundleId",
+    "planIds",
+    "windows",
+    "metricVersion",
+    "runId",
+    "items",
+    "truncation",
+    "provenance"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer" },
+    "bundleId": { "type": "string", "pattern": "^sc-bundle:v1:[0-9a-f]{64}$" },
+    "planIds": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^sc-plan:v1:[0-9a-f]{64}$" }
+    },
+    "windows": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/timeWindow" }
+    },
+    "metricVersion": { "type": "string", "minLength": 1 },
+    "runId": { "type": "string", "pattern": "^sc-run:v1:[0-9a-f]{64}$" },
+    "items": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/item" }
+    },
+    "truncation": {
+      "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/truncation" }]
+    },
+    "provenance": { "$ref": "#/$defs/provenance" }
+  },
+  "$defs": {
+    "timeWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startYear", "endYear"],
+      "properties": {
+        "startYear": { "type": "integer" },
+        "endYear": { "type": "integer" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceDataset",
+        "snapshot",
+        "sourceRecordId",
+        "runId",
+        "policyVersion",
+        "schemaVersion"
+      ],
+      "properties": {
+        "sourceDataset": { "type": "string" },
+        "snapshot": { "type": "string" },
+        "sourceRecordId": { "type": "string" },
+        "runId": { "type": "string" },
+        "policyVersion": { "type": "string" },
+        "schemaVersion": { "type": "integer" }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "evidenceId",
+        "evidenceType",
+        "subjectIds",
+        "text",
+        "contentHash",
+        "s3Pointer",
+        "window",
+        "metricVersion",
+        "provenance"
+      ],
+      "properties": {
+        "schemaVersion": { "type": "integer" },
+        "evidenceId": { "type": "string", "pattern": "^sc-evidence:v1:[0-9a-f]{64}$" },
+        "evidenceType": {
+          "type": "string",
+          "enum": [
+            "PUBLICATION",
+            "COAUTHOR_EDGE",
+            "METRIC",
+            "PATH",
+            "COMMUNITY",
+            "BRIDGE",
+            "PROFILE",
+            "IDENTITY",
+            "SEMANTIC"
+          ]
+        },
+        "subjectIds": { "type": "array", "items": { "type": "string" } },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A compact JSON object whose `kind` is one of: identity, metric, bridge, metricAbsent, edge, path, work, membership, group, crossEdges, neighbors, topicResearcher, affiliation, semantic."
+        },
+        "contentHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "s3Pointer": { "type": ["string", "null"] },
+        "window": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/timeWindow" }]
+        },
+        "metricVersion": { "type": ["string", "null"] },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "truncation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reasons", "droppedByType"],
+      "properties": {
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "enum": ["MAX_EVIDENCE_ITEMS", "MAX_CONTEXT_CHARS"] }
+        },
+        "droppedByType": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

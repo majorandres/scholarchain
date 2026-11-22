@@ -1,0 +1,89 @@
+{
+  "title": "answer@1",
+  "description": "The output of the AnswerSynthesis stage (Phase 9, Q8). This schema constrains the model's structured output (output_config.format), so it uses only keywords that the structured-output feature accepts. Each material claim is one typed entry that cites evidence IDs of the bundle. The deterministic claim verifier checks every typed field against the cited evidence. The claim texts become the final answer text; a claim the evidence does not support is removed. This file is version 1 and is never edited in place once a run has used it; a change is a new file answer.v2.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claims", "limitations"],
+  "properties": {
+    "claims": {
+      "type": "array",
+      "description": "The material claims of the answer, in reading order. Each is one short sentence with its typed fields and the evidence IDs it rests on.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "claimType",
+          "subjectIds",
+          "metricName",
+          "window",
+          "value",
+          "hopFrom",
+          "hopTo",
+          "workId",
+          "evidenceIds"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "One sentence. It states only what the cited evidence states."
+          },
+          "claimType": {
+            "type": "string",
+            "enum": [
+              "IDENTITY",
+              "METRIC",
+              "TEAM_SIZE",
+              "PATH_HOP",
+              "COMMUNITY",
+              "BRIDGE",
+              "PUBLICATION",
+              "WINDOW",
+              "DESCRIPTIVE"
+            ],
+            "description": "METRIC: a stored metric value. TEAM_SIZE: the number of authors of one work (a work's teamSize), never M_r. PATH_HOP: one coauthorship step. COMMUNITY: community or component membership or size. BRIDGE: a bridge measure value. PUBLICATION: a work. IDENTITY: who a researcher is. WINDOW: a time window. DESCRIPTIVE: anything else, including all semantic context."
+          },
+          "subjectIds": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Researcher, work or group IDs the claim is about, exactly as the evidence shows them."
+          },
+          "metricName": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "The metric the evidence names: P_r, C_r, T_r, A_r, M_r, W_r, a bridge measure, or communityId, communitySize, componentId, componentSize, crossCommunityEdgeCount. Null when not a metric claim."
+          },
+          "window": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "The window label of the evidence the claim rests on (all, 2023, 2024), or null."
+          },
+          "value": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "The number the claim states, copied exactly as a plain decimal from the evidence (no thousands separators, no exponent), or null."
+          },
+          "hopFrom": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "For a PATH_HOP claim, the researcher ID where the step starts, else null."
+          },
+          "hopTo": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "For a PATH_HOP claim, the researcher ID where the step ends, else null."
+          },
+          "workId": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "For a PUBLICATION or TEAM_SIZE claim, the work ID, else null."
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The evidenceId values from the evidence list that support the claim, copied exactly. Never invent an ID."
+          }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Short statements of uncertainty or missing evidence, without any number or ID. For example that a path was not found within the depth bound, or that semantic context is descriptive only."
+    }
+  }
+}

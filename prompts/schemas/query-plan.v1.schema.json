@@ -1,0 +1,81 @@
+{
+  "title": "query-plan@1",
+  "description": "The output of the QueryPlanner stage (Phase 9, Q3). This schema constrains the model's structured output (output_config.format), so it uses only keywords that the structured-output feature accepts. A deterministic validator then checks the plans again against code and configuration: the operation is one of the eleven allowlisted operations, every window is a configured label, every metric is one of P_r, C_r, T_r, A_r, M_r, W_r or a bridge stem, and limits are clamped. This file is version 1 and is never edited in place once a run has used it; a change is a new file query-plan.v2.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plans"],
+  "properties": {
+    "plans": {
+      "type": "array",
+      "description": "One entry per requested operation, in the order the question asks for them. An empty list means the question cannot be answered with the allowed operations. Never invent an operation.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation",
+          "researcherNames",
+          "windows",
+          "metric",
+          "topic",
+          "institution",
+          "venue",
+          "coauthor",
+          "limit"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "RESEARCHER_RANKING",
+              "MAX_TEAM_SIZE",
+              "DIRECT_COAUTHORS",
+              "SHORTEST_PATH",
+              "COMPONENT_LOOKUP",
+              "COMMUNITY_COMPARISON",
+              "BRIDGE_RANKING",
+              "TEMPORAL_COMPARISON",
+              "TOPIC_FILTER",
+              "INSTITUTION_FILTER",
+              "SEMANTIC_EXPLANATION"
+            ],
+            "description": "The allowlisted operation."
+          },
+          "researcherNames": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Researcher names exactly as the question writes them, in the order they appear. Empty when the operation names no researcher."
+          },
+          "windows": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Time window labels the question names, for example a year such as 2023, or all for all time. Empty when the question names none. Two labels for a temporal comparison."
+          },
+          "metric": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "The requested ranking metric: P_r, C_r, T_r, A_r, M_r, W_r, or a bridge measure (crossCommunityDegree, externalCommunitiesTouched, participationCoefficient). Null when the question names none."
+          },
+          "topic": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "A topic name from the question, or null."
+          },
+          "institution": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "An institution name from the question, or null."
+          },
+          "venue": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "A venue name from the question, or null. Recorded in the plan; no operation filters by venue yet."
+          },
+          "coauthor": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "description": "A coauthor the question names to tell two researchers of the same name apart, or null."
+          },
+          "limit": {
+            "anyOf": [{ "type": "integer" }, { "type": "null" }],
+            "description": "How many results the question asks for, or null."
+          }
+        }
+      }
+    }
+  }
+}

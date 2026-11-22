@@ -16,14 +16,23 @@ final case class SemanticHit(
     templateVersion: String,
     embeddingModel: String,
     textS3Uri: String,
-    textHash: String
+    textHash: String,
+    subjectIds: List[String] = Nil
 ) {
   require(!score.isNaN && !score.isInfinite, "score must be a finite number")
 }
 
 object SemanticHit {
 
-  /** From a vector-store hit. Missing metadata shows as `unknown`, and the entry is marked. */
+  /** The filterable metadata keys that name the graph entity a vector describes (phase-09: they
+    * become the subject IDs of a SEMANTIC evidence item).
+    */
+  val SubjectKeys: List[String] =
+    List("researcherId", "communityId", "topicId", "institutionId", "workId")
+
+  /** From a vector-store hit. Missing metadata shows as `unknown`, and the entry is marked. Subject
+    * IDs are taken from the filterable metadata only when they are well-formed node IDs.
+    */
   def from(h: VectorHit, score: Double): SemanticHit = {
     val m = h.metadata
     SemanticHit(
@@ -33,7 +42,8 @@ object SemanticHit {
       m.templateVersion.getOrElse("unknown"),
       m.embeddingModel.getOrElse("unknown"),
       m.textS3Uri,
-      m.textHash
+      m.textHash,
+      SubjectKeys.flatMap(m.text).filter(org.scholarchain.core.Ids.isAnyNodeId).distinct
     )
   }
 }
@@ -184,7 +194,7 @@ object SemanticContextBuilder {
   /** Marks entry text as data, and breaks the delimiters inside it. */
   def safeText(s: String): String = {
     val kept = s.map(c => if (c == '\n' || c >= ' ' && c != '\u007f') c else ' ')
-    kept.replace("<<<", "< < <").replace(">>>", "> > >")
+    Facts.neutralize(kept)
   }
 
   private def oneLine(s: String): String = TemplateKit.clean(s, 200)
