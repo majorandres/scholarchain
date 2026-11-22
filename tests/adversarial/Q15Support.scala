@@ -36,12 +36,15 @@ import org.scholarchain.storage.{
   CypherExecutor,
   CypherGraphReader,
   CypherTemplates,
+  GraphNode,
   GraphPath,
   GraphReader,
   GroupView,
   NameCandidate,
   NamedEntity,
   NeighborCommunity,
+  NeighborEdgeType,
+  NeighborPage,
   OpenCypherQuery,
   ParamValue,
   RankedResearcher,
@@ -342,6 +345,16 @@ object Q15 {
     def researchersWithTopic(id: String, w: String, l: Int): List[TopicResearcher] =
       inner.researchersWithTopic(id, w, l)
     def worksByIds(ids: Set[String]): List[WorkSupport] = inner.worksByIds(ids)
+
+    // Phase 10 (S10): without these the port's default bodies throw UnsupportedOperationException.
+    override def node(id: String): Option[GraphNode] = inner.node(id)
+    override def neighborsPage(
+        nodeId: String,
+        edgeType: NeighborEdgeType,
+        window: String,
+        afterEdgeId: Option[String],
+        limit: Int
+    ): NeighborPage = inner.neighborsPage(nodeId, edgeType, window, afterEdgeId, limit)
   }
 
   /** The executor that records every query text and its parameters. It answers the snapshot query
