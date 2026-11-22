@@ -404,6 +404,52 @@ final class InMemoryGraph(
     }
   }
 
+  // ------------------------------------------------------------------ phase 10 reads
+
+  override def node(id: String): Option[GraphNode] = synchronized {
+    if (!GraphNodes.plausible(id)) None
+    else
+      vertices
+        .get(id)
+        .filter(v => GraphNodes.Labels.contains(v.label))
+        .map(v => GraphNodes.decode(v.id, v.label, prop(v, _), windows))
+  }
+
+  override def neighborsPage(
+      nodeId: String,
+      edgeType: NeighborEdgeType,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): NeighborPage = synchronized {
+    GraphPages.check(nodeId, afterEdgeId, limit)
+    val range = windows.range(window)
+    val candidates: List[NeighborEdge] = edgeType match {
+      case NeighborEdgeType.Coauthored =>
+        // the template pattern is (Researcher)-[COAUTHORED_WITH]->(Researcher), either end
+        coauthorAt
+          .getOrElse(nodeId, mutable.TreeSet.empty[String])
+          .iterator
+          .map(edges)
+          .filter(e =>
+            e.props.get("window").contains(window) &&
+              vertexOf(e.from, "Researcher").isDefined && vertexOf(e.to, "Researcher").isDefined
+          )
+          .map(e => GraphPages.coauthorNeighbor(nodeId, toCoauthor(e)))
+          .toList
+      case NeighborEdgeType.Authored =>
+        // (Researcher)-[AUTHORED]->(Work), the node being either end
+        edgesOf("AUTHORED")
+          .filter(e => e.from == nodeId || e.to == nodeId)
+          .filter(e => vertexOf(e.from, "Researcher").isDefined && vertexOf(e.to, "Work").isDefined)
+          .map(e => e -> GraphPages.authoredEdge(eprop(e, _)))
+          .filter { case (_, a) => GraphPages.yearInWindow(a.year, range) }
+          .map { case (e, a) => GraphPages.authoredNeighbor(e.id, e.from, e.to, nodeId, a) }
+          .toList
+    }
+    GraphPages.page(nodeId, edgeType, window, afterEdgeId, candidates, limit)
+  }
+
   def boundedPath(
       fromResearcherId: String,
       toResearcherId: String,

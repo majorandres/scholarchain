@@ -360,3 +360,30 @@ vertices the Spark export loaded.
 
 Labels. core's `NodeType` and `EdgeType` do not list `TextChunk` and `SUPPORTED_BY` (its wire contract test pins
 that), so `GraphLabels` (storage) adds them to the count allowlist. If core adds them, `distinct` keeps each once.
+
+## Phase 10 (wave 1): evidence items, graph pages, job and idempotency records, failure classification
+
+No Terraform change: every new record uses an existing table.
+
+- **Evidence items by ID** (`EvidenceBundles.writeItems`, `evidenceItem`, `evidenceItemRecord`). Item key in the
+  EvidenceBundle table: `query_id` = the evidence ID (`sc-evidence:v1:<hex>`), `bundle_id` = `item#v1`
+  (`EvidenceItemKeys.SortKey`). An audit item has a query ID (`sc-query:v1:...`) as `query_id`, so the key spaces
+  cannot meet, and `write(bundle)` refuses an evidence-ID-shaped query ID. Attributes: `sha256` (of the JSON),
+  `created_at`, `bundle_json` (the core `EvidenceItem` JSON), `first_query_id`, `first_bundle_id`. No TTL. Write once:
+  same content is `Unchanged`, other content (for example other provenance) keeps the first and is reported as
+  `KeptFirst`. Every item is validated with core's validator and size-checked (400 KB, `ItemTooLarge`) before any
+  write. A stored payload that is not a valid item for its key is `CorruptRecord`.
+- **Graph reads** (`GraphReader.node`, `neighborsPage`). Constant templates `nodeText` (one text for any ID, display
+  allowlist from `GraphNodes`), `NeighborsPageCoauthorOut/In`, `NeighborsPageAuthoredOut/In`. A page asks each
+  direction for `limit + 1` after the cursor and merges by edge ID. `AUTHORED` windows apply to the edge `year`
+  (an edge without a year is in no window, `all` included). Implemented in `InMemoryGraph`, `FileGraphReads` and
+  `CypherGraphReader`; `Phase10GraphSpec` checks that they agree. Wrappers written before Phase 10 inherit refusing
+  defaults and must forward both calls.
+- **Jobs and idempotency** (`QueryJobs`, `IdempotencyClaims`) over `QuerySessions`: `session_id` = `sc-job:v1:...` or
+  `sc-idem:v1:...`, payload = the core record JSON, TTL from `rag.runtime.sessionTtlSeconds` (jobs, from
+  `createdAt`) and `services.idempotency.ttlSeconds` (claims). The audit summary stays under `sc-query:v1:...`.
+  Claim = the port's conditional create; an expired but unpurged record is replaced by the port's conditional
+  `replaceIfExpired` (a compare-and-set on `expires_at`).
+- **Failure classification** (`StorageFailure.isTransient`, `isTimeout`) and the optional per-call client timeout
+  (`AwsClients.dynamoDb(region, Some(ms))`, `s3Vectors`, `s3`, `neptuneData`).
+- Read-only smoke on the kept r4 graph: `R4Phase10Smoke` (test scope, run by hand, see its header).

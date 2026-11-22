@@ -1,6 +1,6 @@
 package org.scholarchain.storage
 
-import org.scholarchain.core.Hashing
+import org.scholarchain.core.{EvidenceItem, Hashing, Ids, Validator}
 
 import java.time.Instant
 import scala.util.control.NonFatal
@@ -412,21 +412,20 @@ trait QuerySessions {
 
   /** DynamoDB deletes expired items lazily, so a read filters on `expires_at` itself. */
   def get(sessionId: String): Option[SessionRecord]
+
+  /** Phase 10 (S4). Replaces a session that still exists but has expired (DynamoDB has not purged
+    * it yet), and only such a session. The write is conditional on the stored `expires_at` being
+    * the value that was read, so of several concurrent callers exactly one gets `true`. `false`: no
+    * such item, the item has not expired, or another caller replaced it first. Only for disposable
+    * records whose key is reused after their lifetime (idempotency records).
+    */
+  def replaceIfExpired(session: SessionRecord): Boolean
 }
 
 final class TableQuerySessions(table: ItemTable, clock: () => Instant) extends QuerySessions {
   require(table.schema == TableSchemas.QuerySession, "table is not shaped like QuerySession")
 
-  private def toItem(s: SessionRecord): Item = {
-    if (s.expiresAtEpochSec <= s.createdAtEpochSec)
-      throw new MalformedItem("expires_at must be after created_at")
-    Map(
-      "session_id" -> Attr.S(s.sessionId),
-      "created_at" -> Attr.N(s.createdAtEpochSec),
-      "expires_at" -> Attr.N(s.expiresAtEpochSec),
-      "payload" -> Attr.S(s.payloadJson)
-    )
-  }
+  private def toItem(s: SessionRecord): Item = TableQuerySessions.itemOf(s)
 
   def create(session: SessionRecord): CreateResult = {
     val item = toItem(session)
@@ -443,6 +442,27 @@ final class TableQuerySessions(table: ItemTable, clock: () => Instant) extends Q
     table.put(item)
   }
 
+  /** Reads the stored item, and only when it is expired (`expires_at <= now`, as `get` reads it)
+    * replaces it with `UpdateItem` conditional on `expires_at` being the value read. Of several
+    * concurrent callers one succeeds: the others find another `expires_at` and the condition fails.
+    */
+  def replaceIfExpired(session: SessionRecord): Boolean = {
+    val item = toItem(session)
+    val key = table.schema.keyOf(item)
+    table.get(key) match {
+      case None      => false
+      case Some(cur) =>
+        val stored = Items.requireNum(cur, "expires_at")
+        if (stored > clock().getEpochSecond) false
+        else
+          table.update(
+            key,
+            item - table.schema.hashKey,
+            Map("expires_at" -> Attr.N(stored))
+          ) == UpdateOutcome.Updated
+    }
+  }
+
   def get(sessionId: String): Option[SessionRecord] =
     table.get(Key(sessionId)).flatMap { i =>
       val rec = SessionRecord(
@@ -453,6 +473,21 @@ final class TableQuerySessions(table: ItemTable, clock: () => Instant) extends Q
       )
       if (rec.expiresAtEpochSec <= clock().getEpochSecond) None else Some(rec)
     }
+}
+
+object TableQuerySessions {
+
+  /** The stored item of a session. Also used to size-check a payload before it is written. */
+  private[storage] def itemOf(s: SessionRecord): Item = {
+    if (s.expiresAtEpochSec <= s.createdAtEpochSec)
+      throw new MalformedItem("expires_at must be after created_at")
+    Map(
+      "session_id" -> Attr.S(s.sessionId),
+      "created_at" -> Attr.N(s.createdAtEpochSec),
+      "expires_at" -> Attr.N(s.expiresAtEpochSec),
+      "payload" -> Attr.S(s.payloadJson)
+    )
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -474,9 +509,40 @@ trait EvidenceBundles {
   def write(bundle: BundleRecord): WriteOnceResult
   def get(queryId: String, bundleId: String): Option[BundleRecord]
   def forQuery(queryId: String, limit: Int): List[BundleRecord]
+
+  // ------------------------------------------------------------------------------------------
+  // Phase 10 (S9, R-4): the evidence items of a bundle, readable by evidence ID. The defaults
+  // refuse, so a stand-in written before Phase 10 still compiles; `TableEvidenceBundles`
+  // overrides them.
+  // ------------------------------------------------------------------------------------------
+
+  /** Stores each core `EvidenceItem` once under its evidence ID. Every item is validated and
+    * size-checked first, and any bad item fails the whole call with nothing written. Evidence IDs
+    * are content-addressed, so many queries may write the same ID: identical content is
+    * `Unchanged`, different content (for example other provenance) keeps the first and is reported
+    * as `KeptFirst`, never thrown. `queryId` and `bundleId` are recorded on a new item as the place
+    * it was first written.
+    */
+  def writeItems(
+      queryId: String,
+      bundleId: String,
+      items: List[EvidenceItem]
+  ): EvidenceItemsResult =
+    throw new UnsupportedOperationException("this EvidenceBundles has no evidence-item write")
+
+  /** The stored item with where it was first written. An evidence ID that is not well formed, or
+    * not stored, is `None`. A stored payload that is not a valid item for its ID throws
+    * [[CorruptRecord]].
+    */
+  def evidenceItemRecord(evidenceId: String): Option[EvidenceItemRecord] =
+    throw new UnsupportedOperationException("this EvidenceBundles has no evidence-item read")
+
+  def evidenceItem(evidenceId: String): Option[EvidenceItem] =
+    evidenceItemRecord(evidenceId).map(_.item)
 }
 
-final class TableEvidenceBundles(table: ItemTable) extends EvidenceBundles {
+final class TableEvidenceBundles(table: ItemTable, clock: () => Instant = () => Instant.now())
+    extends EvidenceBundles {
   require(table.schema == TableSchemas.EvidenceBundle, "table is not shaped like EvidenceBundle")
 
   private def fromItem(i: Item): BundleRecord = BundleRecord(
@@ -490,6 +556,8 @@ final class TableEvidenceBundles(table: ItemTable) extends EvidenceBundles {
   def write(bundle: BundleRecord): WriteOnceResult = {
     if (bundle.sha256 != Hashing.sha256Hex(bundle.bundleJson.getBytes("UTF-8")))
       throw new MalformedItem("bundle sha256 is not the SHA-256 of bundleJson")
+    if (Ids.isEvidenceId(bundle.queryId))
+      throw new MalformedItem("a bundle's query ID cannot be in the evidence-item key space")
     WriteOnce.put(
       table,
       Map(
@@ -508,6 +576,86 @@ final class TableEvidenceBundles(table: ItemTable) extends EvidenceBundles {
 
   def forQuery(queryId: String, limit: Int): List[BundleRecord] =
     table.queryPartition(queryId, limit).map(fromItem)
+
+  // ------------------------------------------------------------------ evidence items (Phase 10)
+
+  private val itemValidator: Validator[EvidenceItem] = implicitly[Validator[EvidenceItem]]
+
+  private def itemJson(item: EvidenceItem): String = upickle.default.write(item)
+
+  private def itemOf(
+      item: EvidenceItem,
+      json: String,
+      queryId: String,
+      bundleId: String
+  ): Item = Map(
+    "query_id" -> Attr.S(item.evidenceId),
+    "bundle_id" -> Attr.S(EvidenceItemKeys.SortKey),
+    "sha256" -> Attr.S(Hashing.sha256Hex(json.getBytes("UTF-8"))),
+    "created_at" -> Attr.S(clock().toString),
+    "bundle_json" -> Attr.S(json),
+    "first_query_id" -> Attr.S(queryId),
+    "first_bundle_id" -> Attr.S(bundleId)
+  )
+
+  override def writeItems(
+      queryId: String,
+      bundleId: String,
+      items: List[EvidenceItem]
+  ): EvidenceItemsResult = {
+    if (queryId == null || queryId.isEmpty) throw new MalformedItem("queryId is empty")
+    if (bundleId == null || bundleId.isEmpty) throw new MalformedItem("bundleId is empty")
+    if (Ids.isEvidenceId(queryId))
+      throw new MalformedItem("a query ID cannot be in the evidence-item key space")
+    val errors = items.zipWithIndex.flatMap { case (it, i) =>
+      itemValidator.validate(it).map(e => "evidence item " + i + " (" + it.evidenceId + "): " + e)
+    }
+    if (errors.nonEmpty) throw new MalformedItem(errors.mkString("; "))
+    val prepared = items.map { it =>
+      val stored = itemOf(it, itemJson(it), queryId, bundleId)
+      ItemLimits.check(it.evidenceId, stored)
+      it.evidenceId -> stored
+    }
+    // every item is valid and fits: now write, one conditional put each
+    EvidenceItemsResult(prepared.map { case (id, stored) =>
+      EvidenceItemWrite(
+        id,
+        WriteOnce.put(table, stored, "sha256") match {
+          case WriteOnceResult.Written        => EvidenceItemOutcome.Written
+          case WriteOnceResult.Unchanged      => EvidenceItemOutcome.Unchanged
+          case WriteOnceResult.Conflict(e, a) => EvidenceItemOutcome.KeptFirst(e, a)
+        }
+      )
+    })
+  }
+
+  override def evidenceItemRecord(evidenceId: String): Option[EvidenceItemRecord] =
+    if (evidenceId == null || !Ids.isEvidenceId(evidenceId)) None
+    else table.get(Key(evidenceId, EvidenceItemKeys.SortKey)).map(parseItem(evidenceId, _))
+
+  /** Reads one stored item back. Anything that is not a valid item for this ID is a
+    * [[CorruptRecord]]. The reasons are fixed texts: the payload is never repeated.
+    */
+  private def parseItem(id: String, i: Item): EvidenceItemRecord = {
+    def corrupt(reasons: String*): Nothing = throw new CorruptRecord(id, reasons.toList)
+    def need(name: String): String =
+      Items.str(i, name).filter(_.nonEmpty).getOrElse(corrupt("attribute " + name + " is missing"))
+    val json = need("bundle_json")
+    val sha = need("sha256")
+    val created = need("created_at")
+    val firstQuery = need("first_query_id")
+    val firstBundle = need("first_bundle_id")
+    if (sha != Hashing.sha256Hex(json.getBytes("UTF-8")))
+      corrupt("sha256 is not the hash of the stored item")
+    val item =
+      try upickle.default.read[EvidenceItem](json)
+      catch { case NonFatal(_) => corrupt("the stored item is not an evidence item") }
+    val keyErrors =
+      if (item.evidenceId == id) Nil else List("evidenceId does not match the key")
+    val errors = keyErrors ++ itemValidator.validate(item)
+    if (errors.nonEmpty) corrupt(errors: _*)
+    EvidenceItemRecord(item, sha, firstQuery, firstBundle, created)
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -595,7 +743,7 @@ object DynamoPorts {
     new TableRunLedger(runLedger, clock),
     new TableEntityLinkCache(entityLinkCache),
     new TableQuerySessions(querySession, clock),
-    new TableEvidenceBundles(evidenceBundle),
+    new TableEvidenceBundles(evidenceBundle, clock),
     new TableArtifactRegistry(artifactRegistry)
   )
 }

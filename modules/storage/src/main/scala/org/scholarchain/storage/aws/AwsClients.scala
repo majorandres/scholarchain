@@ -16,6 +16,7 @@ import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient
 
 import java.io.IOException
+import java.time.Duration
 
 /** Builds the SDK clients. The SDK's own retries are switched off, so the one retry policy of
   * `storage.retry.*` (see [[org.scholarchain.storage.RetryPolicy]]) is the only one and attempts
@@ -23,47 +24,64 @@ import java.io.IOException
   * Apache clients are excluded from the build, so every client uses the URL-connection HTTP client.
   */
 object AwsClients {
-  private def overrides: ClientOverrideConfiguration =
-    ClientOverrideConfiguration
+
+  /** The client override configuration: no SDK retries, and, when `callTimeoutMs` is given, that
+    * many milliseconds as both the API call timeout and the API call attempt timeout (the SDK's
+    * retries are off, so the two are the same single attempt). The Phase 10 service passes
+    * `services.downstream.tablesTimeoutMs` to DynamoDB and `vectorsTimeoutMs` to S3 Vectors. With
+    * `None` the client has no call timeout, as before. A timeout below 1 ms is refused.
+    */
+  private def overrides(callTimeoutMs: Option[Long]): ClientOverrideConfiguration = {
+    callTimeoutMs.foreach(ms => require(ms >= 1L, "callTimeoutMs must be at least 1, was " + ms))
+    val b = ClientOverrideConfiguration
       .builder()
       .retryStrategy(AwsRetryStrategy.doNotRetry())
-      .build()
+    callTimeoutMs.foreach { ms =>
+      b.apiCallTimeout(Duration.ofMillis(ms)).apiCallAttemptTimeout(Duration.ofMillis(ms))
+    }
+    b.build()
+  }
 
-  def s3(region: String): S3Client =
+  def s3(region: String, callTimeoutMs: Option[Long] = None): S3Client =
     S3Client
       .builder()
       .region(Region.of(region))
       .httpClientBuilder(UrlConnectionHttpClient.builder())
-      .overrideConfiguration(overrides)
+      .overrideConfiguration(overrides(callTimeoutMs))
       .build()
 
-  def dynamoDb(region: String): DynamoDbClient =
+  def dynamoDb(region: String, callTimeoutMs: Option[Long] = None): DynamoDbClient =
     DynamoDbClient
       .builder()
       .region(Region.of(region))
       .httpClientBuilder(UrlConnectionHttpClient.builder())
-      .overrideConfiguration(overrides)
+      .overrideConfiguration(overrides(callTimeoutMs))
       .build()
 
   /** S3 Vectors. The vector bucket and index names come from configuration, not from here. */
-  def s3Vectors(region: String): S3VectorsClient =
+  def s3Vectors(region: String, callTimeoutMs: Option[Long] = None): S3VectorsClient =
     S3VectorsClient
       .builder()
       .region(Region.of(region))
       .httpClientBuilder(UrlConnectionHttpClient.builder())
-      .overrideConfiguration(overrides)
+      .overrideConfiguration(overrides(callTimeoutMs))
       .build()
 
   /** The Neptune data-plane API (`neptunedata`) of one cluster: `https://<endpoint>:<port>`. The
     * data plane has no service-wide endpoint, so `endpointOverride` is required.
     */
-  def neptuneData(region: String, endpoint: String, port: Int): NeptunedataClient =
+  def neptuneData(
+      region: String,
+      endpoint: String,
+      port: Int,
+      callTimeoutMs: Option[Long] = None
+  ): NeptunedataClient =
     NeptunedataClient
       .builder()
       .region(Region.of(region))
       .endpointOverride(java.net.URI.create("https://" + endpoint + ":" + port))
       .httpClientBuilder(UrlConnectionHttpClient.builder())
-      .overrideConfiguration(overrides)
+      .overrideConfiguration(overrides(callTimeoutMs))
       .build()
 }
 

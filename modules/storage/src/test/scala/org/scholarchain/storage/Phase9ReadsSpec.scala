@@ -1075,6 +1075,13 @@ class Phase9ReadsSpec extends munit.FunSuite {
       tryRead(reader.researchersWithTopic(v, "2024", 5))
       tryRead(reader.researchersWithTopic("T1", v, 5))
       tryRead(reader.worksByIds(Set(v)))
+      // Phase 10 (S10): the node read and the neighbour pages
+      tryRead(reader.node(v))
+      NeighborEdgeType.all.foreach { et =>
+        tryRead(reader.neighborsPage(v, et, "all", None, 5))
+        tryRead(reader.neighborsPage("R1", et, v, None, 5))
+        tryRead(reader.neighborsPage("R1", et, "all", Some(v), 5))
+      }
     }
     assert(sent.size > 60, "too few queries were sent: " + sent.size)
     sent.foreach { q =>

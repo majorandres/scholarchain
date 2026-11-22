@@ -330,12 +330,77 @@ final class GraphStubExecutor(g: GraphReader, t: CypherTemplates) extends Cypher
       )
     }
 
+  // Phase 10 (S10): the node read and the four neighbour-page templates. Lazy, so a missing
+  // template cannot break the Phase 9 reads that share this stub.
+  private lazy val phase10: Map[String, OpenCypherQuery => List[Row]] = {
+    def page(
+        edgeType: NeighborEdgeType,
+        out: Boolean
+    ): (String, OpenCypherQuery => List[Row]) = {
+      val text = (edgeType, out) match {
+        case (NeighborEdgeType.Coauthored, true)  => t.neighborsPageCoauthorOut("x", "all", None, 1)
+        case (NeighborEdgeType.Coauthored, false) => t.neighborsPageCoauthorIn("x", "all", None, 1)
+        case (NeighborEdgeType.Authored, true)    => t.neighborsPageAuthoredOut("x", "all", None, 1)
+        case (NeighborEdgeType.Authored, false)   => t.neighborsPageAuthoredIn("x", "all", None, 1)
+      }
+      text.text -> { (q: OpenCypherQuery) =>
+        val node = txt(q, "nodeId")
+        val after = Some(txt(q, "afterEdgeId")).filter(_.nonEmpty)
+        val window = edgeType match {
+          case NeighborEdgeType.Coauthored => txt(q, "window")
+          case NeighborEdgeType.Authored   => labelOf(q)
+        }
+        g.neighborsPage(node, edgeType, window, after, Big - 1)
+          .edges
+          .filter { e =>
+            edgeType match {
+              case NeighborEdgeType.Coauthored =>
+                (e.coauthor.get.researcherA == node) == out
+              case NeighborEdgeType.Authored => (e.neighborLabel == "Work") == out
+            }
+          }
+          .take(num(q, "limit"))
+          .map { e =>
+            edgeType match {
+              case NeighborEdgeType.Coauthored => edgeRow(e.coauthor.get)
+              case NeighborEdgeType.Authored   =>
+                val a = e.authored.get
+                Map(
+                  "edgeId" -> s(e.edgeId),
+                  "fromId" -> s(if (out) node else e.neighborId),
+                  "toId" -> s(if (out) e.neighborId else node),
+                  "position" -> a.position.map(x => n(x.toLong)).getOrElse(ujson.Null),
+                  "year" -> a.year.map(x => n(x.toLong)).getOrElse(ujson.Null),
+                  "mentionCount" -> a.mentionCount.map(n).getOrElse(ujson.Null),
+                  "resolved" -> a.resolved.map(ujson.Bool(_)).getOrElse(ujson.Null)
+                )
+            }
+          }
+      }
+    }
+    Map(
+      t.node("x").text -> { (q: OpenCypherQuery) =>
+        g.node(txt(q, "nodeId")).toList.map { nd =>
+          Map[String, ujson.Value](
+            "nodeId" -> s(nd.id),
+            "labels" -> ujson.Arr(s(nd.label))
+          ) ++ nd.properties.map { case (k, v) => k -> s(v) }
+        }
+      },
+      page(NeighborEdgeType.Coauthored, out = true),
+      page(NeighborEdgeType.Coauthored, out = false),
+      page(NeighborEdgeType.Authored, out = true),
+      page(NeighborEdgeType.Authored, out = false)
+    )
+  }
+
   def run(q: OpenCypherQuery): List[Row] = {
     sent += q
     if (paths.contains(q.text)) return pathRows(q, paths(q.text))
     fixed
       .get(q.text)
       .orElse(perWindow.get(q.text))
+      .orElse(phase10.get(q.text))
       .getOrElse(throw new IllegalStateException("a query text that is not a template: " + q.text))(
         q
       )

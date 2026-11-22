@@ -48,6 +48,7 @@ final class CypherTemplates(
   private val labels: List[String] = windows.labels
 
   private val profileTexts: String = profileText(labels)
+  private val nodeText: String = nodeTextOf(GraphNodes.columns(windows))
   private val rankingTexts: Map[(String, String), String] =
     (for {
       stem <- GraphReads.RankingStems
@@ -262,6 +263,101 @@ final class CypherTemplates(
     )
   }
 
+  // ------------------------------------------------------------------------ phase 10 reads
+
+  /** One vertex by ID, any label: the ID, its labels, and every allowlisted display property of
+    * every label ([[GraphNodes]]). A property the vertex does not have is null. The text is the
+    * same for every ID.
+    */
+  def node(nodeId: String): OpenCypherQuery =
+    OpenCypherQuery(nodeText, Map("nodeId" -> text(nodeId)))
+
+  /** The cursor parameter. No cursor is the empty string, which sorts before every edge ID. */
+  private def after(afterEdgeId: Option[String]): ParamValue =
+    afterEdgeId.map(text).getOrElse(ParamValue.Text(""))
+
+  private def coauthorPage(
+      q: String,
+      nodeId: String,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): OpenCypherQuery = {
+    this.windows.range(window)
+    OpenCypherQuery(
+      q,
+      Map(
+        "nodeId" -> text(nodeId),
+        "window" -> text(window),
+        "afterEdgeId" -> after(afterEdgeId),
+        "limit" -> lim(limit)
+      )
+    )
+  }
+
+  private def authoredPage(
+      q: String,
+      nodeId: String,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): OpenCypherQuery = {
+    val range = this.windows.range(window)
+    OpenCypherQuery(
+      q,
+      Map(
+        "nodeId" -> text(nodeId),
+        "startYear" -> ParamValue.Whole(range.startYear.toLong),
+        "endYear" -> ParamValue.Whole(range.endYear.toLong),
+        "afterEdgeId" -> after(afterEdgeId),
+        "limit" -> lim(limit)
+      )
+    )
+  }
+
+  /** `COAUTHORED_WITH` edges stored from this researcher, after the cursor, in edge ID order. */
+  def neighborsPageCoauthorOut(
+      nodeId: String,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): OpenCypherQuery = coauthorPage(NeighborsPageCoauthorOut, nodeId, window, afterEdgeId, limit)
+
+  /** `COAUTHORED_WITH` edges stored into this researcher. */
+  def neighborsPageCoauthorIn(
+      nodeId: String,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): OpenCypherQuery = coauthorPage(NeighborsPageCoauthorIn, nodeId, window, afterEdgeId, limit)
+
+  /** `AUTHORED` edges of this researcher, to works, with the edge year in the window's range. */
+  def neighborsPageAuthoredOut(
+      nodeId: String,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): OpenCypherQuery = authoredPage(NeighborsPageAuthoredOut, nodeId, window, afterEdgeId, limit)
+
+  /** `AUTHORED` edges into this work, from researchers, with the edge year in the window's range.
+    */
+  def neighborsPageAuthoredIn(
+      nodeId: String,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): OpenCypherQuery = authoredPage(NeighborsPageAuthoredIn, nodeId, window, afterEdgeId, limit)
+
+  /** The Phase 10 templates only. */
+  def phase10Texts: Set[String] =
+    Set(
+      nodeText,
+      NeighborsPageCoauthorOut,
+      NeighborsPageCoauthorIn,
+      NeighborsPageAuthoredOut,
+      NeighborsPageAuthoredIn
+    )
+
   /** Every text this object can ever produce. For tests and review. */
   def allTexts: Set[String] =
     (Set(
@@ -270,7 +366,8 @@ final class CypherTemplates(
       NeighborsIn,
       CoauthorEdgeById,
       AuthoredWorks
-    ) ++ nodeCountText.values ++ edgeCountText.values ++ pathText.values) ++ phase9Texts
+    ) ++ nodeCountText.values ++ edgeCountText.values ++ pathText.values) ++ phase9Texts ++
+      phase10Texts
 
   /** The Phase 9 templates only. */
   def phase9Texts: Set[String] =
@@ -522,6 +619,35 @@ object CypherTemplates {
       "RETURN [" + nodeVars.map("id(" + _ + ")").mkString(", ") + "] AS researcherIds, [" +
       (1 to hops).map("id(r" + _ + ")").mkString(", ") + "] AS edgeIds LIMIT 1"
   }
+
+  // ---------------------------------------------------------------------- phase 10 constants
+
+  /** The node template: the allowlisted display properties of every label as columns, each aliased
+    * by its property name. Built from [[GraphNodes]] and the configured window labels, so it holds
+    * no caller value.
+    */
+  private[storage] def nodeTextOf(columns: List[String]): String =
+    "MATCH (n) WHERE id(n) = $nodeId RETURN id(n) AS nodeId, labels(n) AS labels, " +
+      columns.map(c => "n." + c + " AS " + c).mkString(", ") + " LIMIT 1"
+
+  private val AuthoredColumns: String =
+    "id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.position AS position, " +
+      "e.year AS year, e.mentionCount AS mentionCount, e.resolved AS resolved"
+
+  private def coauthorPageText(end: String): String =
+    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
+      "WHERE id(" + end + ") = $nodeId AND e.window = $window AND id(e) > $afterEdgeId " +
+      "RETURN " + CoauthorColumns + " ORDER BY edgeId LIMIT $limit"
+
+  private def authoredPageText(end: String): String =
+    "MATCH (x:Researcher)-[e:AUTHORED]->(y:Work) " +
+      "WHERE id(" + end + ") = $nodeId AND e.year >= $startYear AND e.year <= $endYear " +
+      "AND id(e) > $afterEdgeId RETURN " + AuthoredColumns + " ORDER BY edgeId LIMIT $limit"
+
+  val NeighborsPageCoauthorOut: String = coauthorPageText("x")
+  val NeighborsPageCoauthorIn: String = coauthorPageText("y")
+  val NeighborsPageAuthoredOut: String = authoredPageText("x")
+  val NeighborsPageAuthoredIn: String = authoredPageText("y")
 
   /** Words that would write. No template may contain one. */
   val WriteWords: List[String] =

@@ -1,5 +1,6 @@
 package org.scholarchain.storage.fake
 
+import org.scholarchain.core.{Ids, NodeType}
 import org.scholarchain.storage._
 
 import scala.collection.mutable
@@ -454,6 +455,73 @@ private[fake] trait FileGraphReads extends GraphReader {
       val names = displayNames(top.map(_._1).toSet)
       top.map { case (r, v) => TopicResearcher(r, names.getOrElse(r, ""), v) }
     }
+
+  // ------------------------------------------------------------------------------ phase 10
+
+  /** The node labels in the order their files are searched: first those whose stable-ID format the
+    * ID has, then every other label (an unresolved mention is a `Researcher` vertex with a
+    * `sc-mention` ID, and a fixture ID has no format). The scan stops at the first match.
+    */
+  private def candidateLabels(id: String): List[String] = {
+    val byFormat = NodeType.values.filter(t => Ids.isNodeId(t, id)).map(_.graphLabel)
+    byFormat ++ GraphNodes.Labels.filterNot(byFormat.contains)
+  }
+
+  /** At most one pass over each label's vertex files, stopping at the match. An unknown ID scans
+    * every label.
+    */
+  override def node(id: String): Option[GraphNode] = guarded {
+    if (!GraphNodes.plausible(id)) None
+    else {
+      var found: Option[GraphNode] = None
+      candidateLabels(id).foreach { label =>
+        if (found.isEmpty)
+          scanLabel(GraphLoadKind.Vertices, label) { (n, c) =>
+            if (idOf(n, c) == id)
+              found = Some(
+                GraphNodes.decode(id, label, name => cell(n, c, name), windows)
+              )
+            found.isEmpty
+          }
+      }
+      found
+    }
+  }
+
+  /** One pass over the `COAUTHORED_WITH` or the `AUTHORED` edges, keeping the edges of the node. */
+  override def neighborsPage(
+      nodeId: String,
+      edgeType: NeighborEdgeType,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): NeighborPage = guarded {
+    GraphPages.check(nodeId, afterEdgeId, limit)
+    val range = windows.range(window)
+    val found = mutable.ListBuffer.empty[NeighborEdge]
+    edgeType match {
+      case NeighborEdgeType.Coauthored =>
+        scanLabel(GraphLoadKind.Edges, GraphLabels.Coauthored) { (n, c) =>
+          if (
+            (c(n("~from")) == nodeId || c(n("~to")) == nodeId) && cell(n, c, "window").contains(
+              window
+            )
+          ) found += GraphPages.coauthorNeighbor(nodeId, edgeOf(n, c))
+          true
+        }
+      case NeighborEdgeType.Authored =>
+        scanLabel(GraphLoadKind.Edges, "AUTHORED") { (n, c) =>
+          val (from, to) = (c(n("~from")), c(n("~to")))
+          if (from == nodeId || to == nodeId) {
+            val a = GraphPages.authoredEdge(name => cell(n, c, name))
+            if (GraphPages.yearInWindow(a.year, range))
+              found += GraphPages.authoredNeighbor(idOf(n, c), from, to, nodeId, a)
+          }
+          true
+        }
+    }
+    GraphPages.page(nodeId, edgeType, window, afterEdgeId, found.toList, limit)
+  }
 
   // ------------------------------------------------------------------------------ works
 

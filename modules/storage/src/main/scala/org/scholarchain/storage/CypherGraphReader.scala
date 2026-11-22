@@ -379,6 +379,47 @@ final class CypherGraphReader(executor: CypherExecutor, templates: CypherTemplat
         )
         .sortBy(_.workId)
 
+  // ------------------------------------------------------------------------ phase 10 reads
+
+  override def node(id: String): Option[GraphNode] =
+    if (!GraphNodes.plausible(id)) None
+    else
+      rows(templates.node(id)).headOption.flatMap { r =>
+        // the first label that is a graph API node type; a TextChunk or an unlabelled row is no node
+        strings(r, "labels").find(GraphNodes.Labels.contains).map { label =>
+          GraphNodes.decode(str(r, "nodeId"), label, raw(r), templates.windows)
+        }
+      }
+
+  override def neighborsPage(
+      nodeId: String,
+      edgeType: NeighborEdgeType,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): NeighborPage = {
+    val probe = GraphPages.check(nodeId, afterEdgeId, limit)
+    val found: List[NeighborEdge] = edgeType match {
+      case NeighborEdgeType.Coauthored =>
+        val out = rows(templates.neighborsPageCoauthorOut(nodeId, window, afterEdgeId, probe))
+        val in = rows(templates.neighborsPageCoauthorIn(nodeId, window, afterEdgeId, probe))
+        (out ++ in).map(r => GraphPages.coauthorNeighbor(nodeId, edge(r)))
+      case NeighborEdgeType.Authored =>
+        val out = rows(templates.neighborsPageAuthoredOut(nodeId, window, afterEdgeId, probe))
+        val in = rows(templates.neighborsPageAuthoredIn(nodeId, window, afterEdgeId, probe))
+        (out ++ in).map { r =>
+          GraphPages.authoredNeighbor(
+            str(r, "edgeId"),
+            str(r, "fromId"),
+            str(r, "toId"),
+            nodeId,
+            GraphPages.authoredEdge(raw(r))
+          )
+        }
+    }
+    GraphPages.page(nodeId, edgeType, window, afterEdgeId, found, limit)
+  }
+
   private def toPath(r: Map[String, ujson.Value]): GraphPath = {
     def ids(n: String): List[String] = r.get(n) match {
       case Some(ujson.Arr(items)) =>

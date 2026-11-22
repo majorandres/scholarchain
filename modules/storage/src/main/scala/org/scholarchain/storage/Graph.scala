@@ -198,6 +198,37 @@ trait GraphReader {
   /** Publication support. The works with these IDs, by ID. At most [[GraphReads.MaxWorkIds]] IDs.
     */
   def worksByIds(workIds: Set[String]): List[WorkSupport]
+
+  // ------------------------------------------------------------------------------------------
+  // Phase 10 reads (S10, R-8). The defaults refuse, so a wrapper written before Phase 10 still
+  // compiles; every implementation in this module overrides both. A wrapper that forwards the
+  // other reads must forward these too.
+  // ------------------------------------------------------------------------------------------
+
+  /** One vertex: its label, its ID and its display properties only ([[GraphNodes]]). An unknown or
+    * implausible ID (empty, or longer than a query parameter) is `None`. The ID is not required to
+    * have the stable-ID format: callers validate that first.
+    */
+  def node(id: String): Option[GraphNode] =
+    throw new UnsupportedOperationException("this GraphReader has no node read")
+
+  /** Depth-1 neighbours of `nodeId` over one edge type, ordered by edge ID, every edge strictly
+    * after `afterEdgeId`, at most `limit` (`limit` is 1 to `CypherTemplates.MaxLimit - 1`; one more
+    * is fetched to set `hasMore`). `window` is a label of `spark.windows`, else a MalformedItem.
+    * For `COAUTHORED_WITH` it is the edge's own `window` (`nodeId` is a researcher). For `AUTHORED`
+    * it is the work year range of the window, applied to the edge's `year` (`nodeId` is a
+    * researcher, and the neighbours are works, or a work, and the neighbours are its researchers);
+    * an edge with no year is in no window, `all` included. A node with no such edge, or no node at
+    * all, gives an empty page. A run past `rag.limits.graphTimeoutMs` throws [[GraphTimeout]].
+    */
+  def neighborsPage(
+      nodeId: String,
+      edgeType: NeighborEdgeType,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): NeighborPage =
+    throw new UnsupportedOperationException("this GraphReader has no neighbour page read")
 }
 
 sealed trait GraphLoadKind
