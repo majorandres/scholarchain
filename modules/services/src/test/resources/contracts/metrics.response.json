@@ -1,0 +1,25 @@
+{
+  "requests": [
+    { "route": "POST /v1/query", "status": 200, "count": 4 },
+    { "route": "GET /v1/evidence/{evidenceId}", "status": 404, "count": 1 }
+  ],
+  "latencyMs": {
+    "query": { "count": 13, "p50": 5, "p95": 255, "p99": 255, "max": 255 },
+    "evidence": { "count": 2, "p50": 2, "p95": 10, "p99": 10, "max": 10 },
+    "graph": { "count": 2, "p50": 5, "p95": 10, "p99": 10, "max": 10 },
+    "ops": { "count": 3, "p50": 16, "p95": 21, "p99": 21, "max": 21 }
+  },
+  "jobs": { "QUEUED": 0, "RUNNING": 0, "SUCCEEDED": 4, "FAILED": 0 },
+  "evidenceWriteFailures": { "audit": 0, "items": 0 },
+  "breakers": {
+    "graph": "CLOSED",
+    "vectors": "CLOSED",
+    "tables": "CLOSED",
+    "llm": "CLOSED"
+  },
+  "executors": {
+    "query": { "threads": 4, "active": 0, "queueDepth": 0, "queueCapacity": 16 },
+    "evidence": { "threads": 4, "active": 0, "queueDepth": 0, "queueCapacity": 64 },
+    "graph": { "threads": 2, "active": 0, "queueDepth": 0, "queueCapacity": 16 }
+  }
+}

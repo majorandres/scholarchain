@@ -1,0 +1,130 @@
+{
+  "queryId": "sc-query:v1:7da965798142dabfc9d546de93c2cc6e21d8d80d4f9a236103702bf1d0458ec3",
+  "auditVersion": "rag-audit@1",
+  "createdAt": "2026-11-22T19:12:02.683Z",
+  "run": {
+    "runId": "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "datasetSnapshot": "fixture.2026",
+    "graphVersion": "spark-graph-v1",
+    "metricVersion": "spark-metrics-v1"
+  },
+  "questionChars": 40,
+  "plans": [
+    {
+      "schemaVersion": 1,
+      "planId": "sc-plan:v1:9b574ad02b023fe571760f97d009f08396ffe05a4e382d22910cab5c1f1765b0",
+      "operation": "DIRECT_COAUTHORS",
+      "templateId": "graph.strongestCoauthors",
+      "parameters": {
+        "name.0": "Alice Archer",
+        "windows": "all",
+        "limit": "5"
+      },
+      "window": { "startYear": 1, "endYear": 9999 },
+      "provenance": {
+        "sourceDataset": "scholarchain",
+        "snapshot": "fixture.2026",
+        "sourceRecordId": "query-planner",
+        "runId": "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "policyVersion": "query-plan-validator@1",
+        "schemaVersion": 1
+      }
+    }
+  ],
+  "resolvedResearcherIds": ["dblp:homepages/r/R01"],
+  "stages": [
+    { "stage": "plan", "latencyMs": 28 },
+    { "stage": "synthesis", "latencyMs": 9 }
+  ],
+  "prompts": [
+    {
+      "name": "query-planner",
+      "version": "query-planner@1",
+      "file": "runtime/query-planner.v1.md",
+      "sha256": "60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"
+    }
+  ],
+  "schemas": [
+    {
+      "name": "query-plan",
+      "version": "query-plan@1",
+      "file": "schemas/query-plan.v1.schema.json",
+      "sha256": "7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"
+    }
+  ],
+  "models": {
+    "provider": "anthropic",
+    "modelId": "claude-haiku-5-5",
+    "plannerEffort": "low",
+    "synthesisEffort": "medium",
+    "maxOutputTokensPerCall": 8192
+  },
+  "calls": [
+    {
+      "stage": "planner",
+      "attempt": 0,
+      "inputTokens": 2903,
+      "outputTokens": 89,
+      "stopReason": "end_turn",
+      "latencyMs": 0,
+      "outcome": "ok"
+    }
+  ],
+  "tokens": {
+    "input": 9899,
+    "output": 1758,
+    "budget": 50000,
+    "semanticQueryEmbedding": 0
+  },
+  "bundleId": "sc-bundle:v1:ae1c22f171b43c9fc375f00bdadd651d90a04f0d082b47300c9314344583ec67",
+  "evidenceIds": [
+    "sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365",
+    "sc-evidence:v1:e4f56551475a58e9c4cb0b662f3d3d9faafb3714bb3d105e3dd85904dc1b5475"
+  ],
+  "evidence": [
+    {
+      "evidenceId": "sc-evidence:v1:e4f56551475a58e9c4cb0b662f3d3d9faafb3714bb3d105e3dd85904dc1b5475",
+      "evidenceType": "COAUTHOR_EDGE",
+      "subjectIds": ["dblp:homepages/r/R01", "dblp:homepages/r/R02"],
+      "contentHash": "sha256:a75d80a48c8662e46ad5223167587e2bd0ee0c2cfd2caea855b8171c4120825d",
+      "s3Pointer": "export/evidence/coauthor/shard=0000.jsonl#edge:dblp:homepages/r/R01|dblp:homepages/r/R02|all",
+      "window": { "startYear": 1, "endYear": 9999 }
+    }
+  ],
+  "truncation": null,
+  "scoreComponents": [
+    {
+      "planId": "sc-plan:v1:9b574ad02b023fe571760f97d009f08396ffe05a4e382d22910cab5c1f1765b0",
+      "metric": "jointPublicationCount",
+      "window": { "startYear": 1, "endYear": 9999 },
+      "weights": [],
+      "ranked": [
+        {
+          "researcherId": "dblp:homepages/r/R02",
+          "rank": 1,
+          "value": 2,
+          "components": []
+        }
+      ]
+    }
+  ],
+  "semantic": {
+    "skipped": "the question could not be embedded",
+    "entries": []
+  },
+  "claims": [
+    {
+      "claimId": "sc-claim:v1:47d2a77ad0c228b4d055298ed78af85c89911a06ecd0d24061dc25b907e4d1d3",
+      "claimType": "METRIC",
+      "statedClaimType": "METRIC",
+      "status": "VERIFIED",
+      "reason": "value-equals-record",
+      "evidenceIds": [
+        "sc-evidence:v1:e4f56551475a58e9c4cb0b662f3d3d9faafb3714bb3d105e3dd85904dc1b5475"
+      ]
+    }
+  ],
+  "answerStatus": "VERIFIED",
+  "abstention": null,
+  "responseId": "sc-response:v1:520428b7ad0a3ac0ec411082290efb8071a5b6742882774fb6b63669363477e5"
+}

@@ -1,0 +1,271 @@
+{
+  "description": "Request and response examples of every route (Phase 10, S14). ContractSpec parses every file, runs each example with run=true against a fixture service, and compares the status and the shape of the body. Path placeholders {queryId}, {jobId} and {evidenceId} come from the query-sync example, {nodeId} is a researcher of the fixture graph; they are URL-encoded when used. Examples run in order, in one service per harness. harness: default (auth local, fixture), gateway (auth gateway), noprompts (prompt files missing). run=false examples are shapes of responses that need a failing dependency; they are still parsed and checked against the status table.",
+  "examples": [
+    {
+      "name": "healthz",
+      "route": "GET /healthz",
+      "method": "GET",
+      "path": "/healthz",
+      "status": 200,
+      "response": "healthz.response.json"
+    },
+    {
+      "name": "readyz-ready",
+      "route": "GET /readyz",
+      "method": "GET",
+      "path": "/readyz",
+      "status": 200,
+      "response": "readyz-ready.response.json"
+    },
+    {
+      "name": "query-sync",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 200,
+      "request": "query-sync.request.json",
+      "response": "query-sync.response.json"
+    },
+    {
+      "name": "query-idempotent-first",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 200,
+      "requestHeaders": { "Idempotency-Key": "contract-key-1" },
+      "request": "query-idempotent.request.json",
+      "response": "query-idempotent-first.response.json"
+    },
+    {
+      "name": "query-idempotent-replay",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 200,
+      "requestHeaders": { "Idempotency-Key": "contract-key-1" },
+      "request": "query-idempotent.request.json",
+      "responseHeaders": { "Idempotent-Replayed": "true" },
+      "response": "query-idempotent-first.response.json"
+    },
+    {
+      "name": "query-async",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 202,
+      "request": "query-async.request.json",
+      "response": "query-async.response.json"
+    },
+    {
+      "name": "query-sync-evidence-not-persisted",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 200,
+      "run": false,
+      "request": "query-sync.request.json",
+      "response": "query-sync-evidence-not-persisted.response.json"
+    },
+    {
+      "name": "query-abstention",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 200,
+      "request": "query-abstention.request.json",
+      "response": "query-abstention.response.json"
+    },
+    {
+      "name": "job",
+      "route": "GET /v1/jobs/{jobId}",
+      "method": "GET",
+      "path": "/v1/jobs/{jobId}",
+      "status": 200,
+      "response": "job.response.json"
+    },
+    {
+      "name": "job-result",
+      "route": "GET /v1/jobs/{jobId}/result",
+      "method": "GET",
+      "path": "/v1/jobs/{jobId}/result",
+      "status": 200,
+      "response": "job-result.response.json"
+    },
+    {
+      "name": "job-result-pending",
+      "route": "GET /v1/jobs/{jobId}/result",
+      "method": "GET",
+      "path": "/v1/jobs/{jobId}/result",
+      "status": 202,
+      "run": false,
+      "response": "job-result-pending.response.json"
+    },
+    {
+      "name": "explain",
+      "route": "GET /v1/explain/{queryId}",
+      "method": "GET",
+      "path": "/v1/explain/{queryId}",
+      "status": 200,
+      "response": "explain.response.json"
+    },
+    {
+      "name": "evidence",
+      "route": "GET /v1/evidence/{evidenceId}",
+      "method": "GET",
+      "path": "/v1/evidence/{evidenceId}",
+      "status": 200,
+      "response": "evidence.response.json"
+    },
+    {
+      "name": "graph-node",
+      "route": "GET /v1/graph/nodes/{nodeId}",
+      "method": "GET",
+      "path": "/v1/graph/nodes/{nodeId}",
+      "status": 200,
+      "response": "graph-node.response.json"
+    },
+    {
+      "name": "graph-neighbors",
+      "route": "GET /v1/graph/nodes/{nodeId}/neighbors",
+      "method": "GET",
+      "path": "/v1/graph/nodes/{nodeId}/neighbors?edgeType=COAUTHORED_WITH&window=all&limit=2",
+      "status": 200,
+      "response": "graph-neighbors.response.json"
+    },
+    {
+      "name": "error-invalid-json",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 400,
+      "requestBody": "{\"question\":",
+      "response": "error-invalid-json.response.json"
+    },
+    {
+      "name": "error-invalid-request",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 400,
+      "requestBody": "{}",
+      "response": "error-invalid-request.response.json"
+    },
+    {
+      "name": "error-unsupported-constraint",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 422,
+      "request": "query-unsupported-constraint.request.json",
+      "response": "error-unsupported-constraint.response.json"
+    },
+    {
+      "name": "error-payload-too-large",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 413,
+      "padBytes": 20000,
+      "request": "query-async.request.json",
+      "response": "error-payload-too-large.response.json"
+    },
+    {
+      "name": "error-idempotency-key-reused",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 409,
+      "requestHeaders": { "Idempotency-Key": "contract-key-1" },
+      "request": "query-async.request.json",
+      "response": "error-idempotency-key-reused.response.json"
+    },
+    {
+      "name": "error-not-found",
+      "route": "GET /v1/evidence/{evidenceId}",
+      "method": "GET",
+      "path": "/v1/evidence/sc-evidence:v1:0000000000000000000000000000000000000000000000000000000000000000",
+      "status": 404,
+      "response": "error-not-found.response.json"
+    },
+    {
+      "name": "error-method-not-allowed",
+      "route": "POST /v1/query",
+      "method": "DELETE",
+      "path": "/v1/query",
+      "status": 405,
+      "response": "error-method-not-allowed.response.json"
+    },
+    {
+      "name": "error-overloaded",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 429,
+      "run": false,
+      "response": "error-overloaded.response.json"
+    },
+    {
+      "name": "error-dependency-unavailable",
+      "route": "GET /v1/evidence/{evidenceId}",
+      "method": "GET",
+      "path": "/v1/evidence/{evidenceId}",
+      "status": 503,
+      "run": false,
+      "response": "error-dependency-unavailable.response.json"
+    },
+    {
+      "name": "error-job-abandoned",
+      "route": "GET /v1/jobs/{jobId}/result",
+      "method": "GET",
+      "path": "/v1/jobs/{jobId}/result",
+      "status": 503,
+      "run": false,
+      "response": "error-job-abandoned.response.json"
+    },
+    {
+      "name": "error-timeout",
+      "route": "GET /v1/graph/nodes/{nodeId}/neighbors",
+      "method": "GET",
+      "path": "/v1/graph/nodes/{nodeId}/neighbors?edgeType=COAUTHORED_WITH",
+      "status": 504,
+      "run": false,
+      "response": "error-timeout.response.json"
+    },
+    {
+      "name": "error-internal",
+      "route": "GET /v1/graph/nodes/{nodeId}",
+      "method": "GET",
+      "path": "/v1/graph/nodes/{nodeId}",
+      "status": 500,
+      "run": false,
+      "response": "error-internal.response.json"
+    },
+    {
+      "name": "metrics",
+      "route": "GET /metrics",
+      "method": "GET",
+      "path": "/metrics",
+      "status": 200,
+      "response": "metrics.response.json"
+    },
+    {
+      "name": "error-unauthenticated",
+      "route": "POST /v1/query",
+      "method": "POST",
+      "path": "/v1/query",
+      "status": 401,
+      "harness": "gateway",
+      "request": "query-async.request.json",
+      "response": "error-unauthenticated.response.json"
+    },
+    {
+      "name": "readyz-not-ready",
+      "route": "GET /readyz",
+      "method": "GET",
+      "path": "/readyz",
+      "status": 503,
+      "harness": "noprompts",
+      "response": "readyz-not-ready.response.json"
+    }
+  ]
+}
