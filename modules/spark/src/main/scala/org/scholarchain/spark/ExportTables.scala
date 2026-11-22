@@ -174,7 +174,10 @@ object ExportTables {
       Prop("externalIds", "String")
     ) ++ Version ++ windows.flatMap(w =>
       WindowMetricProps.map { case (n, t) => Prop(n + "_" + w.label, t) }
-    )
+    ) ++ NameKeyProps
+
+  /** The name keys (Phase 9 wave 0), appended after every earlier column of the vertex. */
+  val NameKeyProps: List[Prop] = List(Prop("nameKey", "String"), Prop("baseNameKey", "String"))
 
   /** The evidence line of one coauthor edge: every supporting work ID, sorted. */
   private def evidenceJson: Column =
@@ -193,7 +196,8 @@ object ExportTables {
     ShardNaming(dir, "shard=", math.max(4, (shards - 1).toString.length), ".jsonl")
 
   /** The Neptune tables of a run. `mentions` is the table of resolved author mentions (`mentionId`,
-    * `researcherId`, `matchPath`, `clusterSize`) or the reason there is none.
+    * `researcherId`, `matchPath`, `clusterSize`, `mentionName`) or the reason there is none.
+    * `mentionName` is the Phase 4 `normalizedName` of the mention (or its raw name), or null.
     */
   def build(
       spark: SparkSession,
@@ -241,7 +245,11 @@ object ExportTables {
             gv,
             rid
           ) ++ windows
-            .flatMap(w => WindowMetricProps.map { case (n, _) => col(n + "_" + w.label) }): _*
+            .flatMap(w => WindowMetricProps.map { case (n, _) => col(n + "_" + w.label) }) ++
+            List(
+              NameKeys.nameKeyUdf(col("displayName")).as("nameKey"),
+              NameKeys.baseNameKeyUdf(col("displayName")).as("baseNameKey")
+            ): _*
         ),
       researcherProps(windows)
     )
@@ -365,9 +373,11 @@ object ExportTables {
           col("matchPath"),
           col("clusterSize"),
           gv,
-          rid
+          rid,
+          NameKeys.nameKeyUdf(col("mentionName")).as("nameKey"),
+          NameKeys.baseNameKeyUdf(col("mentionName")).as("baseNameKey")
         ),
-        List(Prop("matchPath", "String"), Prop("clusterSize", "Int")) ++ Version
+        List(Prop("matchPath", "String"), Prop("clusterSize", "Int")) ++ Version ++ NameKeyProps
       )
       val me = edge(
         "RESOLVES_TO",

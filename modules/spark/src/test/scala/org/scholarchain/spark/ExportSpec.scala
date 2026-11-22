@@ -348,8 +348,12 @@ class ExportSpec extends munit.FunSuite {
         "publicationCount_2023:Long(single)"
       )
     )
-    // 9 fixed columns plus 15 metrics in each of the three windows
-    assertEquals(header.size, 2 + 7 + 45)
+    // 9 fixed columns plus 15 metrics in each of the three windows, then the two name keys
+    assertEquals(header.size, 2 + 7 + 45 + 2)
+    assertEquals(
+      header.takeRight(2),
+      List("nameKey:String(single)", "baseNameKey:String(single)")
+    )
     val rows = csvRows(root, "export/neptune/vertices", "Researcher").map(r => r("~id") -> r).toMap
     assertEquals(rows.size, 13)
     val r1 = rows(R1)

@@ -68,6 +68,7 @@ final case class RunInfo(
     datasetSnapshot: String,
     j09RunId: String,
     j09ExportManifestSha256: String,
+    j09Dir: Option[String],
     erDir: String,
     erRunId: String,
     erPolicyVersion: String,
@@ -99,6 +100,7 @@ object RunInfo {
       datasetSnapshot = i("datasetSnapshot").str,
       j09RunId = i("j09RunId").str,
       j09ExportManifestSha256 = i("j09ExportManifestSha256").str,
+      j09Dir = i.obj.get("j09Dir").flatMap(_.strOpt),
       erDir = i("erDir").str,
       erRunId = i("erRunId").str,
       erPolicyVersion = i("erPolicyVersion").str,
@@ -233,11 +235,47 @@ object ExportJob {
           )
           .persist(StorageLevel.MEMORY_AND_DISK)
         val n = resolved.count()
+        val named = withNames(spark, info, resolved, report).persist(StorageLevel.MEMORY_AND_DISK)
+        report.count(
+          "export.mentions.withoutNameKey",
+          named.filter(col("mentionName").isNull).count()
+        )
         report.count("export.mentions.inAssignments", total)
         report.count("export.mentions.exported", n)
         report.count("export.mentions.notExportedBecauseTheyAreTheirOwnResearcherVertex", total - n)
-        Right(resolved)
+        Right(named)
       }
+    }
+  }
+
+  /** Adds `mentionName` to the resolved mentions: the Phase 4 `normalizedName` of the mention in
+    * the J09 `author-mentions` dataset, or its `rawName` when that is blank, or null when the
+    * mention has neither or is not in the dataset. When the run's J09 directory or its dataset is
+    * not readable, every `mentionName` is null and the invariant
+    * `export.mentions.nameSourceMissing` is 1. The mention is never dropped.
+    */
+  private def withNames(
+      spark: SparkSession,
+      info: RunInfo,
+      resolved: DataFrame,
+      report: RunReport
+  ): DataFrame = {
+    val dsPath =
+      info.j09Dir.map(_.reverse.dropWhile(_ == '/').reverse + "/" + Inputs.J09.AuthorMentions)
+    val present = dsPath.exists(p => fsOf(spark, new Path(p)).exists(new Path(p)))
+    report.invariant("export.mentions.nameSourceMissing", if (present) 0L else 1L)
+    if (!present) resolved.withColumn("mentionName", lit(null).cast("string"))
+    else {
+      def blankToNull(c: org.apache.spark.sql.Column) = when(length(trim(c)) > 0, c)
+      val names = Inputs
+        .read(spark, dsPath.get, Schemas.authorMentions)
+        .groupBy("mentionId")
+        .agg(
+          min(blankToNull(col("normalizedName"))).as("nn"),
+          min(blankToNull(col("rawName"))).as("rn")
+        )
+        .select(col("mentionId"), coalesce(col("nn"), col("rn")).as("mentionName"))
+      resolved.join(names, Seq("mentionId"), "left")
     }
   }
 
