@@ -35,6 +35,10 @@ class ValidationSpec extends munit.FunSuite {
       ),
       Nil
     )
+    assertEquals(
+      errs(metricClaim) ++ errs(candidates.head) ++ errs(abstention) ++ errs(abstainingResponse),
+      Nil
+    )
   }
 
   // ----- missing provenance -------------------------------------------------------------------
@@ -80,6 +84,8 @@ class ValidationSpec extends munit.FunSuite {
     assertRejected(plan.copy(provenance = bad), "provenance")
     assertRejected(claim.copy(provenance = bad), "provenance")
     assertRejected(response.copy(provenance = bad), "provenance")
+    assertRejected(abstention.copy(provenance = bad), "provenance")
+    assertRejected(candidates.head.copy(provenance = bad), "provenance")
     assertRejected(manifest.copy(provenance = bad), "provenance")
   }
 
@@ -236,8 +242,8 @@ class ValidationSpec extends munit.FunSuite {
     assertEquals(errs(TimeWindow(2020, 2020)), Nil)
     assertRejected(edge.copy(window = TimeWindow(2025, 2020)), "after end year")
     assertRejected(metrics.copy(window = TimeWindow(2025, 2020)), "after end year")
-    assertRejected(bundle.copy(window = TimeWindow(2025, 2020)), "after end year")
-    assertRejected(response.copy(window = TimeWindow(2025, 2020)), "after end year")
+    assertRejected(bundle.copy(windows = List(TimeWindow(2025, 2020))), "after end year")
+    assertRejected(response.copy(windows = List(TimeWindow(2025, 2020))), "after end year")
     assertRejected(plan.copy(window = Some(TimeWindow(2025, 2020))), "after end year")
     assertRejected(graphEdge.copy(window = Some(TimeWindow(2025, 2020))), "after end year")
   }
@@ -321,7 +327,7 @@ class ValidationSpec extends munit.FunSuite {
   }
 
   private val OtherPlanId: String =
-    StableIds.queryPlanId(QueryOperation.CoauthorLookup, "other", None, Map.empty)
+    StableIds.queryPlanId(QueryOperation.DirectCoauthors, "other", None, Map.empty)
 
   private def evidenceIdNoMetric: String =
     StableIds.evidenceId(
@@ -340,11 +346,15 @@ class ValidationSpec extends munit.FunSuite {
     assertRejected(plan.copy(templateId = "other-template"), "planId does not match")
     assertRejected(plan.copy(window = None), "planId does not match")
     assertRejected(bundle.copy(items = Nil), "bundleId does not match")
-    assertRejected(bundle.copy(planId = OtherPlanId), "bundleId does not match")
+    assertRejected(bundle.copy(planIds = List(OtherPlanId)), "bundleId does not match")
+    assertRejected(
+      bundle.copy(planIds = List(PlanId, OtherPlanId)),
+      "bundleId does not match"
+    )
     assertRejected(claim.copy(text = "A different claim."), "claimId does not match")
     assertRejected(claim.copy(evidenceIds = Nil), "claimId does not match")
     assertRejected(response.copy(claims = Nil), "responseId does not match")
-    assertRejected(response.copy(planId = OtherPlanId), "responseId does not match")
+    assertRejected(response.copy(planIds = List(OtherPlanId)), "responseId does not match")
     // a field that cannot be an ID part is a violation, not an exception
     assertRejected(claim.copy(text = "bad\u001fclaim"), "claimId cannot be recomputed")
     assertRejected(
@@ -404,19 +414,16 @@ class ValidationSpec extends munit.FunSuite {
   test("a supported claim must cite evidence") {
     assertRejected(claim.copy(evidenceIds = Nil), "at least one evidence ID")
     assertRejected(
-      claim.copy(status = VerificationStatus.Weakened, evidenceIds = Nil),
+      claim.copy(status = VerificationStatus.PartiallySupported, evidenceIds = Nil),
       "at least one evidence ID"
     )
-    assertEquals(
-      errs(
-        claim.copy(
-          claimId = StableIds.claimId(ClaimText, Nil),
-          status = VerificationStatus.Unsupported,
-          evidenceIds = Nil
-        )
-      ),
-      Nil
-    )
+    // UNSUPPORTED and CONFLICTING claims may cite nothing
+    List(VerificationStatus.Unsupported, VerificationStatus.Conflicting).foreach { s =>
+      assertEquals(
+        errs(claimOf(ClaimText, ClaimType.DescriptiveClaim, evidenceIds = Nil, status = s)),
+        Nil
+      )
+    }
   }
 
   test("citations resolve against the evidence bundle") {
@@ -433,7 +440,7 @@ class ValidationSpec extends munit.FunSuite {
     assertEquals(AnswerResponse.citationsResolve(bad, bundle).size, 1)
     assertEquals(
       AnswerResponse
-        .citationsResolve(response.copy(bundleId = StableIds.bundleId(PlanId, Nil)), bundle)
+        .citationsResolve(response.copy(bundleId = StableIds.bundleId(List(PlanId), Nil)), bundle)
         .size,
       1
     )

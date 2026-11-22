@@ -75,8 +75,24 @@ object EvidenceType extends WireEnum[EvidenceType]("EvidenceType") {
   case object Bridge extends EvidenceType { val wire = "BRIDGE" }
   case object Profile extends EvidenceType { val wire = "PROFILE" }
 
+  /** An identity-resolution record (Phase 9, K3). */
+  case object Identity extends EvidenceType { val wire = "IDENTITY" }
+
+  /** Descriptive semantic context. Never proof of a graph fact or a number (Phase 9, K3). */
+  case object Semantic extends EvidenceType { val wire = "SEMANTIC" }
+
   protected def members: List[EvidenceType] =
-    List(Publication, CoauthorEdge, Metric, PathEvidence, Community, Bridge, Profile)
+    List(
+      Publication,
+      CoauthorEdge,
+      Metric,
+      PathEvidence,
+      Community,
+      Bridge,
+      Profile,
+      Identity,
+      Semantic
+    )
 }
 
 /** The six collaboration metrics. They stay separate. Wire strings: P_r, C_r, T_r, A_r, M_r, W_r.
@@ -93,38 +109,141 @@ object CollaborationMetric extends WireEnum[CollaborationMetric]("CollaborationM
   protected def members: List[CollaborationMetric] = List(PR, CR, TR, AR, MR, WR)
 }
 
-/** Allowlisted runtime query operations (no free-form database code). */
+/** Allowlisted runtime query operations (no free-form database code). The spec's eleven operations
+  * (Phase 9, K1). The allowlist is this code, never configuration or model output.
+  */
 sealed trait QueryOperation extends WireValue
 object QueryOperation extends WireEnum[QueryOperation]("QueryOperation") {
-  case object CoauthorLookup extends QueryOperation { val wire = "COAUTHOR_LOOKUP" }
-  case object TopCollaborators extends QueryOperation { val wire = "TOP_COLLABORATORS" }
+  case object ResearcherRanking extends QueryOperation { val wire = "RESEARCHER_RANKING" }
+  case object MaxTeamSize extends QueryOperation { val wire = "MAX_TEAM_SIZE" }
+  case object DirectCoauthors extends QueryOperation { val wire = "DIRECT_COAUTHORS" }
   case object ShortestPath extends QueryOperation { val wire = "SHORTEST_PATH" }
-  case object CommunityOf extends QueryOperation { val wire = "COMMUNITY_OF" }
-  case object BridgeResearchers extends QueryOperation { val wire = "BRIDGE_RESEARCHERS" }
-  case object MetricLookup extends QueryOperation { val wire = "METRIC_LOOKUP" }
-  case object ProfileSummary extends QueryOperation { val wire = "PROFILE_SUMMARY" }
+  case object ComponentLookup extends QueryOperation { val wire = "COMPONENT_LOOKUP" }
+  case object CommunityComparison extends QueryOperation { val wire = "COMMUNITY_COMPARISON" }
+  case object BridgeRanking extends QueryOperation { val wire = "BRIDGE_RANKING" }
+  case object TemporalComparison extends QueryOperation { val wire = "TEMPORAL_COMPARISON" }
+  case object TopicFilter extends QueryOperation { val wire = "TOPIC_FILTER" }
+  case object InstitutionFilter extends QueryOperation { val wire = "INSTITUTION_FILTER" }
+  case object SemanticExplanation extends QueryOperation { val wire = "SEMANTIC_EXPLANATION" }
 
   protected def members: List[QueryOperation] =
     List(
-      CoauthorLookup,
-      TopCollaborators,
+      ResearcherRanking,
+      MaxTeamSize,
+      DirectCoauthors,
       ShortestPath,
-      CommunityOf,
-      BridgeResearchers,
-      MetricLookup,
-      ProfileSummary
+      ComponentLookup,
+      CommunityComparison,
+      BridgeRanking,
+      TemporalComparison,
+      TopicFilter,
+      InstitutionFilter,
+      SemanticExplanation
     )
 }
 
-/** Claim verification status. */
-sealed trait VerificationStatus extends WireValue
+/** Claim verification status (Phase 9, K2): the spec's four verdicts. `strength` orders them from
+  * the strongest (VERIFIED, 3) to the weakest (CONFLICTING, 0): a conflicting claim contradicts the
+  * evidence, which is worse than a claim the evidence does not support. The answer-level status is
+  * the weakest status over the claims kept in the answer ([[VerificationStatus.weakestKept]]).
+  */
+sealed trait VerificationStatus extends WireValue {
+  def strength: Int
+}
 object VerificationStatus extends WireEnum[VerificationStatus]("VerificationStatus") {
-  case object Supported extends VerificationStatus { val wire = "SUPPORTED" }
-  case object Weakened extends VerificationStatus { val wire = "WEAKENED" }
-  case object Unsupported extends VerificationStatus { val wire = "UNSUPPORTED" }
-  case object Removed extends VerificationStatus { val wire = "REMOVED" }
+  case object Verified extends VerificationStatus {
+    val wire = "VERIFIED"
+    val strength = 3
+  }
+  case object PartiallySupported extends VerificationStatus {
+    val wire = "PARTIALLY_SUPPORTED"
+    val strength = 2
+  }
+  case object Unsupported extends VerificationStatus {
+    val wire = "UNSUPPORTED"
+    val strength = 1
+  }
+  case object Conflicting extends VerificationStatus {
+    val wire = "CONFLICTING"
+    val strength = 0
+  }
 
-  protected def members: List[VerificationStatus] = List(Supported, Weakened, Unsupported, Removed)
+  protected def members: List[VerificationStatus] =
+    List(Verified, PartiallySupported, Unsupported, Conflicting)
+
+  /** The weakest of the statuses, or None for an empty list. */
+  def weakest(statuses: List[VerificationStatus]): Option[VerificationStatus] =
+    if (statuses.isEmpty) None else Some(statuses.minBy(_.strength))
+
+  /** True when a claim with this status must cite at least one evidence ID. */
+  def requiresEvidence(s: VerificationStatus): Boolean = s == Verified || s == PartiallySupported
+
+  /** True when a claim with this status is kept in the answer text (H14, Q8): VERIFIED and
+    * PARTIALLY_SUPPORTED claims are kept, UNSUPPORTED and CONFLICTING claims are removed from the
+    * text but stay in the response's claim list with their own status.
+    */
+  def isKept(s: VerificationStatus): Boolean = s == Verified || s == PartiallySupported
+
+  /** The weakest status over the kept claims, or None when no claim is kept (H14). */
+  def weakestKept(statuses: List[VerificationStatus]): Option[VerificationStatus] =
+    weakest(statuses.filter(isKept))
+}
+
+/** The kind of a claim, which decides the typed fields it must carry (Phase 9, D2). */
+sealed trait ClaimType extends WireValue
+object ClaimType extends WireEnum[ClaimType]("ClaimType") {
+  case object IdentityClaim extends ClaimType { val wire = "IDENTITY" }
+  case object MetricClaim extends ClaimType { val wire = "METRIC" }
+  case object TeamSizeClaim extends ClaimType { val wire = "TEAM_SIZE" }
+  case object PathHopClaim extends ClaimType { val wire = "PATH_HOP" }
+  case object CommunityClaim extends ClaimType { val wire = "COMMUNITY" }
+  case object BridgeClaim extends ClaimType { val wire = "BRIDGE" }
+  case object PublicationClaim extends ClaimType { val wire = "PUBLICATION" }
+  case object WindowClaim extends ClaimType { val wire = "WINDOW" }
+  case object DescriptiveClaim extends ClaimType { val wire = "DESCRIPTIVE" }
+
+  protected def members: List[ClaimType] =
+    List(
+      IdentityClaim,
+      MetricClaim,
+      TeamSizeClaim,
+      PathHopClaim,
+      CommunityClaim,
+      BridgeClaim,
+      PublicationClaim,
+      WindowClaim,
+      DescriptiveClaim
+    )
+}
+
+/** Why an answer abstains (Phase 9, D3). */
+sealed trait AbstentionReason extends WireValue
+object AbstentionReason extends WireEnum[AbstentionReason]("AbstentionReason") {
+  case object NoValidPlan extends AbstentionReason { val wire = "NO_VALID_PLAN" }
+  case object AmbiguousResearcher extends AbstentionReason { val wire = "AMBIGUOUS_RESEARCHER" }
+  case object ResearcherNotFound extends AbstentionReason { val wire = "RESEARCHER_NOT_FOUND" }
+  case object InsufficientEvidence extends AbstentionReason { val wire = "INSUFFICIENT_EVIDENCE" }
+  case object TokenBudgetExceeded extends AbstentionReason { val wire = "TOKEN_BUDGET_EXCEEDED" }
+  case object ModelFailure extends AbstentionReason { val wire = "MODEL_FAILURE" }
+
+  protected def members: List[AbstentionReason] =
+    List(
+      NoValidPlan,
+      AmbiguousResearcher,
+      ResearcherNotFound,
+      InsufficientEvidence,
+      TokenBudgetExceeded,
+      ModelFailure
+    )
+}
+
+/** Why an evidence bundle was cut (Phase 9, D3): the configured limit that was reached. */
+sealed trait TruncationReason extends WireValue
+object TruncationReason extends WireEnum[TruncationReason]("TruncationReason") {
+  case object MaxEvidenceItems extends TruncationReason { val wire = "MAX_EVIDENCE_ITEMS" }
+  case object MaxContextChars extends TruncationReason { val wire = "MAX_CONTEXT_CHARS" }
+
+  protected def members: List[TruncationReason] = List(MaxEvidenceItems, MaxContextChars)
 }
 
 /** Graph node type. `wire` is the frozen Phase 3 to 6 string. `graphLabel` is the label of the

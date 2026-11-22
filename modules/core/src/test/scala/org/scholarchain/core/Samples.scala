@@ -45,7 +45,7 @@ object Samples {
   val EdgeId: String = StableIds.coauthorEdgeId(ResearcherA, ResearcherB, Window, PolicyVersion)
 
   val PlanId: String = StableIds.queryPlanId(
-    QueryOperation.CoauthorLookup,
+    QueryOperation.DirectCoauthors,
     "coauthor-lookup-v1",
     Some(Window),
     Map("researcherId" -> ResearcherA)
@@ -372,51 +372,168 @@ object Samples {
     prov("conf/x/Y20")
   )
 
-  val BundleId: String = StableIds.bundleId(PlanId, List(EvidenceId))
+  val BundleId: String = StableIds.bundleId(List(PlanId), List(EvidenceId))
+
+  val truncation: TruncationNote =
+    TruncationNote(List(TruncationReason.MaxEvidenceItems), Map("PATH" -> 2, "SEMANTIC" -> 5))
 
   val bundle: EvidenceBundle =
     EvidenceBundle(
       V,
       BundleId,
-      PlanId,
-      Window,
+      List(PlanId),
+      List(Window),
       MetricVersion,
       RunId,
       List(evidence),
+      Some(truncation),
       prov("conf/x/Y20")
     )
 
   val plan: QueryPlan = QueryPlan(
     V,
     PlanId,
-    QueryOperation.CoauthorLookup,
+    QueryOperation.DirectCoauthors,
     "coauthor-lookup-v1",
     Map("researcherId" -> ResearcherA),
     Some(Window),
     prov("query")
   )
 
-  val ClaimText: String = "J. Smith and A. Jones coauthored one work between 2020 and 2024."
-  val claim: AnswerClaim = AnswerClaim(
+  /** A claim with every typed field given explicitly (the ID is recomputed). */
+  def claimOf(
+      text: String,
+      claimType: ClaimType,
+      subjectIds: List[String] = Nil,
+      metricName: Option[String] = None,
+      window: Option[TimeWindow] = None,
+      value: Option[String] = None,
+      hopFrom: Option[String] = None,
+      hopTo: Option[String] = None,
+      workId: Option[String] = None,
+      evidenceIds: List[String] = List(EvidenceId),
+      status: VerificationStatus = VerificationStatus.Verified
+  ): AnswerClaim = AnswerClaim(
     V,
-    StableIds.claimId(ClaimText, List(EvidenceId)),
-    ClaimText,
-    List(EvidenceId),
-    VerificationStatus.Supported,
+    StableIds.claimId(
+      text,
+      claimType,
+      subjectIds,
+      metricName,
+      window,
+      value,
+      hopFrom,
+      hopTo,
+      workId,
+      evidenceIds
+    ),
+    text,
+    claimType,
+    subjectIds,
+    metricName,
+    window,
+    value,
+    hopFrom,
+    hopTo,
+    workId,
+    evidenceIds,
+    status,
     prov("query")
   )
 
-  val response: AnswerResponse = AnswerResponse(
+  val ClaimText: String = "J. Smith and A. Jones coauthored one work between 2020 and 2024."
+  val claim: AnswerClaim = claimOf(
+    ClaimText,
+    ClaimType.PublicationClaim,
+    subjectIds = List(ResearcherA, ResearcherB),
+    window = Some(Window),
+    workId = Some(WorkId)
+  )
+
+  val MetricClaimText: String = "J. Smith has 12 distinct coauthors between 2020 and 2024."
+  val metricClaim: AnswerClaim = claimOf(
+    MetricClaimText,
+    ClaimType.MetricClaim,
+    subjectIds = List(ResearcherA),
+    metricName = Some("C_r"),
+    window = Some(Window),
+    value = Some("12")
+  )
+
+  val AnswerText: String = "J. Smith and A. Jones coauthored one work between 2020 and 2024."
+
+  def responseOf(
+      planIds: List[String],
+      bundleId: String,
+      windows: List[TimeWindow],
+      answerText: String,
+      claims: List[AnswerClaim],
+      abstention: Option[Abstention]
+  ): AnswerResponse = AnswerResponse(
     V,
-    StableIds.responseId(PlanId, BundleId, List(claim.claimId)),
-    PlanId,
-    BundleId,
-    Window,
+    StableIds.responseId(
+      planIds,
+      bundleId,
+      answerText,
+      abstention.map(_.reason),
+      claims.map(_.claimId)
+    ),
+    planIds,
+    bundleId,
+    windows,
     MetricVersion,
     RunId,
-    List(claim),
+    answerText,
+    VerificationStatus.weakestKept(claims.map(_.status)),
+    claims,
+    abstention,
     prov("query")
   )
+
+  val response: AnswerResponse =
+    responseOf(List(PlanId), BundleId, List(Window), AnswerText, List(claim), None)
+
+  /** Two researchers with the same display name: A (a DBLP person) and B (an ORCID person). */
+  def researcherCandidate(
+      id: String,
+      name: String,
+      coauthorId: String,
+      coauthorName: String
+  ): ResearcherCandidate = ResearcherCandidate(
+    V,
+    id,
+    name,
+    if (id.startsWith("dblp:")) Some(id) else None,
+    if (id.startsWith("orcid:")) Some(id) else None,
+    List("Example University"),
+    Window,
+    List(CoauthorContext(coauthorId, coauthorName, 1)),
+    3,
+    Some(MatchPath.ExactId),
+    Some(2),
+    true,
+    None,
+    prov("query")
+  )
+
+  val candidates: List[ResearcherCandidate] =
+    List(
+      researcherCandidate(ResearcherA, "J. Smith", ResearcherB, "A. Jones"),
+      researcherCandidate(ResearcherB, "J. Smith", ResearcherA, "J. Smith")
+    )
+
+  val abstention: Abstention = Abstention(
+    V,
+    AbstentionReason.AmbiguousResearcher,
+    "The name J. Smith matches two researchers.",
+    candidates,
+    prov("query")
+  )
+
+  /** An abstaining answer with no plan and no evidence (an ambiguous name). */
+  val EmptyBundleId: String = StableIds.bundleId(Nil, Nil)
+  val abstainingResponse: AnswerResponse =
+    responseOf(Nil, EmptyBundleId, Nil, abstention.message, Nil, Some(abstention))
 
   val manifest: RunManifest = RunManifest(
     V,

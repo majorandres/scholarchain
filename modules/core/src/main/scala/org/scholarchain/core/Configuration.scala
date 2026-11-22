@@ -171,6 +171,15 @@ final case class BridgeConfig(topK: Int, minEdgeWeight: Double, maxPathLength: I
 final case class CommunityConfig(resolution: Double, maxIterations: Int, randomSeed: Long)
 final case class AlgorithmConfig(bridge: BridgeConfig, community: CommunityConfig)
 
+/** LLM settings. `maxOutputTokens` and `adjudicationEffort` belong to entity resolution. The
+  * runtime workflow (Phase 9, K5) uses:
+  *   - synthesisModelId: the model of both runtime stages (planner and answer synthesis);
+  *   - plannerEffort, synthesisEffort: the `output_config.effort` of each stage;
+  *   - maxStructuredRetries: retries of malformed or schema-invalid structured output. 0 is allowed
+  *     and means no retry; the default is 1;
+  *   - maxTokensPerQuery: the token budget of one question;
+  *   - runtimeMaxOutputTokens: the output-token limit of one runtime call.
+  */
 final case class LlmConfig(
     provider: LlmProvider,
     synthesisModelId: String,
@@ -179,7 +188,12 @@ final case class LlmConfig(
     maxOutputTokens: Int,
     maxTokensPerRun: Long,
     maxConcurrency: Int,
-    anthropicSecretId: Option[String]
+    anthropicSecretId: Option[String],
+    plannerEffort: String,
+    synthesisEffort: String,
+    maxStructuredRetries: Int,
+    maxTokensPerQuery: Int,
+    runtimeMaxOutputTokens: Int
 )
 
 object LlmConfig {
@@ -241,7 +255,54 @@ object EmbeddingConfig {
   */
 final case class SemanticContextConfig(maxChars: Int)
 
-final case class RagConfig(semanticContext: SemanticContextConfig)
+/** Runtime limits (Phase 9, Q5, Q7, K5). All positive.
+  *   - maxCandidates: researcher candidates listed when a name is ambiguous;
+  *   - maxResults: rows returned by one ranking or lookup template (the `LIMIT`);
+  *   - graphTimeoutMs: timeout of one graph query, in milliseconds;
+  *   - maxEvidenceItems, maxContextChars: bounds of one evidence bundle;
+  *   - maxOperations: plans (one operation each) of one question.
+  * The path depth is `algorithms.bridge.maxPathLength`.
+  */
+final case class RagLimitsConfig(
+    maxCandidates: Int,
+    maxResults: Int,
+    graphTimeoutMs: Int,
+    maxEvidenceItems: Int,
+    maxContextChars: Int,
+    maxOperations: Int
+)
+
+/** `bridgeMetric` is the per-window `Researcher` property stem that ranks bridge researchers.
+  * PROVISIONAL (Phase 9, D6): one of [[RagRankingConfig.AllowedBridgeMetrics]], to be confirmed by
+  * the human.
+  */
+final case class RagRankingConfig(bridgeMetric: String)
+
+object RagRankingConfig {
+
+  /** The three bridge measures Phase 6 computed (property stems in the Phase 7 export). */
+  val AllowedBridgeMetrics: List[String] =
+    List("crossCommunityDegree", "externalCommunitiesTouched", "participationCoefficient")
+}
+
+/** Runtime workflow options (Phase 9, H3 and D21).
+  *   - maxQuestionChars: a longer question abstains (NO_VALID_PLAN); positive;
+  *   - sessionTtlSeconds: how long the `QuerySessions` entry of a question lives; positive;
+  *   - restrictSemanticToRun: search only vectors of the served run. Parsed strictly: only the
+  *     words `true` and `false` are accepted.
+  */
+final case class RagRuntimeConfig(
+    maxQuestionChars: Int,
+    sessionTtlSeconds: Long,
+    restrictSemanticToRun: Boolean
+)
+
+final case class RagConfig(
+    semanticContext: SemanticContextConfig,
+    limits: RagLimitsConfig,
+    ranking: RagRankingConfig,
+    runtime: RagRuntimeConfig
+)
 
 final case class DatasetCap(maxRecords: Long, maxBytes: Long)
 
@@ -509,6 +570,15 @@ object ConfigLoader {
   private def opt(c: Config, path: String): Option[String] =
     if (c.hasPath(path)) Some(c.getString(path)) else None
 
+  /** Only the words `true` and `false` (Typesafe's getBoolean also takes yes, no, on, off). */
+  private def strictBoolean(c: Config, path: String): Boolean =
+    c.getString(path) match {
+      case "true"  => true
+      case "false" => false
+      case other   =>
+        throw new IllegalArgumentException(path + " must be true or false, was '" + other + "'")
+    }
+
   private def provider[T <: WireValue](e: WireEnum[T], c: Config, path: String): T = {
     val s = c.getString(path)
     e.fromWire(s)
@@ -633,7 +703,12 @@ object ConfigLoader {
           c.getInt("llm.maxOutputTokens"),
           c.getLong("llm.maxTokensPerRun"),
           c.getInt("llm.maxConcurrency"),
-          opt(c, "llm.anthropicSecretId")
+          opt(c, "llm.anthropicSecretId"),
+          c.getString("llm.plannerEffort"),
+          c.getString("llm.synthesisEffort"),
+          c.getInt("llm.maxStructuredRetries"),
+          c.getInt("llm.maxTokensPerQuery"),
+          c.getInt("llm.runtimeMaxOutputTokens")
         ),
         embedding = EmbeddingConfig(
           provider(EmbeddingProvider, c, "embedding.provider"),
@@ -652,7 +727,23 @@ object ConfigLoader {
           c.getInt("embedding.requestTimeoutSeconds"),
           c.getInt("embedding.maxConsecutiveFailures")
         ),
-        rag = RagConfig(SemanticContextConfig(c.getInt("rag.semanticContext.maxChars"))),
+        rag = RagConfig(
+          SemanticContextConfig(c.getInt("rag.semanticContext.maxChars")),
+          RagLimitsConfig(
+            c.getInt("rag.limits.maxCandidates"),
+            c.getInt("rag.limits.maxResults"),
+            c.getInt("rag.limits.graphTimeoutMs"),
+            c.getInt("rag.limits.maxEvidenceItems"),
+            c.getInt("rag.limits.maxContextChars"),
+            c.getInt("rag.limits.maxOperations")
+          ),
+          RagRankingConfig(c.getString("rag.ranking.bridgeMetric")),
+          RagRuntimeConfig(
+            c.getInt("rag.runtime.maxQuestionChars"),
+            c.getLong("rag.runtime.sessionTtlSeconds"),
+            strictBoolean(c, "rag.runtime.restrictSemanticToRun")
+          )
+        ),
         datasets = DatasetsConfig(caps),
         hadoop = HadoopConfig(
           c.getInt("hadoop.maxTeamSize"),
@@ -821,6 +912,21 @@ object ConfigLoader {
           "llm.adjudicationEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
             ", was " + c.llm.adjudicationEffort
         ),
+      if (LlmConfig.AllowedEfforts.contains(c.llm.plannerEffort)) Nil
+      else
+        List(
+          "llm.plannerEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
+            ", was " + c.llm.plannerEffort
+        ),
+      if (LlmConfig.AllowedEfforts.contains(c.llm.synthesisEffort)) Nil
+      else
+        List(
+          "llm.synthesisEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
+            ", was " + c.llm.synthesisEffort
+        ),
+      Checks.nonNegative("llm.maxStructuredRetries", c.llm.maxStructuredRetries),
+      Checks.positive("llm.maxTokensPerQuery", c.llm.maxTokensPerQuery),
+      Checks.positive("llm.runtimeMaxOutputTokens", c.llm.runtimeMaxOutputTokens),
       Checks.positive("llm.maxOutputTokens", c.llm.maxOutputTokens),
       Checks.positive("llm.maxConcurrency", c.llm.maxConcurrency),
       if (c.llm.maxTokensPerRun > 0) Nil else List("llm.maxTokensPerRun must be > 0"),
@@ -864,6 +970,25 @@ object ConfigLoader {
             c.embedding.chunkOverlapTokens + " with maxChunkTokens " + c.embedding.maxChunkTokens
         ),
       Checks.positive("rag.semanticContext.maxChars", c.rag.semanticContext.maxChars),
+      Checks.positive("rag.limits.maxCandidates", c.rag.limits.maxCandidates),
+      Checks.positive("rag.limits.maxResults", c.rag.limits.maxResults),
+      Checks.positive("rag.limits.graphTimeoutMs", c.rag.limits.graphTimeoutMs),
+      Checks.positive("rag.limits.maxEvidenceItems", c.rag.limits.maxEvidenceItems),
+      Checks.positive("rag.limits.maxContextChars", c.rag.limits.maxContextChars),
+      Checks.positive("rag.limits.maxOperations", c.rag.limits.maxOperations),
+      Checks.positive("rag.runtime.maxQuestionChars", c.rag.runtime.maxQuestionChars),
+      if (c.rag.runtime.sessionTtlSeconds > 0L) Nil
+      else
+        List(
+          "rag.runtime.sessionTtlSeconds must be positive, was " + c.rag.runtime.sessionTtlSeconds
+        ),
+      if (RagRankingConfig.AllowedBridgeMetrics.contains(c.rag.ranking.bridgeMetric)) Nil
+      else
+        List(
+          "rag.ranking.bridgeMetric must be one of " +
+            RagRankingConfig.AllowedBridgeMetrics.mkString(", ") + ", was " +
+            c.rag.ranking.bridgeMetric
+        ),
       if (
         c.embedding.provider == EmbeddingProvider.VoyageEmbedding && c.embedding.voyageSecretId.isEmpty
       )

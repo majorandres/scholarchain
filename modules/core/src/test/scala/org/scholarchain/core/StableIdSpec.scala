@@ -7,6 +7,20 @@ import Samples._
   */
 class StableIdSpec extends munit.FunSuite {
 
+  private def descriptiveClaimId(text: String, evidenceIds: List[String]): String =
+    StableIds.claimId(
+      text,
+      ClaimType.DescriptiveClaim,
+      Nil,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      evidenceIds
+    )
+
   test("coauthor edge ID is pinned (sc-edge)") {
     assertEquals(
       StableIds.coauthorEdgeId(
@@ -87,22 +101,37 @@ class StableIdSpec extends munit.FunSuite {
     )
   }
 
+  test("Phase 9: the typed-claim, empty-bundle and abstention IDs are pinned") {
+    assertEquals(
+      metricClaim.claimId,
+      "sc-claim:v1:9dbaf36283908269cc699bd30c7bfff9759866517516e50f910074d9bba51987"
+    )
+    assertEquals(
+      EmptyBundleId,
+      "sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0"
+    )
+    assertEquals(
+      abstainingResponse.responseId,
+      "sc-response:v1:7f2a5d85b25553195fa39685f9a52ae0d13f0c0456980fbb2180e26038a987b7"
+    )
+  }
+
   test("plan, bundle, claim, response, candidate, decision, mention IDs are pinned") {
     assertEquals(
       PlanId,
-      "sc-plan:v1:99457459720765242b8d4ae2008591dc4f09060a830fa0dbaada763dd2de6973"
+      "sc-plan:v1:12a5bdc6431be61a3170808073eda01d40d9008541b8e2775c3832deac281953"
     )
     assertEquals(
       BundleId,
-      "sc-bundle:v1:0ba32dfb1e9cd947239b493c4b962d2cddd7896fd68e2e9c7c2837bb1cac9b72"
+      "sc-bundle:v1:7fc4015832d7da3b03d20957da77903c60d0e4bca0af2eb0665ced18a11e1851"
     )
     assertEquals(
       claim.claimId,
-      "sc-claim:v1:064ddad5dd2802d424aeecfc51f3c17f4350b3623399b64ceed2e828b90e9c63"
+      "sc-claim:v1:30c684d61c4b824ca45340929c3054929f653ad81327d5e66d61d85bd08f04bf"
     )
     assertEquals(
       response.responseId,
-      "sc-response:v1:74d04865c7530c5ac54681c0e6ed331bd91c27545764b36c627f3ca09aafd7e2"
+      "sc-response:v1:f5043b3ebbc0addf7e78d55ab0e97399b20cc2bfea812588cc9d24d663e70178"
     )
     assertEquals(
       candidate.candidateId,
@@ -226,7 +255,7 @@ class StableIdSpec extends munit.FunSuite {
         ),
       EvidenceId
     )
-    assertEquals(StableIds.bundleId(PlanId, List(EvidenceId, EvidenceId)), BundleId)
+    assertEquals(StableIds.bundleId(List(PlanId), List(EvidenceId, EvidenceId)), BundleId)
   }
 
   test(
@@ -392,8 +421,8 @@ class StableIdSpec extends munit.FunSuite {
       StableIds.mentionId(SourceType.Dblp, Snapshot, decomposed, 0)
     )
     assertEquals(
-      StableIds.claimId(composed, Nil),
-      StableIds.claimId(decomposed, Nil)
+      descriptiveClaimId(composed, Nil),
+      descriptiveClaimId(decomposed, Nil)
     )
   }
 
@@ -413,7 +442,7 @@ class StableIdSpec extends munit.FunSuite {
 
   test("query plan parameters are encoded as key then value parts (finding 9)") {
     def plan(m: Map[String, String]) =
-      StableIds.queryPlanId(QueryOperation.CoauthorLookup, "t", None, m)
+      StableIds.queryPlanId(QueryOperation.DirectCoauthors, "t", None, m)
     assertNotEquals(plan(Map("a=b" -> "c")), plan(Map("a" -> "b=c")))
     assertEquals(
       plan(Map("b" -> "2", "a" -> "1")),
@@ -476,16 +505,16 @@ class StableIdSpec extends munit.FunSuite {
     assertEquals(ByteOrder.sortedDistinct(List(b, decomposed, composed)), List(b, composed))
     // the other list-valued IDs
     assertEquals(
-      StableIds.bundleId(PlanId, List(b, decomposed)),
-      StableIds.bundleId(PlanId, List(b, composed))
+      StableIds.bundleId(List(PlanId), List(b, decomposed)),
+      StableIds.bundleId(List(PlanId), List(b, composed))
     )
     assertEquals(
-      StableIds.claimId("c", List(b, decomposed)),
-      StableIds.claimId("c", List(b, composed))
+      descriptiveClaimId("c", List(b, decomposed)),
+      descriptiveClaimId("c", List(b, composed))
     )
     assertEquals(
-      StableIds.responseId(PlanId, BundleId, List(b, decomposed)),
-      StableIds.responseId(PlanId, BundleId, List(b, composed))
+      StableIds.responseId(List(PlanId), BundleId, "t", None, List(b, decomposed)),
+      StableIds.responseId(List(PlanId), BundleId, "t", None, List(b, composed))
     )
     assertEquals(
       StableIds.graphEdgeId(
@@ -509,7 +538,7 @@ class StableIdSpec extends munit.FunSuite {
     )
     // plan parameter keys and values: map-key sorting happens after NFC
     def plan(m: Map[String, String]) =
-      StableIds.queryPlanId(QueryOperation.CoauthorLookup, "t", None, m)
+      StableIds.queryPlanId(QueryOperation.DirectCoauthors, "t", None, m)
     assertEquals(
       plan(Map("b" -> "1", "a\u0301" -> "2")),
       plan(Map("b" -> "1", "\u00e1" -> "2"))

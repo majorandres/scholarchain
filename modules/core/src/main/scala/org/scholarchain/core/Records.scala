@@ -592,14 +592,47 @@ object EvidenceItem {
   }
 }
 
+/** What a bounded bundle dropped (Phase 9, D3). `reasons` are the limits that were reached (at
+  * least one). `droppedByType` maps an [[EvidenceType]] wire string to the number of items of that
+  * type that were dropped (each count at least 1).
+  */
+final case class TruncationNote(
+    reasons: List[TruncationReason],
+    droppedByType: Map[String, Int]
+)
+
+object TruncationNote {
+  implicit val rw: ReadWriter[TruncationNote] = macroRW
+  implicit val validator: Validator[TruncationNote] = new Validator[TruncationNote] {
+    def validate(r: TruncationNote): List[String] = Checks.all(
+      if (r.reasons.isEmpty) List("truncation.reasons must not be empty") else Nil,
+      Checks.unique("truncation.reasons", r.reasons.map(_.wire)),
+      if (r.droppedByType.isEmpty) List("truncation.droppedByType must not be empty") else Nil,
+      r.droppedByType.toList.sortBy(_._1).flatMap { case (k, n) =>
+        (if (EvidenceType.fromWire(k).isDefined) Nil
+         else List("truncation.droppedByType has unknown evidence type " + k)) ++
+          (if (n >= 1) Nil
+           else List("truncation.droppedByType." + k + " must be >= 1, was " + n))
+      }
+    )
+  }
+}
+
+/** A bounded evidence bundle for one question (Phase 9, D1 and D3). `planIds` are the ordered plan
+  * IDs of the question (empty when no valid plan exists). `windows` are the time windows the plans
+  * span (two for a temporal comparison; empty when there is no plan). Each item keeps its own
+  * window. `metricVersion` and `runId` are single: one served run. `truncation` says what a bounded
+  * bundle dropped, or is absent when nothing was dropped.
+  */
 final case class EvidenceBundle(
     schemaVersion: Int,
     bundleId: String,
-    planId: String,
-    window: TimeWindow,
+    planIds: List[String],
+    windows: List[TimeWindow],
     metricVersion: String,
     runId: String,
     items: List[EvidenceItem],
+    truncation: Option[TruncationNote],
     provenance: Provenance
 )
 
@@ -609,18 +642,20 @@ object EvidenceBundle {
     def validate(r: EvidenceBundle): List[String] = Checks.all(
       Checks.schema(r.schemaVersion),
       Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
-      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
+      Checks.idsCheck("planIds", r.planIds, Ids.isHashed("sc-plan", _)),
+      Checks.unique("planIds", r.planIds),
       Checks.recomputed(
         "bundleId",
         r.bundleId,
-        StableIds.bundleId(r.planId, r.items.map(_.evidenceId))
+        StableIds.bundleId(r.planIds, r.items.map(_.evidenceId))
       ),
-      Checks.nested("window", r.window),
+      Checks.each("windows", r.windows),
       Checks.nonEmpty("metricVersion", r.metricVersion),
       Checks.idCheck("runId", r.runId, Ids.isRunId),
       if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
       Checks.unique("items.evidenceId", r.items.map(_.evidenceId)),
       Checks.each("items", r.items),
+      r.truncation.toList.flatMap(t => Checks.nested("truncation", t)),
       Checks.nested("provenance", r.provenance)
     )
   }
@@ -655,11 +690,77 @@ object QueryPlan {
   }
 }
 
-/** One claim in an answer. A SUPPORTED or WEAKENED claim cites at least one evidence ID. */
+/** Numeric claim values (Phase 9, D2). A claim's `value` is a plain decimal literal such as `12`,
+  * `-3` or `0.4285714285714286`: no exponent, no sign other than a leading minus, no separators.
+  * Integer counts and doubles both go through [[BigDecimal]], so `12` equals `12.0` and a double
+  * written with [[ClaimValues.fromDouble]] compares exactly with the stored double. The verifier
+  * compares a claimed value with the cited record's value exactly ([[equalExact]]), or at the
+  * record's stated precision in decimal places ([[equalAtPrecision]]).
+  */
+object ClaimValues {
+
+  private val Plain = "^-?[0-9]+(\\.[0-9]+)?$"
+  val MaxLength: Int = 40
+
+  def isValid(s: String): Boolean = s != null && s.length <= MaxLength && s.matches(Plain)
+
+  def parse(s: String): Option[java.math.BigDecimal] =
+    if (isValid(s)) Some(new java.math.BigDecimal(s)) else None
+
+  def fromLong(n: Long): String = java.lang.Long.toString(n)
+
+  /** The shortest decimal literal that reads back as the same double. Throws for NaN or infinity.
+    */
+  def fromDouble(d: Double): String = {
+    if (d.isNaN || d.isInfinity)
+      throw new IllegalArgumentException("a claim value must be finite, was " + d)
+    new java.math.BigDecimal(java.lang.Double.toString(d)).toPlainString
+  }
+
+  /** True when both are valid and numerically equal (`12` equals `12.0`). */
+  def equalExact(claimed: String, recorded: String): Boolean =
+    (parse(claimed), parse(recorded)) match {
+      case (Some(a), Some(b)) => a.compareTo(b) == 0
+      case _                  => false
+    }
+
+  /** True when both are valid and equal after rounding to `decimals` places (half up). Use it when
+    * the cited record states a rounded value, for example `0.4286` with 4 decimals.
+    */
+  def equalAtPrecision(claimed: String, recorded: String, decimals: Int): Boolean =
+    decimals >= 0 && ((parse(claimed), parse(recorded)) match {
+      case (Some(a), Some(b)) =>
+        a.setScale(decimals, java.math.RoundingMode.HALF_UP)
+          .compareTo(b.setScale(decimals, java.math.RoundingMode.HALF_UP)) == 0
+      case _ => false
+    })
+}
+
+/** One claim in an answer (Phase 9, D2). Besides the text it carries the typed fields the verifier
+  * compares with the cited evidence. Which fields a claim type needs:
+  *   - IDENTITY: `subjectIds`;
+  *   - METRIC and BRIDGE: `subjectIds`, `metricName`, `window`, `value`;
+  *   - TEAM_SIZE: `subjectIds`, `window`, `value`;
+  *   - PATH_HOP: `hopFrom` and `hopTo` (two different researcher IDs);
+  *   - COMMUNITY: `subjectIds`, `metricName`, `window` (`value` optional);
+  *   - PUBLICATION: `workId`;
+  *   - WINDOW: `window`;
+  *   - DESCRIPTIVE: none.
+  * Any typed field that is present must be well formed, whatever the claim type. A VERIFIED or
+  * PARTIALLY_SUPPORTED claim cites at least one evidence ID.
+  */
 final case class AnswerClaim(
     schemaVersion: Int,
     claimId: String,
     text: String,
+    claimType: ClaimType,
+    subjectIds: List[String],
+    metricName: Option[String],
+    window: Option[TimeWindow],
+    value: Option[String],
+    hopFrom: Option[String],
+    hopTo: Option[String],
+    workId: Option[String],
     evidenceIds: List[String],
     status: VerificationStatus,
     provenance: Provenance
@@ -668,32 +769,188 @@ final case class AnswerClaim(
 object AnswerClaim {
   implicit val rw: ReadWriter[AnswerClaim] = macroRW
   implicit val validator: Validator[AnswerClaim] = new Validator[AnswerClaim] {
+
+    private def need(present: Boolean, claimType: ClaimType, field: String): List[String] =
+      if (present) Nil else List("a " + claimType.wire + " claim needs " + field)
+
+    private def typeRules(r: AnswerClaim): List[String] = {
+      val t = r.claimType
+      val subjects = need(r.subjectIds.nonEmpty, t, "subjectIds")
+      val metric = need(r.metricName.isDefined, t, "metricName")
+      val window = need(r.window.isDefined, t, "window")
+      val value = need(r.value.isDefined, t, "value")
+      t match {
+        case ClaimType.IdentityClaim => subjects
+        case ClaimType.MetricClaim   => Checks.all(subjects, metric, window, value)
+        case ClaimType.BridgeClaim   => Checks.all(subjects, metric, window, value)
+        case ClaimType.TeamSizeClaim => Checks.all(subjects, window, value)
+        case ClaimType.PathHopClaim  =>
+          Checks.all(
+            need(r.hopFrom.isDefined, t, "hopFrom"),
+            need(r.hopTo.isDefined, t, "hopTo"),
+            if (r.hopFrom.isDefined && r.hopFrom == r.hopTo) List("hopFrom and hopTo must differ")
+            else Nil
+          )
+        case ClaimType.CommunityClaim   => Checks.all(subjects, metric, window)
+        case ClaimType.PublicationClaim => need(r.workId.isDefined, t, "workId")
+        case ClaimType.WindowClaim      => window
+        case ClaimType.DescriptiveClaim => Nil
+      }
+    }
+
     def validate(r: AnswerClaim): List[String] = Checks.all(
       Checks.schema(r.schemaVersion),
       Checks.idCheck("claimId", r.claimId, Ids.isHashed("sc-claim", _)),
-      Checks.recomputed("claimId", r.claimId, StableIds.claimId(r.text, r.evidenceIds)),
+      Checks.recomputed(
+        "claimId",
+        r.claimId,
+        StableIds.claimId(
+          r.text,
+          r.claimType,
+          r.subjectIds,
+          r.metricName,
+          r.window,
+          r.value,
+          r.hopFrom,
+          r.hopTo,
+          r.workId,
+          r.evidenceIds
+        )
+      ),
       Checks.nonEmpty("text", r.text),
+      Checks.idsCheck("subjectIds", r.subjectIds, Ids.isAnyNodeId),
+      r.metricName.toList.flatMap(m => Checks.nonEmpty("metricName", m)),
+      r.window.toList.flatMap(w => Checks.nested("window", w)),
+      r.value.toList.flatMap(v =>
+        if (ClaimValues.isValid(v)) Nil else List("value must be a plain decimal literal, was " + v)
+      ),
+      r.hopFrom.toList.flatMap(h => Checks.idCheck("hopFrom", h, Ids.isResearcherId)),
+      r.hopTo.toList.flatMap(h => Checks.idCheck("hopTo", h, Ids.isResearcherId)),
+      r.workId.toList.flatMap(w => Checks.idCheck("workId", w, Ids.isWorkId)),
+      typeRules(r),
       Checks.idsCheck("evidenceIds", r.evidenceIds, Ids.isEvidenceId),
-      if (
-        (r.status == VerificationStatus.Supported || r.status == VerificationStatus.Weakened) &&
-        r.evidenceIds.isEmpty
-      ) List("a " + r.status.wire + " claim must cite at least one evidence ID")
+      if (VerificationStatus.requiresEvidence(r.status) && r.evidenceIds.isEmpty)
+        List("a " + r.status.wire + " claim must cite at least one evidence ID")
       else Nil,
       Checks.nested("provenance", r.provenance)
     )
   }
 }
 
-/** The runtime answer. Reports its time window, metric version and run ID. */
+/** A coauthor shown with a candidate: the coauthor's ID and name, and the number of works the two
+  * share in the candidate's window.
+  */
+final case class CoauthorContext(researcherId: String, displayName: String, sharedWorkCount: Int)
+
+object CoauthorContext {
+  implicit val rw: ReadWriter[CoauthorContext] = macroRW
+  implicit val validator: Validator[CoauthorContext] = new Validator[CoauthorContext] {
+    def validate(r: CoauthorContext): List[String] = Checks.all(
+      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
+      Checks.nonEmpty("displayName", r.displayName),
+      Checks.nonNegative("sharedWorkCount", r.sharedWorkCount)
+    )
+  }
+}
+
+/** One researcher the resolver found for a name (Phase 9, D3, Q4), shown when the answer abstains
+  * because the name is ambiguous. `window` is the window of `topCoauthors` and `publicationCount`.
+  * The entity-resolution status is `matchPath`, `clusterSize` and `resolved` as the graph stores
+  * them; no numeric confidence is stored, so `confidence` is absent unless a source states one.
+  */
+final case class ResearcherCandidate(
+    schemaVersion: Int,
+    researcherId: String,
+    displayName: String,
+    dblpKey: Option[String],
+    orcid: Option[String],
+    affiliations: List[String],
+    window: TimeWindow,
+    topCoauthors: List[CoauthorContext],
+    publicationCount: Int,
+    matchPath: Option[MatchPath],
+    clusterSize: Option[Int],
+    resolved: Boolean,
+    confidence: Option[Double],
+    provenance: Provenance
+)
+
+object ResearcherCandidate {
+  implicit val rw: ReadWriter[ResearcherCandidate] = macroRW
+  implicit val validator: Validator[ResearcherCandidate] = new Validator[ResearcherCandidate] {
+    def validate(r: ResearcherCandidate): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.idCheck("researcherId", r.researcherId, Ids.isResearcherId),
+      Checks.nonEmpty("displayName", r.displayName),
+      r.dblpKey.toList.flatMap(k => Checks.idCheck("dblpKey", k, Ids.isDblpResearcher)),
+      r.orcid.toList.flatMap(o => Checks.idCheck("orcid", o, Ids.isOrcid)),
+      r.affiliations.flatMap(a => Checks.nonEmpty("affiliations", a)),
+      Checks.nested("window", r.window),
+      Checks.each("topCoauthors", r.topCoauthors),
+      Checks.nonNegative("publicationCount", r.publicationCount),
+      r.clusterSize.toList.flatMap(n => Checks.positive("clusterSize", n)),
+      r.confidence.toList.flatMap(c => Checks.unit("confidence", c)),
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** An abstention (Phase 9, D3): why the answer gives no analysis, a message, and the candidates for
+  * an ambiguous name. AMBIGUOUS_RESEARCHER lists at least two distinct candidates.
+  * RESEARCHER_NOT_FOUND lists none.
+  */
+final case class Abstention(
+    schemaVersion: Int,
+    reason: AbstentionReason,
+    message: String,
+    candidates: List[ResearcherCandidate],
+    provenance: Provenance
+)
+
+object Abstention {
+  implicit val rw: ReadWriter[Abstention] = macroRW
+  implicit val validator: Validator[Abstention] = new Validator[Abstention] {
+    def validate(r: Abstention): List[String] = Checks.all(
+      Checks.schema(r.schemaVersion),
+      Checks.nonEmpty("message", r.message),
+      Checks.each("candidates", r.candidates),
+      Checks.unique("candidates.researcherId", r.candidates.map(_.researcherId)),
+      if (r.reason == AbstentionReason.AmbiguousResearcher && r.candidates.size < 2)
+        List("an AMBIGUOUS_RESEARCHER abstention must list at least two candidates")
+      else Nil,
+      if (r.reason == AbstentionReason.ResearcherNotFound && r.candidates.nonEmpty)
+        List("a RESEARCHER_NOT_FOUND abstention must list no candidates")
+      else Nil,
+      Checks.nested("provenance", r.provenance)
+    )
+  }
+}
+
+/** The runtime answer (Phase 9, D1 and D3). Reports its time windows, metric version and run ID.
+  *   - `planIds` are the ordered plan IDs of the question and `windows` the windows they span; both
+  *     are empty for an abstention with no valid plan.
+  *   - `answerText` is the final text (for an abstention, the abstention message).
+  *   - `claims` lists every claim the model made, each with its own status. Claims removed from the
+  *     answer text (UNSUPPORTED and CONFLICTING, Q8) stay in the list; nothing is dropped.
+  *   - `answerStatus` is the weakest status over the claims kept in the answer (those for which
+  *     [[VerificationStatus.isKept]] holds: VERIFIED and PARTIALLY_SUPPORTED), and is absent
+  *     exactly when no claim is kept (H14). It describes the answer the client receives; a removed
+  *     claim does not lower it.
+  *   - `abstention` is present exactly when the answer abstains. An answer that does not abstain
+  *     has at least one plan, one window and one claim.
+  */
 final case class AnswerResponse(
     schemaVersion: Int,
     responseId: String,
-    planId: String,
+    planIds: List[String],
     bundleId: String,
-    window: TimeWindow,
+    windows: List[TimeWindow],
     metricVersion: String,
     runId: String,
+    answerText: String,
+    answerStatus: Option[VerificationStatus],
     claims: List[AnswerClaim],
+    abstention: Option[Abstention],
     provenance: Provenance
 )
 
@@ -703,18 +960,43 @@ object AnswerResponse {
     def validate(r: AnswerResponse): List[String] = Checks.all(
       Checks.schema(r.schemaVersion),
       Checks.idCheck("responseId", r.responseId, Ids.isHashed("sc-response", _)),
-      Checks.idCheck("planId", r.planId, Ids.isHashed("sc-plan", _)),
+      Checks.idsCheck("planIds", r.planIds, Ids.isHashed("sc-plan", _)),
+      Checks.unique("planIds", r.planIds),
       Checks.idCheck("bundleId", r.bundleId, Ids.isHashed("sc-bundle", _)),
       Checks.recomputed(
         "responseId",
         r.responseId,
-        StableIds.responseId(r.planId, r.bundleId, r.claims.map(_.claimId))
+        StableIds.responseId(
+          r.planIds,
+          r.bundleId,
+          r.answerText,
+          r.abstention.map(_.reason),
+          r.claims.map(_.claimId)
+        )
       ),
-      Checks.nested("window", r.window),
+      Checks.each("windows", r.windows),
       Checks.nonEmpty("metricVersion", r.metricVersion),
       Checks.idCheck("runId", r.runId, Ids.isRunId),
       if (r.runId == r.provenance.runId) Nil else List("runId must equal provenance.runId"),
+      Checks.nonEmpty("answerText", r.answerText),
       Checks.each("claims", r.claims),
+      if (r.answerStatus == VerificationStatus.weakestKept(r.claims.map(_.status))) Nil
+      else
+        List(
+          "answerStatus must be the weakest status over the kept claims " +
+            "(VERIFIED or PARTIALLY_SUPPORTED), and absent when no claim is kept"
+        ),
+      r.abstention.toList.flatMap(a => Checks.nested("abstention", a)),
+      if (r.abstention.isEmpty) {
+        Checks.all(
+          if (r.planIds.isEmpty) List("an answer that does not abstain needs at least one plan")
+          else Nil,
+          if (r.windows.isEmpty) List("an answer that does not abstain needs at least one window")
+          else Nil,
+          if (r.claims.isEmpty) List("an answer that does not abstain needs at least one claim")
+          else Nil
+        )
+      } else Nil,
       Checks.nested("provenance", r.provenance)
     )
   }

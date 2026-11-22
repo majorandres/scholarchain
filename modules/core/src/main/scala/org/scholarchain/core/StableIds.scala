@@ -454,18 +454,71 @@ object StableIds {
           .flatMap { case (k, v) => List(k, v) }
     )
 
-  /** Evidence bundle ID. parts = plan ID, then sorted evidence IDs. Prefix `sc-bundle`. */
-  def bundleId(planId: String, evidenceIds: List[String]): String =
-    Hashing.hashedId("sc-bundle", planId :: ByteOrder.sortedDistinct(evidenceIds))
-
-  /** Claim ID. parts = NFC claim text, then sorted evidence IDs. Prefix `sc-claim`. */
-  def claimId(text: String, evidenceIds: List[String]): String =
-    Hashing.hashedId("sc-claim", text :: ByteOrder.sortedDistinct(evidenceIds))
-
-  /** Answer response ID. parts = plan ID, bundle ID, then sorted claim IDs. Prefix `sc-response`.
+  /** Evidence bundle ID (ID formula changed in Phase 9, D1). parts = the number of plan IDs, the
+    * plan IDs in their given order (the order is part of the answer), then the evidence IDs sorted
+    * by byte order and de-duplicated. The plan list may be empty (an abstaining answer with no
+    * valid plan). Prefix `sc-bundle`.
     */
-  def responseId(planId: String, bundleId: String, claimIds: List[String]): String =
-    Hashing.hashedId("sc-response", planId :: bundleId :: ByteOrder.sortedDistinct(claimIds))
+  def bundleId(planIds: List[String], evidenceIds: List[String]): String =
+    Hashing.hashedId(
+      "sc-bundle",
+      planIds.size.toString :: planIds ++ ByteOrder.sortedDistinct(evidenceIds)
+    )
+
+  /** Claim ID (ID formula changed in Phase 9, D2). parts = NFC claim text, claim type wire, window
+    * key or "", metric name or "", value or "", hop start or "", hop end or "", work ID or "", the
+    * number of subject IDs, the subject IDs sorted by byte order and de-duplicated, then the
+    * evidence IDs sorted by byte order and de-duplicated. The subject count separates the two
+    * lists. Prefix `sc-claim`.
+    */
+  def claimId(
+      text: String,
+      claimType: ClaimType,
+      subjectIds: List[String],
+      metricName: Option[String],
+      window: Option[TimeWindow],
+      value: Option[String],
+      hopFrom: Option[String],
+      hopTo: Option[String],
+      workId: Option[String],
+      evidenceIds: List[String]
+  ): String = {
+    val subjects = ByteOrder.sortedDistinct(subjectIds)
+    Hashing.hashedId(
+      "sc-claim",
+      List(
+        text,
+        claimType.wire,
+        window.map(windowKey).getOrElse(""),
+        metricName.getOrElse(""),
+        value.getOrElse(""),
+        hopFrom.getOrElse(""),
+        hopTo.getOrElse(""),
+        workId.getOrElse(""),
+        subjects.size.toString
+      ) ++ subjects ++ ByteOrder.sortedDistinct(evidenceIds)
+    )
+  }
+
+  /** Answer response ID (ID formula changed in Phase 9, D1 and D3). parts = the number of plan IDs,
+    * the plan IDs in their given order, bundle ID, NFC answer text, the abstention reason wire or
+    * "", then the claim IDs sorted by byte order and de-duplicated. The text and the reason are
+    * hashed so that two abstentions over an empty plan list and an empty bundle do not share an ID.
+    * Prefix `sc-response`.
+    */
+  def responseId(
+      planIds: List[String],
+      bundleId: String,
+      answerText: String,
+      abstentionReason: Option[AbstentionReason],
+      claimIds: List[String]
+  ): String =
+    Hashing.hashedId(
+      "sc-response",
+      List(planIds.size.toString) ++ planIds ++
+        List(bundleId, answerText, abstentionReason.map(_.wire).getOrElse("")) ++
+        ByteOrder.sortedDistinct(claimIds)
+    )
 
   /** Match candidate ID. parts = left, right (canonical order), blocking key. Prefix
     * `sc-candidate`.

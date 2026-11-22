@@ -101,6 +101,10 @@ class WireContractSpec extends munit.FunSuite {
   check("QueryPlan", Samples.plan)
   check("AnswerClaim", Samples.claim)
   check("AnswerResponse", Samples.response)
+  check("AnswerClaimMetric", Samples.metricClaim)
+  check("ResearcherCandidate", Samples.candidates.head)
+  check("Abstention", Samples.abstention)
+  check("AnswerResponseAbstention", Samples.abstainingResponse)
   check("RunManifest", Samples.manifest)
   check("Provenance", Samples.prov("conf/x/Y20"), hasSchemaVersion = false)
 
@@ -121,7 +125,17 @@ class WireContractSpec extends munit.FunSuite {
     )
     assertEquals(
       EvidenceType.values.map(_.wire),
-      List("PUBLICATION", "COAUTHOR_EDGE", "METRIC", "PATH", "COMMUNITY", "BRIDGE", "PROFILE")
+      List(
+        "PUBLICATION",
+        "COAUTHOR_EDGE",
+        "METRIC",
+        "PATH",
+        "COMMUNITY",
+        "BRIDGE",
+        "PROFILE",
+        "IDENTITY",
+        "SEMANTIC"
+      )
     )
     assertEquals(
       CollaborationMetric.values.map(_.wire),
@@ -130,18 +144,51 @@ class WireContractSpec extends munit.FunSuite {
     assertEquals(
       QueryOperation.values.map(_.wire),
       List(
-        "COAUTHOR_LOOKUP",
-        "TOP_COLLABORATORS",
+        "RESEARCHER_RANKING",
+        "MAX_TEAM_SIZE",
+        "DIRECT_COAUTHORS",
         "SHORTEST_PATH",
-        "COMMUNITY_OF",
-        "BRIDGE_RESEARCHERS",
-        "METRIC_LOOKUP",
-        "PROFILE_SUMMARY"
+        "COMPONENT_LOOKUP",
+        "COMMUNITY_COMPARISON",
+        "BRIDGE_RANKING",
+        "TEMPORAL_COMPARISON",
+        "TOPIC_FILTER",
+        "INSTITUTION_FILTER",
+        "SEMANTIC_EXPLANATION"
       )
     )
     assertEquals(
       VerificationStatus.values.map(_.wire),
-      List("SUPPORTED", "WEAKENED", "UNSUPPORTED", "REMOVED")
+      List("VERIFIED", "PARTIALLY_SUPPORTED", "UNSUPPORTED", "CONFLICTING")
+    )
+    assertEquals(
+      ClaimType.values.map(_.wire),
+      List(
+        "IDENTITY",
+        "METRIC",
+        "TEAM_SIZE",
+        "PATH_HOP",
+        "COMMUNITY",
+        "BRIDGE",
+        "PUBLICATION",
+        "WINDOW",
+        "DESCRIPTIVE"
+      )
+    )
+    assertEquals(
+      AbstentionReason.values.map(_.wire),
+      List(
+        "NO_VALID_PLAN",
+        "AMBIGUOUS_RESEARCHER",
+        "RESEARCHER_NOT_FOUND",
+        "INSUFFICIENT_EVIDENCE",
+        "TOKEN_BUDGET_EXCEEDED",
+        "MODEL_FAILURE"
+      )
+    )
+    assertEquals(
+      TruncationReason.values.map(_.wire),
+      List("MAX_EVIDENCE_ITEMS", "MAX_CONTEXT_CHARS")
     )
     assertEquals(
       NodeType.values.map(_.wire),
