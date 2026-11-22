@@ -176,7 +176,7 @@ lazy val rag = (project in file("modules/rag"))
   .settings(commonSettings, scala3Only)
   .settings(
     name := "scholarchain-rag",
-    libraryDependencies += slf4jApi
+    libraryDependencies ++= Seq(slf4jApi, anthropicJava, anthropicJavaBedrock)
   )
 
 lazy val services = (project in file("modules/services"))
@@ -256,8 +256,19 @@ lazy val assemblySettings = Seq(
               Seq(".SF", ".DSA", ".RSA").exists(p.toUpperCase.endsWith) =>
           MergeStrategy.discard
         case p if p.startsWith("META-INF/versions/") => MergeStrategy.first
-        case "module-info.class"                     => MergeStrategy.discard
-        case other                                   => default(other)
+        // Phase 9 (D16): the Anthropic SDK (Kotlin, okio, Jackson) and the AWS SDK's bundled
+        // Jackson ship license text and Kotlin module metadata under the same names.
+        case p if p.startsWith("META-INF/") && p.endsWith(".kotlin_module") =>
+          MergeStrategy.first
+        case p
+            if p.startsWith("META-INF/") &&
+              Seq("LICENSE", "NOTICE").exists(p.toUpperCase.contains) =>
+          // Concatenate every source jar's text (Apache-2.0 asks that NOTICE texts be kept).
+          // filterDistinctLines would drop repeated lines inside license texts, and the plugin's
+          // MergeStrategy is sealed, so a custom de-duplicating strategy is not possible.
+          MergeStrategy.concat
+        case "module-info.class" => MergeStrategy.discard
+        case other               => default(other)
       }
   }
 )

@@ -44,6 +44,13 @@ object Dependencies {
   val typesafeConfig = "com.typesafe" % "config" % Versions.typesafeConfig
 
   val anthropicJava = "com.anthropic" % "anthropic-java" % Versions.anthropicJava
+  // Bedrock backend of the Anthropic SDK (phase-09 D16). Released together with anthropic-java, so
+  // it takes the same version value. Its AWS SDK modules resolve to Versions.awsSdk (newer wins).
+  val anthropicJavaBedrock =
+    ("com.anthropic" % "anthropic-java-bedrock" % Versions.anthropicJava)
+      .exclude("software.amazon.awssdk", "netty-nio-client")
+      .exclude("software.amazon.awssdk", "apache-client")
+      .exclude("software.amazon.awssdk", "apache5-client")
 
   // AWS SDK v2 (phase-07 L3). sbt cannot import a Maven BOM, so every SDK module takes the one
   // Versions.awsSdk value, which is the BOM version. Each module's own POM pins its sibling
