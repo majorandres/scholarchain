@@ -226,7 +226,12 @@ object LoadMain {
       table(TableSchemas.ArtifactRegistry),
       clock
     )
-    val graph = FileGraph.open(dir, cfg.algorithms.bridge.maxPathLength, files)
+    val graph = FileGraph.open(
+      dir,
+      cfg.algorithms.bridge.maxPathLength,
+      files,
+      cfg.spark.windows
+    ) // no graphTimeoutMs: a local scan of the 2 GB export cannot meet a Neptune query budget
     LoadEnv(cfg, objects, files, ports, graph.loader, graph.reader, Sleeper.Real, clock)
   }
 
@@ -254,8 +259,8 @@ object LoadMain {
       retry
     )
     val reader = new CypherGraphReader(
-      new NeptuneCypherExecutor(neptune, retry),
-      new CypherTemplates(cfg.algorithms.bridge.maxPathLength)
+      new NeptuneCypherExecutor(neptune, retry, cfg.rag.limits.graphTimeoutMs.toLong),
+      new CypherTemplates(cfg.algorithms.bridge.maxPathLength, cfg.spark.windows)
     )
     LoadEnv(cfg, objects, new UriFileSource(objects), ports, loader, reader, Sleeper.Real, clock)
   }

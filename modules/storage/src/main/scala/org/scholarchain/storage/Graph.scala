@@ -7,6 +7,9 @@ sealed trait ParamValue
 object ParamValue {
   final case class Text(value: String) extends ParamValue
   final case class Whole(value: Long) extends ParamValue
+
+  /** A list of strings, for `IN $workIds`. It is bounded by [[GraphReads.MaxWorkIds]]. */
+  final case class TextList(values: List[String]) extends ParamValue
 }
 
 /** A parameterized openCypher query. `text` is constant text chosen from a fixed template set, and
@@ -98,6 +101,103 @@ trait GraphReader {
       window: String,
       maxHops: Int
   ): Option[GraphPath]
+
+  // ------------------------------------------------------------------------------------------
+  // Phase 9 runtime reads (Q5). Each is backed by constant openCypher templates in
+  // [[CypherTemplates]]. A `limit` or `k` is 1 to `CypherTemplates.MaxLimit`: a larger one is
+  // refused with a MalformedItem (the callers cap at `rag.limits.*` first). A `window` is a label of
+  // `spark.windows`, else a MalformedItem. A call that runs past `rag.limits.graphTimeoutMs` throws
+  // [[GraphTimeout]], never an empty result.
+  // ------------------------------------------------------------------------------------------
+
+  /** The run, graph version and metric version of the `DatasetSnapshot` vertices (every read result
+    * is reported with them).
+    */
+  def snapshots(): List[SnapshotInfo]
+
+  /** Name lookup (QueryPlanner, ResearcherResolver). `key` is `Hashing.normalizeKey` of the user's
+    * text. Returns the researchers whose `nameKey` or `baseNameKey` equals it, directly or through
+    * an `AuthorMention` that `RESOLVES_TO` them, ordered by researcher ID, at most `limit`. To see
+    * whether more exist, ask for `limit + 1`. A vertex without the property never matches.
+    */
+  def researchersByNameKey(key: String, limit: Int): List[NameCandidate]
+
+  /** One researcher's properties for every configured window, and at most `affiliationLimit`
+    * affiliations. Serves RESEARCHER_RANKING context, TEMPORAL_COMPARISON (every window is in the
+    * profile), and the metric records.
+    */
+  def researcherProfile(researcherId: String, affiliationLimit: Int): Option[ResearcherProfile]
+
+  /** [[researcherProfile]] for several researchers. An adapter may answer it with one scan. */
+  def researcherProfiles(
+      researcherIds: Set[String],
+      affiliationLimit: Int
+  ): Map[String, ResearcherProfile] =
+    researcherIds.toList.sorted
+      .flatMap(i => researcherProfile(i, affiliationLimit).map(i -> _))
+      .toMap
+
+  /** RESEARCHER_RANKING and BRIDGE_RANKING. The top `k` researchers in `window` by one stored
+    * property. `metric` is a metric name (`P_r`, `C_r`, `T_r`, `A_r`, `M_r`, `W_r`) or a property
+    * stem of [[GraphReads.RankingStems]] (including the three bridge stems). Value descending, ties
+    * by researcher ID. A researcher without the property is not ranked.
+    */
+  def topResearchers(metric: String, window: String, k: Int): List[RankedResearcher]
+
+  /** DIRECT_COAUTHORS. The strongest coauthors in a window: `jointPublicationCount` descending,
+    * ties by edge ID, at most `k`, over both edge directions, with the full edge. ([[neighbors]]
+    * keeps its edge ID order.)
+    */
+  def strongestCoauthors(researcherId: String, window: String, k: Int): List[CoauthorNeighbor]
+
+  /** MAX_TEAM_SIZE. A researcher's authored works in a window by `teamSize` descending, ties by
+    * work ID, at most `k`. A work is in a window when its `year` is in the window's inclusive
+    * range. A work with no year is in no window, `all` included (as Phase 6 counts).
+    */
+  def largestTeams(researcherId: String, window: String, k: Int): List[TeamWork]
+
+  /** COMPONENT_LOOKUP. The stored size of a component and its first `limit` members by ID. */
+  def componentMembers(componentId: String, window: String, limit: Int): GroupView
+
+  /** COMMUNITY_COMPARISON. The stored size of a community and its first `limit` members by ID. */
+  def communityMembers(communityId: String, window: String, limit: Int): GroupView
+
+  /** COMMUNITY_COMPARISON. The `COAUTHORED_WITH` edges of the window between two different
+    * communities: the exact count and a sample of at most `sampleLimit` (strongest first).
+    */
+  def crossCommunityEdges(
+      communityA: String,
+      communityB: String,
+      window: String,
+      sampleLimit: Int
+  ): CrossCommunityEdges
+
+  /** COMMUNITY_COMPARISON. The other communities that the members of a community have edges to,
+    * with the edge counts, count descending, ties by community ID, at most `k`.
+    */
+  def neighboringCommunities(communityId: String, window: String, k: Int): List[NeighborCommunity]
+
+  /** TOPIC_FILTER. Topics whose name equals the text or contains it, ignoring case. Equal names
+    * first, then by name and ID, at most `limit`.
+    */
+  def findTopics(name: String, limit: Int): List[NamedEntity]
+
+  /** INSTITUTION_FILTER. As [[findTopics]], for institutions. */
+  def findInstitutions(name: String, limit: Int): List[NamedEntity]
+
+  /** INSTITUTION_FILTER. Researchers with an `AFFILIATED_WITH` edge to the institution:
+    * `affiliationRecordCount` descending, ties by researcher ID, at most `limit`.
+    */
+  def researchersAtInstitution(institutionId: String, limit: Int): List[AffiliatedResearcher]
+
+  /** TOPIC_FILTER. Researchers with works in the window that have the topic (`AUTHORED`, then
+    * `HAS_TOPIC`): distinct work count descending, ties by researcher ID, at most `limit`.
+    */
+  def researchersWithTopic(topicId: String, window: String, limit: Int): List[TopicResearcher]
+
+  /** Publication support. The works with these IDs, by ID. At most [[GraphReads.MaxWorkIds]] IDs.
+    */
+  def worksByIds(workIds: Set[String]): List[WorkSupport]
 }
 
 sealed trait GraphLoadKind

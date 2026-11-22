@@ -1,14 +1,21 @@
 package org.scholarchain.storage.aws
 
 import org.scholarchain.storage._
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration
 import software.amazon.awssdk.core.document.Document
+import software.amazon.awssdk.core.exception.{
+  ApiCallAttemptTimeoutException,
+  ApiCallTimeoutException
+}
 import software.amazon.awssdk.services.neptunedata.NeptunedataClient
 import software.amazon.awssdk.services.neptunedata.model.{
   ExecuteOpenCypherQueryRequest,
   GetLoaderJobStatusRequest,
-  StartLoaderJobRequest
+  StartLoaderJobRequest,
+  TimeLimitExceededException
 }
 
+import java.time.Duration
 import scala.jdk.CollectionConverters._
 
 object DocumentJson {
@@ -30,23 +37,68 @@ object DocumentJson {
   * runtime side because the runtime's IAM role has only `neptune-db:ReadDataViaQuery`. Transient
   * errors are retried with the policy of `storage.retry.*`.
   */
-final class NeptuneCypherExecutor(client: NeptunedataClient, retry: RetryPolicy)
-    extends CypherExecutor {
+final class NeptuneCypherExecutor(
+    client: NeptunedataClient,
+    retry: RetryPolicy,
+    timeoutMs: Long
+) extends CypherExecutor {
+  require(timeoutMs >= 1, "timeoutMs must be at least 1, was " + timeoutMs)
 
-  /** The request the adapter sends. Public so tests can inspect it without a network. */
+  /** The request the adapter sends. Public so tests can inspect it without a network.
+    *
+    * The timeout (`rag.limits.graphTimeoutMs`) is set the way the SDK supports it. The
+    * `ExecuteOpenCypherQuery` request has no query-timeout field (checked with `javap` on SDK
+    * 2.59.0: only `openCypherQuery` and `parameters`), so the per-request override configuration
+    * carries `apiCallTimeout` and `apiCallAttemptTimeout`, both set to the timeout. The client's
+    * own retries are off (see `AwsClients`), so the two are the same one attempt. The cluster's
+    * server-side `neptune_query_timeout` is a parameter-group setting, owned by infra-engineer.
+    */
   def request(q: OpenCypherQuery): ExecuteOpenCypherQueryRequest = {
-    val b = ExecuteOpenCypherQueryRequest.builder().openCypherQuery(q.text)
+    val b = ExecuteOpenCypherQueryRequest
+      .builder()
+      .openCypherQuery(q.text)
+      .overrideConfiguration(
+        AwsRequestOverrideConfiguration
+          .builder()
+          .apiCallTimeout(Duration.ofMillis(timeoutMs))
+          .apiCallAttemptTimeout(Duration.ofMillis(timeoutMs))
+          .build()
+      )
     if (q.parameters.nonEmpty) b.parameters(ParamsJson.write(q.parameters))
     b.build()
   }
 
+  /** A timeout is a typed [[GraphTimeout]]. It is not retried: the budget is for the whole call. */
   def run(q: OpenCypherQuery): List[Map[String, ujson.Value]] = {
-    val response = retry.run(AwsErrors.isTransient)(client.executeOpenCypherQuery(request(q)))
+    val response =
+      try
+        retry.run(t => !NeptuneCypherExecutor.isTimeout(t) && AwsErrors.isTransient(t))(
+          client.executeOpenCypherQuery(request(q))
+        )
+      catch {
+        case t: Throwable if NeptuneCypherExecutor.isTimeout(t) =>
+          throw new GraphTimeout(timeoutMs, t)
+      }
     NeptuneCypherExecutor.rows(DocumentJson.toJson(response.results()))
   }
 }
 
 object NeptuneCypherExecutor {
+
+  /** The SDK's call timeouts, and the service's own `TimeLimitExceededException`. */
+  def isTimeout(t: Throwable): Boolean = {
+    var c: Throwable = t
+    var depth = 0
+    while (c != null && depth < 4) {
+      if (
+        c.isInstanceOf[ApiCallTimeoutException] || c.isInstanceOf[ApiCallAttemptTimeoutException] ||
+        c.isInstanceOf[TimeLimitExceededException]
+      ) return true
+      c = c.getCause
+      depth += 1
+    }
+    false
+  }
 
   /** The rows of a `results` document: a list of objects. Some responses wrap the list in an object
     * with a `results` key, which is unwrapped.

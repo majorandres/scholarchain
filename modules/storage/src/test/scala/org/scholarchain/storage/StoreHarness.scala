@@ -259,8 +259,8 @@ final class AwsStoreHarness(cfg: ScholarChainConfig) extends StoreHarness {
     retry
   )
   lazy val graphReader: GraphReader = new CypherGraphReader(
-    new NeptuneCypherExecutor(neptune, retry),
-    new CypherTemplates(cfg.algorithms.bridge.maxPathLength)
+    new NeptuneCypherExecutor(neptune, retry, cfg.rag.limits.graphTimeoutMs.toLong),
+    new CypherTemplates(cfg.algorithms.bridge.maxPathLength, cfg.spark.windows)
   )
   val pollMillis: Long = cfg.storage.neptune.pollIntervalSeconds * 1000L
 

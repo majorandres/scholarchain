@@ -230,8 +230,9 @@ class CypherReaderSpec extends munit.FunSuite {
     ex.sent.foreach { q =>
       val json = ujson.read(ParamsJson.write(q.parameters)).obj
       q.parameters.foreach {
-        case (k, ParamValue.Text(s))  => assertEquals(json(k).str, s)
-        case (k, ParamValue.Whole(n)) => assertEquals(json(k).num.toLong, n)
+        case (k, ParamValue.Text(s))      => assertEquals(json(k).str, s)
+        case (k, ParamValue.Whole(n))     => assertEquals(json(k).num.toLong, n)
+        case (k, ParamValue.TextList(vs)) => assertEquals(json(k).arr.map(_.str).toList, vs)
       }
     }
     // a text without any `$` or quote of a caller cannot be built from a caller value
@@ -387,7 +388,7 @@ class CypherReaderSpec extends munit.FunSuite {
       ExecuteOpenCypherQueryResponse.builder().results(rows).build()
     }
     val sleeper = new RecordingSleeper
-    val exec = new NeptuneCypherExecutor(client, TestRetry.policy(sleeper))
+    val exec = new NeptuneCypherExecutor(client, TestRetry.policy(sleeper), 10000L)
     val reader = new CypherGraphReader(exec, templates)
     val evil = "R1' }) DETACH DELETE (n //"
     assertEquals(reader.countByLabel("Work"), 7L)
@@ -415,7 +416,10 @@ class CypherReaderSpec extends munit.FunSuite {
     }
     val sleeper = new RecordingSleeper
     val r1 =
-      new CypherGraphReader(new NeptuneCypherExecutor(flaky, TestRetry.policy(sleeper)), templates)
+      new CypherGraphReader(
+        new NeptuneCypherExecutor(flaky, TestRetry.policy(sleeper), 10000L),
+        templates
+      )
     assertEquals(r1.countByLabel("Topic"), 2L)
     assertEquals(calls, 3)
     assertEquals(sleeper.waits.toList, List(100L, 200L))
@@ -424,7 +428,7 @@ class CypherReaderSpec extends munit.FunSuite {
       denied += 1; throw AwsTestErrors.service(403, "AccessDeniedException")
     }
     val r2 = new CypherGraphReader(
-      new NeptuneCypherExecutor(forbidden, TestRetry.policy(new RecordingSleeper)),
+      new NeptuneCypherExecutor(forbidden, TestRetry.policy(new RecordingSleeper), 10000L),
       templates
     )
     intercept[software.amazon.awssdk.awscore.exception.AwsServiceException](

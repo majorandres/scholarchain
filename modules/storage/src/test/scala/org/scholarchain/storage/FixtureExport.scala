@@ -277,3 +277,439 @@ object FixtureExport {
     n
   }
 }
+
+/** The Phase 9 read fixture (wave 1): a small export in the Phase 7 and 9 layout, with the
+  * `nameKey` and `baseNameKey` columns, the per-window properties of every stem of every window
+  * (`all`, `2023`, `2024`), `AuthorMention` vertices with `RESOLVES_TO`, institutions, topics and a
+  * homonym pair. It is separate from [[FixtureExport]] so the Phase 7 and 8 tests keep their
+  * counts. The expected values in `Phase9ReadsSpec` are written by hand from the tables below, not
+  * computed from the code under test.
+  *
+  * Researchers (`name`, `nameKey`, `baseNameKey`, community and component in `all`):
+  * {{{
+  * R1 "Wei Wang 0001"  wei wang 0001   wei wang   com-1 cmp-1
+  * R2 "Wang Wei"       wang wei        wang wei   com-2 cmp-1   (reached as "wei wang" only by mentions)
+  * R3 "Quiet Person"   (blank)         (blank)    com-2 cmp-2   (blank keys: kept, never matches)
+  * R4 "Ada Lovelace"   ada lovelace    ada lovelace com-1 cmp-1
+  * R5 "Ed Fifth"       ed fifth        ed fifth   com-3 cmp-1
+  * }}}
+  * Mentions: `m-a` and `m-b` (nameKey and baseNameKey `wei wang`) resolve to R2 (matchPath
+  * `name_orcid`, `exact_id`); `m-c` (nameKey `wei wang 0001`, baseNameKey `wei wang`) resolves to
+  * R1 (`exact_id`).
+  *
+  * COAUTHORED_WITH, window `all` (stored from to, joint publications): e1 R1 R2 3; e2 R3 R1 5; e3
+  * R1 R4 3; e4 R2 R3 2; e5 R4 R5 1. Window `2023`: e6 R1 R2 1.
+  */
+object ReadsFixture {
+  val Run = "sc-run:v1:reads-run-1"
+
+  val Windows: Map[String, org.scholarchain.core.TimeWindow] = Map(
+    "all" -> org.scholarchain.core.TimeWindow(1, 9999),
+    "2023" -> org.scholarchain.core.TimeWindow(2023, 2023),
+    "2024" -> org.scholarchain.core.TimeWindow(2024, 2024)
+  )
+
+  private val WindowLabels = List("2023", "2024", "all")
+
+  private def q(s: String): String =
+    if (s.exists(c => c == ',' || c == '"' || c == '\n')) "\"" + s.replace("\"", "\"\"") + "\""
+    else s
+
+  private def csv(header: List[String], rows: List[List[String]]): String =
+    (header :: rows).map(_.map(q).mkString(",")).mkString("", "\n", "\n")
+
+  private def write(dir: Path, rel: String, s: String): Unit = {
+    val p = dir.resolve(rel)
+    Files.createDirectories(p.getParent)
+    Files.write(p, s.getBytes(StandardCharsets.UTF_8))
+  }
+
+  private val stemTypes: List[(String, String)] = List(
+    "publicationCount" -> "Long",
+    "distinctCoauthorCount" -> "Long",
+    "totalCoauthorOccurrences" -> "Long",
+    "averageCoauthorsPerPaper" -> "Double",
+    "maxCoauthorsOnOnePaper" -> "Long",
+    "weightedDegree" -> "Long",
+    "oversizeWorkCount" -> "Long",
+    "crossCommunityDegree" -> "Long",
+    "externalCommunitiesTouched" -> "Long",
+    "participationCoefficient" -> "Double",
+    "coreness" -> "Int",
+    "componentId" -> "String",
+    "componentSize" -> "Long",
+    "communityId" -> "String",
+    "communitySize" -> "Long"
+  )
+
+  private val windowHeader: List[String] = for {
+    w <- WindowLabels
+    (s, t) <- stemTypes
+  } yield s + "_" + w + ":" + t + "(single)"
+
+  /** `stem_window` to value, per researcher. Absent means an empty cell (no property). */
+  private val metrics: Map[String, Map[String, String]] = Map(
+    "R1" -> Map(
+      "publicationCount_all" -> "10",
+      "distinctCoauthorCount_all" -> "3",
+      "totalCoauthorOccurrences_all" -> "11",
+      "averageCoauthorsPerPaper_all" -> "2.5",
+      "maxCoauthorsOnOnePaper_all" -> "5",
+      "weightedDegree_all" -> "11",
+      "crossCommunityDegree_all" -> "2",
+      "externalCommunitiesTouched_all" -> "1",
+      "participationCoefficient_all" -> "0.5",
+      "coreness_all" -> "2",
+      "componentId_all" -> "cmp-1",
+      "componentSize_all" -> "4",
+      "communityId_all" -> "com-1",
+      "communitySize_all" -> "2",
+      "distinctCoauthorCount_2023" -> "2",
+      "communityId_2023" -> "com-1",
+      "communitySize_2023" -> "1",
+      "componentId_2023" -> "cmp-9",
+      "componentSize_2023" -> "2"
+    ),
+    "R2" -> Map(
+      "publicationCount_all" -> "7",
+      "distinctCoauthorCount_all" -> "5",
+      "totalCoauthorOccurrences_all" -> "9",
+      "averageCoauthorsPerPaper_all" -> "1.75",
+      "maxCoauthorsOnOnePaper_all" -> "4",
+      "weightedDegree_all" -> "5",
+      "crossCommunityDegree_all" -> "4",
+      "externalCommunitiesTouched_all" -> "3",
+      "participationCoefficient_all" -> "0.64",
+      "coreness_all" -> "1",
+      "componentId_all" -> "cmp-1",
+      "componentSize_all" -> "4",
+      "communityId_all" -> "com-2",
+      "communitySize_all" -> "2",
+      "distinctCoauthorCount_2023" -> "1",
+      "communityId_2023" -> "com-2",
+      "communitySize_2023" -> "1",
+      "componentId_2023" -> "cmp-9",
+      "componentSize_2023" -> "2"
+    ),
+    "R3" -> Map(
+      "publicationCount_all" -> "7",
+      "distinctCoauthorCount_all" -> "5",
+      "averageCoauthorsPerPaper_all" -> "3.0",
+      "weightedDegree_all" -> "7",
+      "crossCommunityDegree_all" -> "2",
+      "externalCommunitiesTouched_all" -> "2",
+      "participationCoefficient_all" -> "0.32",
+      "componentId_all" -> "cmp-2",
+      "componentSize_all" -> "1",
+      "communityId_all" -> "com-2",
+      "communitySize_all" -> "2"
+    ),
+    "R4" -> Map(
+      "publicationCount_all" -> "2",
+      "distinctCoauthorCount_all" -> "1",
+      "averageCoauthorsPerPaper_all" -> "1.0",
+      "weightedDegree_all" -> "4",
+      "crossCommunityDegree_all" -> "0",
+      "externalCommunitiesTouched_all" -> "0",
+      "participationCoefficient_all" -> "0.0",
+      "componentId_all" -> "cmp-1",
+      "componentSize_all" -> "4",
+      "communityId_all" -> "com-1",
+      "communitySize_all" -> "2"
+    ),
+    "R5" -> Map(
+      "publicationCount_all" -> "1",
+      "distinctCoauthorCount_all" -> "1",
+      "weightedDegree_all" -> "1",
+      "componentId_all" -> "cmp-1",
+      "componentSize_all" -> "4",
+      "communityId_all" -> "com-3",
+      "communitySize_all" -> "1"
+    )
+  )
+
+  private val researchers: List[(String, String, String, String, String, String)] = List(
+    ("R1", "Wei Wang 0001", "wei wang 0001", "wei wang", "7", "true"),
+    ("R2", "Wang Wei", "wang wei", "wang wei", "3", "true"),
+    ("R3", "Quiet Person", "", "", "1", "true"),
+    ("R4", "Ada Lovelace", "ada lovelace", "ada lovelace", "1", "true"),
+    ("R5", "Ed Fifth", "ed fifth", "ed fifth", "1", "false")
+  )
+
+  private def coRow(
+      id: String,
+      from: String,
+      to: String,
+      window: String,
+      joint: Int,
+      works: List[String]
+  ): List[String] = {
+    val (s, e) = if (window == "all") ("1", "9999") else (window, window)
+    List(
+      id,
+      from,
+      to,
+      "COAUTHORED_WITH",
+      window,
+      s,
+      e,
+      joint.toString,
+      "2023",
+      "2024",
+      works.sorted.mkString(";"),
+      works.size.toString,
+      "export/evidence/coauthor/shard=0000.jsonl#" + id,
+      "true",
+      "spark-graph-v1",
+      Run
+    )
+  }
+
+  def write(dir: Path): Path = {
+    write(
+      dir,
+      "export/neptune/vertices/Researcher-00000.csv",
+      csv(
+        List(
+          "~id",
+          "~label",
+          "displayName:String(single)",
+          "resolved:Bool(single)",
+          "mentionCount:Long(single)",
+          "hasResearcherRecord:Bool(single)",
+          "externalIds:String(single)",
+          "graphVersion:String(single)",
+          "runId:String(single)"
+        ) ++ windowHeader ++ List("nameKey:String(single)", "baseNameKey:String(single)"),
+        researchers.map { case (id, name, nk, bk, mentions, resolved) =>
+          List(
+            id,
+            "Researcher",
+            name,
+            resolved,
+            mentions,
+            resolved,
+            if (id == "R1") "dblp:homepages/1/1;orcid:0000-0000-0000-0001" else "",
+            "spark-graph-v1",
+            Run
+          ) ++ (for { w <- WindowLabels; (s, _) <- stemTypes } yield metrics
+            .getOrElse(id, Map.empty)
+            .getOrElse(s + "_" + w, "")) ++ List(nk, bk)
+        }
+      )
+    )
+    write(
+      dir,
+      "export/neptune/vertices/AuthorMention-00000.csv",
+      csv(
+        List(
+          "~id",
+          "~label",
+          "matchPath:String(single)",
+          "clusterSize:Int(single)",
+          "graphVersion:String(single)",
+          "runId:String(single)",
+          "nameKey:String(single)",
+          "baseNameKey:String(single)"
+        ),
+        List(
+          List(
+            "m-a",
+            "AuthorMention",
+            "name_orcid",
+            "2",
+            "spark-graph-v1",
+            Run,
+            "wei wang",
+            "wei wang"
+          ),
+          List(
+            "m-b",
+            "AuthorMention",
+            "exact_id",
+            "2",
+            "spark-graph-v1",
+            Run,
+            "wei wang",
+            "wei wang"
+          ),
+          List(
+            "m-c",
+            "AuthorMention",
+            "exact_id",
+            "1",
+            "spark-graph-v1",
+            Run,
+            "wei wang 0001",
+            "wei wang"
+          ),
+          List("m-d", "AuthorMention", "exact_id", "1", "spark-graph-v1", Run, "", "")
+        )
+      )
+    )
+    write(
+      dir,
+      "export/neptune/vertices/Work-00000.csv",
+      csv(
+        List(
+          "~id",
+          "~label",
+          "title:String(single)",
+          "year:Int(single)",
+          "teamSize:Long(single)",
+          "venueId:String(single)",
+          "runId:String(single)"
+        ),
+        List(
+          List("W1", "Work", "Alpha, the \"first\"", "2023", "3", "V1", Run),
+          List("W2", "Work", "Beta", "2024", "5", "V1", Run),
+          List("W3", "Work", "Gamma", "2023", "5", "V2", Run),
+          List("W4", "Work", "Delta (no year)", "", "9", "V2", Run),
+          List("W5", "Work", "Epsilon", "2024", "2", "", Run)
+        )
+      )
+    )
+    write(
+      dir,
+      "export/neptune/vertices/Topic-00000.csv",
+      csv(
+        List("~id", "~label", "name:String(single)", "runId:String(single)"),
+        List(
+          List("T1", "Topic", "Graph Theory", Run),
+          List("T2", "Topic", "Machine Learning", Run),
+          List("T3", "Topic", "Graph Databases", Run)
+        )
+      )
+    )
+    write(
+      dir,
+      "export/neptune/vertices/Institution-00000.csv",
+      csv(
+        List(
+          "~id",
+          "~label",
+          "name:String(single)",
+          "country:String(single)",
+          "runId:String(single)"
+        ),
+        List(
+          List("I1", "Institution", "University of Graphs", "US", Run),
+          List("I2", "Institution", "Graph Institute", "DE", Run),
+          List("I3", "Institution", "Other Lab", "", Run)
+        )
+      )
+    )
+    write(
+      dir,
+      "export/neptune/vertices/DatasetSnapshot-00000.csv",
+      csv(
+        List(
+          "~id",
+          "~label",
+          "datasetSnapshot:String(single)",
+          "graphVersion:String(single)",
+          "metricVersion:String(single)",
+          "exportVersion:String(single)",
+          "runId:String(single)"
+        ),
+        List(
+          List(
+            Run,
+            "DatasetSnapshot",
+            "dblp.reads",
+            "spark-graph-v1",
+            "spark-metrics-v1",
+            "spark-exports-v1",
+            Run
+          )
+        )
+      )
+    )
+    val coHeader = List(
+      "~id",
+      "~from",
+      "~to",
+      "~label",
+      "window:String",
+      "windowStart:Int",
+      "windowEnd:Int",
+      "jointPublicationCount:Long",
+      "firstCollaborationYear:Int",
+      "lastCollaborationYear:Int",
+      "supportingWorkIds:String",
+      "supportingWorkCount:Int",
+      "evidencePointer:String",
+      "bothResolved:Bool",
+      "graphVersion:String",
+      "runId:String"
+    )
+    write(
+      dir,
+      "export/neptune/edges/COAUTHORED_WITH-00000.csv",
+      csv(
+        coHeader,
+        List(
+          coRow("e1-r1r2-all", "R1", "R2", "all", 3, List("W1", "W2", "W3")),
+          coRow("e2-r3r1-all", "R3", "R1", "all", 5, List("W1", "W2", "W3", "W4", "W5")),
+          coRow("e3-r1r4-all", "R1", "R4", "all", 3, List("W1", "W2", "W3")),
+          coRow("e4-r2r3-all", "R2", "R3", "all", 2, List("W1", "W2")),
+          coRow("e5-r4r5-all", "R4", "R5", "all", 1, List("W5")),
+          coRow("e6-r1r2-2023", "R1", "R2", "2023", 1, List("W1"))
+        )
+      )
+    )
+    def plain(label: String, header: List[String], rows: List[List[String]]): Unit =
+      write(dir, "export/neptune/edges/" + label + "-00000.csv", csv(header, rows))
+    val authored = List(
+      "R1" -> "W1",
+      "R1" -> "W2",
+      "R1" -> "W3",
+      "R1" -> "W4",
+      "R2" -> "W1",
+      "R2" -> "W2",
+      "R2" -> "W5"
+    )
+    plain(
+      "AUTHORED",
+      List("~id", "~from", "~to", "~label", "position:Int", "runId:String"),
+      authored.zipWithIndex.map { case ((r, w), i) =>
+        List("au" + i, r, w, "AUTHORED", i.toString, Run)
+      }
+    )
+    plain(
+      "HAS_TOPIC",
+      List("~id", "~from", "~to", "~label", "score:Double", "runId:String"),
+      List("W1" -> "T1", "W2" -> "T1", "W3" -> "T2", "W4" -> "T1", "W5" -> "T1").zipWithIndex.map {
+        case ((w, t), i) => List("ht" + i, w, t, "HAS_TOPIC", "0.5", Run)
+      }
+    )
+    plain(
+      "AFFILIATED_WITH",
+      List("~id", "~from", "~to", "~label", "affiliationRecordCount:Long", "runId:String"),
+      List(
+        ("R1", "I1", "4"),
+        ("R1", "I2", "4"),
+        ("R1", "I3", "9"),
+        ("R2", "I1", "2"),
+        ("R3", "I1", "7")
+      ).zipWithIndex.map { case ((r, i, n), k) =>
+        List("af" + k, r, i, "AFFILIATED_WITH", n, Run)
+      }
+    )
+    plain(
+      "RESOLVES_TO",
+      List("~id", "~from", "~to", "~label", "matchPath:String", "runId:String"),
+      List(
+        List("rt-a", "m-a", "R2", "RESOLVES_TO", "name_orcid", Run),
+        List("rt-b", "m-b", "R2", "RESOLVES_TO", "exact_id", Run),
+        List("rt-c", "m-c", "R1", "RESOLVES_TO", "exact_id", Run),
+        List("rt-d", "m-d", "R3", "RESOLVES_TO", "exact_id", Run)
+      )
+    )
+    dir
+  }
+
+  /** The files as `(kind, relative path)`, vertices first, for loading through a loader. */
+  def vertexDir: String = "export/neptune/vertices/"
+  def edgeDir: String = "export/neptune/edges/"
+}

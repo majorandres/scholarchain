@@ -1,5 +1,6 @@
 package org.scholarchain.storage.fake
 
+import org.scholarchain.core.TimeWindow
 import org.scholarchain.storage._
 
 import java.nio.charset.StandardCharsets
@@ -146,7 +147,18 @@ object FileGraphJob {
   * Neptune, which may keep rows committed before the error (unverified). The same `~id` and content
   * again is a no-op, so a reload counts no new elements.
   */
-final class FileGraph(dir: Path, maxPathLength: Int, files: UriFileSource) {
+final class FileGraph(
+    dir: Path,
+    maxPathLength: Int,
+    files: UriFileSource,
+    windowRanges: Map[String, TimeWindow] = Map.empty,
+    graphTimeoutMs: Option[Long] = None,
+    clock: () => Long = () => System.nanoTime()
+) {
+  private val windowSet = new GraphWindows(windowRanges)
+
+  /** Nanosecond deadline of the Phase 9 read that is running, or 0. Set by `guarded`. */
+  private var deadline = 0L
   private val jobsFile = dir.resolve("graph").resolve("jobs.jsonl")
   private val jobs = mutable.ListBuffer.empty[FileGraphJob]
   private val vertices = mutable.HashMap.empty[String, String]
@@ -372,11 +384,29 @@ final class FileGraph(dir: Path, maxPathLength: Int, files: UriFileSource) {
       j.files.filter(_._2.contains(label)).foreach { case (uri, _) =>
         if (go && visited.add(uri))
           streamRows(uri) { (names, cells) =>
+            checkDeadline()
             if (cells(names("~label")) == label) go = f(names, cells)
             go
           }
       }
     }
+  }
+
+  private def checkDeadline(): Unit =
+    if (deadline != 0L && clock() - deadline > 0L)
+      throw new GraphTimeout(graphTimeoutMs.getOrElse(0L))
+
+  /** Runs a Phase 9 read under the lock. When `graphTimeoutMs` is set, the read has that long, and
+    * a read past it throws [[GraphTimeout]] (checked once per CSV row). The deadline is cleared
+    * after the read, so the loader's and `boundedPath`'s own scans are never timed.
+    */
+  private def guardedRead[A](body: => A): A = synchronized {
+    deadline = graphTimeoutMs
+      .map(ms => clock() + ms * 1000000L)
+      .map(d => if (d == 0L) 1L else d)
+      .getOrElse(0L)
+    try body
+    finally deadline = 0L
   }
 
   private def edgeFrom(names: Map[String, Int], cells: Array[String]): CoauthorEdge =
@@ -387,7 +417,15 @@ final class FileGraph(dir: Path, maxPathLength: Int, files: UriFileSource) {
       n => names.get(n).map(cells(_)).filter(_.nonEmpty)
     )
 
-  val reader: GraphReader = new GraphReader {
+  val reader: GraphReader = new FileGraphReads {
+    protected def windows: GraphWindows = windowSet
+
+    protected def scanLabel(kind: GraphLoadKind, label: String)(
+        f: (Map[String, Int], Array[String]) => Boolean
+    ): Unit = scan(kind, label)(f)
+
+    protected def guarded[A](body: => A): A = guardedRead(body)
+
     def snapshotRunIds(): List[String] = FileGraph.this.synchronized {
       okJobs(GraphLoadKind.Vertices).flatMap(_.snapshotRunIds).distinct
     }
@@ -507,6 +545,13 @@ final class FileGraph(dir: Path, maxPathLength: Int, files: UriFileSource) {
 object FileGraph {
 
   /** Opens (or creates) the graph state under `<dir>/graph/`. */
-  def open(dir: Path, maxPathLength: Int, files: UriFileSource): FileGraph =
-    new FileGraph(dir, maxPathLength, files)
+  def open(
+      dir: Path,
+      maxPathLength: Int,
+      files: UriFileSource,
+      windowRanges: Map[String, TimeWindow] = Map.empty,
+      graphTimeoutMs: Option[Long] = None,
+      clock: () => Long = () => System.nanoTime()
+  ): FileGraph =
+    new FileGraph(dir, maxPathLength, files, windowRanges, graphTimeoutMs, clock)
 }
