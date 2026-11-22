@@ -158,19 +158,41 @@ object AnthropicLlm {
     * the injected map (never its value); the SDK reads the value from the process environment
     * itself when the client is built. Only `AskMain` calls this.
     */
-  def fromEnvironment(env: Map[String, String]): Either[String, LlmPort] =
+  def fromEnvironment(
+      env: Map[String, String],
+      timeout: Option[java.time.Duration] = None
+  ): Either[String, LlmPort] =
     if (!env.get(KeyVariable).exists(_.nonEmpty))
       Left(KeyVariable + " is not set; real model calls need it in the environment")
     else
-      try Right(new SdkLlm(AnthropicOkHttpClient.fromEnv(), identity))
-      catch { case NonFatal(e) => Left("cannot build the client: " + e.getClass.getSimpleName) }
+      try {
+        val b = AnthropicOkHttpClient.builder().fromEnv()
+        timeout.foreach(t => b.timeout(t))
+        Right(new SdkLlm(b.build(), identity))
+      } catch { case NonFatal(e) => Left("cannot build the client: " + e.getClass.getSimpleName) }
 
-  /** For a test: a client that sends to `baseUrl` with an explicit dummy key. */
-  def forBaseUrl(baseUrl: String, apiKey: String): LlmPort =
-    new SdkLlm(
-      AnthropicOkHttpClient.builder().baseUrl(baseUrl).apiKey(apiKey).maxRetries(0).build(),
-      identity
-    )
+  /** For a test: a client that sends to `baseUrl` with an explicit dummy key. `timeout` is the
+    * per-request timeout (Phase 10, S12): the service passes `services.downstream.llmTimeoutMs`;
+    * none keeps the SDK default. The SDK retry policy is not changed (`maxRetries(0)` here is the
+    * test seam's own).
+    */
+  def forBaseUrl(
+      baseUrl: String,
+      apiKey: String,
+      timeout: Option[java.time.Duration] = None
+  ): LlmPort =
+    new SdkLlm(clientForBaseUrl(baseUrl, apiKey, timeout), identity)
+
+  /** The SDK client behind [[forBaseUrl]], so a test can inspect its options without sending. */
+  def clientForBaseUrl(
+      baseUrl: String,
+      apiKey: String,
+      timeout: Option[java.time.Duration] = None
+  ): AnthropicClient = {
+    val b = AnthropicOkHttpClient.builder().baseUrl(baseUrl).apiKey(apiKey).maxRetries(0)
+    timeout.foreach(t => b.timeout(t))
+    b.build()
+  }
 }
 
 /** The Bedrock adapter, built on the SDK's `BedrockMantleBackend` (the Messages API on Bedrock),
@@ -194,12 +216,21 @@ object BedrockLlm {
       .awsCredentialsProvider(credentials)
       .build()
 
-  def client(region: String, credentials: AwsCredentialsProvider): AnthropicClient =
-    AnthropicOkHttpClient.builder().backend(backend(region, credentials)).build()
+  def client(
+      region: String,
+      credentials: AwsCredentialsProvider,
+      timeout: Option[java.time.Duration] = None
+  ): AnthropicClient = {
+    val b = AnthropicOkHttpClient.builder().backend(backend(region, credentials))
+    timeout.foreach(t => b.timeout(t))
+    b.build()
+  }
 
-  /** The default AWS credential chain: the runtime role on AWS, never a key in configuration. */
-  def port(region: String): LlmPort =
-    new SdkLlm(client(region, DefaultCredentialsProvider.builder().build()), modelId)
+  /** The default AWS credential chain: the runtime role on AWS, never a key in configuration.
+    * `timeout` is the per-request timeout (Phase 10, S12); none keeps the SDK default.
+    */
+  def port(region: String, timeout: Option[java.time.Duration] = None): LlmPort =
+    new SdkLlm(client(region, DefaultCredentialsProvider.builder().build(), timeout), modelId)
 
   /** For a test: the SDK request params, without sending them. */
   def params(request: LlmRequest): MessageCreateParams =

@@ -5,6 +5,7 @@ import org.scholarchain.core.{
   CollaborationMetric,
   Hashing,
   Provenance,
+  QueryConstraints,
   QueryOperation,
   QueryPlan,
   RagRankingConfig,
@@ -155,6 +156,63 @@ final class PlanValidator(cfg: ScholarChainConfig, served: ServedRun) {
     case QueryOperation.ShortestPath        => (2, 2)
     case QueryOperation.CommunityComparison => (1, 2)
     case QueryOperation.SemanticExplanation => (0, 2)
+  }
+
+  /** The caller's constraints applied to validated plans (Phase 10, R-3). This is plan validation,
+    * not a prompt: the model never sees a constraint, so the prompt hashes and the recordings stay
+    * valid. With no constraint the plans come back untouched.
+    *   - `operations`: keeps the plans whose operation is listed;
+    *   - `window`: forces that window label on every plan. A temporal comparison needs two windows,
+    *     so it cannot take one forced window and is removed;
+    *   - `topK`: caps each plan's `limit` (a larger topK changes nothing).
+    *
+    * A plan whose window or limit changes is validated again from its fields, so its plan ID
+    * follows its new parameters (the ID formula is the same one) and a forced window counts as
+    * stated. No plan left, or a window that is not a configured label, is a NO_VALID_PLAN
+    * abstention with a fixed sentence. `researcherIds` are applied by the resolver, not here.
+    */
+  def constrain(
+      plans: List[ValidPlan],
+      c: QueryConstraints
+  ): Either[AbstentionSpec, List[ValidPlan]] = {
+    def none(msg: String) = Left(AbstentionSpec(AbstentionReason.NoValidPlan, msg))
+    if (c.window.isEmpty && c.topK.isEmpty && c.operations.isEmpty) Right(plans)
+    else if (c.window.exists(w => !windowMap.contains(w)))
+      none("The window constraint is not a configured window, so no plan can be made.")
+    else {
+      val byOperation =
+        if (c.operations.isEmpty) plans else plans.filter(p => c.operations.contains(p.operation))
+      val byWindow =
+        if (c.window.isEmpty) byOperation
+        else byOperation.filter(_.operation != QueryOperation.TemporalComparison)
+      if (byWindow.isEmpty)
+        none("No query plan is left after the constraints, so the question cannot be answered.")
+      else {
+        val rebuilt = byWindow.map { p =>
+          val newLimit = c.topK.map(k => math.min(k, p.limit)).getOrElse(p.limit)
+          val windowChanges =
+            c.window.exists(w => !(p.windowStated && p.windowLabels == List(w)))
+          if (!windowChanges && newLimit == p.limit) Right(p)
+          else {
+            val draft = PlanDraft(
+              p.operation.wire,
+              p.names,
+              c.window.map(List(_)).getOrElse(if (p.windowStated) p.windowLabels else Nil),
+              p.metric,
+              p.topic,
+              p.institution,
+              p.venue,
+              p.coauthor,
+              Some(newLimit.toLong)
+            )
+            validate(List(draft)).map(_.head)
+          }
+        }
+        if (rebuilt.exists(_.isLeft))
+          none("No valid query plan could be made under the constraints.")
+        else Right(rebuilt.collect { case Right(p) => p }.distinctBy(_.plan.planId))
+      }
+    }
   }
 
   /** The validated plans, or the list of rule violations (no value of the draft in them). */

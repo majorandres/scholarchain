@@ -45,6 +45,11 @@ class RuntimeOptionsSpec extends munit.FunSuite {
     val ask = java.nio.file.Files.readString(
       RT.root.resolve("modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala")
     )
-    assert(ask.contains("SemanticRetrieval.forRuntime("))
+    // Phase 10: AskMain's file-backed wiring moved to LocalWiring, which AskMain calls
+    assert(ask.contains("LocalWiring.fileBacked("))
+    val wiring = java.nio.file.Files.readString(
+      RT.root.resolve("modules/rag/src/main/scala/org/scholarchain/rag/LocalWiring.scala")
+    )
+    assert(wiring.contains("SemanticRetrieval.forRuntime("))
   }
 }

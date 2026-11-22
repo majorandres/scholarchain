@@ -25,6 +25,19 @@ final case class PromptAssets(
   def all: List[Asset] = List(plannerPrompt, answerPrompt, planSchema, answerSchema, bundleSchema)
 }
 
+/** Why the five files cannot be loaded (see [[PromptAssets.tryLoad]]). */
+sealed trait PromptAssetError {
+
+  /** The files named, relative to `prompts`. */
+  def files: List[String]
+}
+object PromptAssetError {
+  final case class Missing(files: List[String]) extends PromptAssetError
+  final case class Invalid(file: String, why: String) extends PromptAssetError {
+    def files: List[String] = List(file)
+  }
+}
+
 object PromptAssets {
 
   val PlannerFile = "runtime/query-planner.v1.md"
@@ -78,6 +91,35 @@ object PromptAssets {
       read(root, AnswerSchemaFile),
       read(root, BundleSchemaFile)
     )
+
+  /** [[load]] with a typed reason instead of an exception (Phase 10, P1, for `/readyz`):
+    *   - [[PromptAssetError.Missing]] names every one of the five files that is not a regular file
+    *     under `root`, in the order of [[allFiles]];
+    *   - [[PromptAssetError.Invalid]] names the first file that is there but cannot be used: its
+    *     declared version differs from its file name, or it is not valid JSON.
+    * The reason holds file names relative to `prompts`, never the host path.
+    */
+  def tryLoad(root: Path): Either[PromptAssetError, PromptAssets] = {
+    val missing = allFiles.filterNot(f => Files.isRegularFile(root.resolve(f)))
+    if (missing.nonEmpty) Left(PromptAssetError.Missing(missing))
+    else {
+      val loaded = allFiles.map { f =>
+        try Right(read(root, f))
+        catch {
+          case e: IllegalStateException => Left(PromptAssetError.Invalid(f, e.getMessage))
+          // not valid JSON, no title, or not readable: the cause is not echoed
+          case scala.util.control.NonFatal(_) =>
+            Left(PromptAssetError.Invalid(f, "cannot be read or parsed"))
+        }
+      }
+      loaded.collectFirst { case Left(e) => e } match {
+        case Some(e) => Left(e)
+        case None    =>
+          val a = loaded.collect { case Right(x) => x }
+          Right(PromptAssets(a(0), a(1), a(2), a(3), a(4)))
+      }
+    }
+  }
 
   /** The `prompts` directory: the nearest `prompts` directory with a `runtime` folder, starting at
     * `start` and going up. For the command line and tests, which run inside the repository.

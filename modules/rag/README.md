@@ -543,6 +543,47 @@ metric versions and run ID, prompt and schema versions with sha256, the provider
 tokens per call, latency per stage, the verification of each claim, and the sha256 of the answer. No
 thinking, no key, no retrieved text.
 
+Phase 10 (P2): the record is the core type `RagAuditRecord`, and `AuditRecords.build` writes it with
+`RagAuditRecord.write`; rag builds no JSON of its own. The bytes are those of Phase 9: golden files in
+`src/test/resources/audit-golden/` were captured from the Phase 9 builder before the switch, and three real
+Phase 9 records in `src/test/resources/audit/` parse and write back byte for byte. `scoreComponents`
+(S11) is new and optional: for RESEARCHER_RANKING, BRIDGE_RANKING and DIRECT_COAUTHORS it lists, per plan,
+the metric, the window and the stored value of each ranked researcher (a bridge ranking adds the stored
+C_r and W_r; `weights` is always empty because no composite score exists). The values are read from the
+metric facts of the evidence bundle, never from a model. A question with no such plan has no
+`scoreComponents` key.
+
+### The service entry point (Phase 10)
+
+`Runtime.answer(RuntimeRequest(question, queryId, constraints, onStage, plans))`. `answer(question)` is
+unchanged.
+
+- `queryId`: made by the caller with `StableIds.newQueryId`; the audit record and the session summary
+  use it. A malformed one throws `IllegalArgumentException` before any work.
+- `constraints` (core `QueryConstraints`) are applied after planning, in plan validation and name
+  resolution, never in a prompt, so prompt hashes and `recording-v1.jsonl` stay valid. `window` forces
+  that window on every plan (a temporal comparison needs two windows and is removed); `topK` caps each
+  plan's `limit`; `operations` keeps only the listed operations. If no plan is left, or the window is not
+  a configured label, the answer is NO_VALID_PLAN. A plan whose window or limit changes gets the plan ID
+  of its new parameters. With no constraint nothing changes, byte for byte.
+- `researcherIds` settle a name. Among the matches of a name, the chosen IDs replace the narrowing
+  (one chosen match is the researcher; several stay AMBIGUOUS_RESEARCHER with those as candidates; a
+  stated hint does not override the choice). An ID that is not in the graph, or that matches no name in
+  the question, abstains RESEARCHER_NOT_FOUND ("is not in the graph" / "matches no name in the question"),
+  never INSUFFICIENT_EVIDENCE. If a name stops earlier (itself ambiguous or unknown), that abstention is
+  the answer.
+- `onStage` is called with the stage name when each stage starts, before its work: `plan`, `resolve`,
+  `retrieve`, `semantic`, `evidence`, `synthesis`, `verify` (only those that start) and `audit` (always
+  last). A listener that throws is ignored.
+- `plans` gives plans instead of the planner (tests, benchmark); same validator, same constraints.
+
+Readiness helpers (`Readiness`, `PromptAssets.tryLoad`): reason codes `PROMPTS_MISSING`,
+`PROMPTS_INVALID`, `ANTHROPIC_KEY_MISSING`, `VOYAGE_KEY_MISSING`; presence checks only, never a value. The
+model clients take an optional per-request timeout (`AnthropicLlm.fromEnvironment(env, timeout)`,
+`BedrockLlm.port(region, timeout)`); the service sets it from `services.downstream.llmTimeoutMs`, and the
+SDK retry policy is unchanged. `LocalWiring.fileBacked` is the file-backed runtime of `AskMain ask`, shared
+with the service's local mode.
+
 ### Command line (`AskMain`)
 
 Run from the repository root, in a plain shell, with `export XDG_RUNTIME_DIR=/tmp/sbt-run-$(id -u)` and a
@@ -614,3 +655,7 @@ retrieval is reported apart, as recall@k on the Phase 8 fixture.
 audit), `StagesSpec` (reads per operation, semantic stage), `LlmSpec` (request construction, a stub
 server on localhost with a dummy key, recording and replay), `BenchmarkSpec`, `AskMainSpec`. No test
 makes a model, Voyage, AWS or Neptune call.
+
+Phase 10: `AuditGoldenSpec` (byte equality with the Phase 9 builder and with real Phase 9 records),
+`RuntimeRequestSpec` (entry point, constraints, researcher IDs, stage listener), `ScoreComponentsSpec`,
+`ReadinessSpec`, `LlmTimeoutSpec`, `LocalWiringSpec`.

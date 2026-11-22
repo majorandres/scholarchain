@@ -104,11 +104,55 @@ final case class Hints(
   * Entity-resolution status in a candidate is what the graph stores: the resolved flag and the
   * match paths of the resolving mentions. No numeric confidence is stored in the Phase 5 outputs
   * (D9), so `confidence` is empty.
+  *
+  * Chosen researcher IDs (Phase 10, P4; `QueryConstraints.researcherIds`) are how a caller settles
+  * an ambiguity. For each name, the IDs among the chosen ones that are matches of that name (a
+  * resolved or unresolved real researcher) replace the narrowing: one chosen match is the
+  * researcher, several stay ambiguous with those as the candidates. A stated hint does not override
+  * the caller's choice, and a name with no chosen match resolves as before. Every chosen ID must be
+  * used by some name:
+  *   - an ID that is not a researcher vertex of the graph: RESEARCHER_NOT_FOUND ("is not in the
+  *     graph"), checked before any name is read;
+  *   - an ID that is in the graph but matches no name in the question (also when the question names
+  *     nobody): RESEARCHER_NOT_FOUND ("matches no name in the question"), after the names resolve.
+  *     If a name stops earlier (it is itself ambiguous or unknown), that abstention is the answer.
+  *
+  * The IDs are validated by the caller (`QueryConstraints`); they are shown in a message only when
+  * they have the shape of a researcher ID. A name problem is never INSUFFICIENT_EVIDENCE (H9).
   */
-final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, served: ServedRun) {
+final class ResearcherResolver(
+    reader: GraphReader,
+    cfg: ScholarChainConfig,
+    served: ServedRun,
+    chosen: Set[String] = Set.empty
+) {
 
   private val limits = cfg.rag.limits
   private val Policy = "researcher-resolver@1"
+  private val used = scala.collection.mutable.Set.empty[String]
+
+  private def shownId(id: String): String =
+    if (Ids.isResearcherId(id)) "\"" + id + "\"" else "a given ID"
+
+  private def notFound(msg: String): Nothing =
+    throw new AbstainException(AbstentionSpec(AbstentionReason.ResearcherNotFound, msg))
+
+  /** Every chosen ID must exist as a researcher vertex, before any name is looked up. */
+  private def checkChosenExist(): Unit =
+    chosen.toList.sorted.foreach { id =>
+      val known =
+        Ids.isResearcherId(id) &&
+          GraphGuard("the researcher ID")(reader.researcherProfile(id, 1)).isDefined
+      if (!known) notFound("The researcher ID " + shownId(id) + " is not in the graph.")
+    }
+
+  private def checkChosenUsed(): Unit =
+    chosen.toList.sorted.filterNot(used.contains).headOption.foreach { id =>
+      notFound(
+        "The researcher ID " + shownId(id) + " matches no name in the question, so it cannot " +
+          "settle one."
+      )
+    }
 
   private def lookup(key: String, limit: Int): List[NameCandidate] =
     GraphGuard("the researcher name")(reader.researchersByNameKey(key, limit))
@@ -125,13 +169,17 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
     * several plans with the same hints is looked up once.
     */
   def resolve(plans: List[ValidPlan]): Map[String, List[ResolvedResearcher]] = {
+    used.clear()
+    checkChosenExist()
     val cache = scala.collection.mutable.Map.empty[(String, Hints, String), ResolvedResearcher]
-    plans.map { p =>
+    val out = plans.map { p =>
       val hints = hintsOf(p)
       p.plan.planId -> p.names.map { n =>
         cache.getOrElseUpdate((Hashing.normalizeKey(n), hints, p.firstWindow), one(n, p, hints))
       }
     }.toMap
+    checkChosenUsed()
+    out
   }
 
   private def one(name: String, plan: ValidPlan, hints: Hints): ResolvedResearcher = {
@@ -148,9 +196,10 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
     // A full page that holds a mention-only vertex may hide a resolved researcher (the rows are
     // ordered by ID, and `sc-mention:` sorts before `sc-researcher:`), so it is read again. So is a
     // full page when the question states hints, as before.
+    // A chosen ID may lie beyond a full first page, so it too reads the largest page.
     val (rows, complete) =
       if (first.size <= limits.maxCandidates) (first, true)
-      else if (first.exists(isMention)) {
+      else if (first.exists(isMention) || chosen.nonEmpty) {
         val big = lookup(key, CypherTemplates.MaxLimit)
         (big, big.size < CypherTemplates.MaxLimit)
       } else if (hints.any) {
@@ -160,8 +209,14 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
     val resolvedReal = rows.filter(c => isReal(c) && c.resolved)
     val unresolvedReal = rows.filter(c => isReal(c) && !c.resolved)
     val mentionOnly = rows.filter(isMention)
+    // the caller's choice (P4): the chosen IDs among this name's matches, resolved or not
+    val picked = (resolvedReal ++ unresolvedReal).filter(c => chosen.contains(c.researcherId))
+    picked.foreach(c => used += c.researcherId)
     // resolved researchers first; unresolved real ones only when no resolved one matches
-    val real = if (resolvedReal.nonEmpty) resolvedReal else unresolvedReal
+    val real =
+      if (picked.nonEmpty) picked
+      else if (resolvedReal.nonEmpty) resolvedReal
+      else unresolvedReal
     if (real.isEmpty)
       throw new AbstainException(
         AbstentionSpec(
@@ -172,13 +227,16 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
         )
       )
     val (narrowed, skipped) =
-      if (real.size > 1 && hints.any && complete) narrow(real, hints) else (real, Nil)
+      if (picked.isEmpty && real.size > 1 && hints.any && complete) narrow(real, hints)
+      else (real, Nil)
     val skippedNote =
       if (skipped.isEmpty) ""
       else
         " The question's " + skipped.mkString(", ") +
           " hint could not be used, because the graph read for it returned its full limit."
-    if (narrowed.size == 1 && !complete) {
+    // a chosen ID is known whatever the page: the set of matches is the caller's choice
+    val cutRead = !complete && picked.isEmpty
+    if (narrowed.size == 1 && cutRead) {
       // The set of matches is cut: a second match may exist beyond the rows read, so the one
       // researcher seen is not chosen (review finding 3).
       val pool = (resolvedReal ++ unresolvedReal).distinct
@@ -210,7 +268,7 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
         skipped
       )
     } else {
-      val more = !complete || narrowed.size > limits.maxCandidates
+      val more = cutRead || narrowed.size > limits.maxCandidates
       val candidates = candidatesOf(narrowed.take(limits.maxCandidates), plan)
       val count =
         if (more) "more than " + limits.maxCandidates else narrowed.size.toString

@@ -129,11 +129,20 @@ final class LlmCaller(port: LlmPort, maxTokensPerQuery: Long, nowMillis: () => L
       log(log.size - 1) = log.last.copy(outcome = "invalid")
 }
 
-/** The wall time of each stage of one question, in milliseconds, in the order the stages ran. */
-final class StageTimer(nowMillis: () => Long) {
+/** The wall time of each stage of one question, in milliseconds, in the order the stages ran.
+  * `onStart` is told the stage's name when it starts, before its work (Phase 10: the service keeps
+  * the job's stage and heartbeat). A listener that throws is ignored: it must not break the answer.
+  */
+final class StageTimer(nowMillis: () => Long, onStart: String => Unit = _ => ()) {
   private val log = ListBuffer.empty[(String, Long)]
 
+  /** Tells the listener a stage starts, without timing it (the audit stage is not timed). */
+  def announce(stage: String): Unit =
+    try onStart(stage)
+    catch { case scala.util.control.NonFatal(_) => () }
+
   def time[A](stage: String)(body: => A): A = {
+    announce(stage)
     val t0 = nowMillis()
     try body
     finally log += (stage -> (nowMillis() - t0))

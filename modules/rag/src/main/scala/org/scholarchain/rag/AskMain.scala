@@ -1,23 +1,8 @@
 package org.scholarchain.rag
 
 import org.scholarchain.core.{ConfigLoader, ScholarChainConfig, VerificationStatus}
-import org.scholarchain.storage.{
-  BackedVectorStore,
-  RetryPolicy,
-  TableEvidenceBundles,
-  TableQuerySessions,
-  TableSchemas,
-  VectorIndexNames,
-  VectorValidator
-}
-import org.scholarchain.storage.fake.{
-  FileGraph,
-  FileItemTable,
-  FileObjectStore,
-  FileVectorBackend,
-  InMemoryItemTable,
-  UriFileSource
-}
+import org.scholarchain.storage.{TableEvidenceBundles, TableQuerySessions, TableSchemas}
+import org.scholarchain.storage.fake.InMemoryItemTable
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardOpenOption}
@@ -292,63 +277,18 @@ object AskMain {
     val graphDir = dir("--fake", DefaultGraphDir)
     val vectorsDir = dir("--vectors", DefaultVectorsDir)
     val auditDir = dir("--audit", DefaultAuditDir)
-    if (!Files.isRegularFile(graphDir.resolve("graph").resolve("jobs.jsonl")))
-      throw new Usage("no graph under " + graphDir + " (graph/jobs.jsonl is missing)")
-    if (!Files.isDirectory(vectorsDir.resolve("vectors")))
-      throw new Usage("no vectors under " + vectorsDir + " (vectors/ is missing)")
+    LocalWiring.layoutProblems(graphDir, vectorsDir).headOption.foreach(m => throw new Usage(m))
     val llm = llmFactory(cfg, environment) match {
       case Right(l)  => l
       case Left(why) => throw new Usage(why)
     }
-    val files = new UriFileSource(new FileObjectStore(graphDir.resolve("objects")))
-    // FileGraph reads its CSV files at query time and never writes unless it loads. No graph
-    // timeout (D18): its latency is not Neptune's.
-    val graph =
-      FileGraph.open(graphDir, cfg.algorithms.bridge.maxPathLength, files, cfg.spark.windows)
-    val ix = cfg.storage.vectorIndexes
-    val vectors = new BackedVectorStore(
-      new FileVectorBackend(vectorsDir),
-      VectorIndexNames.all(ix),
-      new VectorValidator(cfg.embedding.dimension),
-      cfg.storage.batch.s3VectorsPut,
-      cfg.storage.batch.getVectors,
-      RetryPolicy(cfg.storage.retry),
-      _ => false
-    )
-    val textObjects = new FileObjectStore(vectorsDir.resolve("objects"))
     val key = environment.getOrElse(VoyageKey, "")
     val embedder = embedderFactory(cfg, key)
-    Files.createDirectories(auditDir.resolve("tables"))
-    val clock = RuntimeClock.system
-    val ports = AuditPorts(
-      new TableEvidenceBundles(
-        FileItemTable.open(
-          TableSchemas.EvidenceBundle,
-          cfg.storage.batch.dynamoWrite,
-          auditDir.resolve("tables")
-        )
-      ),
-      new TableQuerySessions(
-        FileItemTable.open(
-          TableSchemas.QuerySession,
-          cfg.storage.batch.dynamoWrite,
-          auditDir.resolve("tables")
-        ),
-        clock.instant
-      )
-    )
-    val reader = graph.reader
-    val runtime = new Runtime(
-      RuntimeDeps(
-        cfg,
-        assets,
-        llm,
-        reader,
-        SemanticRetrieval.forRuntime(cfg, Some(embedder), Some(vectors), Some(textObjects)),
-        Some(ports),
-        clock
-      )
-    )
+    // the same file-backed wiring the service's local mode uses (Phase 10)
+    val built =
+      LocalWiring.fileBacked(cfg, assets, llm, embedder, graphDir, vectorsDir, auditDir)
+    val reader = built.reader
+    val runtime = built.runtime
     out(
       "ask: graph=" + graphDir + " (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)"
     )

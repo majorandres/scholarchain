@@ -7,7 +7,9 @@ import org.scholarchain.core.{
   AnswerResponse,
   EvidenceBundle,
   Hashing,
+  Ids,
   Provenance,
+  QueryConstraints,
   QueryPlan,
   ScholarChainConfig,
   SourceType,
@@ -90,13 +92,33 @@ final case class RuntimeResult(
     latenciesMs: List[(String, Long)],
     semanticSkipped: Option[String],
     audit: AuditRecord,
-    auditWrite: Option[AuditWriteResult]
+    auditWrite: Option[AuditWriteResult],
+    itemsWrite: Option[ItemsWriteResult] = None
 ) {
   def tokens: (Long, Long) = (calls.map(_.inputTokens).sum, calls.map(_.outputTokens).sum)
 }
 
 /** The graph holds no run to report with. A caller maps it to its own error. */
 final class NoServedRun(msg: String) extends RuntimeException(msg)
+
+/** One question as the service asks it (Phase 10, R-1, R-3, P4). Nothing here knows about HTTP.
+  *   - `queryId`: made by the caller (`StableIds.newQueryId`) before the job starts, so the
+  *     idempotency record and the job can name it. The audit record and the session summary use it.
+  *     It must be a query ID;
+  *   - `constraints`: applied after planning, never in a prompt (see [[Runtime.answer]]);
+  *   - `onStage`: called with the stage's name when each stage starts, before its work. The stage
+  *     names are `plan`, `resolve`, `retrieve`, `semantic`, `evidence`, `synthesis`, `verify` (only
+  *     the stages that start) and `audit` (always last). A listener that throws is ignored;
+  *   - `plans`: plans given instead of planned by the model (tests and the graph layer of the
+  *     benchmark). They pass through the same validator and the same constraints.
+  */
+final case class RuntimeRequest(
+    question: String,
+    queryId: String,
+    constraints: QueryConstraints = QueryConstraints.empty,
+    onStage: String => Unit = _ => (),
+    plans: Option[List[PlanDraft]] = None
+)
 
 /** The collaboration-analysis workflow (phase-09 Q1, Q2): ten stages in a fixed order, each with
   * typed input and output, called by [[Runtime.answer]]. The model never chooses a tool or a query.
@@ -150,6 +172,36 @@ final class Runtime(deps: RuntimeDeps) {
   /** The answer to a question. The planner calls the model. */
   def answer(question: String): RuntimeResult = run(question, None)
 
+  /** The answer to a question as the service asks it: with the caller's query ID, constraints and
+    * stage listener (see [[RuntimeRequest]]). With no constraint it is exactly `answer(question)`
+    * but for the query ID.
+    *
+    * Constraints are applied after planning, in plan validation and name resolution, never in a
+    * prompt, so no prompt hash and no recording changes:
+    *   - `window` forces that window on every plan (a temporal comparison, which needs two windows,
+    *     is removed);
+    *   - `topK` caps each plan's k;
+    *   - `operations` keeps only the plans whose operation is listed; if none remains, or the
+    *     window is not a configured label, the answer is the NO_VALID_PLAN abstention;
+    *   - `researcherIds` settle a name ([[ResearcherResolver]]). An ID that is not in the graph, or
+    *     that matches no name in the question, abstains RESEARCHER_NOT_FOUND, never
+    *     INSUFFICIENT_EVIDENCE (H9).
+    *
+    * A malformed query ID is a programming error: it throws `IllegalArgumentException` before any
+    * work.
+    */
+  def answer(request: RuntimeRequest): RuntimeResult = {
+    if (!Ids.isQueryId(request.queryId))
+      throw new IllegalArgumentException("the query ID is not a well-formed sc-query ID")
+    run(
+      request.question,
+      request.plans,
+      Some(request.queryId),
+      request.constraints,
+      request.onStage
+    )
+  }
+
   /** The answer with the plans given instead of planned by the model. The plans pass through the
     * same [[PlanValidator]]. For the graph layer of the benchmark and for tests; it calls the model
     * once, for the synthesis.
@@ -160,17 +212,29 @@ final class Runtime(deps: RuntimeDeps) {
   /** Stages 2 to 7 only, for plans given directly: no model call. Returns the abstention when one
     * of them stops.
     */
-  def gather(question: String, drafts: List[PlanDraft]): Either[AbstentionSpec, Gathered] = {
+  def gather(
+      question: String,
+      drafts: List[PlanDraft],
+      constraints: QueryConstraints = QueryConstraints.empty
+  ): Either[AbstentionSpec, Gathered] = {
     val s = served()
     val timer = new StageTimer(clock.millis)
     try {
-      val plans = validate(s, drafts) match {
+      val plans = constrained(s, drafts, constraints) match {
         case Left(spec) => throw new AbstainException(spec)
         case Right(p)   => p
       }
-      Right(gatherPlans(question, s, plans, timer))
+      Right(gatherPlans(question, s, plans, timer, constraints.researcherIds.toSet))
     } catch { case a: AbstainException => Left(a.spec) }
   }
+
+  /** Validated, then constrained (see [[PlanValidator.constrain]]). */
+  private def constrained(
+      s: ServedRun,
+      drafts: List[PlanDraft],
+      constraints: QueryConstraints
+  ): Either[AbstentionSpec, List[ValidPlan]] =
+    validate(s, drafts).flatMap(new PlanValidator(cfg, s).constrain(_, constraints))
 
   private def validate(
       s: ServedRun,
@@ -199,7 +263,8 @@ final class Runtime(deps: RuntimeDeps) {
       question: String,
       s: ServedRun,
       plans: List[ValidPlan],
-      timer: StageTimer
+      timer: StageTimer,
+      chosen: Set[String] = Set.empty
   ): Gathered = {
     def guarded[A](what: String)(body: => A): A =
       try body
@@ -213,7 +278,7 @@ final class Runtime(deps: RuntimeDeps) {
             )
           )
       }
-    val resolver = new ResearcherResolver(deps.reader, cfg, s)
+    val resolver = new ResearcherResolver(deps.reader, cfg, s, chosen)
     val who = timer.time("resolve")(guarded("name resolution")(resolver.resolve(plans)))
     val retrieval = new GraphRetrieval(deps.reader, cfg, s)
     val graph = timer.time("retrieve")(
@@ -334,12 +399,20 @@ final class Runtime(deps: RuntimeDeps) {
     )
   }
 
-  private def run(question: String, fixedPlans: Option[List[PlanDraft]]): RuntimeResult = {
+  private def run(
+      question: String,
+      fixedPlans: Option[List[PlanDraft]],
+      givenQueryId: Option[String] = None,
+      constraints: QueryConstraints = QueryConstraints.empty,
+      onStage: String => Unit = _ => ()
+  ): RuntimeResult = {
     val s = served()
-    val timer = new StageTimer(clock.millis)
+    val timer = new StageTimer(clock.millis, onStage)
     val caller = new LlmCaller(deps.llm, cfg.llm.maxTokensPerQuery.toLong, clock.millis)
     val started = clock.instant()
-    val queryId = Hashing.hashedId("sc-query", List(question, started.toEpochMilli.toString))
+    val queryId = givenQueryId.getOrElse(
+      Hashing.hashedId("sc-query", List(question, started.toEpochMilli.toString))
+    )
     val builder = new EvidenceBuilder(cfg, s)
 
     var plans = List.empty[ValidPlan]
@@ -353,7 +426,7 @@ final class Runtime(deps: RuntimeDeps) {
     val response: AnswerResponse =
       try {
         val planned: List[ValidPlan] = timer.time("plan") {
-          fixedPlans match {
+          val proposed = fixedPlans match {
             case Some(drafts) =>
               validate(s, drafts) match {
                 case Left(spec) => throw new AbstainException(spec)
@@ -372,9 +445,14 @@ final class Runtime(deps: RuntimeDeps) {
                 case Right(pq)  => pq.plans
               }
           }
+          // the caller's constraints, after planning and never in a prompt (R-3)
+          new PlanValidator(cfg, s).constrain(proposed, constraints) match {
+            case Left(spec) => throw new AbstainException(spec)
+            case Right(p)   => p
+          }
         }
         plans = planned
-        val g = gatherPlans(question, s, planned, timer)
+        val g = gatherPlans(question, s, planned, timer, constraints.researcherIds.toSet)
         gathered = Some(g)
         if (g.bundle.items.isEmpty)
           throw new AbstainException(
@@ -489,12 +567,14 @@ final class Runtime(deps: RuntimeDeps) {
       gathered.map(_.researchers.toList.sortBy(_._1).flatMap(_._2)).getOrElse(Nil),
       stated,
       limitsKept,
-      limitsDropped
+      limitsDropped,
+      gathered.flatMap(g => ScoreComponents.of(g.plans, g.researchers, g.bundle))
     )
+    timer.announce("audit")
     val rec = AuditRecords.build(input)
     val written = deps.audit.map { ports =>
       new AuditWriter(ports.bundles, ports.sessions, options.sessionTtlSeconds, clock.instant)
-        .write(input, rec)
+        .writeAll(input, rec)
     }
     RuntimeResult(
       queryId,
@@ -506,7 +586,8 @@ final class Runtime(deps: RuntimeDeps) {
       timer.latencies,
       gathered.flatMap(_.semanticSkipped),
       rec,
-      written
+      written.map(_.audit),
+      written.map(_.items)
     )
   }
 }

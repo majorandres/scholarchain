@@ -4,8 +4,11 @@ import org.scholarchain.core.{ConfigLoader, ScholarChainConfig}
 import org.scholarchain.storage.{
   CoauthorEdge,
   CoauthorNeighbor,
+  GraphNode,
   GraphPath,
   GraphReader,
+  NeighborEdgeType,
+  NeighborPage,
   GroupView,
   NameCandidate,
   NamedEntity,
@@ -238,4 +241,12 @@ class ForwardingReader(val inner: GraphReader) extends GraphReader {
   def researchersWithTopic(id: String, w: String, l: Int): List[TopicResearcher] =
     inner.researchersWithTopic(id, w, l)
   def worksByIds(ids: Set[String]): List[WorkSupport] = inner.worksByIds(ids)
+  override def node(id: String): Option[GraphNode] = inner.node(id)
+  override def neighborsPage(
+      nodeId: String,
+      edgeType: NeighborEdgeType,
+      window: String,
+      afterEdgeId: Option[String],
+      limit: Int
+  ): NeighborPage = inner.neighborsPage(nodeId, edgeType, window, afterEdgeId, limit)
 }

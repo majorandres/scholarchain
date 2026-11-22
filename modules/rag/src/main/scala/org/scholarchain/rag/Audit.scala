@@ -3,9 +3,24 @@ package org.scholarchain.rag
 import org.scholarchain.core.{
   AnswerClaim,
   AnswerResponse,
+  AuditAbstention,
+  AuditAsset,
+  AuditCall,
+  AuditEvidence,
+  AuditLimitations,
+  AuditModels,
+  AuditNameResolution,
+  AuditPlanScores,
+  AuditRun,
+  AuditSemantic,
+  AuditSemanticEntry,
+  AuditStageLatency,
+  AuditTokens,
+  AuditVerification,
   EvidenceBundle,
   Hashing,
   QueryPlan,
+  RagAuditRecord,
   ScholarChainConfig
 }
 import org.scholarchain.storage.{
@@ -20,8 +35,10 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import scala.util.control.NonFatal
 
-/** What the audit stage records about one question (phase-09 Q12, D10). It is rag's own JSON; no
-  * typed record crosses a module here. If Phase 10 services must parse it, it moves to core then.
+/** What the audit stage records about one question (phase-09 Q12, D10). Phase 10 (P2): the record
+  * itself is the core type [[RagAuditRecord]], which services parses for the explain API; this is
+  * only the runtime's input to it. `scoreComponents` is the Phase 10 addition (S11): the stored
+  * metric values a ranking used, or none when no plan was ordered by a stored metric.
   */
 final case class AuditInput(
     queryId: String,
@@ -43,11 +60,20 @@ final case class AuditInput(
     resolutions: List[ResolvedResearcher] = Nil,
     statedClaimTypes: List[String] = Nil,
     limitationsKept: Int = 0,
-    limitationsDropped: Int = 0
+    limitationsDropped: Int = 0,
+    scoreComponents: Option[List[AuditPlanScores]] = None
 )
 
-/** The audit record of one question: its JSON text and the sha256 of that text. */
-final case class AuditRecord(json: ujson.Obj, text: String, sha256: String)
+/** The audit record of one question: the core record, its JSON object, the text, and the sha256 of
+  * that text. `json` and `text` are what [[RagAuditRecord.toJson]] and [[RagAuditRecord.write]]
+  * give for `record`; no JSON is built in this module any more.
+  */
+final case class AuditRecord(
+    json: ujson.Obj,
+    text: String,
+    sha256: String,
+    record: RagAuditRecord
+)
 
 /** `rag-audit@1`. One record per question, with every field the specification lists:
   *   - the query plans, the resolved researcher IDs, the evidence IDs (with type, window, pointer
@@ -58,162 +84,125 @@ final case class AuditRecord(json: ujson.Obj, text: String, sha256: String)
   *   - the input and output tokens of every model call, the tokens used against the budget, and the
   *     latency of each stage;
   *   - the verification result of each claim (status and rule code) and the answer status;
-  *   - the sha256 of the final answer text, and the response ID.
+  *   - the sha256 of the final answer text, and the response ID;
+  *   - Phase 10: the score components of a ranking (absent when no plan has one).
   *
   * It holds no thinking text, no key, and no full retrieved text: evidence is listed by ID, hash
   * and pointer only, semantic entries by key, S3 pointer and text hash, and the question by its
   * sha256 and length. The abstention message is a fixed sentence and holds no model text.
+  *
+  * The bytes are the bytes of Phase 9: `nameResolution`, `limitations` and each verification's
+  * `statedClaimType` are always written (as `Some`), as the Phase 9 code did, and a record without
+  * `scoreComponents` is identical to a Phase 9 record. The golden files in
+  * `src/test/resources/audit-golden/` freeze that.
   */
 object AuditRecords {
 
-  val Version: String = "rag-audit@1"
+  val Version: String = RagAuditRecord.Version
 
   private def sha(s: String): String = Hashing.sha256Hex(s.getBytes(StandardCharsets.UTF_8))
 
-  private def assetJson(a: Asset): ujson.Value =
-    ujson.Obj("name" -> a.name, "version" -> a.version, "file" -> a.file, "sha256" -> a.sha256)
+  private def asset(a: Asset): AuditAsset = AuditAsset(a.name, a.version, a.file, a.sha256)
 
-  def build(in: AuditInput): AuditRecord = {
+  /** The core record for one question. */
+  def record(in: AuditInput): RagAuditRecord = {
     val r = in.response
     val inTokens = in.calls.map(_.inputTokens).sum
     val outTokens = in.calls.map(_.outputTokens).sum
-    val json = ujson.Obj(
-      "auditVersion" -> Version,
-      "queryId" -> in.queryId,
-      "createdAt" -> in.createdAt.toString,
-      "questionSha256" -> sha(in.question),
-      "questionChars" -> in.question.length,
-      "plans" -> ujson.Arr.from(in.plans.map(p => upickle.default.writeJs(p))),
-      "resolvedResearcherIds" -> ujson.Arr.from(in.resolvedResearcherIds.map(ujson.Str(_))),
-      // additive to rag-audit@1: per resolved researcher, the name matches that were not counted
-      "nameResolution" -> ujson.Arr.from(
-        in.resolutions.map(r =>
-          ujson.Obj(
-            "researcherId" -> r.researcherId,
-            "resolved" -> r.resolved,
-            "unresolvedNameMatches" -> r.unresolvedNameMatches,
-            "unresolvedResearchers" -> r.unresolvedResearchers,
-            "skippedHints" -> ujson.Arr.from(r.skippedHints.map(ujson.Str(_)))
-          ): ujson.Value
-        )
-      ),
-      // additive to rag-audit@1: the model's limitations that the answer kept (under a label) and
-      // dropped (they held a figure), review finding 2
-      "limitations" -> ujson.Obj(
-        "kept" -> in.limitationsKept,
-        "dropped" -> in.limitationsDropped
-      ),
-      "run" -> ujson.Obj(
-        "runId" -> in.served.runId,
-        "datasetSnapshot" -> in.served.datasetSnapshot,
-        "graphVersion" -> in.served.graphVersion,
-        "metricVersion" -> in.served.metricVersion
-      ),
-      "bundleId" -> in.bundle.bundleId,
-      "evidence" -> ujson.Arr.from(
-        in.bundle.items.map(i =>
-          ujson.Obj(
-            "evidenceId" -> i.evidenceId,
-            "evidenceType" -> i.evidenceType.wire,
-            "subjectIds" -> ujson.Arr.from(i.subjectIds.map(ujson.Str(_))),
-            "contentHash" -> i.contentHash,
-            "s3Pointer" -> Facts.str(i.s3Pointer),
-            "window" -> i.window
-              .map(w => ujson.Obj("startYear" -> w.startYear, "endYear" -> w.endYear): ujson.Value)
-              .getOrElse(ujson.Null)
-          ): ujson.Value
-        )
-      ),
-      "truncation" -> in.bundle.truncation
-        .map(t =>
-          ujson.Obj(
-            "reasons" -> ujson.Arr.from(t.reasons.map(x => ujson.Str(x.wire))),
-            "droppedByType" -> ujson.Obj.from(
-              t.droppedByType.toList.sortBy(_._1).map { case (k, n) =>
-                k -> (ujson.Num(n.toDouble): ujson.Value)
-              }
-            )
-          ): ujson.Value
-        )
-        .getOrElse(ujson.Null),
-      "prompts" -> ujson.Arr(assetJson(in.assets.plannerPrompt), assetJson(in.assets.answerPrompt)),
-      "schemas" -> ujson.Arr(
-        assetJson(in.assets.planSchema),
-        assetJson(in.assets.answerSchema),
-        assetJson(in.assets.bundleSchema)
-      ),
-      "models" -> ujson.Obj(
-        "provider" -> in.cfg.llm.provider.wire,
-        "modelId" -> in.cfg.llm.synthesisModelId,
-        "plannerEffort" -> in.cfg.llm.plannerEffort,
-        "synthesisEffort" -> in.cfg.llm.synthesisEffort,
-        "maxOutputTokensPerCall" -> in.cfg.llm.runtimeMaxOutputTokens
-      ),
-      "calls" -> ujson.Arr.from(
-        in.calls.map(c =>
-          ujson.Obj(
-            "stage" -> c.stage,
-            "attempt" -> c.attempt,
-            "inputTokens" -> c.inputTokens.toDouble,
-            "outputTokens" -> c.outputTokens.toDouble,
-            "stopReason" -> c.stopReason,
-            "latencyMs" -> c.latencyMs.toDouble,
-            "outcome" -> c.outcome
-          ): ujson.Value
-        )
-      ),
-      "tokens" -> ujson.Obj(
-        "input" -> inTokens.toDouble,
-        "output" -> outTokens.toDouble,
-        "budget" -> in.cfg.llm.maxTokensPerQuery,
-        "semanticQueryEmbedding" -> in.semanticQueryTokens.toDouble
-      ),
-      "latencyMs" -> ujson.Obj.from(
-        in.latenciesMs.map { case (k, v) => k -> (ujson.Num(v.toDouble): ujson.Value) }
-      ),
-      "semantic" -> ujson.Obj(
-        "skipped" -> Facts.str(in.semanticSkipped),
-        "entries" -> ujson.Arr.from(
-          in.semanticEntries.map(h =>
-            ujson.Obj(
-              "key" -> h.key,
-              "documentType" -> h.documentType,
-              "score" -> h.score,
-              "textS3Uri" -> h.textS3Uri,
-              "textHash" -> h.textHash
-            ): ujson.Value
+    RagAuditRecord(
+      Version,
+      in.queryId,
+      in.createdAt.toString,
+      sha(in.question),
+      in.question.length,
+      in.plans,
+      in.resolvedResearcherIds,
+      Some(
+        in.resolutions.map(x =>
+          AuditNameResolution(
+            x.researcherId,
+            x.resolved,
+            x.unresolvedNameMatches,
+            x.unresolvedResearchers,
+            x.skippedHints
           )
         )
       ),
-      "verification" -> ujson.Arr.from(
-        in.claims.zipWithIndex.map { case ((c, v), i) =>
-          ujson.Obj(
-            "claimId" -> c.claimId,
-            "claimType" -> c.claimType.wire,
-            // the type the model wrote, before the core validator may have downgraded the claim
-            "statedClaimType" -> in.statedClaimTypes
-              .lift(i)
-              .map(t => ujson.Str(t): ujson.Value)
-              .getOrElse(ujson.Null),
-            "status" -> c.status.wire,
-            "reason" -> v.reason,
-            "evidenceIds" -> ujson.Arr.from(c.evidenceIds.map(ujson.Str(_)))
-          ): ujson.Value
-        }
+      Some(AuditLimitations(in.limitationsKept, in.limitationsDropped)),
+      AuditRun(
+        in.served.runId,
+        in.served.datasetSnapshot,
+        in.served.graphVersion,
+        in.served.metricVersion
       ),
-      "answerStatus" -> r.answerStatus
-        .map(s => ujson.Str(s.wire): ujson.Value)
-        .getOrElse(ujson.Null),
-      "abstention" -> r.abstention
-        .map(a =>
-          ujson.Obj("reason" -> a.reason.wire, "candidates" -> a.candidates.size): ujson.Value
+      in.bundle.bundleId,
+      in.bundle.items.map(i =>
+        AuditEvidence(
+          i.evidenceId,
+          i.evidenceType,
+          i.subjectIds,
+          i.contentHash,
+          i.s3Pointer,
+          i.window
         )
-        .getOrElse(ujson.Null),
-      "responseId" -> r.responseId,
-      "answerSha256" -> sha(r.answerText)
+      ),
+      in.bundle.truncation,
+      List(asset(in.assets.plannerPrompt), asset(in.assets.answerPrompt)),
+      List(
+        asset(in.assets.planSchema),
+        asset(in.assets.answerSchema),
+        asset(in.assets.bundleSchema)
+      ),
+      AuditModels(
+        in.cfg.llm.provider.wire,
+        in.cfg.llm.synthesisModelId,
+        in.cfg.llm.plannerEffort,
+        in.cfg.llm.synthesisEffort,
+        in.cfg.llm.runtimeMaxOutputTokens
+      ),
+      in.calls.map(c =>
+        AuditCall(
+          c.stage,
+          c.attempt,
+          c.inputTokens,
+          c.outputTokens,
+          c.stopReason,
+          c.latencyMs,
+          c.outcome
+        )
+      ),
+      AuditTokens(inTokens, outTokens, in.cfg.llm.maxTokensPerQuery, in.semanticQueryTokens),
+      in.latenciesMs.map { case (k, v) => AuditStageLatency(k, v) },
+      AuditSemantic(
+        in.semanticSkipped,
+        in.semanticEntries.map(h =>
+          AuditSemanticEntry(h.key, h.documentType, h.score, h.textS3Uri, h.textHash)
+        )
+      ),
+      in.claims.zipWithIndex.map { case ((c, v), i) =>
+        AuditVerification(
+          c.claimId,
+          c.claimType,
+          // the type the model wrote, before the core validator may have downgraded the claim
+          Some(in.statedClaimTypes.lift(i)),
+          c.status,
+          v.reason,
+          c.evidenceIds
+        )
+      },
+      r.answerStatus,
+      r.abstention.map(a => AuditAbstention(a.reason, a.candidates.size)),
+      r.responseId,
+      sha(r.answerText),
+      in.scoreComponents
     )
+  }
+
+  def build(in: AuditInput): AuditRecord = {
+    val rec = record(in)
+    val json = RagAuditRecord.toJson(rec)
     val text = ujson.write(json)
-    AuditRecord(json, text, sha(text))
+    AuditRecord(json, text, sha(text), rec)
   }
 }
 
@@ -224,6 +213,27 @@ object AuditWriteResult {
   final case class Conflict(existingSha256: String) extends AuditWriteResult
   final case class Failed(kind: String) extends AuditWriteResult
 }
+
+/** What the audit stage did with the bundle's evidence items (Phase 10, S9). It is separate from
+  * [[AuditWriteResult]] so that result keeps its shape: a caller sees both outcomes.
+  */
+sealed trait ItemsWriteResult
+object ItemsWriteResult {
+
+  /** There were no items to write (an abstention with an empty bundle). */
+  case object NoItems extends ItemsWriteResult
+
+  /** Every item was stored or already stored. `keptFirst` counts items whose ID was already stored
+    * with other provenance: a normal outcome, not a failure.
+    */
+  final case class Stored(written: Int, unchanged: Int, keptFirst: Int) extends ItemsWriteResult
+
+  /** The item write failed; the answer is unaffected. */
+  final case class Failed(kind: String) extends ItemsWriteResult
+}
+
+/** Both outcomes of the audit stage. */
+final case class AuditOutcome(audit: AuditWriteResult, items: ItemsWriteResult)
 
 /** The audit stage's write: the record goes to the `EvidenceBundles` port (written once, keyed by
   * query ID and bundle ID) and a compact session summary goes to the `QuerySessions` port (it
@@ -236,6 +246,22 @@ final class AuditWriter(
     ttlSeconds: Long,
     now: () => Instant
 ) {
+
+  /** The audit write, then the evidence items the answer rests on (S9). The two outcomes are
+    * independent: a failing item write is reported in `items` and never changes `audit`, and an
+    * audit write that failed does not stop the items being tried. An empty bundle writes none.
+    */
+  def writeAll(in: AuditInput, rec: AuditRecord): AuditOutcome = {
+    val audit = write(in, rec)
+    val items =
+      if (in.bundle.items.isEmpty) ItemsWriteResult.NoItems
+      else
+        try {
+          val r = bundles.writeItems(in.queryId, in.bundle.bundleId, in.bundle.items)
+          ItemsWriteResult.Stored(r.written, r.unchanged, r.keptFirst.size)
+        } catch { case NonFatal(e) => ItemsWriteResult.Failed(e.getClass.getSimpleName) }
+    AuditOutcome(audit, items)
+  }
 
   def write(in: AuditInput, rec: AuditRecord): AuditWriteResult =
     try {

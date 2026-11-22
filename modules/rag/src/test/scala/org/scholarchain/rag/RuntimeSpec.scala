@@ -5,6 +5,7 @@ import org.scholarchain.core.{
   AnswerResponse,
   ClaimType,
   EvidenceBundle,
+  EvidenceItem,
   Hashing,
   VerificationStatus
 }
@@ -497,6 +498,10 @@ class RuntimeSpec extends munit.FunSuite {
       def write(b: BundleRecord): WriteOnceResult = throw new IllegalStateException("store is down")
       def get(q: String, b: String): Option[BundleRecord] = None
       def forQuery(q: String, l: Int): List[BundleRecord] = Nil
+      override def writeItems(q: String, b: String, items: List[EvidenceItem]) =
+        throw new IllegalStateException("store is down")
+      override def evidenceItemRecord(id: String) = None
+      override def evidenceItem(id: String) = None
     }
     val ports = new RT.Ports
     val rt = new Runtime(
