@@ -1,0 +1,317 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 11 Scala sources to /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.services.ReadmeSpec[0m started
+[32morg.scholarchain.services.ReadmeSpec[0m: finished [90m0.92s[0m
+Test run [36morg.scholarchain.services.ReadmeSpec[0m finished: 0 failed, 0 ignored, 4 total [90m0.945s[0m
+Exception in thread "sc-query-1" java.lang.InterruptedException
+	at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.tryAcquireSharedNanos(AbstractQueuedSynchronizer.java:1081)
+	at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:276)
+	at org.scholarchain.services.ControlledLlm.complete$$anonfun$1(TestKit.scala:126)
+	at scala.Option.foreach(Option.scala:437)
+	at org.scholarchain.services.ControlledLlm.complete(TestKit.scala:126)
+	at org.scholarchain.services.GuardedLlm.complete(Resilience.scala:239)
+	at org.scholarchain.rag.LlmCaller.call(Types.scala:86)
+	at org.scholarchain.rag.AnswerSynthesis.attempt(Synthesis.scala:127)
+	at org.scholarchain.rag.AnswerSynthesis.synthesize(Synthesis.scala:112)
+	at org.scholarchain.rag.Runtime.$anonfun$8(Runtime.scala:465)
+	at org.scholarchain.rag.StageTimer.time(Types.scala:147)
+	at org.scholarchain.rag.Runtime.run(Runtime.scala:465)
+	at org.scholarchain.rag.Runtime.answer(Runtime.scala:201)
+	at org.scholarchain.services.QueryService.runJob(QueryService.scala:348)
+	at org.scholarchain.services.QueryService.start$$anonfun$1(QueryService.scala:269)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+Test run [36morg.scholarchain.services.JobsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.JobsSpec[0m.[91man unexpected failure of the workflow is FAILED INTERNAL with a fixed message[0m [90m0.117s[0m munit.FailException: modules/services/src/test/scala/org/scholarchain/services/JobsSpec.scala:89 assertion failed
+88:      assertEquals(job.json("error")("code").str, "INTERNAL")
+[7m89:      assert(!job.text.contains("boom-secret-detail"))[0m
+90:      val result = h.get("/v1/jobs/" + jobId + "/result")
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.JobsSpec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mJobsSpec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.JobsSpec.$init$$$anonfun$3[0m[1m([0m[1mJobsSpec.scala[0m:[1m83[0m[1m)[0m
+[32morg.scholarchain.services.JobsSpec[0m: finished [90m1.918s[0m
+Test run [36morg.scholarchain.services.JobsSpec[0m finished: [91m1 failed[0m, 0 ignored, 3 total [90m1.94s[0m
+Exception in thread "sc-query-1" java.lang.InterruptedException
+	at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.tryAcquireSharedNanos(AbstractQueuedSynchronizer.java:1081)
+	at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:276)
+	at org.scholarchain.services.ControlledLlm.complete$$anonfun$1(TestKit.scala:126)
+	at scala.Option.foreach(Option.scala:437)
+	at org.scholarchain.services.ControlledLlm.complete(TestKit.scala:126)
+	at org.scholarchain.services.GuardedLlm.complete(Resilience.scala:239)
+	at org.scholarchain.rag.LlmCaller.call(Types.scala:86)
+	at org.scholarchain.rag.AnswerSynthesis.attempt(Synthesis.scala:127)
+	at org.scholarchain.rag.AnswerSynthesis.synthesize(Synthesis.scala:112)
+	at org.scholarchain.rag.Runtime.$anonfun$8(Runtime.scala:465)
+	at org.scholarchain.rag.StageTimer.time(Types.scala:147)
+	at org.scholarchain.rag.Runtime.run(Runtime.scala:465)
+	at org.scholarchain.rag.Runtime.answer(Runtime.scala:201)
+	at org.scholarchain.services.QueryService.runJob(QueryService.scala:348)
+	at org.scholarchain.services.QueryService.start$$anonfun$1(QueryService.scala:269)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+Exception in thread "sc-query-2" java.lang.InterruptedException
+	at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.tryAcquireSharedNanos(AbstractQueuedSynchronizer.java:1081)
+	at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:276)
+	at org.scholarchain.services.ControlledLlm.complete$$anonfun$1(TestKit.scala:126)
+	at scala.Option.foreach(Option.scala:437)
+	at org.scholarchain.services.ControlledLlm.complete(TestKit.scala:126)
+	at org.scholarchain.services.GuardedLlm.complete(Resilience.scala:239)
+	at org.scholarchain.rag.LlmCaller.call(Types.scala:86)
+	at org.scholarchain.rag.AnswerSynthesis.attempt(Synthesis.scala:127)
+	at org.scholarchain.rag.AnswerSynthesis.synthesize(Synthesis.scala:112)
+	at org.scholarchain.rag.Runtime.$anonfun$8(Runtime.scala:465)
+	at org.scholarchain.rag.StageTimer.time(Types.scala:147)
+	at org.scholarchain.rag.Runtime.run(Runtime.scala:465)
+	at org.scholarchain.rag.Runtime.answer(Runtime.scala:201)
+	at org.scholarchain.services.QueryService.runJob(QueryService.scala:348)
+	at org.scholarchain.services.QueryService.start$$anonfun$1(QueryService.scala:269)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+Exception in thread "sc-query-1" java.lang.InterruptedException
+	at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.tryAcquireSharedNanos(AbstractQueuedSynchronizer.java:1081)
+	at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:276)
+	at org.scholarchain.services.ControlledLlm.complete$$anonfun$1(TestKit.scala:126)
+	at scala.Option.foreach(Option.scala:437)
+	at org.scholarchain.services.ControlledLlm.complete(TestKit.scala:126)
+	at org.scholarchain.services.GuardedLlm.complete(Resilience.scala:239)
+	at org.scholarchain.rag.LlmCaller.call(Types.scala:86)
+	at org.scholarchain.rag.AnswerSynthesis.attempt(Synthesis.scala:127)
+	at org.scholarchain.rag.AnswerSynthesis.synthesize(Synthesis.scala:112)
+	at org.scholarchain.rag.Runtime.$anonfun$8(Runtime.scala:465)
+	at org.scholarchain.rag.StageTimer.time(Types.scala:147)
+	at org.scholarchain.rag.Runtime.run(Runtime.scala:465)
+	at org.scholarchain.rag.Runtime.answer(Runtime.scala:201)
+	at org.scholarchain.services.QueryService.runJob(QueryService.scala:348)
+	at org.scholarchain.services.QueryService.start$$anonfun$1(QueryService.scala:269)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+{"event":"access","requestId":"3e53aec4-b304-410a-af41-f4bbb554ae58","traceId":"8106ad7d472c40c5954b9334dd5bb9a0","method":"GET","route":"GET /healthz","status":200,"latencyMs":0,"caller":null}
+{"event":"access","requestId":"efc624c2-a094-46b4-a927-9998ed774cd1","traceId":"2e5bdf241bbf4ceeabceb21a3b5e2b55","method":"GET","route":"GET /readyz","status":200,"latencyMs":1,"caller":null}
+Test run [36morg.scholarchain.services.IdempotencySpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.IdempotencySpec[0m.[91mthe same key with a different body: 409 IDEMPOTENCY_KEY_REUSED with both IDs[0m [90m0.114s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/IdempotencySpec.scala:64
+63:      val r = h.post("/v1/query", query(Q.ByYear), KeyHeader -> "k-conflict")
+[7m64:      assertEquals(r.status, 409)[0m
+65:      assertEquals(r.code, "IDEMPOTENCY_KEY_REUSED")
+values are not the same
+[1m=> Obtained[0m
+200
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-409[0m
+[92m+200[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.IdempotencySpec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mIdempotencySpec.scala[0m:[1m64[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.IdempotencySpec.$init$$$anonfun$3[0m[1m([0m[1mIdempotencySpec.scala[0m:[1m58[0m[1m)[0m
+[32morg.scholarchain.services.IdempotencySpec[0m: finished [90m2.064s[0m
+Test run [36morg.scholarchain.services.IdempotencySpec[0m finished: [91m1 failed[0m, 0 ignored, 7 total [90m2.084s[0m
+{"event":"unhandled","requestId":"ca17dc47-188e-45b1-940a-f4d5493b516d","traceId":"f0505a0afbbe4405b808c03457c19999","route":"GET /v1/graph/nodes/{nodeId}","error":"NoSuchElementException"}
+{"event":"access","requestId":"ca17dc47-188e-45b1-940a-f4d5493b516d","traceId":"f0505a0afbbe4405b808c03457c19999","method":"GET","route":"GET /v1/graph/nodes/{nodeId}","status":500,"latencyMs":0,"caller":"25bf8e1a"}
+Test run [36morg.scholarchain.services.ContractSpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.ContractSpec[0m.[91mexamples run against the service: status and shape match (default fixture)[0m [90m1.291s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/ContractSpec.scala:102
+101:  private def checkErrorShape(body: ujson.Value, label: String): Unit = {
+[7m102:    assertEquals(body.obj.keySet.toList, List("error"), label)[0m
+103:    assertEquals(
+error-idempotency-key-reused
+[1m=> Obtained[0m
+List(
+  "queryId",
+  "jobId",
+  "state",
+  "answer"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "error"[0m
+[92m+  "queryId",[0m
+[92m+  "jobId",[0m
+[92m+  "state",[0m
+[92m+  "answer"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.checkErrorShape[0m[1m([0m[1mContractSpec.scala[0m:[1m102[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.run[0m[1m([0m[1mContractSpec.scala[0m:[1m196[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.$anonfun$14[0m[1m([0m[1mContractSpec.scala[0m:[1m224[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.flatMap[0m[90m([0m[90mList.scala[0m:[90m283[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.runAll[0m[1m([0m[1mContractSpec.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.$init$$$anonfun$5$$anonfun$1[0m[1m([0m[1mContractSpec.scala[0m:[1m229[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.$init$$$anonfun$5[0m[1m([0m[1mContractSpec.scala[0m:[1m229[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.ContractSpec[0m.[91mexamples run against the service: gateway authentication[0m [90m0.02s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/ContractSpec.scala:102
+101:  private def checkErrorShape(body: ujson.Value, label: String): Unit = {
+[7m102:    assertEquals(body.obj.keySet.toList, List("error"), label)[0m
+103:    assertEquals(
+error-unauthenticated
+[1m=> Obtained[0m
+List(
+  "queryId",
+  "jobId",
+  "state",
+  "stage",
+  "jobLink",
+  "resultLink"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "error"[0m
+[92m+  "queryId",[0m
+[92m+  "jobId",[0m
+[92m+  "state",[0m
+[92m+  "stage",[0m
+[92m+  "jobLink",[0m
+[92m+  "resultLink"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.checkErrorShape[0m[1m([0m[1mContractSpec.scala[0m:[1m102[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.run[0m[1m([0m[1mContractSpec.scala[0m:[1m196[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.$anonfun$14[0m[1m([0m[1mContractSpec.scala[0m:[1m224[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.flatMap[0m[90m([0m[90mList.scala[0m:[90m283[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.runAll[0m[1m([0m[1mContractSpec.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.$init$$$anonfun$6$$anonfun$1[0m[1m([0m[1mContractSpec.scala[0m:[1m244[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ContractSpec.$init$$$anonfun$6[0m[1m([0m[1mContractSpec.scala[0m:[1m244[0m[1m)[0m
+[32morg.scholarchain.services.ContractSpec[0m: finished [90m2.314s[0m
+Test run [36morg.scholarchain.services.ContractSpec[0m finished: [91m2 failed[0m, 0 ignored, 7 total [90m2.335s[0m
+Exception in thread "sc-query-1" java.lang.InterruptedException
+	at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.tryAcquireSharedNanos(AbstractQueuedSynchronizer.java:1081)
+	at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:276)
+	at org.scholarchain.services.ControlledLlm.complete$$anonfun$1(TestKit.scala:126)
+	at scala.Option.foreach(Option.scala:437)
+	at org.scholarchain.services.ControlledLlm.complete(TestKit.scala:126)
+	at org.scholarchain.services.GuardedLlm.complete(Resilience.scala:239)
+	at org.scholarchain.rag.LlmCaller.call(Types.scala:86)
+	at org.scholarchain.rag.AnswerSynthesis.attempt(Synthesis.scala:127)
+	at org.scholarchain.rag.AnswerSynthesis.synthesize(Synthesis.scala:112)
+	at org.scholarchain.rag.Runtime.$anonfun$8(Runtime.scala:465)
+	at org.scholarchain.rag.StageTimer.time(Types.scala:147)
+	at org.scholarchain.rag.Runtime.run(Runtime.scala:465)
+	at org.scholarchain.rag.Runtime.answer(Runtime.scala:201)
+	at org.scholarchain.services.QueryService.runJob(QueryService.scala:348)
+	at org.scholarchain.services.QueryService.start$$anonfun$1(QueryService.scala:269)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+Test run [36morg.scholarchain.services.EvidenceGraphSpec[0m started
+[32morg.scholarchain.services.EvidenceGraphSpec[0m: finished [90m4.136s[0m
+Test run [36morg.scholarchain.services.EvidenceGraphSpec[0m finished: 0 failed, 0 ignored, 10 total [90m4.157s[0m
+Test run [36morg.scholarchain.services.QueryApiSpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.QueryApiSpec[0m.[91ma route of a group that is not running is 404[0m [90m0.021s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/QueryApiSpec.scala:361
+360:      val r = h.post("/v1/query", query(Q.ByYear))
+[7m361:      assertEquals(r.status, 404)[0m
+362:      assertEquals(r.code, "NOT_FOUND")
+values are not the same
+[1m=> Obtained[0m
+200
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-404[0m
+[92m+200[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.QueryApiSpec.$init$$$anonfun$14$$anonfun$1[0m[1m([0m[1mQueryApiSpec.scala[0m:[1m361[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.QueryApiSpec.$init$$$anonfun$14[0m[1m([0m[1mQueryApiSpec.scala[0m:[1m359[0m[1m)[0m
+[32morg.scholarchain.services.QueryApiSpec[0m: finished [90m4.483s[0m
+Test run [36morg.scholarchain.services.QueryApiSpec[0m finished: [91m1 failed[0m, 0 ignored, 15 total [90m4.504s[0m
+Test run [36morg.scholarchain.services.AuthHealthSpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.AuthHealthSpec[0m.[91mgateway mode: every /v1 request without the caller header is 401 UNAUTHENTICATED with both IDs[0m [90m1.363s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/AuthHealthSpec.scala:45
+44:        val r = send()
+[7m45:        assertEquals(r.status, 401, r.text)[0m
+46:        assertEquals(r.code, "UNAUTHENTICATED")
+{"queryId":"sc-query:v1:136ac6161f8384fb15b0f4e97dc3095c12eb03870ace148ffd69a54b4c7d4d32","jobId":"sc-job:v1:138d5da138026099cb58250d298b809daa8042684aff3bc93725479451eff72b","state":"SUCCEEDED","answer":{"schemaVersion":1,"responseId":"sc-response:v1:8c2fce65042b4a49b781e3e764a587066cfbc13f16a013b62667f9df13fdcd69","planIds":["sc-plan:v1:b7abdfa41990d512bb53406824f8ad3ae41ba2fd18ed606e7928c5a5f495f167"],"bundleId":"sc-bundle:v1:e5a4777827f880c84b0e790d349654cc6e838115444bc285a0b2844a21e020f5","windows":[{"startYear":2023,"endYear":2023}],"metricVersion":"spark-metrics-v1","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","answerText":"Carol Chen had the most distinct coauthors in 2023, with C_r of 3. Alice Archer had 2 distinct coauthors in 2023, C_r of 2, ranked second. Bob Baker had 2 distinct coauthors in 2023, C_r of 2, ranked third. Frank Fox had 2 distinct coauthors in 2023, C_r of 2, ranked fourth. Grace Gray had 2 distinct coauthors in 2023, C_r of 2, ranked fifth.\n\nModel notes (not verified against the evidence): No semantic context was supplied, so the answer rests on graph and metric facts only.\n\nNote: 1 statement(s) of uncertainty were left out because they contained figures.","answerStatus":"VERIFIED","claims":[{"schemaVersion":1,"claimId":"sc-claim:v1:46a539972f097b335fb8fbbbe4ae7c9d4d479c2370d1d1071d5cca3f0d1bd407","text":"Carol Chen had the most distinct coauthors in 2023, with C_r of 3.","claimType":"METRIC","subjectIds":["dblp:homepages/r/R03"],"metricName":"C_r","window":{"startYear":2023,"endYear":2023},"value":"3","hopFrom":null,"hopTo":null,"workId":null,"evidenceIds":["sc-evidence:v1:0458ee8eb31a3936b497f50becc8fdc0ecbe954cc7d7525f455146e789eb362a"],"status":"VERIFIED","provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer-synthesis","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"claim-verifier@1","schemaVersion":1}},{"schemaVersion":1,"claimId":"sc-claim:v1:01fb03d412af6a62614c4313ff00d0b29733e32563ea64562704d7689fbf26a8","text":"Alice Archer had 2 distinct coauthors in 2023, C_r of 2, ranked second.","claimType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"metricName":"C_r","window":{"startYear":2023,"endYear":2023},"value":"2","hopFrom":null,"hopTo":null,"workId":null,"evidenceIds":["sc-evidence:v1:f28044eed592d1ebd97c05778f3d57a021c67cbd77fdc8df914011667506e2a0"],"status":"VERIFIED","provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer-synthesis","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"claim-verifier@1","schemaVersion":1}},{"schemaVersion":1,"claimId":"sc-claim:v1:51bdc06d5543e4e9df4b804dc4e0514761499e1f1fb96f63521d6695d5f0c228","text":"Bob Baker had 2 distinct coauthors in 2023, C_r of 2, ranked third.","claimType":"METRIC","subjectIds":["dblp:homepages/r/R02"],"metricName":"C_r","window":{"startYear":2023,"endYear":2023},"value":"2","hopFrom":null,"hopTo":null,"workId":null,"evidenceIds":["sc-evidence:v1:dd7a7b84a85e7466d53f7dd92688835f9256e7d9bd029f2084395b8f01069462"],"status":"VERIFIED","provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer-synthesis","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"claim-verifier@1","schemaVersion":1}},{"schemaVersion":1,"claimId":"sc-claim:v1:7a9473e31492e39b932d029a59d219d6815bb66932ffb3d4cadc34a894a23098","text":"Frank Fox had 2 distinct coauthors in 2023, C_r of 2, ranked fourth.","claimType":"METRIC","subjectIds":["dblp:homepages/r/R06"],"metricName":"C_r","window":{"startYear":2023,"endYear":2023},"value":"2","hopFrom":null,"hopTo":null,"workId":null,"evidenceIds":["sc-evidence:v1:0d3711e477f70c177859e269b0b88963f741450bf83366ad3090aaf6472103b8"],"status":"VERIFIED","provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer-synthesis","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"claim-verifier@1","schemaVersion":1}},{"schemaVersion":1,"claimId":"sc-claim:v1:3b4747d967e030dff60d9cf0e9d9f8d80131b4efe503c41eedd64acabd1d8313","text":"Grace Gray had 2 distinct coauthors in 2023, C_r of 2, ranked fifth.","claimType":"METRIC","subjectIds":["dblp:homepages/r/R07"],"metricName":"C_r","window":{"startYear":2023,"endYear":2023},"value":"2","hopFrom":null,"hopTo":null,"workId":null,"evidenceIds":["sc-evidence:v1:0676e48483ded7245f51ef3ab14d3d84742962ceee335fb2203fb7e6f035a2f5"],"status":"VERIFIED","provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer-synthesis","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"claim-verifier@1","schemaVersion":1}}],"abstention":null,"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"runtime-answer@1","schemaVersion":1}}}
+[1m=> Obtained[0m
+200
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-401[0m
+[92m+200[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.AuthHealthSpec.$init$$$anonfun$1$$anonfun$1$$anonfun$1[0m[1m([0m[1mAuthHealthSpec.scala[0m:[1m45[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.AuthHealthSpec.$init$$$anonfun$1$$anonfun$1[0m[1m([0m[1mAuthHealthSpec.scala[0m:[1m43[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.AuthHealthSpec.$init$$$anonfun$1[0m[1m([0m[1mAuthHealthSpec.scala[0m:[1m31[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.AuthHealthSpec[0m.[91mServiceMain starts the fixture store on a loopback port and serves[0m [90m0.175s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/AuthHealthSpec.scala:203
+202:            "the graph group is not running"
+[7m203:          )[0m
+204:          assertEquals(h.post("/v1/query", query(Q.CoauthorBreadth)).status, 200)
+the graph group is not running
+[1m=> Obtained[0m
+500
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-404[0m
+[92m+500[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.AuthHealthSpec.$init$$$anonfun$6[0m[1m([0m[1mAuthHealthSpec.scala[0m:[1m203[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.AuthHealthSpec[0m.[91mevery error path carries the request ID and the trace ID[0m [90m0.392s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/AuthHealthSpec.scala:288
+287:      )
+[7m288:      assertEquals(responses.map(_.status), List(401, 404, 405, 400, 400, 422, 413, 404, 422))[0m
+289:      responses.foreach { r =>
+values are not the same
+[1m=> Obtained[0m
+List(
+  404,
+  404,
+  405,
+  400,
+  400,
+  422,
+  413,
+  404,
+  422
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  401,[0m
+   404,
+[92m+  404,[0m
+   405,
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.AuthHealthSpec.$init$$$anonfun$9$$anonfun$1[0m[1m([0m[1mAuthHealthSpec.scala[0m:[1m288[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.AuthHealthSpec.$init$$$anonfun$9[0m[1m([0m[1mAuthHealthSpec.scala[0m:[1m275[0m[1m)[0m
+[32morg.scholarchain.services.AuthHealthSpec[0m: finished [90m5.13s[0m
+Test run [36morg.scholarchain.services.AuthHealthSpec[0m finished: [91m3 failed[0m, 0 ignored, 18 total [90m5.151s[0m
+Test run [36morg.scholarchain.services.ResilienceSpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.ResilienceSpec[0m.[91ma downstream failure that is not transient is 500 INTERNAL, with no detail and no retry[0m [90m0.019s[0m munit.FailException: modules/services/src/test/scala/org/scholarchain/services/ResilienceSpec.scala:256 {"error":{"code":"INTERNAL","message":"secret internal detail xyz","requestId":"bbf106e9-2e63-4151-a988-42853402f02c","traceId":"0d44da5c76b4470989e81e5003e58dac","retryable":false}}
+255:      assertEquals(r.error("retryable").bool, false)
+[7m256:      assert(!r.text.contains("secret internal detail"), r.text)[0m
+257:      assertEquals(b.bundlesFault.calls.get(), 1)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.ResilienceSpec.$init$$$anonfun$12$$anonfun$1[0m[1m([0m[1mResilienceSpec.scala[0m:[1m256[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ResilienceSpec.withFaults$$anonfun$1[0m[1m([0m[1mResilienceSpec.scala[0m:[1m52[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ResilienceSpec.withFaults[0m[1m([0m[1mResilienceSpec.scala[0m:[1m52[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ResilienceSpec.$init$$$anonfun$12[0m[1m([0m[1mResilienceSpec.scala[0m:[1m250[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.ResilienceSpec[0m.[91ma model that keeps failing opens the llm breaker and queries are refused with 503[0m [90m0.142s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/ResilienceSpec.scala:341
+340:      val r = h.post("/v1/query", query(Q.DirectCoauthors))
+[7m341:      assertEquals(r.status, 503, r.text)[0m
+342:      assertEquals(r.code, "DEPENDENCY_UNAVAILABLE")
+{"queryId":"sc-query:v1:60956edc9c1eb51cca0199072462f129cbec0fe1e54e2754e104023c125cf133","jobId":"sc-job:v1:9980e2bfdcebd542c1f5f2dcae30aaf3a2d0d39393a050e669560932728fb107","state":"SUCCEEDED","answer":{"schemaVersion":1,"responseId":"sc-response:v1:0735869e711e0fc459c9b60d0b0acba1c1faa6591b26fcfb1788e9bd7a032c15","planIds":[],"bundleId":"sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0","windows":[],"metricVersion":"spark-metrics-v1","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","answerText":"model call failed (status 529) (stage planner)","answerStatus":null,"claims":[],"abstention":{"schemaVersion":1,"reason":"MODEL_FAILURE","message":"model call failed (status 529) (stage planner)","candidates":[],"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"abstention","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"runtime-answer@1","schemaVersion":1}},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"answer","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"runtime-answer@1","schemaVersion":1}}}
+[1m=> Obtained[0m
+200
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-503[0m
+[92m+200[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.ResilienceSpec.$init$$$anonfun$15$$anonfun$1[0m[1m([0m[1mResilienceSpec.scala[0m:[1m341[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.ResilienceSpec.$init$$$anonfun$15[0m[1m([0m[1mResilienceSpec.scala[0m:[1m335[0m[1m)[0m
+[32morg.scholarchain.services.ResilienceSpec[0m: finished [90m4.584s[0m
+Test run [36morg.scholarchain.services.ResilienceSpec[0m finished: [91m2 failed[0m, 0 ignored, 16 total [90m4.606s[0m
+[error] Failed: Total 80, Failed 10, Errors 0, Passed 70
+[error] Failed tests:
+[error] 	org.scholarchain.services.AuthHealthSpec
+[error] 	org.scholarchain.services.IdempotencySpec
+[error] 	org.scholarchain.services.ResilienceSpec
+[error] 	org.scholarchain.services.JobsSpec
+[error] 	org.scholarchain.services.ContractSpec
+[error] 	org.scholarchain.services.QueryApiSpec
+[error] (services / Test / test) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 16 s, completed Nov 22, 2026, 1:17:51 PM

@@ -1,0 +1,2794 @@
+diff --git a/modules/rag/README.md b/modules/rag/README.md
+index f40c1f1..375aabc 100644
+--- a/modules/rag/README.md
++++ b/modules/rag/README.md
+@@ -543,6 +543,47 @@ metric versions and run ID, prompt and schema versions with sha256, the provider
+ tokens per call, latency per stage, the verification of each claim, and the sha256 of the answer. No
+ thinking, no key, no retrieved text.
+ 
++Phase 10 (P2): the record is the core type `RagAuditRecord`, and `AuditRecords.build` writes it with
++`RagAuditRecord.write`; rag builds no JSON of its own. The bytes are those of Phase 9: golden files in
++`src/test/resources/audit-golden/` were captured from the Phase 9 builder before the switch, and three real
++Phase 9 records in `src/test/resources/audit/` parse and write back byte for byte. `scoreComponents`
++(S11) is new and optional: for RESEARCHER_RANKING, BRIDGE_RANKING and DIRECT_COAUTHORS it lists, per plan,
++the metric, the window and the stored value of each ranked researcher (a bridge ranking adds the stored
++C_r and W_r; `weights` is always empty because no composite score exists). The values are read from the
++metric facts of the evidence bundle, never from a model. A question with no such plan has no
++`scoreComponents` key.
++
++### The service entry point (Phase 10)
++
++`Runtime.answer(RuntimeRequest(question, queryId, constraints, onStage, plans))`. `answer(question)` is
++unchanged.
++
++- `queryId`: made by the caller with `StableIds.newQueryId`; the audit record and the session summary
++  use it. A malformed one throws `IllegalArgumentException` before any work.
++- `constraints` (core `QueryConstraints`) are applied after planning, in plan validation and name
++  resolution, never in a prompt, so prompt hashes and `recording-v1.jsonl` stay valid. `window` forces
++  that window on every plan (a temporal comparison needs two windows and is removed); `topK` caps each
++  plan's `limit`; `operations` keeps only the listed operations. If no plan is left, or the window is not
++  a configured label, the answer is NO_VALID_PLAN. A plan whose window or limit changes gets the plan ID
++  of its new parameters. With no constraint nothing changes, byte for byte.
++- `researcherIds` settle a name. Among the matches of a name, the chosen IDs replace the narrowing
++  (one chosen match is the researcher; several stay AMBIGUOUS_RESEARCHER with those as candidates; a
++  stated hint does not override the choice). An ID that is not in the graph, or that matches no name in
++  the question, abstains RESEARCHER_NOT_FOUND ("is not in the graph" / "matches no name in the question"),
++  never INSUFFICIENT_EVIDENCE. If a name stops earlier (itself ambiguous or unknown), that abstention is
++  the answer.
++- `onStage` is called with the stage name when each stage starts, before its work: `plan`, `resolve`,
++  `retrieve`, `semantic`, `evidence`, `synthesis`, `verify` (only those that start) and `audit` (always
++  last). A listener that throws is ignored.
++- `plans` gives plans instead of the planner (tests, benchmark); same validator, same constraints.
++
++Readiness helpers (`Readiness`, `PromptAssets.tryLoad`): reason codes `PROMPTS_MISSING`,
++`PROMPTS_INVALID`, `ANTHROPIC_KEY_MISSING`, `VOYAGE_KEY_MISSING`; presence checks only, never a value. The
++model clients take an optional per-request timeout (`AnthropicLlm.fromEnvironment(env, timeout)`,
++`BedrockLlm.port(region, timeout)`); the service sets it from `services.downstream.llmTimeoutMs`, and the
++SDK retry policy is unchanged. `LocalWiring.fileBacked` is the file-backed runtime of `AskMain ask`, shared
++with the service's local mode.
++
+ ### Command line (`AskMain`)
+ 
+ Run from the repository root, in a plain shell, with `export XDG_RUNTIME_DIR=/tmp/sbt-run-$(id -u)` and a
+@@ -614,3 +655,7 @@ retrieval is reported apart, as recall@k on the Phase 8 fixture.
+ audit), `StagesSpec` (reads per operation, semantic stage), `LlmSpec` (request construction, a stub
+ server on localhost with a dummy key, recording and replay), `BenchmarkSpec`, `AskMainSpec`. No test
+ makes a model, Voyage, AWS or Neptune call.
++
++Phase 10: `AuditGoldenSpec` (byte equality with the Phase 9 builder and with real Phase 9 records),
++`RuntimeRequestSpec` (entry point, constraints, researcher IDs, stage listener), `ScoreComponentsSpec`,
++`ReadinessSpec`, `LlmTimeoutSpec`, `LocalWiringSpec`.
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala b/modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala
+index 8524823..546f719 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala
+@@ -1,23 +1,8 @@
+ package org.scholarchain.rag
+ 
+ import org.scholarchain.core.{ConfigLoader, ScholarChainConfig, VerificationStatus}
+-import org.scholarchain.storage.{
+-  BackedVectorStore,
+-  RetryPolicy,
+-  TableEvidenceBundles,
+-  TableQuerySessions,
+-  TableSchemas,
+-  VectorIndexNames,
+-  VectorValidator
+-}
+-import org.scholarchain.storage.fake.{
+-  FileGraph,
+-  FileItemTable,
+-  FileObjectStore,
+-  FileVectorBackend,
+-  InMemoryItemTable,
+-  UriFileSource
+-}
++import org.scholarchain.storage.{TableEvidenceBundles, TableQuerySessions, TableSchemas}
++import org.scholarchain.storage.fake.InMemoryItemTable
+ 
+ import java.nio.charset.StandardCharsets
+ import java.nio.file.{Files, Path, Paths, StandardOpenOption}
+@@ -292,63 +277,18 @@ object AskMain {
+     val graphDir = dir("--fake", DefaultGraphDir)
+     val vectorsDir = dir("--vectors", DefaultVectorsDir)
+     val auditDir = dir("--audit", DefaultAuditDir)
+-    if (!Files.isRegularFile(graphDir.resolve("graph").resolve("jobs.jsonl")))
+-      throw new Usage("no graph under " + graphDir + " (graph/jobs.jsonl is missing)")
+-    if (!Files.isDirectory(vectorsDir.resolve("vectors")))
+-      throw new Usage("no vectors under " + vectorsDir + " (vectors/ is missing)")
++    LocalWiring.layoutProblems(graphDir, vectorsDir).headOption.foreach(m => throw new Usage(m))
+     val llm = llmFactory(cfg, environment) match {
+       case Right(l)  => l
+       case Left(why) => throw new Usage(why)
+     }
+-    val files = new UriFileSource(new FileObjectStore(graphDir.resolve("objects")))
+-    // FileGraph reads its CSV files at query time and never writes unless it loads. No graph
+-    // timeout (D18): its latency is not Neptune's.
+-    val graph =
+-      FileGraph.open(graphDir, cfg.algorithms.bridge.maxPathLength, files, cfg.spark.windows)
+-    val ix = cfg.storage.vectorIndexes
+-    val vectors = new BackedVectorStore(
+-      new FileVectorBackend(vectorsDir),
+-      VectorIndexNames.all(ix),
+-      new VectorValidator(cfg.embedding.dimension),
+-      cfg.storage.batch.s3VectorsPut,
+-      cfg.storage.batch.getVectors,
+-      RetryPolicy(cfg.storage.retry),
+-      _ => false
+-    )
+-    val textObjects = new FileObjectStore(vectorsDir.resolve("objects"))
+     val key = environment.getOrElse(VoyageKey, "")
+     val embedder = embedderFactory(cfg, key)
+-    Files.createDirectories(auditDir.resolve("tables"))
+-    val clock = RuntimeClock.system
+-    val ports = AuditPorts(
+-      new TableEvidenceBundles(
+-        FileItemTable.open(
+-          TableSchemas.EvidenceBundle,
+-          cfg.storage.batch.dynamoWrite,
+-          auditDir.resolve("tables")
+-        )
+-      ),
+-      new TableQuerySessions(
+-        FileItemTable.open(
+-          TableSchemas.QuerySession,
+-          cfg.storage.batch.dynamoWrite,
+-          auditDir.resolve("tables")
+-        ),
+-        clock.instant
+-      )
+-    )
+-    val reader = graph.reader
+-    val runtime = new Runtime(
+-      RuntimeDeps(
+-        cfg,
+-        assets,
+-        llm,
+-        reader,
+-        SemanticRetrieval.forRuntime(cfg, Some(embedder), Some(vectors), Some(textObjects)),
+-        Some(ports),
+-        clock
+-      )
+-    )
++    // the same file-backed wiring the service's local mode uses (Phase 10)
++    val built =
++      LocalWiring.fileBacked(cfg, assets, llm, embedder, graphDir, vectorsDir, auditDir)
++    val reader = built.reader
++    val runtime = built.runtime
+     out(
+       "ask: graph=" + graphDir + " (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)"
+     )
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Assets.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Assets.scala
+index 050f312..61e69a0 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Assets.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Assets.scala
+@@ -25,6 +25,19 @@ final case class PromptAssets(
+   def all: List[Asset] = List(plannerPrompt, answerPrompt, planSchema, answerSchema, bundleSchema)
+ }
+ 
++/** Why the five files cannot be loaded (see [[PromptAssets.tryLoad]]). */
++sealed trait PromptAssetError {
++
++  /** The files named, relative to `prompts`. */
++  def files: List[String]
++}
++object PromptAssetError {
++  final case class Missing(files: List[String]) extends PromptAssetError
++  final case class Invalid(file: String, why: String) extends PromptAssetError {
++    def files: List[String] = List(file)
++  }
++}
++
+ object PromptAssets {
+ 
+   val PlannerFile = "runtime/query-planner.v1.md"
+@@ -79,6 +92,35 @@ object PromptAssets {
+       read(root, BundleSchemaFile)
+     )
+ 
++  /** [[load]] with a typed reason instead of an exception (Phase 10, P1, for `/readyz`):
++    *   - [[PromptAssetError.Missing]] names every one of the five files that is not a regular file
++    *     under `root`, in the order of [[allFiles]];
++    *   - [[PromptAssetError.Invalid]] names the first file that is there but cannot be used: its
++    *     declared version differs from its file name, or it is not valid JSON.
++    * The reason holds file names relative to `prompts`, never the host path.
++    */
++  def tryLoad(root: Path): Either[PromptAssetError, PromptAssets] = {
++    val missing = allFiles.filterNot(f => Files.isRegularFile(root.resolve(f)))
++    if (missing.nonEmpty) Left(PromptAssetError.Missing(missing))
++    else {
++      val loaded = allFiles.map { f =>
++        try Right(read(root, f))
++        catch {
++          case e: IllegalStateException => Left(PromptAssetError.Invalid(f, e.getMessage))
++          // not valid JSON, no title, or not readable: the cause is not echoed
++          case scala.util.control.NonFatal(_) =>
++            Left(PromptAssetError.Invalid(f, "cannot be read or parsed"))
++        }
++      }
++      loaded.collectFirst { case Left(e) => e } match {
++        case Some(e) => Left(e)
++        case None    =>
++          val a = loaded.collect { case Right(x) => x }
++          Right(PromptAssets(a(0), a(1), a(2), a(3), a(4)))
++      }
++    }
++  }
++
+   /** The `prompts` directory: the nearest `prompts` directory with a `runtime` folder, starting at
+     * `start` and going up. For the command line and tests, which run inside the repository.
+     */
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
+index 8dd45b4..8883de6 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
+@@ -3,9 +3,24 @@ package org.scholarchain.rag
+ import org.scholarchain.core.{
+   AnswerClaim,
+   AnswerResponse,
++  AuditAbstention,
++  AuditAsset,
++  AuditCall,
++  AuditEvidence,
++  AuditLimitations,
++  AuditModels,
++  AuditNameResolution,
++  AuditPlanScores,
++  AuditRun,
++  AuditSemantic,
++  AuditSemanticEntry,
++  AuditStageLatency,
++  AuditTokens,
++  AuditVerification,
+   EvidenceBundle,
+   Hashing,
+   QueryPlan,
++  RagAuditRecord,
+   ScholarChainConfig
+ }
+ import org.scholarchain.storage.{
+@@ -20,8 +35,10 @@ import java.nio.charset.StandardCharsets
+ import java.time.Instant
+ import scala.util.control.NonFatal
+ 
+-/** What the audit stage records about one question (phase-09 Q12, D10). It is rag's own JSON; no
+-  * typed record crosses a module here. If Phase 10 services must parse it, it moves to core then.
++/** What the audit stage records about one question (phase-09 Q12, D10). Phase 10 (P2): the record
++  * itself is the core type [[RagAuditRecord]], which services parses for the explain API; this is
++  * only the runtime's input to it. `scoreComponents` is the Phase 10 addition (S11): the stored
++  * metric values a ranking used, or none when no plan was ordered by a stored metric.
+   */
+ final case class AuditInput(
+     queryId: String,
+@@ -43,11 +60,20 @@ final case class AuditInput(
+     resolutions: List[ResolvedResearcher] = Nil,
+     statedClaimTypes: List[String] = Nil,
+     limitationsKept: Int = 0,
+-    limitationsDropped: Int = 0
++    limitationsDropped: Int = 0,
++    scoreComponents: Option[List[AuditPlanScores]] = None
+ )
+ 
+-/** The audit record of one question: its JSON text and the sha256 of that text. */
+-final case class AuditRecord(json: ujson.Obj, text: String, sha256: String)
++/** The audit record of one question: the core record, its JSON object, the text, and the sha256 of
++  * that text. `json` and `text` are what [[RagAuditRecord.toJson]] and [[RagAuditRecord.write]]
++  * give for `record`; no JSON is built in this module any more.
++  */
++final case class AuditRecord(
++    json: ujson.Obj,
++    text: String,
++    sha256: String,
++    record: RagAuditRecord
++)
+ 
+ /** `rag-audit@1`. One record per question, with every field the specification lists:
+   *   - the query plans, the resolved researcher IDs, the evidence IDs (with type, window, pointer
+@@ -58,162 +84,125 @@ final case class AuditRecord(json: ujson.Obj, text: String, sha256: String)
+   *   - the input and output tokens of every model call, the tokens used against the budget, and the
+   *     latency of each stage;
+   *   - the verification result of each claim (status and rule code) and the answer status;
+-  *   - the sha256 of the final answer text, and the response ID.
++  *   - the sha256 of the final answer text, and the response ID;
++  *   - Phase 10: the score components of a ranking (absent when no plan has one).
+   *
+   * It holds no thinking text, no key, and no full retrieved text: evidence is listed by ID, hash
+   * and pointer only, semantic entries by key, S3 pointer and text hash, and the question by its
+   * sha256 and length. The abstention message is a fixed sentence and holds no model text.
++  *
++  * The bytes are the bytes of Phase 9: `nameResolution`, `limitations` and each verification's
++  * `statedClaimType` are always written (as `Some`), as the Phase 9 code did, and a record without
++  * `scoreComponents` is identical to a Phase 9 record. The golden files in
++  * `src/test/resources/audit-golden/` freeze that.
+   */
+ object AuditRecords {
+ 
+-  val Version: String = "rag-audit@1"
++  val Version: String = RagAuditRecord.Version
+ 
+   private def sha(s: String): String = Hashing.sha256Hex(s.getBytes(StandardCharsets.UTF_8))
+ 
+-  private def assetJson(a: Asset): ujson.Value =
+-    ujson.Obj("name" -> a.name, "version" -> a.version, "file" -> a.file, "sha256" -> a.sha256)
++  private def asset(a: Asset): AuditAsset = AuditAsset(a.name, a.version, a.file, a.sha256)
+ 
+-  def build(in: AuditInput): AuditRecord = {
++  /** The core record for one question. */
++  def record(in: AuditInput): RagAuditRecord = {
+     val r = in.response
+     val inTokens = in.calls.map(_.inputTokens).sum
+     val outTokens = in.calls.map(_.outputTokens).sum
+-    val json = ujson.Obj(
+-      "auditVersion" -> Version,
+-      "queryId" -> in.queryId,
+-      "createdAt" -> in.createdAt.toString,
+-      "questionSha256" -> sha(in.question),
+-      "questionChars" -> in.question.length,
+-      "plans" -> ujson.Arr.from(in.plans.map(p => upickle.default.writeJs(p))),
+-      "resolvedResearcherIds" -> ujson.Arr.from(in.resolvedResearcherIds.map(ujson.Str(_))),
+-      // additive to rag-audit@1: per resolved researcher, the name matches that were not counted
+-      "nameResolution" -> ujson.Arr.from(
+-        in.resolutions.map(r =>
+-          ujson.Obj(
+-            "researcherId" -> r.researcherId,
+-            "resolved" -> r.resolved,
+-            "unresolvedNameMatches" -> r.unresolvedNameMatches,
+-            "unresolvedResearchers" -> r.unresolvedResearchers,
+-            "skippedHints" -> ujson.Arr.from(r.skippedHints.map(ujson.Str(_)))
+-          ): ujson.Value
++    RagAuditRecord(
++      Version,
++      in.queryId,
++      in.createdAt.toString,
++      sha(in.question),
++      in.question.length,
++      in.plans,
++      in.resolvedResearcherIds,
++      Some(
++        in.resolutions.map(x =>
++          AuditNameResolution(
++            x.researcherId,
++            x.resolved,
++            x.unresolvedNameMatches,
++            x.unresolvedResearchers,
++            x.skippedHints
++          )
+         )
+       ),
+-      // additive to rag-audit@1: the model's limitations that the answer kept (under a label) and
+-      // dropped (they held a figure), review finding 2
+-      "limitations" -> ujson.Obj(
+-        "kept" -> in.limitationsKept,
+-        "dropped" -> in.limitationsDropped
+-      ),
+-      "run" -> ujson.Obj(
+-        "runId" -> in.served.runId,
+-        "datasetSnapshot" -> in.served.datasetSnapshot,
+-        "graphVersion" -> in.served.graphVersion,
+-        "metricVersion" -> in.served.metricVersion
++      Some(AuditLimitations(in.limitationsKept, in.limitationsDropped)),
++      AuditRun(
++        in.served.runId,
++        in.served.datasetSnapshot,
++        in.served.graphVersion,
++        in.served.metricVersion
+       ),
+-      "bundleId" -> in.bundle.bundleId,
+-      "evidence" -> ujson.Arr.from(
+-        in.bundle.items.map(i =>
+-          ujson.Obj(
+-            "evidenceId" -> i.evidenceId,
+-            "evidenceType" -> i.evidenceType.wire,
+-            "subjectIds" -> ujson.Arr.from(i.subjectIds.map(ujson.Str(_))),
+-            "contentHash" -> i.contentHash,
+-            "s3Pointer" -> Facts.str(i.s3Pointer),
+-            "window" -> i.window
+-              .map(w => ujson.Obj("startYear" -> w.startYear, "endYear" -> w.endYear): ujson.Value)
+-              .getOrElse(ujson.Null)
+-          ): ujson.Value
++      in.bundle.bundleId,
++      in.bundle.items.map(i =>
++        AuditEvidence(
++          i.evidenceId,
++          i.evidenceType,
++          i.subjectIds,
++          i.contentHash,
++          i.s3Pointer,
++          i.window
+         )
+       ),
+-      "truncation" -> in.bundle.truncation
+-        .map(t =>
+-          ujson.Obj(
+-            "reasons" -> ujson.Arr.from(t.reasons.map(x => ujson.Str(x.wire))),
+-            "droppedByType" -> ujson.Obj.from(
+-              t.droppedByType.toList.sortBy(_._1).map { case (k, n) =>
+-                k -> (ujson.Num(n.toDouble): ujson.Value)
+-              }
+-            )
+-          ): ujson.Value
+-        )
+-        .getOrElse(ujson.Null),
+-      "prompts" -> ujson.Arr(assetJson(in.assets.plannerPrompt), assetJson(in.assets.answerPrompt)),
+-      "schemas" -> ujson.Arr(
+-        assetJson(in.assets.planSchema),
+-        assetJson(in.assets.answerSchema),
+-        assetJson(in.assets.bundleSchema)
++      in.bundle.truncation,
++      List(asset(in.assets.plannerPrompt), asset(in.assets.answerPrompt)),
++      List(
++        asset(in.assets.planSchema),
++        asset(in.assets.answerSchema),
++        asset(in.assets.bundleSchema)
+       ),
+-      "models" -> ujson.Obj(
+-        "provider" -> in.cfg.llm.provider.wire,
+-        "modelId" -> in.cfg.llm.synthesisModelId,
+-        "plannerEffort" -> in.cfg.llm.plannerEffort,
+-        "synthesisEffort" -> in.cfg.llm.synthesisEffort,
+-        "maxOutputTokensPerCall" -> in.cfg.llm.runtimeMaxOutputTokens
++      AuditModels(
++        in.cfg.llm.provider.wire,
++        in.cfg.llm.synthesisModelId,
++        in.cfg.llm.plannerEffort,
++        in.cfg.llm.synthesisEffort,
++        in.cfg.llm.runtimeMaxOutputTokens
+       ),
+-      "calls" -> ujson.Arr.from(
+-        in.calls.map(c =>
+-          ujson.Obj(
+-            "stage" -> c.stage,
+-            "attempt" -> c.attempt,
+-            "inputTokens" -> c.inputTokens.toDouble,
+-            "outputTokens" -> c.outputTokens.toDouble,
+-            "stopReason" -> c.stopReason,
+-            "latencyMs" -> c.latencyMs.toDouble,
+-            "outcome" -> c.outcome
+-          ): ujson.Value
++      in.calls.map(c =>
++        AuditCall(
++          c.stage,
++          c.attempt,
++          c.inputTokens,
++          c.outputTokens,
++          c.stopReason,
++          c.latencyMs,
++          c.outcome
+         )
+       ),
+-      "tokens" -> ujson.Obj(
+-        "input" -> inTokens.toDouble,
+-        "output" -> outTokens.toDouble,
+-        "budget" -> in.cfg.llm.maxTokensPerQuery,
+-        "semanticQueryEmbedding" -> in.semanticQueryTokens.toDouble
+-      ),
+-      "latencyMs" -> ujson.Obj.from(
+-        in.latenciesMs.map { case (k, v) => k -> (ujson.Num(v.toDouble): ujson.Value) }
+-      ),
+-      "semantic" -> ujson.Obj(
+-        "skipped" -> Facts.str(in.semanticSkipped),
+-        "entries" -> ujson.Arr.from(
+-          in.semanticEntries.map(h =>
+-            ujson.Obj(
+-              "key" -> h.key,
+-              "documentType" -> h.documentType,
+-              "score" -> h.score,
+-              "textS3Uri" -> h.textS3Uri,
+-              "textHash" -> h.textHash
+-            ): ujson.Value
+-          )
++      AuditTokens(inTokens, outTokens, in.cfg.llm.maxTokensPerQuery, in.semanticQueryTokens),
++      in.latenciesMs.map { case (k, v) => AuditStageLatency(k, v) },
++      AuditSemantic(
++        in.semanticSkipped,
++        in.semanticEntries.map(h =>
++          AuditSemanticEntry(h.key, h.documentType, h.score, h.textS3Uri, h.textHash)
+         )
+       ),
+-      "verification" -> ujson.Arr.from(
+-        in.claims.zipWithIndex.map { case ((c, v), i) =>
+-          ujson.Obj(
+-            "claimId" -> c.claimId,
+-            "claimType" -> c.claimType.wire,
+-            // the type the model wrote, before the core validator may have downgraded the claim
+-            "statedClaimType" -> in.statedClaimTypes
+-              .lift(i)
+-              .map(t => ujson.Str(t): ujson.Value)
+-              .getOrElse(ujson.Null),
+-            "status" -> c.status.wire,
+-            "reason" -> v.reason,
+-            "evidenceIds" -> ujson.Arr.from(c.evidenceIds.map(ujson.Str(_)))
+-          ): ujson.Value
+-        }
+-      ),
+-      "answerStatus" -> r.answerStatus
+-        .map(s => ujson.Str(s.wire): ujson.Value)
+-        .getOrElse(ujson.Null),
+-      "abstention" -> r.abstention
+-        .map(a =>
+-          ujson.Obj("reason" -> a.reason.wire, "candidates" -> a.candidates.size): ujson.Value
++      in.claims.zipWithIndex.map { case ((c, v), i) =>
++        AuditVerification(
++          c.claimId,
++          c.claimType,
++          // the type the model wrote, before the core validator may have downgraded the claim
++          Some(in.statedClaimTypes.lift(i)),
++          c.status,
++          v.reason,
++          c.evidenceIds
+         )
+-        .getOrElse(ujson.Null),
+-      "responseId" -> r.responseId,
+-      "answerSha256" -> sha(r.answerText)
++      },
++      r.answerStatus,
++      r.abstention.map(a => AuditAbstention(a.reason, a.candidates.size)),
++      r.responseId,
++      sha(r.answerText),
++      in.scoreComponents
+     )
++  }
++
++  def build(in: AuditInput): AuditRecord = {
++    val rec = record(in)
++    val json = RagAuditRecord.toJson(rec)
+     val text = ujson.write(json)
+-    AuditRecord(json, text, sha(text))
++    AuditRecord(json, text, sha(text), rec)
+   }
+ }
+ 
+@@ -225,6 +214,27 @@ object AuditWriteResult {
+   final case class Failed(kind: String) extends AuditWriteResult
+ }
+ 
++/** What the audit stage did with the bundle's evidence items (Phase 10, S9). It is separate from
++  * [[AuditWriteResult]] so that result keeps its shape: a caller sees both outcomes.
++  */
++sealed trait ItemsWriteResult
++object ItemsWriteResult {
++
++  /** There were no items to write (an abstention with an empty bundle). */
++  case object NoItems extends ItemsWriteResult
++
++  /** Every item was stored or already stored. `keptFirst` counts items whose ID was already stored
++    * with other provenance: a normal outcome, not a failure.
++    */
++  final case class Stored(written: Int, unchanged: Int, keptFirst: Int) extends ItemsWriteResult
++
++  /** The item write failed; the answer is unaffected. */
++  final case class Failed(kind: String) extends ItemsWriteResult
++}
++
++/** Both outcomes of the audit stage. */
++final case class AuditOutcome(audit: AuditWriteResult, items: ItemsWriteResult)
++
+ /** The audit stage's write: the record goes to the `EvidenceBundles` port (written once, keyed by
+   * query ID and bundle ID) and a compact session summary goes to the `QuerySessions` port (it
+   * expires `ttlSeconds` after creation). A failing store does not hide the answer: the result says
+@@ -237,6 +247,22 @@ final class AuditWriter(
+     now: () => Instant
+ ) {
+ 
++  /** The audit write, then the evidence items the answer rests on (S9). The two outcomes are
++    * independent: a failing item write is reported in `items` and never changes `audit`, and an
++    * audit write that failed does not stop the items being tried. An empty bundle writes none.
++    */
++  def writeAll(in: AuditInput, rec: AuditRecord): AuditOutcome = {
++    val audit = write(in, rec)
++    val items =
++      if (in.bundle.items.isEmpty) ItemsWriteResult.NoItems
++      else
++        try {
++          val r = bundles.writeItems(in.queryId, in.bundle.bundleId, in.bundle.items)
++          ItemsWriteResult.Stored(r.written, r.unchanged, r.keptFirst.size)
++        } catch { case NonFatal(e) => ItemsWriteResult.Failed(e.getClass.getSimpleName) }
++    AuditOutcome(audit, items)
++  }
++
+   def write(in: AuditInput, rec: AuditRecord): AuditWriteResult =
+     try {
+       val created = in.createdAt
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala
+index d43f671..b30415c 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala
+@@ -158,19 +158,41 @@ object AnthropicLlm {
+     * the injected map (never its value); the SDK reads the value from the process environment
+     * itself when the client is built. Only `AskMain` calls this.
+     */
+-  def fromEnvironment(env: Map[String, String]): Either[String, LlmPort] =
++  def fromEnvironment(
++      env: Map[String, String],
++      timeout: Option[java.time.Duration] = None
++  ): Either[String, LlmPort] =
+     if (!env.get(KeyVariable).exists(_.nonEmpty))
+       Left(KeyVariable + " is not set; real model calls need it in the environment")
+     else
+-      try Right(new SdkLlm(AnthropicOkHttpClient.fromEnv(), identity))
+-      catch { case NonFatal(e) => Left("cannot build the client: " + e.getClass.getSimpleName) }
+-
+-  /** For a test: a client that sends to `baseUrl` with an explicit dummy key. */
+-  def forBaseUrl(baseUrl: String, apiKey: String): LlmPort =
+-    new SdkLlm(
+-      AnthropicOkHttpClient.builder().baseUrl(baseUrl).apiKey(apiKey).maxRetries(0).build(),
+-      identity
+-    )
++      try {
++        val b = AnthropicOkHttpClient.builder().fromEnv()
++        timeout.foreach(t => b.timeout(t))
++        Right(new SdkLlm(b.build(), identity))
++      } catch { case NonFatal(e) => Left("cannot build the client: " + e.getClass.getSimpleName) }
++
++  /** For a test: a client that sends to `baseUrl` with an explicit dummy key. `timeout` is the
++    * per-request timeout (Phase 10, S12): the service passes `services.downstream.llmTimeoutMs`;
++    * none keeps the SDK default. The SDK retry policy is not changed (`maxRetries(0)` here is the
++    * test seam's own).
++    */
++  def forBaseUrl(
++      baseUrl: String,
++      apiKey: String,
++      timeout: Option[java.time.Duration] = None
++  ): LlmPort =
++    new SdkLlm(clientForBaseUrl(baseUrl, apiKey, timeout), identity)
++
++  /** The SDK client behind [[forBaseUrl]], so a test can inspect its options without sending. */
++  def clientForBaseUrl(
++      baseUrl: String,
++      apiKey: String,
++      timeout: Option[java.time.Duration] = None
++  ): AnthropicClient = {
++    val b = AnthropicOkHttpClient.builder().baseUrl(baseUrl).apiKey(apiKey).maxRetries(0)
++    timeout.foreach(t => b.timeout(t))
++    b.build()
++  }
+ }
+ 
+ /** The Bedrock adapter, built on the SDK's `BedrockMantleBackend` (the Messages API on Bedrock),
+@@ -194,12 +216,21 @@ object BedrockLlm {
+       .awsCredentialsProvider(credentials)
+       .build()
+ 
+-  def client(region: String, credentials: AwsCredentialsProvider): AnthropicClient =
+-    AnthropicOkHttpClient.builder().backend(backend(region, credentials)).build()
++  def client(
++      region: String,
++      credentials: AwsCredentialsProvider,
++      timeout: Option[java.time.Duration] = None
++  ): AnthropicClient = {
++    val b = AnthropicOkHttpClient.builder().backend(backend(region, credentials))
++    timeout.foreach(t => b.timeout(t))
++    b.build()
++  }
+ 
+-  /** The default AWS credential chain: the runtime role on AWS, never a key in configuration. */
+-  def port(region: String): LlmPort =
+-    new SdkLlm(client(region, DefaultCredentialsProvider.builder().build()), modelId)
++  /** The default AWS credential chain: the runtime role on AWS, never a key in configuration.
++    * `timeout` is the per-request timeout (Phase 10, S12); none keeps the SDK default.
++    */
++  def port(region: String, timeout: Option[java.time.Duration] = None): LlmPort =
++    new SdkLlm(client(region, DefaultCredentialsProvider.builder().build(), timeout), modelId)
+ 
+   /** For a test: the SDK request params, without sending them. */
+   def params(request: LlmRequest): MessageCreateParams =
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Planner.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Planner.scala
+index 80dbe07..c7b6d00 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Planner.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Planner.scala
+@@ -5,6 +5,7 @@ import org.scholarchain.core.{
+   CollaborationMetric,
+   Hashing,
+   Provenance,
++  QueryConstraints,
+   QueryOperation,
+   QueryPlan,
+   RagRankingConfig,
+@@ -157,6 +158,63 @@ final class PlanValidator(cfg: ScholarChainConfig, served: ServedRun) {
+     case QueryOperation.SemanticExplanation => (0, 2)
+   }
+ 
++  /** The caller's constraints applied to validated plans (Phase 10, R-3). This is plan validation,
++    * not a prompt: the model never sees a constraint, so the prompt hashes and the recordings stay
++    * valid. With no constraint the plans come back untouched.
++    *   - `operations`: keeps the plans whose operation is listed;
++    *   - `window`: forces that window label on every plan. A temporal comparison needs two windows,
++    *     so it cannot take one forced window and is removed;
++    *   - `topK`: caps each plan's `limit` (a larger topK changes nothing).
++    *
++    * A plan whose window or limit changes is validated again from its fields, so its plan ID
++    * follows its new parameters (the ID formula is the same one) and a forced window counts as
++    * stated. No plan left, or a window that is not a configured label, is a NO_VALID_PLAN
++    * abstention with a fixed sentence. `researcherIds` are applied by the resolver, not here.
++    */
++  def constrain(
++      plans: List[ValidPlan],
++      c: QueryConstraints
++  ): Either[AbstentionSpec, List[ValidPlan]] = {
++    def none(msg: String) = Left(AbstentionSpec(AbstentionReason.NoValidPlan, msg))
++    if (c.window.isEmpty && c.topK.isEmpty && c.operations.isEmpty) Right(plans)
++    else if (c.window.exists(w => !windowMap.contains(w)))
++      none("The window constraint is not a configured window, so no plan can be made.")
++    else {
++      val byOperation =
++        if (c.operations.isEmpty) plans else plans.filter(p => c.operations.contains(p.operation))
++      val byWindow =
++        if (c.window.isEmpty) byOperation
++        else byOperation.filter(_.operation != QueryOperation.TemporalComparison)
++      if (byWindow.isEmpty)
++        none("No query plan is left after the constraints, so the question cannot be answered.")
++      else {
++        val rebuilt = byWindow.map { p =>
++          val newLimit = c.topK.map(k => math.min(k, p.limit)).getOrElse(p.limit)
++          val windowChanges =
++            c.window.exists(w => !(p.windowStated && p.windowLabels == List(w)))
++          if (!windowChanges && newLimit == p.limit) Right(p)
++          else {
++            val draft = PlanDraft(
++              p.operation.wire,
++              p.names,
++              c.window.map(List(_)).getOrElse(if (p.windowStated) p.windowLabels else Nil),
++              p.metric,
++              p.topic,
++              p.institution,
++              p.venue,
++              p.coauthor,
++              Some(newLimit.toLong)
++            )
++            validate(List(draft)).map(_.head)
++          }
++        }
++        if (rebuilt.exists(_.isLeft))
++          none("No valid query plan could be made under the constraints.")
++        else Right(rebuilt.collect { case Right(p) => p }.distinctBy(_.plan.planId))
++      }
++    }
++  }
++
+   /** The validated plans, or the list of rule violations (no value of the draft in them). */
+   def validate(drafts: List[PlanDraft]): Either[List[String], List[ValidPlan]] =
+     if (drafts.size > limits.maxOperations) Left(List("plans: more than the allowed operations"))
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
+index 7f0f2d6..678169f 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
+@@ -104,11 +104,55 @@ final case class Hints(
+   * Entity-resolution status in a candidate is what the graph stores: the resolved flag and the
+   * match paths of the resolving mentions. No numeric confidence is stored in the Phase 5 outputs
+   * (D9), so `confidence` is empty.
++  *
++  * Chosen researcher IDs (Phase 10, P4; `QueryConstraints.researcherIds`) are how a caller settles
++  * an ambiguity. For each name, the IDs among the chosen ones that are matches of that name (a
++  * resolved or unresolved real researcher) replace the narrowing: one chosen match is the
++  * researcher, several stay ambiguous with those as the candidates. A stated hint does not override
++  * the caller's choice, and a name with no chosen match resolves as before. Every chosen ID must be
++  * used by some name:
++  *   - an ID that is not a researcher vertex of the graph: RESEARCHER_NOT_FOUND ("is not in the
++  *     graph"), checked before any name is read;
++  *   - an ID that is in the graph but matches no name in the question (also when the question names
++  *     nobody): RESEARCHER_NOT_FOUND ("matches no name in the question"), after the names resolve.
++  *     If a name stops earlier (it is itself ambiguous or unknown), that abstention is the answer.
++  *
++  * The IDs are validated by the caller (`QueryConstraints`); they are shown in a message only when
++  * they have the shape of a researcher ID. A name problem is never INSUFFICIENT_EVIDENCE (H9).
+   */
+-final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, served: ServedRun) {
++final class ResearcherResolver(
++    reader: GraphReader,
++    cfg: ScholarChainConfig,
++    served: ServedRun,
++    chosen: Set[String] = Set.empty
++) {
+ 
+   private val limits = cfg.rag.limits
+   private val Policy = "researcher-resolver@1"
++  private val used = scala.collection.mutable.Set.empty[String]
++
++  private def shownId(id: String): String =
++    if (Ids.isResearcherId(id)) "\"" + id + "\"" else "a given ID"
++
++  private def notFound(msg: String): Nothing =
++    throw new AbstainException(AbstentionSpec(AbstentionReason.ResearcherNotFound, msg))
++
++  /** Every chosen ID must exist as a researcher vertex, before any name is looked up. */
++  private def checkChosenExist(): Unit =
++    chosen.toList.sorted.foreach { id =>
++      val known =
++        Ids.isResearcherId(id) &&
++          GraphGuard("the researcher ID")(reader.researcherProfile(id, 1)).isDefined
++      if (!known) notFound("The researcher ID " + shownId(id) + " is not in the graph.")
++    }
++
++  private def checkChosenUsed(): Unit =
++    chosen.toList.sorted.filterNot(used.contains).headOption.foreach { id =>
++      notFound(
++        "The researcher ID " + shownId(id) + " matches no name in the question, so it cannot " +
++          "settle one."
++      )
++    }
+ 
+   private def lookup(key: String, limit: Int): List[NameCandidate] =
+     GraphGuard("the researcher name")(reader.researchersByNameKey(key, limit))
+@@ -125,13 +169,17 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
+     * several plans with the same hints is looked up once.
+     */
+   def resolve(plans: List[ValidPlan]): Map[String, List[ResolvedResearcher]] = {
++    used.clear()
++    checkChosenExist()
+     val cache = scala.collection.mutable.Map.empty[(String, Hints, String), ResolvedResearcher]
+-    plans.map { p =>
++    val out = plans.map { p =>
+       val hints = hintsOf(p)
+       p.plan.planId -> p.names.map { n =>
+         cache.getOrElseUpdate((Hashing.normalizeKey(n), hints, p.firstWindow), one(n, p, hints))
+       }
+     }.toMap
++    checkChosenUsed()
++    out
+   }
+ 
+   private def one(name: String, plan: ValidPlan, hints: Hints): ResolvedResearcher = {
+@@ -148,9 +196,10 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
+     // A full page that holds a mention-only vertex may hide a resolved researcher (the rows are
+     // ordered by ID, and `sc-mention:` sorts before `sc-researcher:`), so it is read again. So is a
+     // full page when the question states hints, as before.
++    // A chosen ID may lie beyond a full first page, so it too reads the largest page.
+     val (rows, complete) =
+       if (first.size <= limits.maxCandidates) (first, true)
+-      else if (first.exists(isMention)) {
++      else if (first.exists(isMention) || chosen.nonEmpty) {
+         val big = lookup(key, CypherTemplates.MaxLimit)
+         (big, big.size < CypherTemplates.MaxLimit)
+       } else if (hints.any) {
+@@ -160,8 +209,14 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
+     val resolvedReal = rows.filter(c => isReal(c) && c.resolved)
+     val unresolvedReal = rows.filter(c => isReal(c) && !c.resolved)
+     val mentionOnly = rows.filter(isMention)
++    // the caller's choice (P4): the chosen IDs among this name's matches, resolved or not
++    val picked = (resolvedReal ++ unresolvedReal).filter(c => chosen.contains(c.researcherId))
++    picked.foreach(c => used += c.researcherId)
+     // resolved researchers first; unresolved real ones only when no resolved one matches
+-    val real = if (resolvedReal.nonEmpty) resolvedReal else unresolvedReal
++    val real =
++      if (picked.nonEmpty) picked
++      else if (resolvedReal.nonEmpty) resolvedReal
++      else unresolvedReal
+     if (real.isEmpty)
+       throw new AbstainException(
+         AbstentionSpec(
+@@ -172,13 +227,16 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
+         )
+       )
+     val (narrowed, skipped) =
+-      if (real.size > 1 && hints.any && complete) narrow(real, hints) else (real, Nil)
++      if (picked.isEmpty && real.size > 1 && hints.any && complete) narrow(real, hints)
++      else (real, Nil)
+     val skippedNote =
+       if (skipped.isEmpty) ""
+       else
+         " The question's " + skipped.mkString(", ") +
+           " hint could not be used, because the graph read for it returned its full limit."
+-    if (narrowed.size == 1 && !complete) {
++    // a chosen ID is known whatever the page: the set of matches is the caller's choice
++    val cutRead = !complete && picked.isEmpty
++    if (narrowed.size == 1 && cutRead) {
+       // The set of matches is cut: a second match may exist beyond the rows read, so the one
+       // researcher seen is not chosen (review finding 3).
+       val pool = (resolvedReal ++ unresolvedReal).distinct
+@@ -210,7 +268,7 @@ final class ResearcherResolver(reader: GraphReader, cfg: ScholarChainConfig, ser
+         skipped
+       )
+     } else {
+-      val more = !complete || narrowed.size > limits.maxCandidates
++      val more = cutRead || narrowed.size > limits.maxCandidates
+       val candidates = candidatesOf(narrowed.take(limits.maxCandidates), plan)
+       val count =
+         if (more) "more than " + limits.maxCandidates else narrowed.size.toString
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+index 95cf469..3868dfd 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+@@ -7,7 +7,9 @@ import org.scholarchain.core.{
+   AnswerResponse,
+   EvidenceBundle,
+   Hashing,
++  Ids,
+   Provenance,
++  QueryConstraints,
+   QueryPlan,
+   ScholarChainConfig,
+   SourceType,
+@@ -90,7 +92,8 @@ final case class RuntimeResult(
+     latenciesMs: List[(String, Long)],
+     semanticSkipped: Option[String],
+     audit: AuditRecord,
+-    auditWrite: Option[AuditWriteResult]
++    auditWrite: Option[AuditWriteResult],
++    itemsWrite: Option[ItemsWriteResult] = None
+ ) {
+   def tokens: (Long, Long) = (calls.map(_.inputTokens).sum, calls.map(_.outputTokens).sum)
+ }
+@@ -98,6 +101,25 @@ final case class RuntimeResult(
+ /** The graph holds no run to report with. A caller maps it to its own error. */
+ final class NoServedRun(msg: String) extends RuntimeException(msg)
+ 
++/** One question as the service asks it (Phase 10, R-1, R-3, P4). Nothing here knows about HTTP.
++  *   - `queryId`: made by the caller (`StableIds.newQueryId`) before the job starts, so the
++  *     idempotency record and the job can name it. The audit record and the session summary use it.
++  *     It must be a query ID;
++  *   - `constraints`: applied after planning, never in a prompt (see [[Runtime.answer]]);
++  *   - `onStage`: called with the stage's name when each stage starts, before its work. The stage
++  *     names are `plan`, `resolve`, `retrieve`, `semantic`, `evidence`, `synthesis`, `verify` (only
++  *     the stages that start) and `audit` (always last). A listener that throws is ignored;
++  *   - `plans`: plans given instead of planned by the model (tests and the graph layer of the
++  *     benchmark). They pass through the same validator and the same constraints.
++  */
++final case class RuntimeRequest(
++    question: String,
++    queryId: String,
++    constraints: QueryConstraints = QueryConstraints.empty,
++    onStage: String => Unit = _ => (),
++    plans: Option[List[PlanDraft]] = None
++)
++
+ /** The collaboration-analysis workflow (phase-09 Q1, Q2): ten stages in a fixed order, each with
+   * typed input and output, called by [[Runtime.answer]]. The model never chooses a tool or a query.
+   *
+@@ -150,6 +172,36 @@ final class Runtime(deps: RuntimeDeps) {
+   /** The answer to a question. The planner calls the model. */
+   def answer(question: String): RuntimeResult = run(question, None)
+ 
++  /** The answer to a question as the service asks it: with the caller's query ID, constraints and
++    * stage listener (see [[RuntimeRequest]]). With no constraint it is exactly `answer(question)`
++    * but for the query ID.
++    *
++    * Constraints are applied after planning, in plan validation and name resolution, never in a
++    * prompt, so no prompt hash and no recording changes:
++    *   - `window` forces that window on every plan (a temporal comparison, which needs two windows,
++    *     is removed);
++    *   - `topK` caps each plan's k;
++    *   - `operations` keeps only the plans whose operation is listed; if none remains, or the
++    *     window is not a configured label, the answer is the NO_VALID_PLAN abstention;
++    *   - `researcherIds` settle a name ([[ResearcherResolver]]). An ID that is not in the graph, or
++    *     that matches no name in the question, abstains RESEARCHER_NOT_FOUND, never
++    *     INSUFFICIENT_EVIDENCE (H9).
++    *
++    * A malformed query ID is a programming error: it throws `IllegalArgumentException` before any
++    * work.
++    */
++  def answer(request: RuntimeRequest): RuntimeResult = {
++    if (!Ids.isQueryId(request.queryId))
++      throw new IllegalArgumentException("the query ID is not a well-formed sc-query ID")
++    run(
++      request.question,
++      request.plans,
++      Some(request.queryId),
++      request.constraints,
++      request.onStage
++    )
++  }
++
+   /** The answer with the plans given instead of planned by the model. The plans pass through the
+     * same [[PlanValidator]]. For the graph layer of the benchmark and for tests; it calls the model
+     * once, for the synthesis.
+@@ -160,18 +212,30 @@ final class Runtime(deps: RuntimeDeps) {
+   /** Stages 2 to 7 only, for plans given directly: no model call. Returns the abstention when one
+     * of them stops.
+     */
+-  def gather(question: String, drafts: List[PlanDraft]): Either[AbstentionSpec, Gathered] = {
++  def gather(
++      question: String,
++      drafts: List[PlanDraft],
++      constraints: QueryConstraints = QueryConstraints.empty
++  ): Either[AbstentionSpec, Gathered] = {
+     val s = served()
+     val timer = new StageTimer(clock.millis)
+     try {
+-      val plans = validate(s, drafts) match {
++      val plans = constrained(s, drafts, constraints) match {
+         case Left(spec) => throw new AbstainException(spec)
+         case Right(p)   => p
+       }
+-      Right(gatherPlans(question, s, plans, timer))
++      Right(gatherPlans(question, s, plans, timer, constraints.researcherIds.toSet))
+     } catch { case a: AbstainException => Left(a.spec) }
+   }
+ 
++  /** Validated, then constrained (see [[PlanValidator.constrain]]). */
++  private def constrained(
++      s: ServedRun,
++      drafts: List[PlanDraft],
++      constraints: QueryConstraints
++  ): Either[AbstentionSpec, List[ValidPlan]] =
++    validate(s, drafts).flatMap(new PlanValidator(cfg, s).constrain(_, constraints))
++
+   private def validate(
+       s: ServedRun,
+       drafts: List[PlanDraft]
+@@ -199,7 +263,8 @@ final class Runtime(deps: RuntimeDeps) {
+       question: String,
+       s: ServedRun,
+       plans: List[ValidPlan],
+-      timer: StageTimer
++      timer: StageTimer,
++      chosen: Set[String] = Set.empty
+   ): Gathered = {
+     def guarded[A](what: String)(body: => A): A =
+       try body
+@@ -213,7 +278,7 @@ final class Runtime(deps: RuntimeDeps) {
+             )
+           )
+       }
+-    val resolver = new ResearcherResolver(deps.reader, cfg, s)
++    val resolver = new ResearcherResolver(deps.reader, cfg, s, chosen)
+     val who = timer.time("resolve")(guarded("name resolution")(resolver.resolve(plans)))
+     val retrieval = new GraphRetrieval(deps.reader, cfg, s)
+     val graph = timer.time("retrieve")(
+@@ -334,12 +399,20 @@ final class Runtime(deps: RuntimeDeps) {
+     )
+   }
+ 
+-  private def run(question: String, fixedPlans: Option[List[PlanDraft]]): RuntimeResult = {
++  private def run(
++      question: String,
++      fixedPlans: Option[List[PlanDraft]],
++      givenQueryId: Option[String] = None,
++      constraints: QueryConstraints = QueryConstraints.empty,
++      onStage: String => Unit = _ => ()
++  ): RuntimeResult = {
+     val s = served()
+-    val timer = new StageTimer(clock.millis)
++    val timer = new StageTimer(clock.millis, onStage)
+     val caller = new LlmCaller(deps.llm, cfg.llm.maxTokensPerQuery.toLong, clock.millis)
+     val started = clock.instant()
+-    val queryId = Hashing.hashedId("sc-query", List(question, started.toEpochMilli.toString))
++    val queryId = givenQueryId.getOrElse(
++      Hashing.hashedId("sc-query", List(question, started.toEpochMilli.toString))
++    )
+     val builder = new EvidenceBuilder(cfg, s)
+ 
+     var plans = List.empty[ValidPlan]
+@@ -353,7 +426,7 @@ final class Runtime(deps: RuntimeDeps) {
+     val response: AnswerResponse =
+       try {
+         val planned: List[ValidPlan] = timer.time("plan") {
+-          fixedPlans match {
++          val proposed = fixedPlans match {
+             case Some(drafts) =>
+               validate(s, drafts) match {
+                 case Left(spec) => throw new AbstainException(spec)
+@@ -372,9 +445,14 @@ final class Runtime(deps: RuntimeDeps) {
+                 case Right(pq)  => pq.plans
+               }
+           }
++          // the caller's constraints, after planning and never in a prompt (R-3)
++          new PlanValidator(cfg, s).constrain(proposed, constraints) match {
++            case Left(spec) => throw new AbstainException(spec)
++            case Right(p)   => p
++          }
+         }
+         plans = planned
+-        val g = gatherPlans(question, s, planned, timer)
++        val g = gatherPlans(question, s, planned, timer, constraints.researcherIds.toSet)
+         gathered = Some(g)
+         if (g.bundle.items.isEmpty)
+           throw new AbstainException(
+@@ -489,12 +567,14 @@ final class Runtime(deps: RuntimeDeps) {
+       gathered.map(_.researchers.toList.sortBy(_._1).flatMap(_._2)).getOrElse(Nil),
+       stated,
+       limitsKept,
+-      limitsDropped
++      limitsDropped,
++      gathered.flatMap(g => ScoreComponents.of(g.plans, g.researchers, g.bundle))
+     )
++    timer.announce("audit")
+     val rec = AuditRecords.build(input)
+     val written = deps.audit.map { ports =>
+       new AuditWriter(ports.bundles, ports.sessions, options.sessionTtlSeconds, clock.instant)
+-        .write(input, rec)
++        .writeAll(input, rec)
+     }
+     RuntimeResult(
+       queryId,
+@@ -506,7 +586,8 @@ final class Runtime(deps: RuntimeDeps) {
+       timer.latencies,
+       gathered.flatMap(_.semanticSkipped),
+       rec,
+-      written
++      written.map(_.audit),
++      written.map(_.items)
+     )
+   }
+ }
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Types.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Types.scala
+index dfcdeb9..6b83c2a 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Types.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Types.scala
+@@ -129,11 +129,20 @@ final class LlmCaller(port: LlmPort, maxTokensPerQuery: Long, nowMillis: () => L
+       log(log.size - 1) = log.last.copy(outcome = "invalid")
+ }
+ 
+-/** The wall time of each stage of one question, in milliseconds, in the order the stages ran. */
+-final class StageTimer(nowMillis: () => Long) {
++/** The wall time of each stage of one question, in milliseconds, in the order the stages ran.
++  * `onStart` is told the stage's name when it starts, before its work (Phase 10: the service keeps
++  * the job's stage and heartbeat). A listener that throws is ignored: it must not break the answer.
++  */
++final class StageTimer(nowMillis: () => Long, onStart: String => Unit = _ => ()) {
+   private val log = ListBuffer.empty[(String, Long)]
+ 
++  /** Tells the listener a stage starts, without timing it (the audit stage is not timed). */
++  def announce(stage: String): Unit =
++    try onStart(stage)
++    catch { case scala.util.control.NonFatal(_) => () }
++
+   def time[A](stage: String)(body: => A): A = {
++    announce(stage)
+     val t0 = nowMillis()
+     try body
+     finally log += (stage -> (nowMillis() - t0))
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeOptionsSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeOptionsSpec.scala
+index 5d93bd6..922fecd 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeOptionsSpec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeOptionsSpec.scala
+@@ -45,6 +45,11 @@ class RuntimeOptionsSpec extends munit.FunSuite {
+     val ask = java.nio.file.Files.readString(
+       RT.root.resolve("modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala")
+     )
+-    assert(ask.contains("SemanticRetrieval.forRuntime("))
++    // Phase 10: AskMain's file-backed wiring moved to LocalWiring, which AskMain calls
++    assert(ask.contains("LocalWiring.fileBacked("))
++    val wiring = java.nio.file.Files.readString(
++      RT.root.resolve("modules/rag/src/main/scala/org/scholarchain/rag/LocalWiring.scala")
++    )
++    assert(wiring.contains("SemanticRetrieval.forRuntime("))
+   }
+ }
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala
+index 7433b9e..f0140c6 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala
+@@ -5,6 +5,7 @@ import org.scholarchain.core.{
+   AnswerResponse,
+   ClaimType,
+   EvidenceBundle,
++  EvidenceItem,
+   Hashing,
+   VerificationStatus
+ }
+@@ -497,6 +498,10 @@ class RuntimeSpec extends munit.FunSuite {
+       def write(b: BundleRecord): WriteOnceResult = throw new IllegalStateException("store is down")
+       def get(q: String, b: String): Option[BundleRecord] = None
+       def forQuery(q: String, l: Int): List[BundleRecord] = Nil
++      override def writeItems(q: String, b: String, items: List[EvidenceItem]) =
++        throw new IllegalStateException("store is down")
++      override def evidenceItemRecord(id: String) = None
++      override def evidenceItem(id: String) = None
+     }
+     val ports = new RT.Ports
+     val rt = new Runtime(
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeTestSupport.scala b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeTestSupport.scala
+index 044e0e2..e8702a7 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeTestSupport.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeTestSupport.scala
+@@ -4,8 +4,11 @@ import org.scholarchain.core.{ConfigLoader, ScholarChainConfig}
+ import org.scholarchain.storage.{
+   CoauthorEdge,
+   CoauthorNeighbor,
++  GraphNode,
+   GraphPath,
+   GraphReader,
++  NeighborEdgeType,
++  NeighborPage,
+   GroupView,
+   NameCandidate,
+   NamedEntity,
+@@ -238,4 +241,12 @@ class ForwardingReader(val inner: GraphReader) extends GraphReader {
+   def researchersWithTopic(id: String, w: String, l: Int): List[TopicResearcher] =
+     inner.researchersWithTopic(id, w, l)
+   def worksByIds(ids: Set[String]): List[WorkSupport] = inner.worksByIds(ids)
++  override def node(id: String): Option[GraphNode] = inner.node(id)
++  override def neighborsPage(
++      nodeId: String,
++      edgeType: NeighborEdgeType,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): NeighborPage = inner.neighborsPage(nodeId, edgeType, window, afterEdgeId, limit)
+ }
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/LocalWiring.scala b/modules/rag/src/main/scala/org/scholarchain/rag/LocalWiring.scala
+new file mode 100644
+index 0000000..8687bf1
+--- /dev/null
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/LocalWiring.scala
+@@ -0,0 +1,114 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.ScholarChainConfig
++import org.scholarchain.storage.{
++  BackedVectorStore,
++  EmbeddingPort,
++  GraphReader,
++  RetryPolicy,
++  TableEvidenceBundles,
++  TableQuerySessions,
++  TableSchemas,
++  VectorIndexNames,
++  VectorValidator
++}
++import org.scholarchain.storage.fake.{
++  FileGraph,
++  FileItemTable,
++  FileObjectStore,
++  FileVectorBackend,
++  UriFileSource
++}
++
++import java.nio.file.{Files, Path}
++
++/** The file-backed wiring of the runtime (Phase 10, item 6): the graph, vectors, text objects and
++  * audit tables of a local run, as `AskMain ask` has always built them. It is public so the
++  * service's local mode builds the same runtime. `AskMain` calls it, so there is one definition.
++  *
++  *   - graph: [[FileGraph]] over `<graphDir>/graph` and `<graphDir>/objects`, read only (it writes
++  *     only when it loads), and WITHOUT a graph timeout (D18): it streams a large CSV export per
++  *     call, which is not Neptune and cannot meet a Neptune query budget;
++  *   - vectors and the text of the semantic stage: `<vectorsDir>/vectors` and
++  *     `<vectorsDir>/objects`, read only;
++  *   - audit: `<auditDir>/tables`, the two audit tables as [[FileItemTable]]s. This is the only
++  *     directory that is written.
++  *
++  * The runtime takes its settings from `cfg` and the injected `llm` and `embedder`; no key or
++  * endpoint is read here.
++  */
++object LocalWiring {
++
++  /** What was built: the runtime, the graph reader behind it (for a caller that prints the run),
++    * and the audit ports it writes through.
++    */
++  final case class Built(runtime: Runtime, reader: GraphReader, audit: AuditPorts)
++
++  /** The problems of a graph directory and a vectors directory, in the words `AskMain` prints. */
++  def layoutProblems(graphDir: Path, vectorsDir: Path): List[String] =
++    (if (!Files.isRegularFile(graphDir.resolve("graph").resolve("jobs.jsonl")))
++       List("no graph under " + graphDir + " (graph/jobs.jsonl is missing)")
++     else Nil) ++
++      (if (!Files.isDirectory(vectorsDir.resolve("vectors")))
++         List("no vectors under " + vectorsDir + " (vectors/ is missing)")
++       else Nil)
++
++  def fileBacked(
++      cfg: ScholarChainConfig,
++      assets: PromptAssets,
++      llm: LlmPort,
++      embedder: EmbeddingPort,
++      graphDir: Path,
++      vectorsDir: Path,
++      auditDir: Path,
++      clock: RuntimeClock = RuntimeClock.system
++  ): Built = {
++    val files = new UriFileSource(new FileObjectStore(graphDir.resolve("objects")))
++    // FileGraph reads its CSV files at query time and never writes unless it loads. No graph
++    // timeout (D18): its latency is not Neptune's.
++    val graph =
++      FileGraph.open(graphDir, cfg.algorithms.bridge.maxPathLength, files, cfg.spark.windows)
++    val ix = cfg.storage.vectorIndexes
++    val vectors = new BackedVectorStore(
++      new FileVectorBackend(vectorsDir),
++      VectorIndexNames.all(ix),
++      new VectorValidator(cfg.embedding.dimension),
++      cfg.storage.batch.s3VectorsPut,
++      cfg.storage.batch.getVectors,
++      RetryPolicy(cfg.storage.retry),
++      _ => false
++    )
++    val textObjects = new FileObjectStore(vectorsDir.resolve("objects"))
++    Files.createDirectories(auditDir.resolve("tables"))
++    val ports = AuditPorts(
++      new TableEvidenceBundles(
++        FileItemTable.open(
++          TableSchemas.EvidenceBundle,
++          cfg.storage.batch.dynamoWrite,
++          auditDir.resolve("tables")
++        )
++      ),
++      new TableQuerySessions(
++        FileItemTable.open(
++          TableSchemas.QuerySession,
++          cfg.storage.batch.dynamoWrite,
++          auditDir.resolve("tables")
++        ),
++        clock.instant
++      )
++    )
++    val reader = graph.reader
++    val runtime = new Runtime(
++      RuntimeDeps(
++        cfg,
++        assets,
++        llm,
++        reader,
++        SemanticRetrieval.forRuntime(cfg, Some(embedder), Some(vectors), Some(textObjects)),
++        Some(ports),
++        clock
++      )
++    )
++    Built(runtime, reader, ports)
++  }
++}
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Readiness.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Readiness.scala
+new file mode 100644
+index 0000000..14d2a2b
+--- /dev/null
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Readiness.scala
+@@ -0,0 +1,64 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{EmbeddingProvider, LlmProvider, ScholarChainConfig}
++
++import java.nio.file.Path
++
++/** One reason the runtime is not ready: a stable `code` and the `subjects` it concerns, which are
++  * file names under `prompts` or environment variable NAMES. Never a value, never a host path.
++  */
++final case class ReadinessProblem(code: String, subjects: List[String])
++
++/** The startup checks `/readyz` makes for the runtime workflow (Phase 10, P1, P6). Pure functions:
++  * the only I/O is reading the prompt files, and an environment variable is checked for presence,
++  * never read into a result, a log or a message.
++  *
++  * Reason codes ([[ReasonCodes]]):
++  *   - `PROMPTS_MISSING`: one or more of the five prompt and schema files is not under `prompts`
++  *     (the subjects are those files);
++  *   - `PROMPTS_INVALID`: a file is there but unusable, its declared version differs from its file
++  *     name or it does not parse (the subject is that file);
++  *   - `ANTHROPIC_KEY_MISSING`: `llm.provider` is `anthropic` and `ANTHROPIC_API_KEY` is not set or
++  *     empty;
++  *   - `VOYAGE_KEY_MISSING`: the semantic stage embeds the question with Voyage
++  *     (`embedding.provider` is `voyage`) and `VOYAGE_API_KEY` is not set or empty.
++  *
++  * The `bedrock` provider has no key variable: its credentials are the AWS role of the task, so it
++  * adds no key problem. Whether that role works is a runtime fact, not a startup check.
++  */
++object Readiness {
++
++  val AnthropicKey: String = AnthropicLlm.KeyVariable
++  val VoyageKey: String = EmbedMain.KeyVariable
++
++  val ReasonCodes: List[String] =
++    List("PROMPTS_MISSING", "PROMPTS_INVALID", "ANTHROPIC_KEY_MISSING", "VOYAGE_KEY_MISSING")
++
++  /** The same presence test as `AskMain`: set and not empty. The value is never returned. */
++  def isSet(env: Map[String, String], name: String): Boolean =
++    env.get(name).exists(_.nonEmpty)
++
++  /** The environment variable names the configured providers need, in the order they are checked.
++    */
++  def requiredVariables(cfg: ScholarChainConfig): List[String] =
++    (if (cfg.llm.provider == LlmProvider.AnthropicLlm) List(AnthropicKey) else Nil) ++
++      (if (cfg.embedding.provider == EmbeddingProvider.VoyageEmbedding) List(VoyageKey) else Nil)
++
++  /** One problem per required variable that is not set or is empty. */
++  def keyProblems(cfg: ScholarChainConfig, env: Map[String, String]): List[ReadinessProblem] =
++    requiredVariables(cfg).filterNot(isSet(env, _)).map {
++      case AnthropicKey => ReadinessProblem("ANTHROPIC_KEY_MISSING", List(AnthropicKey))
++      case other        => ReadinessProblem("VOYAGE_KEY_MISSING", List(other))
++    }
++
++  /** The problems of the five prompt files under `promptsRoot` (the `prompts` directory): none when
++    * they all load.
++    */
++  def promptProblems(promptsRoot: Path): List[ReadinessProblem] =
++    PromptAssets.tryLoad(promptsRoot) match {
++      case Right(_)                             => Nil
++      case Left(PromptAssetError.Missing(fs))   => List(ReadinessProblem("PROMPTS_MISSING", fs))
++      case Left(PromptAssetError.Invalid(f, _)) =>
++        List(ReadinessProblem("PROMPTS_INVALID", List(f)))
++    }
++}
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/ScoreComponents.scala b/modules/rag/src/main/scala/org/scholarchain/rag/ScoreComponents.scala
+new file mode 100644
+index 0000000..78dff42
+--- /dev/null
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/ScoreComponents.scala
+@@ -0,0 +1,159 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{
++  AuditPlanScores,
++  AuditRankedScore,
++  AuditScoreValue,
++  EvidenceBundle,
++  EvidenceType,
++  QueryOperation
++}
++
++import scala.util.Try
++
++/** The score components of the ranking plans of one question (Phase 10, S11, R-5), for the audit
++  * record and the explain API.
++  *
++  * Every number is read from the metric facts of the evidence bundle, which hold the values as the
++  * graph store gave them (`Facts`, `FactKit`): no value is computed here, rounded or taken from a
++  * model. It lists only what the bundle holds, so a truncated bundle lists the ranked rows that
++  * survived.
++  *
++  *   - RESEARCHER_RANKING: the metric (`P_r`..`W_r`) and window of the plan, and for each ranked
++  *     researcher its rank and stored value;
++  *   - BRIDGE_RANKING: the same for the bridge measure, with the stored `C_r` and `W_r` of the same
++  *     window as that researcher's components, so degree and bridge importance stay apart;
++  *   - DIRECT_COAUTHORS: the strongest coauthors of the resolved researcher in the window, ordered
++  *     as the store ordered them (`jointPublicationCount` descending), with that count as the
++  *     value. When the same bundle also holds another plan's edge of the same researcher and
++  *     window, that edge is listed too.
++  *
++  * No composite score exists in this runtime (the six metrics stay separate), so `weights` is
++  * always empty. A question with no ranking plan gives `None`, which leaves the record exactly as
++  * Phase 9 wrote it.
++  */
++object ScoreComponents {
++
++  private def number(v: ujson.Value): Option[Double] = v match {
++    case ujson.Str(s) =>
++      Try(java.lang.Double.parseDouble(s)).toOption.filter(d => !d.isNaN && !d.isInfinite)
++    case ujson.Num(d) => Some(d).filter(x => !x.isNaN && !x.isInfinite)
++    case _            => None
++  }
++
++  private def str(o: ujson.Obj, k: String): Option[String] = o.value.get(k).flatMap(_.strOpt)
++
++  /** The facts of the bundle, in bundle order, with their evidence type. */
++  private def facts(bundle: EvidenceBundle): List[(EvidenceType, ujson.Obj)] =
++    bundle.items.flatMap { i =>
++      Try(ujson.read(i.text)).toOption.collect { case o: ujson.Obj => (i.evidenceType, o) }
++    }
++
++  def of(
++      plans: List[ValidPlan],
++      researchers: Map[String, List[ResolvedResearcher]],
++      bundle: EvidenceBundle
++  ): Option[List[AuditPlanScores]] = {
++    lazy val all = facts(bundle)
++
++    def ranked(
++        kind: String,
++        evidenceType: EvidenceType,
++        metric: String,
++        label: String
++    ): List[(Int, String, Double, ujson.Obj)] =
++      all
++        .collect {
++          case (t, f)
++              if t == evidenceType && str(f, "kind").contains(kind) &&
++                str(f, "metric").contains(metric) && str(f, "window").contains(label) =>
++            for {
++              rank <- f.value.get("rank").flatMap(number).map(_.toInt)
++              id <- str(f, "researcherId")
++              v <- f.value.get("value").flatMap(number)
++            } yield (rank, id, v, f)
++        }
++        .flatten
++        .sortBy(_._1)
++
++    def stored(id: String, metric: String, label: String): Option[Double] =
++      all.collectFirst {
++        case (EvidenceType.Metric, f)
++            if str(f, "kind").contains("metric") && str(f, "researcherId").contains(id) &&
++              str(f, "metric").contains(metric) && str(f, "window").contains(label) &&
++              f.value.get("rank").forall(_ == ujson.Null) =>
++          f.value.get("value").flatMap(number)
++      }.flatten
++
++    val rows: List[AuditPlanScores] = plans.flatMap { p =>
++      val label = p.firstWindow
++      val window = Some(p.windowRange(label))
++      p.operation match {
++        case QueryOperation.ResearcherRanking =>
++          val metric = p.metric.get
++          val rs = ranked("metric", EvidenceType.Metric, metric, label)
++          if (rs.isEmpty) None
++          else
++            Some(
++              AuditPlanScores(
++                p.plan.planId,
++                metric,
++                window,
++                Nil,
++                rs.map { case (rank, id, v, _) => AuditRankedScore(id, rank, v, Nil) }
++              )
++            )
++        case QueryOperation.BridgeRanking =>
++          val stem = p.metric.get
++          val rs = ranked("bridge", EvidenceType.Bridge, stem, label)
++          if (rs.isEmpty) None
++          else
++            Some(
++              AuditPlanScores(
++                p.plan.planId,
++                stem,
++                window,
++                Nil,
++                rs.map { case (rank, id, v, _) =>
++                  AuditRankedScore(
++                    id,
++                    rank,
++                    v,
++                    List("C_r", "W_r").flatMap(m => stored(id, m, label).map(AuditScoreValue(m, _)))
++                  )
++                }
++              )
++            )
++        case QueryOperation.DirectCoauthors =>
++          val who = researchers.getOrElse(p.plan.planId, Nil).headOption.map(_.researcherId)
++          val edges = who.toList.flatMap { id =>
++            all.collect {
++              case (EvidenceType.CoauthorEdge, f)
++                  if str(f, "kind").contains("edge") && str(f, "window").contains(label) &&
++                    (str(f, "a").contains(id) || str(f, "b").contains(id)) =>
++                for {
++                  a <- str(f, "a")
++                  b <- str(f, "b")
++                  n <- f.value.get("jointPublicationCount").flatMap(number)
++                } yield (if (a == id) b else a, n)
++            }.flatten
++          }
++          if (edges.isEmpty) None
++          else
++            Some(
++              AuditPlanScores(
++                p.plan.planId,
++                "jointPublicationCount",
++                window,
++                Nil,
++                edges.zipWithIndex.map { case ((other, n), i) =>
++                  AuditRankedScore(other, i + 1, n, Nil)
++                }
++              )
++            )
++        case _ => None
++      }
++    }
++    if (rows.isEmpty) None else Some(rows)
++  }
++}
+diff --git a/modules/rag/src/test/resources/audit-golden/b06-answered.json b/modules/rag/src/test/resources/audit-golden/b06-answered.json
+new file mode 100644
+index 0000000..33109a2
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit-golden/b06-answered.json
+@@ -0,0 +1 @@
++{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:2360f6ab78c11109332810f5cec85cc6034fce8d0bb660d57ce7291789f5b72b","createdAt":"2026-11-21T12:00:00Z","questionSha256":"57087f2d38a04d9c54551163f1b4d9a418ca6ee9a4d1e5ce7da875a36454bb24","questionChars":52,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:f533d713e09d021280e756f268cf034591eb3200aa193c9feee47b2ed3a31e42","operation":"MAX_TEAM_SIZE","templateId":"graph.largestTeams","parameters":{"name.0":"Alice Archer","windows":"all","limit":"2"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":["dblp:homepages/r/R01"],"nameResolution":[{"researcherId":"dblp:homepages/r/R01","resolved":true,"unresolvedNameMatches":0,"unresolvedResearchers":0,"skippedHints":[]}],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:31cca6c44af8e57648c0535a46a64f43959455148384a38fa3b1d78722b9ece2","evidence":[{"evidenceId":"sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365","evidenceType":"IDENTITY","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:eed8755beea3d1fe731c0f2cec57003f94be26e4e6ce0683d2728e345b3f0675","s3Pointer":null,"window":null},{"evidenceId":"sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W01"],"contentHash":"sha256:e7ed5cacc6a92fb3c607096a97560579a8b41f021f4b230af926c53ace3df62f","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W02"],"contentHash":"sha256:fc478627df18a01d987598821b16cad032878fce4ade290296d147a529f7d4c3","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39","evidenceType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:2bcb6a9ef9ec15046445cd1aeab3e38997baa9fc8b4eae2fb5f8835091a49e2b","s3Pointer":null,"window":{"startYear":1,"endYear":9999}}],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"},{"stage":"synthesis","attempt":0,"inputTokens":2500,"outputTokens":400,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":3200,"output":520,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3,"retrieve":3,"semantic":3,"evidence":3,"synthesis":9,"verify":3},"semantic":{"skipped":"the question could not be embedded (permanent embedding failure, 1 attempt(s): no recorded query vector for this question)","entries":[]},"verification":[{"claimId":"sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45","claimType":"IDENTITY","statedClaimType":"IDENTITY","status":"VERIFIED","reason":"identity-in-evidence","evidenceIds":["sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"]},{"claimId":"sc-claim:v1:1651c16fcd9f4665a9a192c37db2ea285902ffff0a2d0246aca97884f58313c0","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261"]},{"claimId":"sc-claim:v1:641c142c59e073f0d6376ccb5d7c52822ec09754a03331e315e9ae46dbe5b2eb","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e"]},{"claimId":"sc-claim:v1:748986539b4c5693734241f64007ec12bdefbc4fb9a58cbd98326f3585d7c5f4","claimType":"METRIC","statedClaimType":"METRIC","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39"]}],"answerStatus":"VERIFIED","abstention":null,"responseId":"sc-response:v1:0828e7512eeac00cf18a93c82173b80966459cf9823654bce91286348de14c7d","answerSha256":"fa62f84b17d736707c7bccb11e00a03afbbf59cc274e07f68b6efddba6411806"}
+diff --git a/modules/rag/src/test/resources/audit-golden/b06-unsupported.json b/modules/rag/src/test/resources/audit-golden/b06-unsupported.json
+new file mode 100644
+index 0000000..b39a7e8
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit-golden/b06-unsupported.json
+@@ -0,0 +1 @@
++{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:2360f6ab78c11109332810f5cec85cc6034fce8d0bb660d57ce7291789f5b72b","createdAt":"2026-11-21T12:00:00Z","questionSha256":"57087f2d38a04d9c54551163f1b4d9a418ca6ee9a4d1e5ce7da875a36454bb24","questionChars":52,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:f533d713e09d021280e756f268cf034591eb3200aa193c9feee47b2ed3a31e42","operation":"MAX_TEAM_SIZE","templateId":"graph.largestTeams","parameters":{"name.0":"Alice Archer","windows":"all","limit":"2"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":["dblp:homepages/r/R01"],"nameResolution":[{"researcherId":"dblp:homepages/r/R01","resolved":true,"unresolvedNameMatches":0,"unresolvedResearchers":0,"skippedHints":[]}],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:31cca6c44af8e57648c0535a46a64f43959455148384a38fa3b1d78722b9ece2","evidence":[{"evidenceId":"sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365","evidenceType":"IDENTITY","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:eed8755beea3d1fe731c0f2cec57003f94be26e4e6ce0683d2728e345b3f0675","s3Pointer":null,"window":null},{"evidenceId":"sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W01"],"contentHash":"sha256:e7ed5cacc6a92fb3c607096a97560579a8b41f021f4b230af926c53ace3df62f","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W02"],"contentHash":"sha256:fc478627df18a01d987598821b16cad032878fce4ade290296d147a529f7d4c3","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39","evidenceType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:2bcb6a9ef9ec15046445cd1aeab3e38997baa9fc8b4eae2fb5f8835091a49e2b","s3Pointer":null,"window":{"startYear":1,"endYear":9999}}],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"},{"stage":"synthesis","attempt":0,"inputTokens":2500,"outputTokens":400,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":3200,"output":520,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3,"retrieve":3,"semantic":3,"evidence":3,"synthesis":9,"verify":3},"semantic":{"skipped":"the question could not be embedded (permanent embedding failure, 1 attempt(s): no recorded query vector for this question)","entries":[]},"verification":[{"claimId":"sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45","claimType":"IDENTITY","statedClaimType":"IDENTITY","status":"VERIFIED","reason":"identity-in-evidence","evidenceIds":["sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"]},{"claimId":"sc-claim:v1:1651c16fcd9f4665a9a192c37db2ea285902ffff0a2d0246aca97884f58313c0","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261"]},{"claimId":"sc-claim:v1:641c142c59e073f0d6376ccb5d7c52822ec09754a03331e315e9ae46dbe5b2eb","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e"]},{"claimId":"sc-claim:v1:748986539b4c5693734241f64007ec12bdefbc4fb9a58cbd98326f3585d7c5f4","claimType":"METRIC","statedClaimType":"METRIC","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39"]},{"claimId":"sc-claim:v1:31d42e66c419c000031e89d4137e9bbb186f6e8ca5d2115bb5d585e1e0c11351","claimType":"DESCRIPTIVE","statedClaimType":"DESCRIPTIVE","status":"UNSUPPORTED","reason":"unknown-evidence-id","evidenceIds":["sc-evidence:v1:efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"]}],"answerStatus":"VERIFIED","abstention":null,"responseId":"sc-response:v1:b8a0e5c4f20043e35274d7e2de1d60813951a2f584562e50bffae193976c4c77","answerSha256":"3cc6b24f482415ed5f4966889faaaef31f28d1ac1a42909ebbbe727f42cddaed"}
+diff --git a/modules/rag/src/test/resources/audit-golden/b40-ambiguous.json b/modules/rag/src/test/resources/audit-golden/b40-ambiguous.json
+new file mode 100644
+index 0000000..4939e19
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit-golden/b40-ambiguous.json
+@@ -0,0 +1 @@
++{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:29901e642e2a1668084fe556e3f9c44a509cd05e00c9b9bea4e276c2fe27f824","createdAt":"2026-11-21T12:00:00Z","questionSha256":"3779e6888129fdafeedb4a887092d7ca88840f80717ceeb138a56f5de2a9e785","questionChars":32,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:a9122310ee18ae0b1d30c8893aced40d0de7f4b93b43f6caac21858bc65426fb","operation":"DIRECT_COAUTHORS","templateId":"graph.strongestCoauthors","parameters":{"name.0":"Wei Wang","windows":"all","limit":"5"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":[],"nameResolution":[],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:cc6ba4779c93a3ea92437e1c84ab657733ab2e469cde99a716c042cf0c881d58","evidence":[],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":700,"output":120,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3},"semantic":{"skipped":null,"entries":[]},"verification":[],"answerStatus":null,"abstention":{"reason":"AMBIGUOUS_RESEARCHER","candidates":2},"responseId":"sc-response:v1:4dbf7e20d3a304a7986f61c2dbd7fb6c7604dacf6e977afb418930d50246d083","answerSha256":"e5511a7875b6c6d2a2b0f64e7c17000a1340d0ae207b6cce27bfa83838d1fdb8"}
+diff --git a/modules/rag/src/test/resources/audit-golden/b49-no-plan.json b/modules/rag/src/test/resources/audit-golden/b49-no-plan.json
+new file mode 100644
+index 0000000..7d1a463
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit-golden/b49-no-plan.json
+@@ -0,0 +1 @@
++{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:f42387e66db76f2376e866d404c5b163dfec1cf4cf612b9e780c80e76618c389","createdAt":"2026-11-21T12:00:00Z","questionSha256":"120b667e86f0d0a668e994a9ebbf8f42b4eca758d83b2d42f6313d69c394f6f3","questionChars":60,"plans":[],"resolvedResearcherIds":[],"nameResolution":[],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0","evidence":[],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":700,"output":120,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9},"semantic":{"skipped":null,"entries":[]},"verification":[],"answerStatus":null,"abstention":{"reason":"NO_VALID_PLAN","candidates":0},"responseId":"sc-response:v1:86bb85f05eb1260e65ad6d49ae49cb3f9ae28ddbb31441c0a9ecd1f6d657389b","answerSha256":"e3e621916f0a9f6ca3b951b5d8f6cd3356a65e729fc6d75465fd8de182b812a9"}
+diff --git a/modules/rag/src/test/resources/audit/phase9-abstain-old.jsonl b/modules/rag/src/test/resources/audit/phase9-abstain-old.jsonl
+new file mode 100644
+index 0000000..c052318
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit/phase9-abstain-old.jsonl
+@@ -0,0 +1 @@
++{"bundle_id":{"S":"sc-bundle:v1:c6ef34cf19a64ceb2fd46893b88770ec9eb9dd637db6b0a6f007641767ce2823"},"bundle_json":{"S":"{\"auditVersion\":\"rag-audit@1\",\"queryId\":\"sc-query:v1:1142f39bef73c85ef0925f31155fc6ce8ad85ceaf16855e93e61d312a437c6b3\",\"createdAt\":\"2026-11-22T00:43:27.001826615Z\",\"questionSha256\":\"9f46ca7e6f94e2ebb65964e2c4e6fab7ecb5bc57c6375cd28b3ef13378fb2ff0\",\"questionChars\":43,\"plans\":[{\"schemaVersion\":1,\"planId\":\"sc-plan:v1:0addf9cbc1c6f719ff61fe1b825d7fb62f7703dbaa10b407ee51787bc3faf1a8\",\"operation\":\"DIRECT_COAUTHORS\",\"templateId\":\"graph.strongestCoauthors\",\"parameters\":{\"name.0\":\"Radu Timofte\",\"windows\":\"all\",\"limit\":\"5\"},\"window\":{\"startYear\":1,\"endYear\":9999},\"provenance\":{\"sourceDataset\":\"scholarchain\",\"snapshot\":\"dblp.xml.2026-11-01\",\"sourceRecordId\":\"query-planner\",\"runId\":\"sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231\",\"policyVersion\":\"query-plan-validator@1\",\"schemaVersion\":1}}],\"resolvedResearcherIds\":[],\"run\":{\"runId\":\"sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231\",\"datasetSnapshot\":\"dblp.xml.2026-11-01\",\"graphVersion\":\"spark-graph-v1\",\"metricVersion\":\"spark-metrics-v1\"},\"bundleId\":\"sc-bundle:v1:c6ef34cf19a64ceb2fd46893b88770ec9eb9dd637db6b0a6f007641767ce2823\",\"evidence\":[],\"truncation\":null,\"prompts\":[{\"name\":\"query-planner\",\"version\":\"query-planner@1\",\"file\":\"runtime/query-planner.v1.md\",\"sha256\":\"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794\"},{\"name\":\"answer-synthesis\",\"version\":\"answer-synthesis@1\",\"file\":\"runtime/answer-synthesis.v1.md\",\"sha256\":\"29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67\"}],\"schemas\":[{\"name\":\"query-plan\",\"version\":\"query-plan@1\",\"file\":\"schemas/query-plan.v1.schema.json\",\"sha256\":\"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1\"},{\"name\":\"answer\",\"version\":\"answer@1\",\"file\":\"schemas/answer.v1.schema.json\",\"sha256\":\"89f0b10f4770907ea92527411ccea68342735c44b58de87ea8816d3383070b7f\"},{\"name\":\"evidence-bundle\",\"version\":\"evidence-bundle@1\",\"file\":\"schemas/evidence-bundle.v1.schema.json\",\"sha256\":\"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d\"}],\"models\":{\"provider\":\"anthropic\",\"modelId\":\"claude-haiku-5-5\",\"plannerEffort\":\"low\",\"synthesisEffort\":\"medium\",\"maxOutputTokensPerCall\":2048},\"calls\":[{\"stage\":\"planner\",\"attempt\":0,\"inputTokens\":2905,\"outputTokens\":92,\"stopReason\":\"end_turn\",\"latencyMs\":2708,\"outcome\":\"ok\"}],\"tokens\":{\"input\":2905,\"output\":92,\"budget\":20000,\"semanticQueryEmbedding\":0},\"latencyMs\":{\"plan\":2756,\"resolve\":14234},\"semantic\":{\"skipped\":null,\"entries\":[]},\"verification\":[],\"answerStatus\":null,\"abstention\":{\"reason\":\"INSUFFICIENT_EVIDENCE\",\"candidates\":0},\"responseId\":\"sc-response:v1:2448caa7801fd63d7b7f9d35dc331816e76c2c36d9b8043cbef41f7b04cc1d7a\",\"answerSha256\":\"e4d46ea116b4e0e8b175a4042768e797a04e239bd682ac7e6893e2c6d463fea5\"}"},"created_at":{"S":"2026-11-22T00:43:27.001826615Z"},"query_id":{"S":"sc-query:v1:1142f39bef73c85ef0925f31155fc6ce8ad85ceaf16855e93e61d312a437c6b3"},"sha256":{"S":"81b58fa01bdc565b692cd325bd99ee4c943e75df8fa200855da541d4a4deac57"}}
+diff --git a/modules/rag/src/test/resources/audit/phase9-ambiguous-new.jsonl b/modules/rag/src/test/resources/audit/phase9-ambiguous-new.jsonl
+new file mode 100644
+index 0000000..3bec184
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit/phase9-ambiguous-new.jsonl
+@@ -0,0 +1 @@
++{"bundle_id":{"S":"sc-bundle:v1:cc6ba4779c93a3ea92437e1c84ab657733ab2e469cde99a716c042cf0c881d58"},"bundle_json":{"S":"{\"auditVersion\":\"rag-audit@1\",\"queryId\":\"sc-query:v1:6ce210f0535dc39684fa819920fc78d898e325a15938e01547232ef5cfc97a2d\",\"createdAt\":\"2026-11-22T04:40:31.320872354Z\",\"questionSha256\":\"3779e6888129fdafeedb4a887092d7ca88840f80717ceeb138a56f5de2a9e785\",\"questionChars\":32,\"plans\":[{\"schemaVersion\":1,\"planId\":\"sc-plan:v1:a9122310ee18ae0b1d30c8893aced40d0de7f4b93b43f6caac21858bc65426fb\",\"operation\":\"DIRECT_COAUTHORS\",\"templateId\":\"graph.strongestCoauthors\",\"parameters\":{\"name.0\":\"Wei Wang\",\"windows\":\"all\",\"limit\":\"5\"},\"window\":{\"startYear\":1,\"endYear\":9999},\"provenance\":{\"sourceDataset\":\"scholarchain\",\"snapshot\":\"dblp.xml.2026-11-01\",\"sourceRecordId\":\"query-planner\",\"runId\":\"sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231\",\"policyVersion\":\"query-plan-validator@1\",\"schemaVersion\":1}}],\"resolvedResearcherIds\":[],\"nameResolution\":[],\"run\":{\"runId\":\"sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231\",\"datasetSnapshot\":\"dblp.xml.2026-11-01\",\"graphVersion\":\"spark-graph-v1\",\"metricVersion\":\"spark-metrics-v1\"},\"bundleId\":\"sc-bundle:v1:cc6ba4779c93a3ea92437e1c84ab657733ab2e469cde99a716c042cf0c881d58\",\"evidence\":[],\"truncation\":null,\"prompts\":[{\"name\":\"query-planner\",\"version\":\"query-planner@1\",\"file\":\"runtime/query-planner.v1.md\",\"sha256\":\"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794\"},{\"name\":\"answer-synthesis\",\"version\":\"answer-synthesis@2\",\"file\":\"runtime/answer-synthesis.v2.md\",\"sha256\":\"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2\"}],\"schemas\":[{\"name\":\"query-plan\",\"version\":\"query-plan@1\",\"file\":\"schemas/query-plan.v1.schema.json\",\"sha256\":\"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1\"},{\"name\":\"answer\",\"version\":\"answer@2\",\"file\":\"schemas/answer.v2.schema.json\",\"sha256\":\"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f\"},{\"name\":\"evidence-bundle\",\"version\":\"evidence-bundle@1\",\"file\":\"schemas/evidence-bundle.v1.schema.json\",\"sha256\":\"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d\"}],\"models\":{\"provider\":\"anthropic\",\"modelId\":\"claude-haiku-5-5\",\"plannerEffort\":\"low\",\"synthesisEffort\":\"medium\",\"maxOutputTokensPerCall\":8192},\"calls\":[{\"stage\":\"planner\",\"attempt\":0,\"inputTokens\":2901,\"outputTokens\":89,\"stopReason\":\"end_turn\",\"latencyMs\":2324,\"outcome\":\"ok\"}],\"tokens\":{\"input\":2901,\"output\":89,\"budget\":50000,\"semanticQueryEmbedding\":0},\"latencyMs\":{\"plan\":2352,\"resolve\":34112},\"semantic\":{\"skipped\":null,\"entries\":[]},\"verification\":[],\"answerStatus\":null,\"abstention\":{\"reason\":\"AMBIGUOUS_RESEARCHER\",\"candidates\":5},\"responseId\":\"sc-response:v1:e5d229ed0ff7be6a3b24d268acd679c7099b61a3307387aa5b3a9c7b75247abe\",\"answerSha256\":\"420b4fecb46bdfd461025c6c167f24c23cf48e2997db90caea27b2a2785451c4\"}"},"created_at":{"S":"2026-11-22T04:40:31.320872354Z"},"query_id":{"S":"sc-query:v1:6ce210f0535dc39684fa819920fc78d898e325a15938e01547232ef5cfc97a2d"},"sha256":{"S":"2fec292b0447fe9cd2109b4f027b13f529c1ce5386c5518f618088667a5e1a16"}}
+diff --git a/modules/rag/src/test/resources/audit/phase9-answered-new.jsonl b/modules/rag/src/test/resources/audit/phase9-answered-new.jsonl
+new file mode 100644
+index 0000000..1717100
+--- /dev/null
++++ b/modules/rag/src/test/resources/audit/phase9-answered-new.jsonl
+@@ -0,0 +1 @@
++{"bundle_id":{"S":"sc-bundle:v1:98be408a606afe9709ccf1a7b4dbed16327f176dfd98f05b416c8c376fb03f2f"},"bundle_json":{"S":"{\"auditVersion\":\"rag-audit@1\",\"queryId\":\"sc-query:v1:74be068eb540ebe3af442740b7a7414e00432f4689da2066c17049e17e7383f4\",\"createdAt\":\"2026-11-22T04:41:53.625877065Z\",\"questionSha256\":\"2328a9a5661f0b073474912c356acc5e2152067da0ba988a5cf51f87ca91a2d0\",\"questionChars\":63,\"plans\":[{\"schemaVersion\":1,\"planId\":\"sc-plan:v1:bb326f4f86dc5d8dbff5731a091caa435954d551b148e491e60e1e2c09a4583a\",\"operation\":\"INSTITUTION_FILTER\",\"templateId\":\"graph.findInstitutions+researchersAtInstitution\",\"parameters\":{\"windows\":\"all\",\"institution\":\"University of Oxford\",\"limit\":\"5\"},\"window\":{\"startYear\":1,\"endYear\":9999},\"provenance\":{\"sourceDataset\":\"scholarchain\",\"snapshot\":\"dblp.xml.2026-11-01\",\"sourceRecordId\":\"query-planner\",\"runId\":\"sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231\",\"policyVersion\":\"query-plan-validator@1\",\"schemaVersion\":1}}],\"resolvedResearcherIds\":[],\"nameResolution\":[],\"run\":{\"runId\":\"sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231\",\"datasetSnapshot\":\"dblp.xml.2026-11-01\",\"graphVersion\":\"spark-graph-v1\",\"metricVersion\":\"spark-metrics-v1\"},\"bundleId\":\"sc-bundle:v1:98be408a606afe9709ccf1a7b4dbed16327f176dfd98f05b416c8c376fb03f2f\",\"evidence\":[{\"evidenceId\":\"sc-evidence:v1:0db2d5081549fe73b09a583f99d73196c4d456f45d233f815d698aef91f45a91\",\"evidenceType\":\"IDENTITY\",\"subjectIds\":[\"dblp:homepages/t/PhilipHSTorr\",\"openalex:I40120149\"],\"contentHash\":\"sha256:0bb360af3233e98b17b1389860dc10850a01462f04735d3eb83a44ad108b7fa3\",\"s3Pointer\":null,\"window\":null},{\"evidenceId\":\"sc-evidence:v1:0465bd3c4913fd2397301bc96087388367f49d03fc0f426bf65843da6dcc9632\",\"evidenceType\":\"IDENTITY\",\"subjectIds\":[\"dblp:homepages/76/744-1\",\"openalex:I40120149\"],\"contentHash\":\"sha256:f4eda3427113912bb1f0fb28a5c6bb0b770d10573d344e30cff05dfb353cf720\",\"s3Pointer\":null,\"window\":null},{\"evidenceId\":\"sc-evidence:v1:870d1e2d94efda3554306dd56330ec6a14dd6f6dad14307b308d81c5654beaf0\",\"evidenceType\":\"IDENTITY\",\"subjectIds\":[\"dblp:homepages/z/AndrewZisserman\",\"openalex:I40120149\"],\"contentHash\":\"sha256:d874591d7660978946cf926dcffebcbde4becc4624464ce2dc5b62fba5e781c1\",\"s3Pointer\":null,\"window\":null},{\"evidenceId\":\"sc-evidence:v1:0598b5d70d6b325e299b41c2611be6d9545215abfbc17018bc9c3153449868fc\",\"evidenceType\":\"IDENTITY\",\"subjectIds\":[\"dblp:homepages/99/2825\",\"openalex:I40120149\"],\"contentHash\":\"sha256:0a6772f7c3523ef0d7211b1e1136ac75d8d9d9e8f070dec0919c190e78d64edd\",\"s3Pointer\":null,\"window\":null},{\"evidenceId\":\"sc-evidence:v1:472a44223058230b6dde96266b0e0e63f8410eeea71d2ea8c99715e80bb4e40a\",\"evidenceType\":\"IDENTITY\",\"subjectIds\":[\"dblp:homepages/232/2128\",\"openalex:I40120149\"],\"contentHash\":\"sha256:dfd2f13b00e5fd450661a03fff9792c9a77f03185578270107d426b0decf202b\",\"s3Pointer\":null,\"window\":null},{\"evidenceId\":\"sc-evidence:v1:7ec685f333160c766d5b0e3e530e2533482cd278fc0a34d804c497e8c9246048\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"openalex:I40120149\"],\"contentHash\":\"sha256:bed8f1537f33052c6f79c20bd251496013ec4774880aff701361d266325851c5\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/967b4c2fcef0a674ecf8d4a3c70f71db5d0366934e2669af3f506a7903165cec.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:718fdc12b7fa3fbfc5a832beee0a9d78c6e9c761ae4d23a20921d191519aa99e\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"sc-institution:v1:d6ae676b9e1fed22db1c4340842799641a59047d06c403351d0d6b11878ffe69\"],\"contentHash\":\"sha256:9aa2ad657edbec09f6b936eb84e3affe2295537ee873db6e3dee8cdf5b7cc401\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/1ec6e826108ab5eac8590c98d7747a6a3107bc39d3c1888780df32c7074a53cc.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:eaa931b395e5a47f4ea7d775fa686287e32e94024e8556c1c75f9e794f48dbcd\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"openalex:I36234482\"],\"contentHash\":\"sha256:5accefafe6a346b816a6dd434f8b07a89f31bade1d21857d3de7a4eb9441a83f\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/3946dd349dc4e6167a648cdabf28032ad594c4882382cbc675e32f2db18a75da.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:7062f0e21688940ea0051a976222b108e892103821665ea9b5cca9781be4e70b\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"dblp:homepages/284/9434\",\"dblp:homepages/06/1767\"],\"contentHash\":\"sha256:8a156830a93750b191805c8a9bd9e845e8dfad0f938076891253a3d79b121deb\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/ef1501a849158f5f7c14ce224567461b500e972a199b263a8385a68c25ef088e.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:25fdb3b85a0ec12b758f41e4dc4f1a6fa0c95f48f753912123fff19b0c9ae46c\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"dblp:homepages/57/9988-1\",\"dblp:homepages/05/6147\"],\"contentHash\":\"sha256:10beb932ee28d0d5a4979ee72abdc08107fac82508d2ff7597d2f496de8d43ac\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/0320df4969b86c5ead25ba07472a2122f8a226e097f04e53fd7b403ed8f1f510.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:ebe11582cb09cc284558cd9bf71683493c3ad10309763c34ae98370f9ca107a6\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"openalex:I183935753\"],\"contentHash\":\"sha256:6f21c97cd28a5bd88287b67dfea7102ad5fa1e46b6b2e0bc54005b1f4295d54c\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/e18fea532e5969ab440f4174a922fd27b86d1cf0de109da63d1c82244d13bb69.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:f4a78c717ee2967a9692da77ed74cde9754b3bd387cb54084cfd90e8cad05f6f\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"dblp:homepages/83/7169\",\"dblp:homepages/06/1909-13\"],\"contentHash\":\"sha256:2ae1c8347d4c9ef69867fee2432c8a75393575164fd079cd8e0c36520fafc0dd\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/28e5104bb5158fe7d03cba7ce4db520bc799b7aaa3338c53b2aad3a5707a3e73.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:9fb313850a66f939b55d3f52f29b6b4deabc4336aebf459c36b06bd3fc49c964\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"openalex:I45129253\"],\"contentHash\":\"sha256:c25639e35dba6126bcb14a5279d501b96315203f6b600bce47eaf1a0c5b4a621\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/5a1732cbaf82566cb1c3afa90c465d825d9de394d19cb482a9e50dfaf4ca6c65.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:0051bd46951db71b6e64ba89c5af2f669778358ea39cd42fc7683441b0e6abce\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"dblp:homepages/89/6424\",\"dblp:homepages/10/1143-52\"],\"contentHash\":\"sha256:b5fb1b2b34c83d02c5fde14720b8934b2d5394435b957cde7ffa36cb94265f7a\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/7347acad53e06d844b7eef46f5f3f25b7bda33b971e91b08497ced98ede5d313.txt\",\"window\":null},{\"evidenceId\":\"sc-evidence:v1:e01b4aa408a3864190b2e80aecc534fde6779ba184dec9168b8b0b71947ddbb9\",\"evidenceType\":\"SEMANTIC\",\"subjectIds\":[\"dblp:homepages/w/MichaelWooldridge\",\"dblp:homepages/08/10670\"],\"contentHash\":\"sha256:634c89abbdde0e24f728b0eb6d0d8e8dab7771ed1390f0cda52bcc76f0ab90d4\",\"s3Pointer\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/e7344fd7af931a55eb08a00d5989ecb0020fcbc6a1f840b8d93c3234888d851b.txt\",\"window\":null}],\"truncation\":null,\"prompts\":[{\"name\":\"query-planner\",\"version\":\"query-planner@1\",\"file\":\"runtime/query-planner.v1.md\",\"sha256\":\"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794\"},{\"name\":\"answer-synthesis\",\"version\":\"answer-synthesis@2\",\"file\":\"runtime/answer-synthesis.v2.md\",\"sha256\":\"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2\"}],\"schemas\":[{\"name\":\"query-plan\",\"version\":\"query-plan@1\",\"file\":\"schemas/query-plan.v1.schema.json\",\"sha256\":\"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1\"},{\"name\":\"answer\",\"version\":\"answer@2\",\"file\":\"schemas/answer.v2.schema.json\",\"sha256\":\"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f\"},{\"name\":\"evidence-bundle\",\"version\":\"evidence-bundle@1\",\"file\":\"schemas/evidence-bundle.v1.schema.json\",\"sha256\":\"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d\"}],\"models\":{\"provider\":\"anthropic\",\"modelId\":\"claude-haiku-5-5\",\"plannerEffort\":\"low\",\"synthesisEffort\":\"medium\",\"maxOutputTokensPerCall\":8192},\"calls\":[{\"stage\":\"planner\",\"attempt\":0,\"inputTokens\":2905,\"outputTokens\":86,\"stopReason\":\"end_turn\",\"latencyMs\":2253,\"outcome\":\"ok\"},{\"stage\":\"synthesis\",\"attempt\":0,\"inputTokens\":10760,\"outputTokens\":1506,\"stopReason\":\"end_turn\",\"latencyMs\":8544,\"outcome\":\"ok\"}],\"tokens\":{\"input\":13665,\"output\":1592,\"budget\":50000,\"semanticQueryEmbedding\":9},\"latencyMs\":{\"plan\":2281,\"resolve\":2,\"retrieve\":2552,\"semantic\":2138,\"evidence\":9,\"synthesis\":8553,\"verify\":5},\"semantic\":{\"skipped\":null,\"entries\":[{\"key\":\"topic-institution-summary:openalex:I40120149:all\",\"documentType\":\"topic-institution-summary\",\"score\":0.5814595818519592,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/967b4c2fcef0a674ecf8d4a3c70f71db5d0366934e2669af3f506a7903165cec.txt\",\"textHash\":\"67f31c136e32a769d94f87dfe6f8df21a047f3aa53acaca46add8772fb6c15af\"},{\"key\":\"topic-institution-summary:sc-institution:v1:d6ae676b9e1fed22db1c4340842799641a59047d06c403351d0d6b11878ffe69:all\",\"documentType\":\"topic-institution-summary\",\"score\":0.5788441002368927,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/1ec6e826108ab5eac8590c98d7747a6a3107bc39d3c1888780df32c7074a53cc.txt\",\"textHash\":\"576de0916f527fd44c1db9d50a1e46f714db97f5bf710ec7fa280e99c5d9d6cd\"},{\"key\":\"topic-institution-summary:openalex:I36234482:all\",\"documentType\":\"topic-institution-summary\",\"score\":0.47859877347946167,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/3946dd349dc4e6167a648cdabf28032ad594c4882382cbc675e32f2db18a75da.txt\",\"textHash\":\"57437234971ff85bc47fd9ab61e93f4406af34544267dc7cd503ad7ccb07d237\"},{\"key\":\"researcher-profile:dblp:homepages/284/9434:all\",\"documentType\":\"researcher-profile\",\"score\":0.47187530994415283,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/ef1501a849158f5f7c14ce224567461b500e972a199b263a8385a68c25ef088e.txt\",\"textHash\":\"a538f3b075baedc5df99639ced67bf39cd44fc0c84135498b50c63eda6b4e119\"},{\"key\":\"researcher-profile:dblp:homepages/57/9988-1:all\",\"documentType\":\"researcher-profile\",\"score\":0.4704093933105469,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/0320df4969b86c5ead25ba07472a2122f8a226e097f04e53fd7b403ed8f1f510.txt\",\"textHash\":\"80fb1b51ee530ead5c0502b25434eb808901b872a173baedbd6a4535f7d655b3\"},{\"key\":\"topic-institution-summary:openalex:I183935753:all\",\"documentType\":\"topic-institution-summary\",\"score\":0.46598875522613525,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/e18fea532e5969ab440f4174a922fd27b86d1cf0de109da63d1c82244d13bb69.txt\",\"textHash\":\"606f4ec81fa5c1ccfbb62874a224bbe8903899dc40bd100543376076a7d9b3e8\"},{\"key\":\"researcher-profile:dblp:homepages/83/7169:all\",\"documentType\":\"researcher-profile\",\"score\":0.46571671962738037,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/28e5104bb5158fe7d03cba7ce4db520bc799b7aaa3338c53b2aad3a5707a3e73.txt\",\"textHash\":\"9be1cc639deda0c397d9117e982a6cff16794be4cab368963205ca36a0187fe3\"},{\"key\":\"topic-institution-summary:openalex:I45129253:all\",\"documentType\":\"topic-institution-summary\",\"score\":0.46515482664108276,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/topic-institution-summary-v1/5a1732cbaf82566cb1c3afa90c465d825d9de394d19cb482a9e50dfaf4ca6c65.txt\",\"textHash\":\"6ec9a425f7f6a7ce0b509f01d0f98f5e4209be74d5a234d0d16020a17ef8fd65\"},{\"key\":\"researcher-profile:dblp:homepages/89/6424:all\",\"documentType\":\"researcher-profile\",\"score\":0.4626743197441101,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/7347acad53e06d844b7eef46f5f3f25b7bda33b971e91b08497ced98ede5d313.txt\",\"textHash\":\"cf0a79d17cbada1f21b86a873933fc68dfaade0772faa7db1d4268d14442c4dd\"},{\"key\":\"researcher-profile:dblp:homepages/w/MichaelWooldridge:all\",\"documentType\":\"researcher-profile\",\"score\":0.4616551995277405,\"textS3Uri\":\"s3://fake-rag/semantic-context/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/researcher-profile-v1/e7344fd7af931a55eb08a00d5989ecb0020fcbc6a1f840b8d93c3234888d851b.txt\",\"textHash\":\"e69a533d776d1445f434897944ac369489c367746cab7ede49234b1a1025fb74\"}]},\"verification\":[{\"claimId\":\"sc-claim:v1:9deb1b320a79506a10f570adc564e6f6ded803c4208c8d3842615bbb454e317b\",\"claimType\":\"IDENTITY\",\"statedClaimType\":\"IDENTITY\",\"status\":\"VERIFIED\",\"reason\":\"identity-in-evidence\",\"evidenceIds\":[\"sc-evidence:v1:0db2d5081549fe73b09a583f99d73196c4d456f45d233f815d698aef91f45a91\"]},{\"claimId\":\"sc-claim:v1:9d597b78933c15a2e8314ae45663865c78b530ab30a16870435c71029725a6c0\",\"claimType\":\"IDENTITY\",\"statedClaimType\":\"IDENTITY\",\"status\":\"VERIFIED\",\"reason\":\"identity-in-evidence\",\"evidenceIds\":[\"sc-evidence:v1:0465bd3c4913fd2397301bc96087388367f49d03fc0f426bf65843da6dcc9632\"]},{\"claimId\":\"sc-claim:v1:162fc8da1a4a6746b153b78d0ebf0fbc44ad96b2bcc148b9e5b9e9bfb8dca0c0\",\"claimType\":\"IDENTITY\",\"statedClaimType\":\"IDENTITY\",\"status\":\"VERIFIED\",\"reason\":\"identity-in-evidence\",\"evidenceIds\":[\"sc-evidence:v1:870d1e2d94efda3554306dd56330ec6a14dd6f6dad14307b308d81c5654beaf0\"]},{\"claimId\":\"sc-claim:v1:2b7c9ab04885a8b5c86673752fba5c78a76ea3eae390da12f3dfddc6f227bde7\",\"claimType\":\"IDENTITY\",\"statedClaimType\":\"IDENTITY\",\"status\":\"VERIFIED\",\"reason\":\"identity-in-evidence\",\"evidenceIds\":[\"sc-evidence:v1:0598b5d70d6b325e299b41c2611be6d9545215abfbc17018bc9c3153449868fc\"]},{\"claimId\":\"sc-claim:v1:a6f5275a1f6d433ba3760d9bb26485ce17b7e8e952eb7633838cf33b680bbf7f\",\"claimType\":\"IDENTITY\",\"statedClaimType\":\"IDENTITY\",\"status\":\"VERIFIED\",\"reason\":\"identity-in-evidence\",\"evidenceIds\":[\"sc-evidence:v1:472a44223058230b6dde96266b0e0e63f8410eeea71d2ea8c99715e80bb4e40a\"]}],\"answerStatus\":\"VERIFIED\",\"abstention\":null,\"responseId\":\"sc-response:v1:2ad959ad186122937ebfc421c5dd82d7ad7808f502f355bbbda770a56c684820\",\"answerSha256\":\"500a0c2fb320cea27a3555ed53e97f5efbfb022b883731d29f1eed93dc71771f\"}"},"created_at":{"S":"2026-11-22T04:41:53.625877065Z"},"query_id":{"S":"sc-query:v1:74be068eb540ebe3af442740b7a7414e00432f4689da2066c17049e17e7383f4"},"sha256":{"S":"15c49e85f30d935b04dd1696c299e26965128849ec97354ab136888db93b74e8"}}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala
+new file mode 100644
+index 0000000..e4bf9d3
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala
+@@ -0,0 +1,144 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{ClaimType, RagAuditRecord}
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import java.time.Instant
++
++/** Phase 10 (P2, R-6): the audit record moved to core without changing a stored byte.
++  *
++  *   - The golden files in `src/test/resources/audit-golden/` hold the text that the Phase 9 code
++  *     (rag's own JSON builder) produced for a fixed input: a fresh clock, the faithful scripted
++  *     model, the benchmark world. They were captured BEFORE the builder was switched to
++  *     `RagAuditRecord.write`. The record built now must equal them byte for byte.
++  *   - The three records in `src/test/resources/audit/` are items of a real Phase 9 `ask` run
++  *     (`modules/rag/target/ask-audit/tables/EvidenceBundle.jsonl`, copied unchanged). They must
++  *     parse with the core reader and write back byte for byte.
++  */
++class AuditGoldenSpec extends munit.FunSuite {
++
++  private val resources: Path = RT.root.resolve("modules/rag/src/test/resources")
++  private val faithful = new FaithfulModel(RT.questions)
++
++  /** A clock of its own: the latencies in the record must not depend on other tests. */
++  private def freshRuntime(llm: LlmPort): Runtime = {
++    var n = 0L
++    val clock = RuntimeClock(
++      () => { n += 3000000L; n },
++      () => Instant.parse("2026-11-21T12:00:00Z")
++    )
++    new Runtime(
++      RuntimeDeps(RT.cfg, RT.assets, llm, RT.world.graph, RT.semantic(), None, clock)
++    )
++  }
++
++  private def ask(id: String, llm: LlmPort = faithful): RuntimeResult =
++    freshRuntime(llm).answer(RT.question(id).question)
++
++  private val inventedEvidence = "sc-evidence:v1:" + "ef" * 32
++
++  private val tamperedModel = new ScriptedLlm(r =>
++    if (r.stage == "planner") faithful.complete(r)
++    else {
++      val cs = faithful.synthesisClaims(r.user)
++      Scripted.reply(
++        faithful.claimsJson(
++          cs :+ cs.head.copy(
++            text = "She chairs a committee.",
++            claimType = ClaimType.DescriptiveClaim,
++            evidenceIds = List(inventedEvidence)
++          ),
++          Nil
++        ),
++        2500,
++        400
++      )
++    }
++  )
++
++  private def golden(name: String, actual: String): Unit = {
++    val p = resources.resolve("audit-golden").resolve(name + ".json")
++    if (!Files.isRegularFile(p)) {
++      println("GOLDEN-BEGIN " + name + "\n" + actual + "\nGOLDEN-END " + name)
++      fail("missing golden file " + name + ".json")
++    }
++    val expected = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).stripSuffix("\n")
++    assertEquals(actual, expected, name)
++  }
++
++  test("golden: an answered question (MAX_TEAM_SIZE) is the same bytes as the Phase 9 code wrote") {
++    golden("b06-answered", ask("b06").audit.text)
++  }
++
++  test("golden: an answer with a removed UNSUPPORTED claim is the same bytes") {
++    golden("b06-unsupported", ask("b06", tamperedModel).audit.text)
++  }
++
++  test("golden: an AMBIGUOUS_RESEARCHER abstention is the same bytes") {
++    golden("b40-ambiguous", ask("b40").audit.text)
++  }
++
++  test("golden: a NO_VALID_PLAN abstention is the same bytes") {
++    golden("b49-no-plan", ask("b49").audit.text)
++  }
++
++  test("build returns the core record, and the text, the JSON and the hash are exactly its write") {
++    val r = ask("b06")
++    assertEquals(RagAuditRecord.write(r.audit.record), r.audit.text)
++    assertEquals(RagAuditRecord.toJson(r.audit.record), r.audit.json)
++    assertEquals(
++      r.audit.sha256,
++      org.scholarchain.core.Hashing.sha256Hex(r.audit.text.getBytes("UTF-8"))
++    )
++    assertEquals(r.audit.record.auditVersion, AuditRecords.Version)
++    assertEquals(RagAuditRecord.validate(r.audit.record), Nil)
++    // always written, as Phase 9 did: the optional keys are Some, never absent
++    assert(r.audit.record.nameResolution.isDefined && r.audit.record.limitations.isDefined)
++    assert(r.audit.record.verification.forall(_.statedClaimType.isDefined))
++    assertEquals(r.audit.record.scoreComponents, None)
++  }
++
++  test("droppedByType of a truncated bundle is written sorted by key") {
++    val tight = RT.cfgWith(Map("SCHOLARCHAIN_RAG_LIMITS_MAX_EVIDENCE_ITEMS" -> "2"))
++    val rt = new Runtime(
++      RuntimeDeps(tight, RT.assets, faithful, RT.world.graph, RT.semantic(tight), None, RT.Clock)
++    )
++    val r = rt.answer(RT.question("b06").question)
++    val t = r.audit.json("truncation")
++    val keys = t("droppedByType").obj.keys.toList
++    assert(keys.nonEmpty, t.toString)
++    assertEquals(keys, keys.sorted)
++  }
++
++  // ---------------------------------------------------------------- real Phase 9 records
++
++  private def bundleJsonOf(file: String): (String, String) = {
++    val line = new String(
++      Files.readAllBytes(resources.resolve("audit").resolve(file)),
++      StandardCharsets.UTF_8
++    ).linesIterator.next()
++    val item = ujson.read(line)
++    (item("bundle_json")("S").str, item("sha256")("S").str)
++  }
++
++  for (
++    file <- List(
++      "phase9-abstain-old.jsonl",
++      "phase9-ambiguous-new.jsonl",
++      "phase9-answered-new.jsonl"
++    )
++  )
++    test(
++      "a Phase 9 record (" + file + ") parses with the core reader and writes back byte for byte"
++    ) {
++      val (text, stored) = bundleJsonOf(file)
++      val rec = RagAuditRecord.parse(text) match {
++        case Right(r) => r
++        case Left(es) => fail("does not parse: " + es.mkString("; "))
++      }
++      assertEquals(RagAuditRecord.validate(rec), Nil)
++      assertEquals(RagAuditRecord.write(rec), text)
++      assertEquals(org.scholarchain.core.Hashing.sha256Hex(text.getBytes("UTF-8")), stored)
++    }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala
+new file mode 100644
+index 0000000..185a718
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala
+@@ -0,0 +1,147 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.EvidenceItem
++import org.scholarchain.storage.{
++  BundleRecord,
++  EvidenceBundles,
++  EvidenceItemOutcome,
++  EvidenceItemWrite,
++  EvidenceItemsResult,
++  TableEvidenceBundles,
++  TableSchemas,
++  WriteOnceResult
++}
++import org.scholarchain.storage.fake.FileItemTable
++
++import java.nio.file.Files
++
++/** Phase 10 (S9, R-4): the audit stage also writes the bundle's evidence items, so that every
++  * evidence ID the audit record and the claims cite can be read back by ID.
++  */
++class AuditItemsSpec extends munit.FunSuite {
++
++  private val faithful = new FaithfulModel(RT.questions)
++
++  private def ask(id: String, ports: RT.Ports): RuntimeResult =
++    RT.runtime(new ScriptedLlm(faithful.complete), ports = Some(ports))
++      .answer(RT.question(id).question)
++
++  private def runtimeOver(bundles: EvidenceBundles, ports: RT.Ports): Runtime =
++    new Runtime(
++      RuntimeDeps(
++        RT.cfg,
++        RT.assets,
++        new ScriptedLlm(faithful.complete),
++        RT.world.graph,
++        RT.semantic(),
++        Some(AuditPorts(bundles, ports.sessions)),
++        RT.Clock
++      )
++    )
++
++  test("every evidence ID of the audit record can be read back, with the audit's content hash") {
++    val ports = new RT.Ports
++    val r = ask("b09", ports)
++    val listed = r.audit.json("evidence").arr.toList
++    assert(listed.nonEmpty)
++    listed.foreach { e =>
++      val id = e("evidenceId").str
++      val item = ports.bundles.evidenceItem(id)
++      assert(item.isDefined, "no stored item for " + id)
++      assertEquals(item.get.contentHash, e("contentHash").str)
++    }
++    assertEquals(r.itemsWrite, Some(ItemsWriteResult.Stored(listed.size, 0, 0)))
++    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
++  }
++
++  test("the same question again leaves the items unchanged, which is not a failure") {
++    val ports = new RT.Ports
++    val first = ask("b09", ports)
++    val second = ask("b09", ports)
++    val n = first.bundle.items.size
++    assertEquals(second.itemsWrite, Some(ItemsWriteResult.Stored(0, n, 0)))
++  }
++
++  test("an item already stored with other provenance is KeptFirst and reported, not thrown") {
++    val ports = new RT.Ports
++    val seeded = ask("b09", ports)
++    val victim = seeded.bundle.items.head
++    val other = new RT.Ports
++    // the same evidence ID with another provenance (the hash covers the text only), stored first
++    val changed =
++      victim.copy(provenance =
++        victim.provenance.copy(policyVersion = victim.provenance.policyVersion + "-other")
++      )
++    val res = other.bundles.writeItems("sc-query:v1:" + "a" * 64, "b", List(changed))
++    assertEquals(res.written, 1)
++    val r = ask("b09", other)
++    r.itemsWrite match {
++      case Some(ItemsWriteResult.Stored(_, _, k)) => assertEquals(k, 1)
++      case x                                      => fail("unexpected " + x)
++    }
++    assertEquals(other.bundles.evidenceItem(victim.evidenceId), Some(changed))
++    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
++  }
++
++  test("an abstention with an empty bundle writes no items") {
++    val ports = new RT.Ports
++    val r = ask("b49", ports)
++    assertEquals(r.bundle.items, Nil)
++    assertEquals(r.itemsWrite, Some(ItemsWriteResult.NoItems))
++    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
++  }
++
++  test("a failing item write does not hide the answer, and the audit write is still reported") {
++    val ports = new RT.Ports
++    val inner = ports.bundles
++    val flaky = new EvidenceBundles {
++      def write(b: BundleRecord): WriteOnceResult = inner.write(b)
++      def get(q: String, b: String): Option[BundleRecord] = inner.get(q, b)
++      def forQuery(q: String, l: Int): List[BundleRecord] = inner.forQuery(q, l)
++      override def writeItems(q: String, b: String, items: List[EvidenceItem]) =
++        throw new IllegalStateException("items are down")
++      override def evidenceItemRecord(id: String) = inner.evidenceItemRecord(id)
++    }
++    val r = runtimeOver(flaky, ports).answer(RT.question("b09").question)
++    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
++    assertEquals(r.itemsWrite, Some(ItemsWriteResult.Failed("IllegalStateException")))
++    assertEquals(r.response.answerStatus.map(_.wire), Some("VERIFIED"))
++    assert(inner.get(r.queryId, r.bundle.bundleId).isDefined)
++  }
++
++  test("the stored audit JSON is the audit text, byte for byte") {
++    val ports = new RT.Ports
++    val r = ask("b09", ports)
++    assertEquals(ports.bundles.get(r.queryId, r.bundle.bundleId).get.bundleJson, r.audit.text)
++  }
++
++  test(
++    "the file-backed EvidenceBundle table accepts the item keys and reads them after reopening"
++  ) {
++    val dir = Files.createTempDirectory("audit-items-file")
++    def open() = new TableEvidenceBundles(
++      FileItemTable.open(TableSchemas.EvidenceBundle, RT.cfg.storage.batch.dynamoWrite, dir)
++    )
++    val r = ask("b09", new RT.Ports)
++    val first = open().writeItems(r.queryId, r.bundle.bundleId, r.bundle.items)
++    assertEquals(first.written, r.bundle.items.size)
++    val reopened = open()
++    r.bundle.items.foreach { i =>
++      assertEquals(reopened.evidenceItem(i.evidenceId).map(_.contentHash), Some(i.contentHash))
++    }
++    val again = reopened.writeItems(r.queryId, r.bundle.bundleId, r.bundle.items)
++    assertEquals(
++      again,
++      EvidenceItemsResult(r.bundle.items.map { i =>
++        EvidenceItemWrite(i.evidenceId, EvidenceItemOutcome.Unchanged)
++      })
++    )
++  }
++
++  test("the forwarding reader forwards node and neighborsPage instead of refusing") {
++    val reader = new ForwardingReader(RT.world.graph)
++    val id = "dblp:homepages/r/R01"
++    assert(RT.world.graph.node(id).isDefined)
++    assertEquals(reader.node(id), RT.world.graph.node(id))
++  }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/LlmTimeoutSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/LlmTimeoutSpec.scala
+new file mode 100644
+index 0000000..b992eea
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/LlmTimeoutSpec.scala
+@@ -0,0 +1,105 @@
++package org.scholarchain.rag
++
++import com.sun.net.httpserver.{HttpExchange, HttpServer}
++import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, StaticCredentialsProvider}
++
++import java.net.InetSocketAddress
++import java.nio.charset.StandardCharsets
++import java.time.Duration
++
++/** Phase 10 (S12, D-2): the per-request timeout of the model client. The service sets it from
++  * `services.downstream.llmTimeoutMs`; `AskMain` passes none and keeps the SDK default. No network:
++  * the only server is a stub on 127.0.0.1.
++  */
++class LlmTimeoutSpec extends munit.FunSuite {
++
++  private val request = LlmRequest(
++    "planner",
++    "query-planner@1",
++    "query-plan@1",
++    "0" * 64,
++    "system",
++    "user",
++    """{"type":"object"}""",
++    "claude-haiku-5-5",
++    "low",
++    256
++  )
++
++  private val sdkDefault = com.anthropic.core.Timeout.default()
++
++  test("no timeout given: the SDK default stays (AskMain's behaviour is unchanged)") {
++    val c = AnthropicLlm.clientForBaseUrl("http://127.0.0.1:1", "dummy-key", None)
++    assertEquals(c.options().timeout(), sdkDefault)
++    c.close()
++  }
++
++  test(
++    "a timeout given reaches the Anthropic client builder: the request timeout is that duration"
++  ) {
++    val d = Duration.ofMillis(120000)
++    val c = AnthropicLlm.clientForBaseUrl("http://127.0.0.1:1", "dummy-key", Some(d))
++    val t = c.options().timeout()
++    assertEquals(t.request(), d)
++    assertEquals(t.read(), d)
++    assertNotEquals(t, sdkDefault)
++    c.close()
++  }
++
++  test("a timeout given reaches the Bedrock client builder too") {
++    val creds = StaticCredentialsProvider.create(
++      AwsBasicCredentials.create("AKIATESTDUMMY", "dummy-secret-for-a-unit-test")
++    )
++    val d = Duration.ofMillis(45000)
++    val c = BedrockLlm.client("us-east-1", creds, Some(d))
++    assertEquals(c.options().timeout().request(), d)
++    c.close()
++    val plain = BedrockLlm.client("us-east-1", creds)
++    assertEquals(plain.options().timeout(), sdkDefault)
++    plain.close()
++  }
++
++  test("the timeout is enforced: a slow server gives a failure without text, not a hang") {
++    // The server holds the request for up to 15 s (or until the test ends); a client with a 300 ms
++    // timeout must come back long before that, even on a loaded machine.
++    @volatile var release = false
++    val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
++    server.createContext(
++      "/",
++      (ex: HttpExchange) => {
++        ex.getRequestBody.readAllBytes()
++        val until = System.nanoTime() + 15000L * 1000000L
++        while (!release && System.nanoTime() < until) Thread.sleep(25)
++        val bytes = "{}".getBytes(StandardCharsets.UTF_8)
++        try {
++          ex.sendResponseHeaders(200, bytes.length.toLong)
++          ex.getResponseBody.write(bytes)
++        } catch { case _: java.io.IOException => () }
++        ex.close()
++      }
++    )
++    server.start()
++    try {
++      val url = "http://127.0.0.1:" + server.getAddress.getPort
++      val llm = AnthropicLlm.forBaseUrl(url, "dummy-key", Some(Duration.ofMillis(300)))
++      val t0 = System.nanoTime()
++      val r = llm.complete(request)
++      val ms = (System.nanoTime() - t0) / 1000000L
++      assert(r.isLeft, r.toString)
++      assert(ms < 8000L, "took " + ms + " ms")
++      r match {
++        case Left(LlmFailure.Api(status, kind)) =>
++          assertEquals(status, None)
++          assert(kind.nonEmpty)
++        case other => fail("expected an Api failure, got " + other)
++      }
++    } finally {
++      release = true
++      server.stop(0)
++    }
++  }
++
++  test("forBaseUrl without a timeout keeps the old two-argument call working") {
++    assert(AnthropicLlm.forBaseUrl("http://127.0.0.1:1", "dummy").complete(request).isLeft)
++  }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/LocalWiringSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/LocalWiringSpec.scala
+new file mode 100644
+index 0000000..eb70847
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/LocalWiringSpec.scala
+@@ -0,0 +1,67 @@
++package org.scholarchain.rag
++
++import java.nio.file.{Files, Path}
++import scala.jdk.CollectionConverters._
++
++/** Phase 10 (item 6): the file-backed wiring that `AskMain ask` and the service's local mode share.
++  * Nothing here calls a model or a network.
++  */
++class LocalWiringSpec extends munit.FunSuite {
++
++  private def listing(dir: Path): List[String] =
++    if (!Files.exists(dir)) Nil
++    else {
++      val s = Files.walk(dir)
++      try s.iterator().asScala.map(p => dir.relativize(p).toString).toList.sorted
++      finally s.close()
++    }
++
++  private def layout(): (Path, Path, Path) = {
++    val graph = Files.createTempDirectory("lw-graph")
++    Files.createDirectories(graph.resolve("graph"))
++    Files.write(graph.resolve("graph").resolve("jobs.jsonl"), Array.emptyByteArray)
++    val vectors = Files.createTempDirectory("lw-vectors")
++    Files.createDirectories(vectors.resolve("vectors"))
++    (graph, vectors, Files.createTempDirectory("lw-audit"))
++  }
++
++  test("an empty directory has both problems, in the words AskMain prints") {
++    val g = Files.createTempDirectory("lw-empty-g")
++    val v = Files.createTempDirectory("lw-empty-v")
++    assertEquals(
++      LocalWiring.layoutProblems(g, v),
++      List(
++        "no graph under " + g + " (graph/jobs.jsonl is missing)",
++        "no vectors under " + v + " (vectors/ is missing)"
++      )
++    )
++  }
++
++  test("a directory with graph/jobs.jsonl and vectors/ has none") {
++    val (g, v, _) = layout()
++    assertEquals(LocalWiring.layoutProblems(g, v), Nil)
++  }
++
++  test("fileBacked builds a runtime, and writes only under the audit directory") {
++    val (g, v, a) = layout()
++    val before = (listing(g), listing(v))
++    val built = LocalWiring.fileBacked(
++      RT.cfg,
++      RT.assets,
++      RT.NoLlm,
++      RT.world.embedder,
++      g,
++      v,
++      a
++    )
++    assertEquals(built.runtime.config, RT.cfg)
++    assertEquals((listing(g), listing(v)), before)
++    assert(Files.isDirectory(a.resolve("tables")))
++  }
++
++  test("a runtime over a graph with no snapshot says so (NoServedRun), it does not invent a run") {
++    val (g, v, a) = layout()
++    val built = LocalWiring.fileBacked(RT.cfg, RT.assets, RT.NoLlm, RT.world.embedder, g, v, a)
++    intercept[NoServedRun](built.runtime.answer("who?"))
++  }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/ReadinessSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/ReadinessSpec.scala
+new file mode 100644
+index 0000000..f30b11b
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/ReadinessSpec.scala
+@@ -0,0 +1,178 @@
++package org.scholarchain.rag
++
++import java.nio.file.{Files, Path}
++
++/** Phase 10 (P1, P6): the checks `/readyz` makes at startup. Pure functions: the only I/O is
++  * reading the prompt files, and a key is checked for presence, never read.
++  */
++class ReadinessSpec extends munit.FunSuite {
++
++  private val SecretValue = "sk-ant-THIS-VALUE-MUST-NEVER-APPEAR-1234567890"
++  private val VoyageValue = "pa-THIS-VOYAGE-VALUE-MUST-NEVER-APPEAR-0987654321"
++
++  /** A copy of the five files under a temporary `prompts` directory. */
++  private def copyPrompts(
++      skip: Set[String] = Set.empty,
++      edit: (String, String) => String = (_, t) => t
++  ): Path = {
++    val tmp = Files.createTempDirectory("readiness-prompts")
++    val src = PromptAssets.find(RT.root).get
++    PromptAssets.allFiles.filterNot(skip.contains).foreach { f =>
++      Files.createDirectories(tmp.resolve(f).getParent)
++      val text = new String(Files.readAllBytes(src.resolve(f)), "UTF-8")
++      Files.write(tmp.resolve(f), edit(f, text).getBytes("UTF-8"))
++    }
++    tmp
++  }
++
++  // ---------------------------------------------------------------- prompt assets
++
++  test("tryLoad returns the same five assets as load when every file is there") {
++    val dir = PromptAssets.find(RT.root).get
++    assertEquals(PromptAssets.tryLoad(dir), Right(PromptAssets.load(dir)))
++  }
++
++  test("a missing file is a typed reason that names the file, not a stack trace") {
++    val dir = copyPrompts(skip = Set(PromptAssets.AnswerFile))
++    PromptAssets.tryLoad(dir) match {
++      case Left(PromptAssetError.Missing(files)) =>
++        assertEquals(files, List(PromptAssets.AnswerFile))
++      case other => fail("expected Missing, got " + other)
++    }
++    assertEquals(
++      Readiness.promptProblems(dir),
++      List(ReadinessProblem("PROMPTS_MISSING", List(PromptAssets.AnswerFile)))
++    )
++  }
++
++  test("every missing file is named, in the order of the five files") {
++    val empty = Files.createTempDirectory("readiness-empty")
++    assertEquals(
++      Readiness.promptProblems(empty),
++      List(ReadinessProblem("PROMPTS_MISSING", PromptAssets.allFiles))
++    )
++    val nowhere = empty.resolve("no-such-directory")
++    assertEquals(
++      Readiness.promptProblems(nowhere).head.subjects,
++      PromptAssets.allFiles
++    )
++  }
++
++  test("a file whose declared version differs from its name is PROMPTS_INVALID, naming the file") {
++    val dir = copyPrompts(edit =
++      (f, t) =>
++        if (f == PromptAssets.PlannerFile) t.replace("# query-planner@1", "# query-planner@2")
++        else t
++    )
++    PromptAssets.tryLoad(dir) match {
++      case Left(PromptAssetError.Invalid(file, why)) =>
++        assertEquals(file, PromptAssets.PlannerFile)
++        assert(why.contains("query-planner@2"), why)
++      case other => fail("expected Invalid, got " + other)
++    }
++    assertEquals(
++      Readiness.promptProblems(dir),
++      List(ReadinessProblem("PROMPTS_INVALID", List(PromptAssets.PlannerFile)))
++    )
++  }
++
++  test("a schema that is not JSON is PROMPTS_INVALID, not an exception") {
++    val dir =
++      copyPrompts(edit = (f, t) => if (f == PromptAssets.PlanSchemaFile) "{ not json" else t)
++    assertEquals(
++      Readiness.promptProblems(dir),
++      List(ReadinessProblem("PROMPTS_INVALID", List(PromptAssets.PlanSchemaFile)))
++    )
++  }
++
++  test("a problem carries no path of the host, only the file names under prompts") {
++    val dir = copyPrompts(skip = Set(PromptAssets.BundleSchemaFile))
++    val shown = Readiness.promptProblems(dir).toString
++    assert(!shown.contains(dir.toString), shown)
++  }
++
++  test("the repository's own prompts pass") {
++    assertEquals(Readiness.promptProblems(PromptAssets.find(RT.root).get), Nil)
++  }
++
++  // ---------------------------------------------------------------- keys
++
++  test("the anthropic provider needs ANTHROPIC_API_KEY, and the semantic stage VOYAGE_API_KEY") {
++    assertEquals(RT.cfg.llm.provider.wire, "anthropic")
++    assertEquals(Readiness.requiredVariables(RT.cfg), List("ANTHROPIC_API_KEY", "VOYAGE_API_KEY"))
++    assertEquals(
++      Readiness.keyProblems(RT.cfg, Map.empty),
++      List(
++        ReadinessProblem("ANTHROPIC_KEY_MISSING", List("ANTHROPIC_API_KEY")),
++        ReadinessProblem("VOYAGE_KEY_MISSING", List("VOYAGE_API_KEY"))
++      )
++    )
++  }
++
++  test("each key is reported on its own, and an empty value counts as missing") {
++    assertEquals(
++      Readiness.keyProblems(RT.cfg, Map("ANTHROPIC_API_KEY" -> SecretValue)).map(_.code),
++      List("VOYAGE_KEY_MISSING")
++    )
++    assertEquals(
++      Readiness.keyProblems(RT.cfg, Map("VOYAGE_API_KEY" -> VoyageValue)).map(_.code),
++      List("ANTHROPIC_KEY_MISSING")
++    )
++    assertEquals(
++      Readiness
++        .keyProblems(RT.cfg, Map("ANTHROPIC_API_KEY" -> "", "VOYAGE_API_KEY" -> ""))
++        .map(_.code),
++      List("ANTHROPIC_KEY_MISSING", "VOYAGE_KEY_MISSING")
++    )
++  }
++
++  test("both keys present give no problem") {
++    assertEquals(
++      Readiness.keyProblems(
++        RT.cfg,
++        Map("ANTHROPIC_API_KEY" -> SecretValue, "VOYAGE_API_KEY" -> VoyageValue)
++      ),
++      Nil
++    )
++  }
++
++  test(
++    "the bedrock provider needs no Anthropic key (the AWS role is the credential), only Voyage"
++  ) {
++    val bedrock = RT.cfgWith(Map("SCHOLARCHAIN_LLM_PROVIDER" -> "bedrock"))
++    assertEquals(bedrock.llm.provider.wire, "bedrock")
++    assertEquals(Readiness.requiredVariables(bedrock), List("VOYAGE_API_KEY"))
++    assertEquals(
++      Readiness.keyProblems(bedrock, Map("ANTHROPIC_API_KEY" -> SecretValue)).map(_.code),
++      List("VOYAGE_KEY_MISSING")
++    )
++  }
++
++  test("a value is never read into a result: nothing returned contains a key's value") {
++    val problems = Readiness.keyProblems(
++      RT.cfg,
++      Map("ANTHROPIC_API_KEY" -> SecretValue, "SOMETHING_ELSE" -> VoyageValue)
++    )
++    val shown = problems.toString + Readiness.requiredVariables(RT.cfg).toString
++    assert(!shown.contains(SecretValue), shown)
++    assert(!shown.contains(VoyageValue), shown)
++    // the problems are plain data: code and variable names only
++    problems.foreach { p =>
++      assert(p.code.matches("[A-Z_]+"), p.code)
++      p.subjects.foreach(s => assert(s.matches("[A-Z_]+"), s))
++    }
++  }
++
++  test("the presence check is the one AskMain uses: set and non-empty") {
++    assert(Readiness.isSet(Map("K" -> "x"), "K"))
++    assert(!Readiness.isSet(Map("K" -> ""), "K"))
++    assert(!Readiness.isSet(Map.empty, "K"))
++  }
++
++  test("every reason code is listed, so /readyz can document them") {
++    assertEquals(
++      Readiness.ReasonCodes,
++      List("PROMPTS_MISSING", "PROMPTS_INVALID", "ANTHROPIC_KEY_MISSING", "VOYAGE_KEY_MISSING")
++    )
++  }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala
+new file mode 100644
+index 0000000..7272109
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala
+@@ -0,0 +1,356 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{
++  AbstentionReason,
++  EvidenceType,
++  QueryConstraints,
++  QueryOperation,
++  RagAuditRecord,
++  StableIds,
++  TimeWindow
++}
++
++import java.time.Instant
++import scala.collection.mutable.ListBuffer
++
++/** Phase 10 (R-1, R-3, P4): the service-facing entry point `Runtime.answer(RuntimeRequest)`.
++  *
++  * No test here calls a real model or reads a recording: the model is the deterministic
++  * [[FaithfulModel]] (or a scripted wrapper of it), so no new recording exists (P7).
++  */
++class RuntimeRequestSpec extends munit.FunSuite {
++
++  private val faithful = new FaithfulModel(RT.questions)
++  private val Wang1 = "dblp:homepages/w/Wang0001"
++  private val Wang2 = "dblp:homepages/w/Wang0002"
++  private val QueryId = StableIds.newQueryId("nonce-1", 1763726400000L)
++
++  private def req(
++      id: String,
++      c: QueryConstraints = QueryConstraints.empty,
++      listener: String => Unit = _ => ()
++  ) = RuntimeRequest(RT.question(id).question, QueryId, c, listener)
++
++  /** A runtime with a clock of its own, so two runs in one test are comparable byte for byte. */
++  private def fresh(llm: LlmPort): Runtime = {
++    var n = 0L
++    val clock =
++      RuntimeClock(() => { n += 3000000L; n }, () => Instant.parse("2026-11-21T12:00:00Z"))
++    new Runtime(RuntimeDeps(RT.cfg, RT.assets, llm, RT.world.graph, RT.semantic(), None, clock))
++  }
++
++  private def abstention(r: RuntimeResult): Option[AbstentionReason] =
++    r.response.abstention.map(_.reason)
++
++  private val allWindow: TimeWindow = RT.cfg.spark.windows("all")
++
++  // ---------------------------------------------------------------- the entry point
++
++  test("with no constraint the request gives the answer of answer(question), byte for byte") {
++    val old = fresh(new ScriptedLlm(faithful.complete)).answer(RT.question("b06").question)
++    val viaRequest = fresh(new ScriptedLlm(faithful.complete))
++      .answer(RuntimeRequest(RT.question("b06").question, old.queryId))
++    assertEquals(viaRequest.audit.text, old.audit.text)
++    assertEquals(viaRequest.response, old.response)
++    assertEquals(viaRequest.plans, old.plans)
++  }
++
++  test(
++    "the query ID is the caller's: the result, the audit record and the session summary use it"
++  ) {
++    val ports = new RT.Ports
++    val llm = new ScriptedLlm(faithful.complete)
++    val r = RT.runtime(llm, ports = Some(ports)).answer(req("b06"))
++    assertEquals(r.queryId, QueryId)
++    assertEquals(r.audit.json("queryId").str, QueryId)
++    assertEquals(r.audit.record.queryId, QueryId)
++    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
++    assert(ports.bundles.get(QueryId, r.bundle.bundleId).isDefined)
++    assertEquals(ujson.read(ports.sessions.get(QueryId).get.payloadJson)("queryId").str, QueryId)
++  }
++
++  test("a query ID that is not a query ID is refused before any work") {
++    val llm = new ScriptedLlm(faithful.complete)
++    intercept[IllegalArgumentException](
++      RT.runtime(llm).answer(RuntimeRequest(RT.question("b06").question, "not-an-id"))
++    )
++    assertEquals(llm.requests, Nil)
++  }
++
++  // ---------------------------------------------------------------- the stage listener
++
++  test("the listener is called when each stage starts, before the stage's work, audit last") {
++    val events = ListBuffer.empty[String]
++    val llm = new ScriptedLlm(r => { events += "llm:" + r.stage; faithful.complete(r) })
++    val r = RT.runtime(llm).answer(req("b06", listener = s => events += s))
++    assertEquals(abstention(r), None)
++    assertEquals(
++      events.toList,
++      List(
++        "plan",
++        "llm:planner",
++        "resolve",
++        "retrieve",
++        "semantic",
++        "evidence",
++        "synthesis",
++        "llm:synthesis",
++        "verify",
++        "audit"
++      )
++    )
++  }
++
++  test("an abstention reports only the stages that started, then audit") {
++    val events = ListBuffer.empty[String]
++    val r =
++      RT.runtime(new ScriptedLlm(faithful.complete)).answer(req("b40", listener = events += _))
++    assertEquals(abstention(r), Some(AbstentionReason.AmbiguousResearcher))
++    assertEquals(events.toList, List("plan", "resolve", "audit"))
++  }
++
++  test("a listener that throws does not break the answer or change it") {
++    val plain = fresh(new ScriptedLlm(faithful.complete)).answer(req("b06"))
++    var calls = 0
++    val boom = fresh(new ScriptedLlm(faithful.complete)).answer(
++      req("b06", listener = _ => { calls += 1; throw new IllegalStateException("listener bug") })
++    )
++    assert(calls >= 8, calls)
++    assertEquals(boom.response, plain.response)
++    assertEquals(boom.audit.text, plain.audit.text)
++  }
++
++  // ---------------------------------------------------------------- researcherIds (P4)
++
++  test(
++    "P4: the ambiguous Wei Wang abstains without an ID, and resolves once one candidate is given"
++  ) {
++    val llm = new ScriptedLlm(faithful.complete)
++    val without = RT.runtime(llm).answer(req("b40"))
++    val a = without.response.abstention.get
++    assertEquals(a.reason, AbstentionReason.AmbiguousResearcher)
++    val ids = a.candidates.map(_.researcherId).sorted
++    assertEquals(ids, List(Wang1, Wang2))
++
++    val picked = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b40", QueryConstraints(None, None, List(Wang1), Nil)))
++    assertEquals(abstention(picked), None)
++    assertEquals(picked.audit.json("resolvedResearcherIds").arr.map(_.str).toList, List(Wang1))
++    assert(picked.bundle.items.nonEmpty)
++    assertEquals(picked.response.answerStatus.map(_.wire), Some("VERIFIED"))
++  }
++
++  test("P4: the chosen ID settles the name even when a stated hint would narrow to another") {
++    // b43 names the Graph Institute, which narrows "Wei Wang" to Wang0002 alone
++    val d = RT.question("b43").plan
++    val r = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(
++        RuntimeRequest(
++          RT.question("b43").question,
++          QueryId,
++          QueryConstraints(None, None, List(Wang1), Nil),
++          _ => (),
++          Some(d)
++        )
++      )
++    assertEquals(r.audit.json("resolvedResearcherIds").arr.map(_.str).toList, List(Wang1))
++  }
++
++  test("P4: two chosen IDs for one name are still ambiguous, with those two as candidates") {
++    val r = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b40", QueryConstraints(None, None, List(Wang1, Wang2), Nil)))
++    assertEquals(abstention(r), Some(AbstentionReason.AmbiguousResearcher))
++    assertEquals(
++      r.response.abstention.get.candidates.map(_.researcherId).sorted,
++      List(Wang1, Wang2)
++    )
++  }
++
++  test(
++    "P4: an ID that is not in the graph abstains RESEARCHER_NOT_FOUND, never INSUFFICIENT_EVIDENCE"
++  ) {
++    val llm = new ScriptedLlm(faithful.complete)
++    val r = RT
++      .runtime(llm)
++      .answer(req("b40", QueryConstraints(None, None, List("dblp:homepages/z/Nobody0099"), Nil)))
++    assertEquals(abstention(r), Some(AbstentionReason.ResearcherNotFound))
++    assert(r.response.abstention.get.message.contains("dblp:homepages/z/Nobody0099"))
++    assert(r.response.abstention.get.message.contains("not in the graph"))
++    assert(llm.requests.forall(_.stage == "planner"), "the synthesis is never called")
++    assertEquals(r.response.claims, Nil)
++  }
++
++  test(
++    "P4: an ID that is in the graph but matches no name in the question abstains RESEARCHER_NOT_FOUND"
++  ) {
++    val llm = new ScriptedLlm(faithful.complete)
++    // b09 asks about Alice Archer (R01); Wang0001 exists but is not her
++    val r = RT.runtime(llm).answer(req("b09", QueryConstraints(None, None, List(Wang1), Nil)))
++    assertEquals(abstention(r), Some(AbstentionReason.ResearcherNotFound))
++    assert(r.response.abstention.get.message.contains("matches no name in the question"))
++    assert(llm.requests.forall(_.stage == "planner"))
++  }
++
++  test("P4: an ID for a question that names nobody matches no name either") {
++    val r = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b01", QueryConstraints(None, None, List(Wang1), Nil)))
++    assertEquals(abstention(r), Some(AbstentionReason.ResearcherNotFound))
++  }
++
++  test("P4: the ID that does match the one name leaves that answer unchanged") {
++    val R01 = "dblp:homepages/r/R01"
++    val plain = fresh(new ScriptedLlm(faithful.complete)).answer(req("b09"))
++    val chosen = fresh(new ScriptedLlm(faithful.complete))
++      .answer(req("b09", QueryConstraints(None, None, List(R01), Nil)))
++    assertEquals(chosen.response, plain.response)
++    assertEquals(chosen.audit.text, plain.audit.text)
++  }
++
++  // ---------------------------------------------------------------- window
++
++  test(
++    "window forces the window of every plan, after planning (the plan ID follows the new window)"
++  ) {
++    val plain = RT.runtime(new ScriptedLlm(faithful.complete)).answer(req("b02"))
++    assertEquals(plain.plans.head.parameters("windows"), "2023")
++    val forced = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b02", QueryConstraints(Some("all"), None, Nil, Nil)))
++    assertEquals(forced.plans.head.parameters("windows"), "all")
++    assertEquals(forced.plans.head.window, Some(allWindow))
++    assertNotEquals(forced.plans.head.planId, plain.plans.head.planId)
++    assertEquals(forced.response.windows, List(allWindow))
++    assert(
++      forced.bundle.items
++        .filter(_.evidenceType == EvidenceType.Metric)
++        .forall(_.window == Some(allWindow))
++    )
++    // the forced window is a stated window: no "the question named no window" note
++    assert(!forced.response.answerText.contains("the question named no window"))
++  }
++
++  test("window on a question that named none is applied, and the default-window note goes away") {
++    val plain = RT.runtime(new ScriptedLlm(faithful.complete)).answer(req("b32"))
++    val forced = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b32", QueryConstraints(Some("2024"), None, Nil, Nil)))
++    assertEquals(forced.plans.head.parameters("windows"), "2024")
++    assertEquals(plain.plans.head.parameters("windows"), "all")
++  }
++
++  test(
++    "a window constraint removes a temporal comparison, which needs two windows: NO_VALID_PLAN"
++  ) {
++    val llm = new ScriptedLlm(faithful.complete)
++    val r = RT.runtime(llm).answer(req("b28", QueryConstraints(Some("2023"), None, Nil, Nil)))
++    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))
++    assert(llm.requests.forall(_.stage == "planner"))
++  }
++
++  test("a window label that is not configured is refused by the runtime too: NO_VALID_PLAN") {
++    val r = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b02", QueryConstraints(Some("1999"), None, Nil, Nil)))
++    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))
++  }
++
++  // ---------------------------------------------------------------- topK
++
++  test("topK caps each plan's k, and a larger topK changes nothing") {
++    val plain = RT.runtime(new ScriptedLlm(faithful.complete)).answer(req("b01"))
++    assertEquals(plain.plans.head.parameters("limit"), "3")
++    val capped = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b01", QueryConstraints(None, Some(2), Nil, Nil)))
++    assertEquals(capped.plans.head.parameters("limit"), "2")
++    assertEquals(capped.bundle.items.count(_.evidenceType == EvidenceType.Metric), 2)
++    assertEquals(plain.bundle.items.count(_.evidenceType == EvidenceType.Metric), 3)
++    val loose = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b01", QueryConstraints(None, Some(9), Nil, Nil)))
++    assertEquals(loose.plans, plain.plans)
++    assertEquals(loose.response.planIds, plain.response.planIds)
++  }
++
++  // ---------------------------------------------------------------- operations
++
++  private val two = RT.question("b09").plan ++ RT.question("b01").plan
++
++  private def withPlans(c: QueryConstraints, llm: ScriptedLlm): RuntimeResult =
++    RT.runtime(llm)
++      .answer(RuntimeRequest(RT.question("b09").question, QueryId, c, _ => (), Some(two)))
++
++  test("operations keeps only the plans whose operation is listed") {
++    val all = withPlans(QueryConstraints.empty, new ScriptedLlm(faithful.complete))
++    assertEquals(
++      all.plans.map(_.operation),
++      List(QueryOperation.DirectCoauthors, QueryOperation.ResearcherRanking)
++    )
++    val kept = withPlans(
++      QueryConstraints(None, None, Nil, List(QueryOperation.ResearcherRanking)),
++      new ScriptedLlm(faithful.complete)
++    )
++    assertEquals(kept.plans.map(_.operation), List(QueryOperation.ResearcherRanking))
++    assertEquals(kept.response.planIds, kept.plans.map(_.planId))
++    // the plan that stays is the plan of the unconstrained run, untouched
++    assertEquals(kept.plans.head, all.plans.last)
++  }
++
++  test("operations that leave no plan give the NO_VALID_PLAN abstention, and no model call") {
++    val llm = new ScriptedLlm(faithful.complete)
++    val r =
++      withPlans(QueryConstraints(None, None, Nil, List(QueryOperation.ShortestPath)), llm)
++    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))
++    assertEquals(llm.requests, Nil)
++    assertEquals(r.plans, Nil)
++    assertEquals(r.audit.json("abstention")("reason").str, "NO_VALID_PLAN")
++  }
++
++  test("operations also filter the plans of the model's planner") {
++    val llm = new ScriptedLlm(faithful.complete)
++    val r = RT
++      .runtime(llm)
++      .answer(req("b09", QueryConstraints(None, None, Nil, List(QueryOperation.ResearcherRanking))))
++    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))
++    assertEquals(llm.requests.map(_.stage), List("planner"))
++  }
++
++  // ---------------------------------------------------------------- constraints stay out of the prompts
++
++  test("constraints never reach the model: the planner request is the same with or without them") {
++    val plain = new ScriptedLlm(faithful.complete)
++    val constrained = new ScriptedLlm(faithful.complete)
++    RT.runtime(plain).answer(req("b01"))
++    RT.runtime(constrained)
++      .answer(
++        req(
++          "b01",
++          QueryConstraints(
++            Some("all"),
++            Some(2),
++            List(Wang1),
++            List(QueryOperation.ResearcherRanking)
++          )
++        )
++      )
++    val a = plain.requests.head
++    val b = constrained.requests.head
++    assertEquals(b.system, a.system)
++    assertEquals(b.user, a.user)
++    assertEquals(b.inputSha256, a.inputSha256)
++    assertEquals(b.promptVersion, a.promptVersion)
++  }
++
++  test("the audit record of a constrained run still parses with the core reader") {
++    val r = RT
++      .runtime(new ScriptedLlm(faithful.complete))
++      .answer(req("b01", QueryConstraints(Some("2024"), Some(1), Nil, Nil)))
++    val rec = RagAuditRecord.parse(r.audit.text).toOption.get
++    assertEquals(RagAuditRecord.validate(rec), Nil)
++    assertEquals(rec.plans, r.plans)
++  }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/ScoreComponentsSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/ScoreComponentsSpec.scala
+new file mode 100644
+index 0000000..b041a26
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/ScoreComponentsSpec.scala
+@@ -0,0 +1,153 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{AuditPlanScores, AuditRankedScore, AuditScoreValue, RagAuditRecord}
++import org.scholarchain.storage.RankedResearcher
++
++/** Phase 10 (S11, R-5): the score components of a ranking, in the audit record. The values are the
++  * stored metric facts of the evidence bundle; no model writes or alters one.
++  */
++class ScoreComponentsSpec extends munit.FunSuite {
++
++  private val faithful = new FaithfulModel(RT.questions)
++  private val allWindow = RT.cfg.spark.windows("all")
++
++  private def ask(id: String, llm: LlmPort = new ScriptedLlm(faithful.complete)): RuntimeResult =
++    RT.runtime(llm).answer(RT.question(id).question)
++
++  private def scores(r: RuntimeResult): List[AuditPlanScores] =
++    RagAuditRecord.parse(r.audit.text).toOption.get.scoreComponents.getOrElse(Nil)
++
++  private val R01 = "dblp:homepages/r/R01"
++  private val R02 = "dblp:homepages/r/R02"
++  private val R03 = "dblp:homepages/r/R03"
++  private val X03 = "dblp:homepages/x/X03"
++  private val Y01 = "dblp:homepages/y/Y01"
++
++  test(
++    "a RESEARCHER_RANKING records the metric, window and stored value of each ranked researcher"
++  ) {
++    val r = ask("b01")
++    val s = scores(r)
++    assertEquals(s.size, 1)
++    val p = s.head
++    assertEquals(p.planId, r.plans.head.planId)
++    assertEquals(p.metric, "C_r")
++    assertEquals(p.window, Some(allWindow))
++    assertEquals(p.weights, Nil)
++    assertEquals(
++      p.ranked.map(x => (x.rank, x.researcherId, x.value)),
++      List((1, R03, 3.0), (2, X03, 3.0), (3, R01, 2.0))
++    )
++    assert(p.ranked.forall(_.components.isEmpty))
++  }
++
++  test("the record with score components still validates, and writes back byte for byte") {
++    val r = ask("b01")
++    val rec = RagAuditRecord.parse(r.audit.text).toOption.get
++    assertEquals(RagAuditRecord.validate(rec), Nil)
++    assertEquals(RagAuditRecord.write(rec), r.audit.text)
++    assertEquals(r.audit.record.scoreComponents.map(_.size), Some(1))
++  }
++
++  test("another window and metric: B02 ranks C_r in 2023") {
++    val p = scores(ask("b02")).head
++    assertEquals(p.window, Some(RT.cfg.spark.windows("2023")))
++    assertEquals(p.ranked.map(x => (x.researcherId, x.value)), List((R03, 3.0), (R01, 2.0)))
++  }
++
++  test(
++    "a BRIDGE_RANKING records the bridge measure, with the stored C_r and W_r of each researcher"
++  ) {
++    val p = scores(ask("b25")).head
++    assertEquals(p.metric, RT.cfg.rag.ranking.bridgeMetric)
++    assertEquals(p.weights, Nil)
++    assertEquals(
++      p.ranked,
++      List(
++        AuditRankedScore(
++          X03,
++          1,
++          1.0,
++          List(AuditScoreValue("C_r", 3.0), AuditScoreValue("W_r", 3.0))
++        ),
++        AuditRankedScore(
++          Y01,
++          2,
++          1.0,
++          List(AuditScoreValue("C_r", 2.0), AuditScoreValue("W_r", 2.0))
++        )
++      )
++    )
++  }
++
++  test("the participation coefficient keeps its stored decimal value") {
++    val p = scores(ask("b26")).head
++    assertEquals(p.metric, "participationCoefficient")
++    assertEquals(
++      p.ranked.map(x => (x.researcherId, x.value)),
++      List((Y01, 0.5), (X03, 0.4444444444444444))
++    )
++  }
++
++  test(
++    "DIRECT_COAUTHORS records the strongest coauthors, ranked by the stored joint publication count"
++  ) {
++    val r = ask("b09")
++    val p = scores(r).head
++    assertEquals(p.planId, r.plans.head.planId)
++    assertEquals(p.metric, "jointPublicationCount")
++    assertEquals(p.window, Some(allWindow))
++    assertEquals(
++      p.ranked.map(x => (x.rank, x.researcherId, x.value)),
++      List((1, R02, 2.0), (2, R03, 1.0))
++    )
++  }
++
++  test("a plan that is not ordered by a stored metric adds no score components") {
++    assertEquals(ask("b06").audit.record.scoreComponents, None)
++    assert(!ask("b06").audit.text.contains("scoreComponents"))
++    assertEquals(ask("b40").audit.record.scoreComponents, None)
++    assertEquals(ask("b49").audit.record.scoreComponents, None)
++  }
++
++  test("two ranking plans give one entry each, keyed by plan ID") {
++    val drafts = RT.question("b01").plan ++ RT.question("b02").plan
++    val r = RT.runtime(new ScriptedLlm(faithful.complete)).answerWithPlans("both", drafts)
++    val s = scores(r)
++    assertEquals(s.map(_.planId), r.plans.map(_.planId))
++    assertEquals(s.map(_.window.map(_.startYear)), r.plans.map(_.window.map(_.startYear)))
++  }
++
++  test("the values come from the store: a changed stored value changes the record") {
++    val moved = new ForwardingReader(RT.world.graph) {
++      override def topResearchers(m: String, w: String, k: Int) =
++        List(RankedResearcher(1, R02, "Researcher Two", true, m, w, BigDecimal("7")))
++    }
++    val r = RT
++      .runtime(new ScriptedLlm(faithful.complete), reader = moved)
++      .answer(RT.question("b01").question)
++    val p = scores(r).head
++    assertEquals(p.ranked.map(x => (x.researcherId, x.value)), List((R02, 7.0)))
++  }
++
++  test("the values never come from the model: a model that states other numbers changes nothing") {
++    val honest = scores(ask("b01"))
++    val liar = new ScriptedLlm(r =>
++      if (r.stage == "planner") faithful.complete(r)
++      else
++        Scripted.reply(
++          faithful.claimsJson(
++            faithful
++              .synthesisClaims(r.user)
++              .map(c => c.copy(text = "She has 99.", value = c.value.map(_ => "99"))),
++            Nil
++          ),
++          2500,
++          400
++        )
++    )
++    val lied = ask("b01", liar)
++    assertEquals(scores(lied), honest)
++    assert(!lied.audit.text.contains("99.0"))
++  }
++}

@@ -1,0 +1,83 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 3 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 13 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.AuditItemsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.AuditItemsSpec[0m.[91mevery evidence ID of the audit record can be read back, with the audit's content hash[0m [90m0.937s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala:50 no stored item for sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365
+49:      val item = ports.bundles.evidenceItem(id)
+[7m50:      assert(item.isDefined, "no stored item for " + id)[0m
+51:      assertEquals(item.get.contentHash, e("contentHash").str)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$1$$anonfun$3[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m50[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$1[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m47[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditItemsSpec[0m.[91mthe same question again leaves the items unchanged, which is not a failure[0m [90m0.114s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala:62
+61:    val n = first.bundle.items.size
+[7m62:    assertEquals(second.itemsWrite, Some(ItemsWriteResult.Stored(0, n, 0)))[0m
+63:  }
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = Stored([0m
+[91m-    written = 0,[0m
+[91m-    unchanged = 7,[0m
+[91m-    keptFirst = 0[0m
+[91m-  )[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$2[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m62[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditItemsSpec[0m.[91man item already stored with other provenance is KeptFirst and reported, not thrown[0m [90m0.029s[0m org.scholarchain.storage.MalformedItem: evidence item 0 (sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365): contentHash must be sha256:<64 hex>
+[1m    at [0m[1morg.scholarchain.storage.TableEvidenceBundles.writeItems[0m[1m([0m[1mDynamoPorts.scala[0m:[1m613[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$3[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m72[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditItemsSpec[0m.[91man abstention with an empty bundle writes no items[0m [90m0.01s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala:87
+86:    assertEquals(r.bundle.items, Nil)
+[7m87:    assertEquals(r.itemsWrite, Some(ItemsWriteResult.NoItems))[0m
+88:    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = NoItems()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$4[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m87[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditItemsSpec[0m.[91ma failing item write does not hide the answer, and the audit write is still reported[0m [90m0.021s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditItemsSpec.scala:104
+103:    assertEquals(r.auditWrite, Some(AuditWriteResult.Written))
+[7m104:    assertEquals(r.itemsWrite, Some(ItemsWriteResult.Failed("IllegalStateException")))[0m
+105:    assertEquals(r.response.answerStatus.map(_.wire), Some("VERIFIED"))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = Failed([0m
+[91m-    kind = "IllegalStateException"[0m
+[91m-  )[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$5[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m104[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditItemsSpec[0m.[91mthe forwarding reader forwards node and neighborsPage instead of refusing[0m [90m0.005s[0m java.lang.UnsupportedOperationException: this GraphReader has no node read
+[1m    at [0m[1morg.scholarchain.storage.GraphReader.node[0m[1m([0m[1mGraph.scala[0m:[1m213[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.GraphReader.node$[0m[1m([0m[1mGraph.scala[0m:[1m70[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ForwardingReader.node[0m[1m([0m[1mRuntimeTestSupport.scala[0m:[1m210[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditItemsSpec.$init$$$anonfun$8[0m[1m([0m[1mAuditItemsSpec.scala[0m:[1m137[0m[1m)[0m
+[32morg.scholarchain.rag.AuditItemsSpec[0m: finished [90m1.208s[0m
+Test run [36morg.scholarchain.rag.AuditItemsSpec[0m finished: [91m6 failed[0m, 0 ignored, 8 total [90m1.236s[0m
+[error] Failed: Total 8, Failed 6, Errors 0, Passed 2
+[error] Failed tests:
+[error] 	org.scholarchain.rag.AuditItemsSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 23 s, completed Nov 22, 2026, 11:59:12 AM

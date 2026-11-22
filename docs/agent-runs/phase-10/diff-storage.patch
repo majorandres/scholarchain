@@ -1,0 +1,3403 @@
+diff --git a/modules/storage/README.md b/modules/storage/README.md
+index 09e50e4..dc03e21 100644
+--- a/modules/storage/README.md
++++ b/modules/storage/README.md
+@@ -360,3 +360,30 @@ vertices the Spark export loaded.
+ 
+ Labels. core's `NodeType` and `EdgeType` do not list `TextChunk` and `SUPPORTED_BY` (its wire contract test pins
+ that), so `GraphLabels` (storage) adds them to the count allowlist. If core adds them, `distinct` keeps each once.
++
++## Phase 10 (wave 1): evidence items, graph pages, job and idempotency records, failure classification
++
++No Terraform change: every new record uses an existing table.
++
++- **Evidence items by ID** (`EvidenceBundles.writeItems`, `evidenceItem`, `evidenceItemRecord`). Item key in the
++  EvidenceBundle table: `query_id` = the evidence ID (`sc-evidence:v1:<hex>`), `bundle_id` = `item#v1`
++  (`EvidenceItemKeys.SortKey`). An audit item has a query ID (`sc-query:v1:...`) as `query_id`, so the key spaces
++  cannot meet, and `write(bundle)` refuses an evidence-ID-shaped query ID. Attributes: `sha256` (of the JSON),
++  `created_at`, `bundle_json` (the core `EvidenceItem` JSON), `first_query_id`, `first_bundle_id`. No TTL. Write once:
++  same content is `Unchanged`, other content (for example other provenance) keeps the first and is reported as
++  `KeptFirst`. Every item is validated with core's validator and size-checked (400 KB, `ItemTooLarge`) before any
++  write. A stored payload that is not a valid item for its key is `CorruptRecord`.
++- **Graph reads** (`GraphReader.node`, `neighborsPage`). Constant templates `nodeText` (one text for any ID, display
++  allowlist from `GraphNodes`), `NeighborsPageCoauthorOut/In`, `NeighborsPageAuthoredOut/In`. A page asks each
++  direction for `limit + 1` after the cursor and merges by edge ID. `AUTHORED` windows apply to the edge `year`
++  (an edge without a year is in no window, `all` included). Implemented in `InMemoryGraph`, `FileGraphReads` and
++  `CypherGraphReader`; `Phase10GraphSpec` checks that they agree. Wrappers written before Phase 10 inherit refusing
++  defaults and must forward both calls.
++- **Jobs and idempotency** (`QueryJobs`, `IdempotencyClaims`) over `QuerySessions`: `session_id` = `sc-job:v1:...` or
++  `sc-idem:v1:...`, payload = the core record JSON, TTL from `rag.runtime.sessionTtlSeconds` (jobs, from
++  `createdAt`) and `services.idempotency.ttlSeconds` (claims). The audit summary stays under `sc-query:v1:...`.
++  Claim = the port's conditional create; an expired but unpurged record is replaced by the port's conditional
++  `replaceIfExpired` (a compare-and-set on `expires_at`).
++- **Failure classification** (`StorageFailure.isTransient`, `isTimeout`) and the optional per-call client timeout
++  (`AwsClients.dynamoDb(region, Some(ms))`, `s3Vectors`, `s3`, `neptuneData`).
++- Read-only smoke on the kept r4 graph: `R4Phase10Smoke` (test scope, run by hand, see its header).
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala b/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala
+index 81cf479..62d5bd7 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala
+@@ -379,6 +379,47 @@ final class CypherGraphReader(executor: CypherExecutor, templates: CypherTemplat
+         )
+         .sortBy(_.workId)
+ 
++  // ------------------------------------------------------------------------ phase 10 reads
++
++  override def node(id: String): Option[GraphNode] =
++    if (!GraphNodes.plausible(id)) None
++    else
++      rows(templates.node(id)).headOption.flatMap { r =>
++        // the first label that is a graph API node type; a TextChunk or an unlabelled row is no node
++        strings(r, "labels").find(GraphNodes.Labels.contains).map { label =>
++          GraphNodes.decode(str(r, "nodeId"), label, raw(r), templates.windows)
++        }
++      }
++
++  override def neighborsPage(
++      nodeId: String,
++      edgeType: NeighborEdgeType,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): NeighborPage = {
++    val probe = GraphPages.check(nodeId, afterEdgeId, limit)
++    val found: List[NeighborEdge] = edgeType match {
++      case NeighborEdgeType.Coauthored =>
++        val out = rows(templates.neighborsPageCoauthorOut(nodeId, window, afterEdgeId, probe))
++        val in = rows(templates.neighborsPageCoauthorIn(nodeId, window, afterEdgeId, probe))
++        (out ++ in).map(r => GraphPages.coauthorNeighbor(nodeId, edge(r)))
++      case NeighborEdgeType.Authored =>
++        val out = rows(templates.neighborsPageAuthoredOut(nodeId, window, afterEdgeId, probe))
++        val in = rows(templates.neighborsPageAuthoredIn(nodeId, window, afterEdgeId, probe))
++        (out ++ in).map { r =>
++          GraphPages.authoredNeighbor(
++            str(r, "edgeId"),
++            str(r, "fromId"),
++            str(r, "toId"),
++            nodeId,
++            GraphPages.authoredEdge(raw(r))
++          )
++        }
++    }
++    GraphPages.page(nodeId, edgeType, window, afterEdgeId, found, limit)
++  }
++
+   private def toPath(r: Map[String, ujson.Value]): GraphPath = {
+     def ids(n: String): List[String] = r.get(n) match {
+       case Some(ujson.Arr(items)) =>
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala b/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala
+index 1bf56f2..97cff15 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala
+@@ -48,6 +48,7 @@ final class CypherTemplates(
+   private val labels: List[String] = windows.labels
+ 
+   private val profileTexts: String = profileText(labels)
++  private val nodeText: String = nodeTextOf(GraphNodes.columns(windows))
+   private val rankingTexts: Map[(String, String), String] =
+     (for {
+       stem <- GraphReads.RankingStems
+@@ -262,6 +263,101 @@ final class CypherTemplates(
+     )
+   }
+ 
++  // ------------------------------------------------------------------------ phase 10 reads
++
++  /** One vertex by ID, any label: the ID, its labels, and every allowlisted display property of
++    * every label ([[GraphNodes]]). A property the vertex does not have is null. The text is the
++    * same for every ID.
++    */
++  def node(nodeId: String): OpenCypherQuery =
++    OpenCypherQuery(nodeText, Map("nodeId" -> text(nodeId)))
++
++  /** The cursor parameter. No cursor is the empty string, which sorts before every edge ID. */
++  private def after(afterEdgeId: Option[String]): ParamValue =
++    afterEdgeId.map(text).getOrElse(ParamValue.Text(""))
++
++  private def coauthorPage(
++      q: String,
++      nodeId: String,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): OpenCypherQuery = {
++    this.windows.range(window)
++    OpenCypherQuery(
++      q,
++      Map(
++        "nodeId" -> text(nodeId),
++        "window" -> text(window),
++        "afterEdgeId" -> after(afterEdgeId),
++        "limit" -> lim(limit)
++      )
++    )
++  }
++
++  private def authoredPage(
++      q: String,
++      nodeId: String,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): OpenCypherQuery = {
++    val range = this.windows.range(window)
++    OpenCypherQuery(
++      q,
++      Map(
++        "nodeId" -> text(nodeId),
++        "startYear" -> ParamValue.Whole(range.startYear.toLong),
++        "endYear" -> ParamValue.Whole(range.endYear.toLong),
++        "afterEdgeId" -> after(afterEdgeId),
++        "limit" -> lim(limit)
++      )
++    )
++  }
++
++  /** `COAUTHORED_WITH` edges stored from this researcher, after the cursor, in edge ID order. */
++  def neighborsPageCoauthorOut(
++      nodeId: String,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): OpenCypherQuery = coauthorPage(NeighborsPageCoauthorOut, nodeId, window, afterEdgeId, limit)
++
++  /** `COAUTHORED_WITH` edges stored into this researcher. */
++  def neighborsPageCoauthorIn(
++      nodeId: String,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): OpenCypherQuery = coauthorPage(NeighborsPageCoauthorIn, nodeId, window, afterEdgeId, limit)
++
++  /** `AUTHORED` edges of this researcher, to works, with the edge year in the window's range. */
++  def neighborsPageAuthoredOut(
++      nodeId: String,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): OpenCypherQuery = authoredPage(NeighborsPageAuthoredOut, nodeId, window, afterEdgeId, limit)
++
++  /** `AUTHORED` edges into this work, from researchers, with the edge year in the window's range.
++    */
++  def neighborsPageAuthoredIn(
++      nodeId: String,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): OpenCypherQuery = authoredPage(NeighborsPageAuthoredIn, nodeId, window, afterEdgeId, limit)
++
++  /** The Phase 10 templates only. */
++  def phase10Texts: Set[String] =
++    Set(
++      nodeText,
++      NeighborsPageCoauthorOut,
++      NeighborsPageCoauthorIn,
++      NeighborsPageAuthoredOut,
++      NeighborsPageAuthoredIn
++    )
++
+   /** Every text this object can ever produce. For tests and review. */
+   def allTexts: Set[String] =
+     (Set(
+@@ -270,7 +366,8 @@ final class CypherTemplates(
+       NeighborsIn,
+       CoauthorEdgeById,
+       AuthoredWorks
+-    ) ++ nodeCountText.values ++ edgeCountText.values ++ pathText.values) ++ phase9Texts
++    ) ++ nodeCountText.values ++ edgeCountText.values ++ pathText.values) ++ phase9Texts ++
++      phase10Texts
+ 
+   /** The Phase 9 templates only. */
+   def phase9Texts: Set[String] =
+@@ -523,6 +620,35 @@ object CypherTemplates {
+       (1 to hops).map("id(r" + _ + ")").mkString(", ") + "] AS edgeIds LIMIT 1"
+   }
+ 
++  // ---------------------------------------------------------------------- phase 10 constants
++
++  /** The node template: the allowlisted display properties of every label as columns, each aliased
++    * by its property name. Built from [[GraphNodes]] and the configured window labels, so it holds
++    * no caller value.
++    */
++  private[storage] def nodeTextOf(columns: List[String]): String =
++    "MATCH (n) WHERE id(n) = $nodeId RETURN id(n) AS nodeId, labels(n) AS labels, " +
++      columns.map(c => "n." + c + " AS " + c).mkString(", ") + " LIMIT 1"
++
++  private val AuthoredColumns: String =
++    "id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.position AS position, " +
++      "e.year AS year, e.mentionCount AS mentionCount, e.resolved AS resolved"
++
++  private def coauthorPageText(end: String): String =
++    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++      "WHERE id(" + end + ") = $nodeId AND e.window = $window AND id(e) > $afterEdgeId " +
++      "RETURN " + CoauthorColumns + " ORDER BY edgeId LIMIT $limit"
++
++  private def authoredPageText(end: String): String =
++    "MATCH (x:Researcher)-[e:AUTHORED]->(y:Work) " +
++      "WHERE id(" + end + ") = $nodeId AND e.year >= $startYear AND e.year <= $endYear " +
++      "AND id(e) > $afterEdgeId RETURN " + AuthoredColumns + " ORDER BY edgeId LIMIT $limit"
++
++  val NeighborsPageCoauthorOut: String = coauthorPageText("x")
++  val NeighborsPageCoauthorIn: String = coauthorPageText("y")
++  val NeighborsPageAuthoredOut: String = authoredPageText("x")
++  val NeighborsPageAuthoredIn: String = authoredPageText("y")
++
+   /** Words that would write. No template may contain one. */
+   val WriteWords: List[String] =
+     List("CREATE", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "CALL", "LOAD", "FOREACH")
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala b/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
+index e9449aa..9081311 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
+@@ -1,6 +1,6 @@
+ package org.scholarchain.storage
+ 
+-import org.scholarchain.core.Hashing
++import org.scholarchain.core.{EvidenceItem, Hashing, Ids, Validator}
+ 
+ import java.time.Instant
+ import scala.util.control.NonFatal
+@@ -412,21 +412,20 @@ trait QuerySessions {
+ 
+   /** DynamoDB deletes expired items lazily, so a read filters on `expires_at` itself. */
+   def get(sessionId: String): Option[SessionRecord]
++
++  /** Phase 10 (S4). Replaces a session that still exists but has expired (DynamoDB has not purged
++    * it yet), and only such a session. The write is conditional on the stored `expires_at` being
++    * the value that was read, so of several concurrent callers exactly one gets `true`. `false`: no
++    * such item, the item has not expired, or another caller replaced it first. Only for disposable
++    * records whose key is reused after their lifetime (idempotency records).
++    */
++  def replaceIfExpired(session: SessionRecord): Boolean
+ }
+ 
+ final class TableQuerySessions(table: ItemTable, clock: () => Instant) extends QuerySessions {
+   require(table.schema == TableSchemas.QuerySession, "table is not shaped like QuerySession")
+ 
+-  private def toItem(s: SessionRecord): Item = {
+-    if (s.expiresAtEpochSec <= s.createdAtEpochSec)
+-      throw new MalformedItem("expires_at must be after created_at")
+-    Map(
+-      "session_id" -> Attr.S(s.sessionId),
+-      "created_at" -> Attr.N(s.createdAtEpochSec),
+-      "expires_at" -> Attr.N(s.expiresAtEpochSec),
+-      "payload" -> Attr.S(s.payloadJson)
+-    )
+-  }
++  private def toItem(s: SessionRecord): Item = TableQuerySessions.itemOf(s)
+ 
+   def create(session: SessionRecord): CreateResult = {
+     val item = toItem(session)
+@@ -443,6 +442,27 @@ final class TableQuerySessions(table: ItemTable, clock: () => Instant) extends Q
+     table.put(item)
+   }
+ 
++  /** Reads the stored item, and only when it is expired (`expires_at <= now`, as `get` reads it)
++    * replaces it with `UpdateItem` conditional on `expires_at` being the value read. Of several
++    * concurrent callers one succeeds: the others find another `expires_at` and the condition fails.
++    */
++  def replaceIfExpired(session: SessionRecord): Boolean = {
++    val item = toItem(session)
++    val key = table.schema.keyOf(item)
++    table.get(key) match {
++      case None      => false
++      case Some(cur) =>
++        val stored = Items.requireNum(cur, "expires_at")
++        if (stored > clock().getEpochSecond) false
++        else
++          table.update(
++            key,
++            item - table.schema.hashKey,
++            Map("expires_at" -> Attr.N(stored))
++          ) == UpdateOutcome.Updated
++    }
++  }
++
+   def get(sessionId: String): Option[SessionRecord] =
+     table.get(Key(sessionId)).flatMap { i =>
+       val rec = SessionRecord(
+@@ -455,6 +475,21 @@ final class TableQuerySessions(table: ItemTable, clock: () => Instant) extends Q
+     }
+ }
+ 
++object TableQuerySessions {
++
++  /** The stored item of a session. Also used to size-check a payload before it is written. */
++  private[storage] def itemOf(s: SessionRecord): Item = {
++    if (s.expiresAtEpochSec <= s.createdAtEpochSec)
++      throw new MalformedItem("expires_at must be after created_at")
++    Map(
++      "session_id" -> Attr.S(s.sessionId),
++      "created_at" -> Attr.N(s.createdAtEpochSec),
++      "expires_at" -> Attr.N(s.expiresAtEpochSec),
++      "payload" -> Attr.S(s.payloadJson)
++    )
++  }
++}
++
+ // ---------------------------------------------------------------------------------------------
+ // EvidenceBundle: query_id (HASH) / bundle_id (RANGE), written once
+ // ---------------------------------------------------------------------------------------------
+@@ -474,9 +509,40 @@ trait EvidenceBundles {
+   def write(bundle: BundleRecord): WriteOnceResult
+   def get(queryId: String, bundleId: String): Option[BundleRecord]
+   def forQuery(queryId: String, limit: Int): List[BundleRecord]
++
++  // ------------------------------------------------------------------------------------------
++  // Phase 10 (S9, R-4): the evidence items of a bundle, readable by evidence ID. The defaults
++  // refuse, so a stand-in written before Phase 10 still compiles; `TableEvidenceBundles`
++  // overrides them.
++  // ------------------------------------------------------------------------------------------
++
++  /** Stores each core `EvidenceItem` once under its evidence ID. Every item is validated and
++    * size-checked first, and any bad item fails the whole call with nothing written. Evidence IDs
++    * are content-addressed, so many queries may write the same ID: identical content is
++    * `Unchanged`, different content (for example other provenance) keeps the first and is reported
++    * as `KeptFirst`, never thrown. `queryId` and `bundleId` are recorded on a new item as the place
++    * it was first written.
++    */
++  def writeItems(
++      queryId: String,
++      bundleId: String,
++      items: List[EvidenceItem]
++  ): EvidenceItemsResult =
++    throw new UnsupportedOperationException("this EvidenceBundles has no evidence-item write")
++
++  /** The stored item with where it was first written. An evidence ID that is not well formed, or
++    * not stored, is `None`. A stored payload that is not a valid item for its ID throws
++    * [[CorruptRecord]].
++    */
++  def evidenceItemRecord(evidenceId: String): Option[EvidenceItemRecord] =
++    throw new UnsupportedOperationException("this EvidenceBundles has no evidence-item read")
++
++  def evidenceItem(evidenceId: String): Option[EvidenceItem] =
++    evidenceItemRecord(evidenceId).map(_.item)
+ }
+ 
+-final class TableEvidenceBundles(table: ItemTable) extends EvidenceBundles {
++final class TableEvidenceBundles(table: ItemTable, clock: () => Instant = () => Instant.now())
++    extends EvidenceBundles {
+   require(table.schema == TableSchemas.EvidenceBundle, "table is not shaped like EvidenceBundle")
+ 
+   private def fromItem(i: Item): BundleRecord = BundleRecord(
+@@ -490,6 +556,8 @@ final class TableEvidenceBundles(table: ItemTable) extends EvidenceBundles {
+   def write(bundle: BundleRecord): WriteOnceResult = {
+     if (bundle.sha256 != Hashing.sha256Hex(bundle.bundleJson.getBytes("UTF-8")))
+       throw new MalformedItem("bundle sha256 is not the SHA-256 of bundleJson")
++    if (Ids.isEvidenceId(bundle.queryId))
++      throw new MalformedItem("a bundle's query ID cannot be in the evidence-item key space")
+     WriteOnce.put(
+       table,
+       Map(
+@@ -508,6 +576,86 @@ final class TableEvidenceBundles(table: ItemTable) extends EvidenceBundles {
+ 
+   def forQuery(queryId: String, limit: Int): List[BundleRecord] =
+     table.queryPartition(queryId, limit).map(fromItem)
++
++  // ------------------------------------------------------------------ evidence items (Phase 10)
++
++  private val itemValidator: Validator[EvidenceItem] = implicitly[Validator[EvidenceItem]]
++
++  private def itemJson(item: EvidenceItem): String = upickle.default.write(item)
++
++  private def itemOf(
++      item: EvidenceItem,
++      json: String,
++      queryId: String,
++      bundleId: String
++  ): Item = Map(
++    "query_id" -> Attr.S(item.evidenceId),
++    "bundle_id" -> Attr.S(EvidenceItemKeys.SortKey),
++    "sha256" -> Attr.S(Hashing.sha256Hex(json.getBytes("UTF-8"))),
++    "created_at" -> Attr.S(clock().toString),
++    "bundle_json" -> Attr.S(json),
++    "first_query_id" -> Attr.S(queryId),
++    "first_bundle_id" -> Attr.S(bundleId)
++  )
++
++  override def writeItems(
++      queryId: String,
++      bundleId: String,
++      items: List[EvidenceItem]
++  ): EvidenceItemsResult = {
++    if (queryId == null || queryId.isEmpty) throw new MalformedItem("queryId is empty")
++    if (bundleId == null || bundleId.isEmpty) throw new MalformedItem("bundleId is empty")
++    if (Ids.isEvidenceId(queryId))
++      throw new MalformedItem("a query ID cannot be in the evidence-item key space")
++    val errors = items.zipWithIndex.flatMap { case (it, i) =>
++      itemValidator.validate(it).map(e => "evidence item " + i + " (" + it.evidenceId + "): " + e)
++    }
++    if (errors.nonEmpty) throw new MalformedItem(errors.mkString("; "))
++    val prepared = items.map { it =>
++      val stored = itemOf(it, itemJson(it), queryId, bundleId)
++      ItemLimits.check(it.evidenceId, stored)
++      it.evidenceId -> stored
++    }
++    // every item is valid and fits: now write, one conditional put each
++    EvidenceItemsResult(prepared.map { case (id, stored) =>
++      EvidenceItemWrite(
++        id,
++        WriteOnce.put(table, stored, "sha256") match {
++          case WriteOnceResult.Written        => EvidenceItemOutcome.Written
++          case WriteOnceResult.Unchanged      => EvidenceItemOutcome.Unchanged
++          case WriteOnceResult.Conflict(e, a) => EvidenceItemOutcome.KeptFirst(e, a)
++        }
++      )
++    })
++  }
++
++  override def evidenceItemRecord(evidenceId: String): Option[EvidenceItemRecord] =
++    if (evidenceId == null || !Ids.isEvidenceId(evidenceId)) None
++    else table.get(Key(evidenceId, EvidenceItemKeys.SortKey)).map(parseItem(evidenceId, _))
++
++  /** Reads one stored item back. Anything that is not a valid item for this ID is a
++    * [[CorruptRecord]]. The reasons are fixed texts: the payload is never repeated.
++    */
++  private def parseItem(id: String, i: Item): EvidenceItemRecord = {
++    def corrupt(reasons: String*): Nothing = throw new CorruptRecord(id, reasons.toList)
++    def need(name: String): String =
++      Items.str(i, name).filter(_.nonEmpty).getOrElse(corrupt("attribute " + name + " is missing"))
++    val json = need("bundle_json")
++    val sha = need("sha256")
++    val created = need("created_at")
++    val firstQuery = need("first_query_id")
++    val firstBundle = need("first_bundle_id")
++    if (sha != Hashing.sha256Hex(json.getBytes("UTF-8")))
++      corrupt("sha256 is not the hash of the stored item")
++    val item =
++      try upickle.default.read[EvidenceItem](json)
++      catch { case NonFatal(_) => corrupt("the stored item is not an evidence item") }
++    val keyErrors =
++      if (item.evidenceId == id) Nil else List("evidenceId does not match the key")
++    val errors = keyErrors ++ itemValidator.validate(item)
++    if (errors.nonEmpty) corrupt(errors: _*)
++    EvidenceItemRecord(item, sha, firstQuery, firstBundle, created)
++  }
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+@@ -595,7 +743,7 @@ object DynamoPorts {
+     new TableRunLedger(runLedger, clock),
+     new TableEntityLinkCache(entityLinkCache),
+     new TableQuerySessions(querySession, clock),
+-    new TableEvidenceBundles(evidenceBundle),
++    new TableEvidenceBundles(evidenceBundle, clock),
+     new TableArtifactRegistry(artifactRegistry)
+   )
+ }
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala b/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
+index 1e1cc21..e942f69 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
+@@ -198,6 +198,37 @@ trait GraphReader {
+   /** Publication support. The works with these IDs, by ID. At most [[GraphReads.MaxWorkIds]] IDs.
+     */
+   def worksByIds(workIds: Set[String]): List[WorkSupport]
++
++  // ------------------------------------------------------------------------------------------
++  // Phase 10 reads (S10, R-8). The defaults refuse, so a wrapper written before Phase 10 still
++  // compiles; every implementation in this module overrides both. A wrapper that forwards the
++  // other reads must forward these too.
++  // ------------------------------------------------------------------------------------------
++
++  /** One vertex: its label, its ID and its display properties only ([[GraphNodes]]). An unknown or
++    * implausible ID (empty, or longer than a query parameter) is `None`. The ID is not required to
++    * have the stable-ID format: callers validate that first.
++    */
++  def node(id: String): Option[GraphNode] =
++    throw new UnsupportedOperationException("this GraphReader has no node read")
++
++  /** Depth-1 neighbours of `nodeId` over one edge type, ordered by edge ID, every edge strictly
++    * after `afterEdgeId`, at most `limit` (`limit` is 1 to `CypherTemplates.MaxLimit - 1`; one more
++    * is fetched to set `hasMore`). `window` is a label of `spark.windows`, else a MalformedItem.
++    * For `COAUTHORED_WITH` it is the edge's own `window` (`nodeId` is a researcher). For `AUTHORED`
++    * it is the work year range of the window, applied to the edge's `year` (`nodeId` is a
++    * researcher, and the neighbours are works, or a work, and the neighbours are its researchers);
++    * an edge with no year is in no window, `all` included. A node with no such edge, or no node at
++    * all, gives an empty page. A run past `rag.limits.graphTimeoutMs` throws [[GraphTimeout]].
++    */
++  def neighborsPage(
++      nodeId: String,
++      edgeType: NeighborEdgeType,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): NeighborPage =
++    throw new UnsupportedOperationException("this GraphReader has no neighbour page read")
+ }
+ 
+ sealed trait GraphLoadKind
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/aws/AwsClients.scala b/modules/storage/src/main/scala/org/scholarchain/storage/aws/AwsClients.scala
+index 12e0cf7..2ef156d 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/aws/AwsClients.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/aws/AwsClients.scala
+@@ -16,6 +16,7 @@ import software.amazon.awssdk.services.s3.S3Client
+ import software.amazon.awssdk.services.s3vectors.S3VectorsClient
+ 
+ import java.io.IOException
++import java.time.Duration
+ 
+ /** Builds the SDK clients. The SDK's own retries are switched off, so the one retry policy of
+   * `storage.retry.*` (see [[org.scholarchain.storage.RetryPolicy]]) is the only one and attempts
+@@ -23,47 +24,64 @@ import java.io.IOException
+   * Apache clients are excluded from the build, so every client uses the URL-connection HTTP client.
+   */
+ object AwsClients {
+-  private def overrides: ClientOverrideConfiguration =
+-    ClientOverrideConfiguration
++
++  /** The client override configuration: no SDK retries, and, when `callTimeoutMs` is given, that
++    * many milliseconds as both the API call timeout and the API call attempt timeout (the SDK's
++    * retries are off, so the two are the same single attempt). The Phase 10 service passes
++    * `services.downstream.tablesTimeoutMs` to DynamoDB and `vectorsTimeoutMs` to S3 Vectors. With
++    * `None` the client has no call timeout, as before. A timeout below 1 ms is refused.
++    */
++  private def overrides(callTimeoutMs: Option[Long]): ClientOverrideConfiguration = {
++    callTimeoutMs.foreach(ms => require(ms >= 1L, "callTimeoutMs must be at least 1, was " + ms))
++    val b = ClientOverrideConfiguration
+       .builder()
+       .retryStrategy(AwsRetryStrategy.doNotRetry())
+-      .build()
++    callTimeoutMs.foreach { ms =>
++      b.apiCallTimeout(Duration.ofMillis(ms)).apiCallAttemptTimeout(Duration.ofMillis(ms))
++    }
++    b.build()
++  }
+ 
+-  def s3(region: String): S3Client =
++  def s3(region: String, callTimeoutMs: Option[Long] = None): S3Client =
+     S3Client
+       .builder()
+       .region(Region.of(region))
+       .httpClientBuilder(UrlConnectionHttpClient.builder())
+-      .overrideConfiguration(overrides)
++      .overrideConfiguration(overrides(callTimeoutMs))
+       .build()
+ 
+-  def dynamoDb(region: String): DynamoDbClient =
++  def dynamoDb(region: String, callTimeoutMs: Option[Long] = None): DynamoDbClient =
+     DynamoDbClient
+       .builder()
+       .region(Region.of(region))
+       .httpClientBuilder(UrlConnectionHttpClient.builder())
+-      .overrideConfiguration(overrides)
++      .overrideConfiguration(overrides(callTimeoutMs))
+       .build()
+ 
+   /** S3 Vectors. The vector bucket and index names come from configuration, not from here. */
+-  def s3Vectors(region: String): S3VectorsClient =
++  def s3Vectors(region: String, callTimeoutMs: Option[Long] = None): S3VectorsClient =
+     S3VectorsClient
+       .builder()
+       .region(Region.of(region))
+       .httpClientBuilder(UrlConnectionHttpClient.builder())
+-      .overrideConfiguration(overrides)
++      .overrideConfiguration(overrides(callTimeoutMs))
+       .build()
+ 
+   /** The Neptune data-plane API (`neptunedata`) of one cluster: `https://<endpoint>:<port>`. The
+     * data plane has no service-wide endpoint, so `endpointOverride` is required.
+     */
+-  def neptuneData(region: String, endpoint: String, port: Int): NeptunedataClient =
++  def neptuneData(
++      region: String,
++      endpoint: String,
++      port: Int,
++      callTimeoutMs: Option[Long] = None
++  ): NeptunedataClient =
+     NeptunedataClient
+       .builder()
+       .region(Region.of(region))
+       .endpointOverride(java.net.URI.create("https://" + endpoint + ":" + port))
+       .httpClientBuilder(UrlConnectionHttpClient.builder())
+-      .overrideConfiguration(overrides)
++      .overrideConfiguration(overrides(callTimeoutMs))
+       .build()
+ }
+ 
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala b/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala
+index a5d16db..68bf9d9 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala
+@@ -1,5 +1,6 @@
+ package org.scholarchain.storage.fake
+ 
++import org.scholarchain.core.{Ids, NodeType}
+ import org.scholarchain.storage._
+ 
+ import scala.collection.mutable
+@@ -455,6 +456,73 @@ private[fake] trait FileGraphReads extends GraphReader {
+       top.map { case (r, v) => TopicResearcher(r, names.getOrElse(r, ""), v) }
+     }
+ 
++  // ------------------------------------------------------------------------------ phase 10
++
++  /** The node labels in the order their files are searched: first those whose stable-ID format the
++    * ID has, then every other label (an unresolved mention is a `Researcher` vertex with a
++    * `sc-mention` ID, and a fixture ID has no format). The scan stops at the first match.
++    */
++  private def candidateLabels(id: String): List[String] = {
++    val byFormat = NodeType.values.filter(t => Ids.isNodeId(t, id)).map(_.graphLabel)
++    byFormat ++ GraphNodes.Labels.filterNot(byFormat.contains)
++  }
++
++  /** At most one pass over each label's vertex files, stopping at the match. An unknown ID scans
++    * every label.
++    */
++  override def node(id: String): Option[GraphNode] = guarded {
++    if (!GraphNodes.plausible(id)) None
++    else {
++      var found: Option[GraphNode] = None
++      candidateLabels(id).foreach { label =>
++        if (found.isEmpty)
++          scanLabel(GraphLoadKind.Vertices, label) { (n, c) =>
++            if (idOf(n, c) == id)
++              found = Some(
++                GraphNodes.decode(id, label, name => cell(n, c, name), windows)
++              )
++            found.isEmpty
++          }
++      }
++      found
++    }
++  }
++
++  /** One pass over the `COAUTHORED_WITH` or the `AUTHORED` edges, keeping the edges of the node. */
++  override def neighborsPage(
++      nodeId: String,
++      edgeType: NeighborEdgeType,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): NeighborPage = guarded {
++    GraphPages.check(nodeId, afterEdgeId, limit)
++    val range = windows.range(window)
++    val found = mutable.ListBuffer.empty[NeighborEdge]
++    edgeType match {
++      case NeighborEdgeType.Coauthored =>
++        scanLabel(GraphLoadKind.Edges, GraphLabels.Coauthored) { (n, c) =>
++          if (
++            (c(n("~from")) == nodeId || c(n("~to")) == nodeId) && cell(n, c, "window").contains(
++              window
++            )
++          ) found += GraphPages.coauthorNeighbor(nodeId, edgeOf(n, c))
++          true
++        }
++      case NeighborEdgeType.Authored =>
++        scanLabel(GraphLoadKind.Edges, "AUTHORED") { (n, c) =>
++          val (from, to) = (c(n("~from")), c(n("~to")))
++          if (from == nodeId || to == nodeId) {
++            val a = GraphPages.authoredEdge(name => cell(n, c, name))
++            if (GraphPages.yearInWindow(a.year, range))
++              found += GraphPages.authoredNeighbor(idOf(n, c), from, to, nodeId, a)
++          }
++          true
++        }
++    }
++    GraphPages.page(nodeId, edgeType, window, afterEdgeId, found.toList, limit)
++  }
++
+   // ------------------------------------------------------------------------------ works
+ 
+   /** One pass over Work. */
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala b/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala
+index 81591d5..1fe3ab1 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala
+@@ -404,6 +404,52 @@ final class InMemoryGraph(
+     }
+   }
+ 
++  // ------------------------------------------------------------------ phase 10 reads
++
++  override def node(id: String): Option[GraphNode] = synchronized {
++    if (!GraphNodes.plausible(id)) None
++    else
++      vertices
++        .get(id)
++        .filter(v => GraphNodes.Labels.contains(v.label))
++        .map(v => GraphNodes.decode(v.id, v.label, prop(v, _), windows))
++  }
++
++  override def neighborsPage(
++      nodeId: String,
++      edgeType: NeighborEdgeType,
++      window: String,
++      afterEdgeId: Option[String],
++      limit: Int
++  ): NeighborPage = synchronized {
++    GraphPages.check(nodeId, afterEdgeId, limit)
++    val range = windows.range(window)
++    val candidates: List[NeighborEdge] = edgeType match {
++      case NeighborEdgeType.Coauthored =>
++        // the template pattern is (Researcher)-[COAUTHORED_WITH]->(Researcher), either end
++        coauthorAt
++          .getOrElse(nodeId, mutable.TreeSet.empty[String])
++          .iterator
++          .map(edges)
++          .filter(e =>
++            e.props.get("window").contains(window) &&
++              vertexOf(e.from, "Researcher").isDefined && vertexOf(e.to, "Researcher").isDefined
++          )
++          .map(e => GraphPages.coauthorNeighbor(nodeId, toCoauthor(e)))
++          .toList
++      case NeighborEdgeType.Authored =>
++        // (Researcher)-[AUTHORED]->(Work), the node being either end
++        edgesOf("AUTHORED")
++          .filter(e => e.from == nodeId || e.to == nodeId)
++          .filter(e => vertexOf(e.from, "Researcher").isDefined && vertexOf(e.to, "Work").isDefined)
++          .map(e => e -> GraphPages.authoredEdge(eprop(e, _)))
++          .filter { case (_, a) => GraphPages.yearInWindow(a.year, range) }
++          .map { case (e, a) => GraphPages.authoredNeighbor(e.id, e.from, e.to, nodeId, a) }
++          .toList
++    }
++    GraphPages.page(nodeId, edgeType, window, afterEdgeId, candidates, limit)
++  }
++
+   def boundedPath(
+       fromResearcherId: String,
+       toResearcherId: String,
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala b/modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala
+index 0d76aff..346d24e 100644
+--- a/modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala
+@@ -330,12 +330,77 @@ final class GraphStubExecutor(g: GraphReader, t: CypherTemplates) extends Cypher
+       )
+     }
+ 
++  // Phase 10 (S10): the node read and the four neighbour-page templates. Lazy, so a missing
++  // template cannot break the Phase 9 reads that share this stub.
++  private lazy val phase10: Map[String, OpenCypherQuery => List[Row]] = {
++    def page(
++        edgeType: NeighborEdgeType,
++        out: Boolean
++    ): (String, OpenCypherQuery => List[Row]) = {
++      val text = (edgeType, out) match {
++        case (NeighborEdgeType.Coauthored, true)  => t.neighborsPageCoauthorOut("x", "all", None, 1)
++        case (NeighborEdgeType.Coauthored, false) => t.neighborsPageCoauthorIn("x", "all", None, 1)
++        case (NeighborEdgeType.Authored, true)    => t.neighborsPageAuthoredOut("x", "all", None, 1)
++        case (NeighborEdgeType.Authored, false)   => t.neighborsPageAuthoredIn("x", "all", None, 1)
++      }
++      text.text -> { (q: OpenCypherQuery) =>
++        val node = txt(q, "nodeId")
++        val after = Some(txt(q, "afterEdgeId")).filter(_.nonEmpty)
++        val window = edgeType match {
++          case NeighborEdgeType.Coauthored => txt(q, "window")
++          case NeighborEdgeType.Authored   => labelOf(q)
++        }
++        g.neighborsPage(node, edgeType, window, after, Big - 1)
++          .edges
++          .filter { e =>
++            edgeType match {
++              case NeighborEdgeType.Coauthored =>
++                (e.coauthor.get.researcherA == node) == out
++              case NeighborEdgeType.Authored => (e.neighborLabel == "Work") == out
++            }
++          }
++          .take(num(q, "limit"))
++          .map { e =>
++            edgeType match {
++              case NeighborEdgeType.Coauthored => edgeRow(e.coauthor.get)
++              case NeighborEdgeType.Authored   =>
++                val a = e.authored.get
++                Map(
++                  "edgeId" -> s(e.edgeId),
++                  "fromId" -> s(if (out) node else e.neighborId),
++                  "toId" -> s(if (out) e.neighborId else node),
++                  "position" -> a.position.map(x => n(x.toLong)).getOrElse(ujson.Null),
++                  "year" -> a.year.map(x => n(x.toLong)).getOrElse(ujson.Null),
++                  "mentionCount" -> a.mentionCount.map(n).getOrElse(ujson.Null),
++                  "resolved" -> a.resolved.map(ujson.Bool(_)).getOrElse(ujson.Null)
++                )
++            }
++          }
++      }
++    }
++    Map(
++      t.node("x").text -> { (q: OpenCypherQuery) =>
++        g.node(txt(q, "nodeId")).toList.map { nd =>
++          Map[String, ujson.Value](
++            "nodeId" -> s(nd.id),
++            "labels" -> ujson.Arr(s(nd.label))
++          ) ++ nd.properties.map { case (k, v) => k -> s(v) }
++        }
++      },
++      page(NeighborEdgeType.Coauthored, out = true),
++      page(NeighborEdgeType.Coauthored, out = false),
++      page(NeighborEdgeType.Authored, out = true),
++      page(NeighborEdgeType.Authored, out = false)
++    )
++  }
++
+   def run(q: OpenCypherQuery): List[Row] = {
+     sent += q
+     if (paths.contains(q.text)) return pathRows(q, paths(q.text))
+     fixed
+       .get(q.text)
+       .orElse(perWindow.get(q.text))
++      .orElse(phase10.get(q.text))
+       .getOrElse(throw new IllegalStateException("a query text that is not a template: " + q.text))(
+         q
+       )
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala
+index 915d19b..0509d7a 100644
+--- a/modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala
+@@ -1075,6 +1075,13 @@ class Phase9ReadsSpec extends munit.FunSuite {
+       tryRead(reader.researchersWithTopic(v, "2024", 5))
+       tryRead(reader.researchersWithTopic("T1", v, 5))
+       tryRead(reader.worksByIds(Set(v)))
++      // Phase 10 (S10): the node read and the neighbour pages
++      tryRead(reader.node(v))
++      NeighborEdgeType.all.foreach { et =>
++        tryRead(reader.neighborsPage(v, et, "all", None, 5))
++        tryRead(reader.neighborsPage("R1", et, v, None, 5))
++        tryRead(reader.neighborsPage("R1", et, "all", Some(v), 5))
++      }
+     }
+     assert(sent.size > 60, "too few queries were sent: " + sent.size)
+     sent.foreach { q =>
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/GraphPages.scala b/modules/storage/src/main/scala/org/scholarchain/storage/GraphPages.scala
+new file mode 100644
+index 0000000..d7177d8
+--- /dev/null
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/GraphPages.scala
+@@ -0,0 +1,224 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{EdgeType, NodeType, TimeWindow}
++
++// ---------------------------------------------------------------------------------------------
++// Phase 10 wave 1 (S10, R-8): the node read and the neighbour page of the graph API. The types
++// and the helpers that all three implementations of [[GraphReader]] share, so they cannot drift.
++// Nothing here writes.
++// ---------------------------------------------------------------------------------------------
++
++/** The edge types a neighbour page can walk. A closed set, not free text: the wire names are the
++  * graph relationship labels. Each has its own constant templates.
++  */
++sealed abstract class NeighborEdgeType(val wire: String)
++object NeighborEdgeType {
++  case object Coauthored extends NeighborEdgeType(EdgeType.Coauthor.graphLabel)
++  case object Authored extends NeighborEdgeType(EdgeType.AuthoredBy.graphLabel)
++
++  val all: List[NeighborEdgeType] = List(Coauthored, Authored)
++
++  /** `COAUTHORED_WITH` or `AUTHORED`, exactly. Anything else is `None`. */
++  def parse(s: String): Option[NeighborEdgeType] = all.find(_.wire == s)
++}
++
++/** One vertex with its display properties only. `properties` holds the stored text of each
++  * allowlisted property that has a value ([[GraphNodes]]): no long text, no internal load field. A
++  * missing or empty property is absent.
++  */
++final case class GraphNode(id: String, label: String, properties: Map[String, String])
++
++/** The properties of an `AUTHORED` edge. `year` is the work's year as the export writes it. */
++final case class AuthoredEdge(
++    position: Option[Int],
++    year: Option[Int],
++    mentionCount: Option[Long],
++    resolved: Option[Boolean]
++)
++
++/** One edge of a neighbour page. `neighborId` is the vertex at the other end and `neighborLabel`
++  * its vertex label. Exactly one of `coauthor` and `authored` is set, as `edgeType` says.
++  */
++final case class NeighborEdge(
++    edgeId: String,
++    edgeType: NeighborEdgeType,
++    neighborId: String,
++    neighborLabel: String,
++    coauthor: Option[CoauthorEdge],
++    authored: Option[AuthoredEdge]
++)
++
++/** One page of depth-1 neighbours, ordered by edge ID, every edge strictly after `afterEdgeId`.
++  * `hasMore` is true when at least one more edge follows `edges`. The cursor of the next page is
++  * [[nextAfter]].
++  */
++final case class NeighborPage(
++    nodeId: String,
++    edgeType: NeighborEdgeType,
++    window: String,
++    afterEdgeId: Option[String],
++    edges: List[NeighborEdge],
++    hasMore: Boolean
++) {
++  def nextAfter: Option[String] = if (hasMore) edges.lastOption.map(_.edgeId) else None
++}
++
++/** The display-property allowlist per vertex label. The label comes from the graph, the names come
++  * from this file. The export's other properties (`nameKey`, `baseNameKey`, `externalIds`,
++  * `sourceWorkIds`, `sourceDatasets`, `graphVersion`, the run and ER fields) are never returned.
++  */
++object GraphNodes {
++
++  /** Scalar properties per label, as the Phase 7 export names them. */
++  val Scalar: Map[String, List[String]] = Map(
++    NodeType.ResearcherNode.graphLabel ->
++      List("displayName", "resolved", "mentionCount", "hasResearcherRecord"),
++    NodeType.WorkNode.graphLabel ->
++      List("title", "year", "yearConflict", "venueId", "workType", "teamSize"),
++    NodeType.VenueNode.graphLabel -> List("name", "venueType"),
++    NodeType.InstitutionNode.graphLabel -> List("name", "country"),
++    NodeType.TopicNode.graphLabel -> List("name"),
++    NodeType.AuthorMentionNode.graphLabel -> List("matchPath", "clusterSize"),
++    NodeType.DatasetSnapshotNode.graphLabel ->
++      List("datasetSnapshot", "graphVersion", "metricVersion", "exportVersion", "runId")
++  )
++
++  /** The labels a node read answers: the core node types. (`TextChunk` is not a graph API node.) */
++  val Labels: List[String] = NodeType.values.map(_.graphLabel)
++
++  /** The allowlisted property names of one label. A `Researcher` also has each window's metric
++    * stems, named `stem_window` as stored.
++    */
++  def allowed(label: String, windows: GraphWindows): List[String] =
++    Scalar.getOrElse(label, Nil) ++
++      (if (label == NodeType.ResearcherNode.graphLabel)
++         windows.labels.flatMap(l => GraphReads.WindowStems.map(GraphReads.property(_, l)))
++       else Nil)
++
++  /** Every property name any label allows: the columns of the one node template. */
++  def columns(windows: GraphWindows): List[String] =
++    Labels.flatMap(allowed(_, windows)).distinct
++
++  /** Builds a node from the stored properties of one vertex (`get` returns the stored text, or
++    * `None` for a missing or empty one). Only the allowlist of the label is read.
++    */
++  def decode(
++      id: String,
++      label: String,
++      get: String => Option[String],
++      windows: GraphWindows
++  ): GraphNode =
++    GraphNode(
++      id,
++      label,
++      allowed(label, windows).flatMap(n => get(n).filter(_.nonEmpty).map(n -> _)).toMap
++    )
++
++  /** An ID that cannot name a vertex (empty, or longer than a query parameter may be) is simply
++    * unknown: a node read answers `None` and sends no query.
++    */
++  def plausible(id: String): Boolean =
++    id != null && id.nonEmpty && id.length <= CypherTemplates.MaxParamChars
++}
++
++/** Helpers of the neighbour page, shared by the in-memory, file-backed and Cypher readers. */
++object GraphPages {
++
++  /** The `window` of a page for `AUTHORED` edges is the work year range of the configured window:
++    * an edge is in the window when its `year` is in the inclusive range. An edge with no year is in
++    * no window, `all` included (the Phase 6 rule that `largestTeams` already follows).
++    */
++  def yearInWindow(year: Option[Int], range: TimeWindow): Boolean =
++    year.exists(y => y >= range.startYear && y <= range.endYear)
++
++  def authoredEdge(get: String => Option[String]): AuthoredEdge = {
++    def prop[A](name: String)(f: String => A): Option[A] =
++      get(name).filter(_.nonEmpty).map { v =>
++        try f(v)
++        catch {
++          case _: NumberFormatException =>
++            throw new MalformedItem("AUTHORED edge property " + name + " is not a number: " + v)
++        }
++      }
++    AuthoredEdge(
++      prop("position")(_.toInt),
++      prop("year")(_.toInt),
++      prop("mentionCount")(_.toLong),
++      get("resolved").filter(_.nonEmpty).map(_ == "true")
++    )
++  }
++
++  /** Checks the arguments of a neighbour page and returns the `limit + 1` probe size. */
++  def check(nodeId: String, afterEdgeId: Option[String], limit: Int): Int = {
++    GraphReads.checkParam(nodeId)
++    afterEdgeId.foreach(GraphReads.checkParam)
++    GraphReads.probe(limit)
++  }
++
++  /** The page of `candidates`: distinct by edge ID, ordered by edge ID, strictly after the cursor,
++    * at most `limit`. `hasMore` is true when another edge follows.
++    */
++  def page(
++      nodeId: String,
++      edgeType: NeighborEdgeType,
++      window: String,
++      afterEdgeId: Option[String],
++      candidates: Seq[NeighborEdge],
++      limit: Int
++  ): NeighborPage = {
++    val ordered = candidates
++      .filter(e => afterEdgeId.forall(a => e.edgeId > a))
++      .groupBy(_.edgeId)
++      .values
++      .map(_.head)
++      .toList
++      .sortBy(_.edgeId)
++    NeighborPage(
++      nodeId,
++      edgeType,
++      window,
++      afterEdgeId,
++      ordered.take(limit),
++      ordered.size > limit
++    )
++  }
++
++  def coauthorNeighbor(nodeId: String, e: CoauthorEdge): NeighborEdge =
++    NeighborEdge(
++      e.edgeId,
++      NeighborEdgeType.Coauthored,
++      if (e.researcherA == nodeId) e.researcherB else e.researcherA,
++      NodeType.ResearcherNode.graphLabel,
++      Some(e),
++      None
++    )
++
++  /** When the node is the `from` (researcher) end of the edge the neighbour is the work, else the
++    * researcher.
++    */
++  def authoredNeighbor(
++      edgeId: String,
++      from: String,
++      to: String,
++      nodeId: String,
++      a: AuthoredEdge
++  ): NeighborEdge =
++    if (from == nodeId)
++      NeighborEdge(
++        edgeId,
++        NeighborEdgeType.Authored,
++        to,
++        NodeType.WorkNode.graphLabel,
++        None,
++        Some(a)
++      )
++    else
++      NeighborEdge(
++        edgeId,
++        NeighborEdgeType.Authored,
++        from,
++        NodeType.ResearcherNode.graphLabel,
++        None,
++        Some(a)
++      )
++}
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/QueryJobs.scala b/modules/storage/src/main/scala/org/scholarchain/storage/QueryJobs.scala
+new file mode 100644
+index 0000000..26c8fe9
+--- /dev/null
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/QueryJobs.scala
+@@ -0,0 +1,204 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{IdempotencyRecord, Ids, JobRecord, ScholarChainConfig, Validator}
++
++import java.time.Instant
++import scala.annotation.tailrec
++import scala.util.control.NonFatal
++import upickle.default.{read, write}
++
++/** Job records over the `QuerySessions` port (Phase 10, S3). The item is the QuerySession item:
++  * `session_id` = the job ID (`sc-job:v1:<64 hex>`), `created_at` and `expires_at` in epoch
++  * seconds, `payload` = the core [[JobRecord]] JSON. Nothing is added to the table.
++  *
++  * Key namespace (R-7): the audit stage keys its summary by the query ID (`sc-query:v1:...`), a job
++  * by `sc-job:v1:...` and an idempotency record by `sc-idem:v1:...`. The three prefixes are
++  * distinct and each ID is the SHA-256 formula of its own prefix, so no key of one kind can equal a
++  * key of another kind. No extra namespace is added. Every read here checks that the stored
++  * record's own ID is the key, so a payload of another kind under a job key is [[CorruptRecord]],
++  * never a job.
++  *
++  * TTL: `expires_at` is `createdAt + ttlSeconds` (`rag.runtime.sessionTtlSeconds`, P3). An update
++  * does not move it.
++  *
++  * Writers: one task runs a job, so the finished-job rule is a read, check, then write (the port
++  * has no conditional replace). A stale reader never writes (`JobRecord.effective` is a read-time
++  * view). If two writers ever raced on one job, a late non-terminal write could in theory land
++  * between the read and the write of a terminal one; the one-writer design rules that out.
++  */
++final class QueryJobs(sessions: QuerySessions, ttlSeconds: Long) {
++  require(ttlSeconds >= 1, "ttlSeconds must be at least 1, was " + ttlSeconds)
++
++  private val validator: Validator[JobRecord] = implicitly[Validator[JobRecord]]
++
++  private def check(job: JobRecord): Unit = {
++    val errors = validator.validate(job)
++    if (errors.nonEmpty)
++      throw new MalformedItem("job " + job.jobId + " is not valid: " + errors.mkString("; "))
++  }
++
++  private def sessionOf(job: JobRecord): SessionRecord = {
++    val created = Instant.parse(job.createdAt).getEpochSecond
++    val rec = SessionRecord(job.jobId, created, created + ttlSeconds, write(job))
++    ItemLimits.check(job.jobId, TableQuerySessions.itemOf(rec))
++    rec
++  }
++
++  /** `attribute_not_exists(session_id)`. The same job ID again is `AlreadyExists`, and nothing is
++    * written. A job over the item limit is [[ItemTooLarge]].
++    */
++  def create(job: JobRecord): CreateResult = {
++    check(job)
++    sessions.create(sessionOf(job))
++  }
++
++  /** Replaces the stored job. `NotFound` when there is none (or it expired). A SUCCEEDED or FAILED
++    * job is never replaced by a different record (`TerminalKept` returns it); the same record again
++    * is accepted. `queryId` and `createdAt` cannot change (the TTL runs from `createdAt`). A
++    * corrupt stored job is [[CorruptRecord]].
++    */
++  def update(job: JobRecord): JobUpdateResult = {
++    check(job)
++    get(job.jobId) match {
++      case None      => JobUpdateResult.NotFound
++      case Some(cur) =>
++        if (cur.queryId != job.queryId || cur.createdAt != job.createdAt)
++          throw new MalformedItem("a job's queryId and createdAt cannot change")
++        if (cur == job) JobUpdateResult.Updated
++        else if (cur.state.terminal) JobUpdateResult.TerminalKept(cur)
++        else {
++          sessions.save(sessionOf(job))
++          JobUpdateResult.Updated
++        }
++    }
++  }
++
++  /** A key that is not a job ID (`sc-job:v1:...`) is `Absent` without a table read, so a query ID
++    * or a record key is never read as a job.
++    */
++  def lookup(jobId: String): RecordLookup[JobRecord] =
++    if (!Ids.isJobId(jobId)) RecordLookup.Absent
++    else
++      sessions.get(jobId) match {
++        case None    => RecordLookup.Absent
++        case Some(s) => QueryJobs.decode(validator, jobId, s.payloadJson)
++      }
++
++  /** The stored job, or `None`. A corrupt payload throws [[CorruptRecord]]. */
++  def get(jobId: String): Option[JobRecord] = lookup(jobId) match {
++    case RecordLookup.Found(j)     => Some(j)
++    case RecordLookup.Absent       => None
++    case RecordLookup.Corrupt(why) => throw new CorruptRecord(jobId, why)
++  }
++}
++
++object QueryJobs {
++
++  /** Uses `rag.runtime.sessionTtlSeconds`. */
++  def fromConfig(sessions: QuerySessions, cfg: ScholarChainConfig): QueryJobs =
++    new QueryJobs(sessions, cfg.rag.runtime.sessionTtlSeconds)
++
++  private[storage] def decode(
++      validator: Validator[JobRecord],
++      jobId: String,
++      text: String
++  ): RecordLookup[JobRecord] =
++    try {
++      val job = read[JobRecord](text)
++      val errors =
++        (if (job.jobId == jobId) Nil else List("jobId does not match the key")) ++
++          validator.validate(job)
++      if (errors.isEmpty) RecordLookup.Found(job) else RecordLookup.Corrupt(errors)
++    } catch {
++      case NonFatal(_) => RecordLookup.Corrupt(List("the stored payload is not a job record"))
++    }
++}
++
++/** Idempotency records over the `QuerySessions` port (Phase 10, S4): `session_id` = the record key
++  * (`sc-idem:v1:...`, which already contains the caller hash), `payload` = the core
++  * [[IdempotencyRecord]] JSON, `expires_at` = `createdAt + ttlSeconds`
++  * (`services.idempotency.ttlSeconds`). See [[QueryJobs]] for the key namespace.
++  *
++  * `claim` is the conditional create of the port (`attribute_not_exists(session_id)`), so of any
++  * number of concurrent requests with the same key exactly one is `Claimed`. A record that has
++  * expired but that DynamoDB has not purged yet is replaced through the port's conditional
++  * `replaceIfExpired`, which again lets exactly one caller win.
++  */
++final class IdempotencyClaims(sessions: QuerySessions, ttlSeconds: Long) {
++  require(ttlSeconds >= 1, "ttlSeconds must be at least 1, was " + ttlSeconds)
++
++  private val validator: Validator[IdempotencyRecord] = implicitly[Validator[IdempotencyRecord]]
++
++  private def check(r: IdempotencyRecord): Unit = {
++    val errors = validator.validate(r)
++    if (errors.nonEmpty)
++      throw new MalformedItem(
++        "idempotency record " + r.recordKey + " is not valid: " + errors.mkString("; ")
++      )
++  }
++
++  private def sessionOf(r: IdempotencyRecord): SessionRecord = {
++    val created = Instant.parse(r.createdAt).getEpochSecond
++    val rec = SessionRecord(r.recordKey, created, created + ttlSeconds, write(r))
++    ItemLimits.check(r.recordKey, TableQuerySessions.itemOf(rec))
++    rec
++  }
++
++  /** `Claimed`: this call stored `record`, and the caller owns the request. `Existing(r)`: a live
++    * record already holds the key; the caller compares `r.bodyHash` (`IdempotencyRecord.sameBody`)
++    * and replays `r` or reports a conflict. A corrupt existing record is [[CorruptRecord]].
++    */
++  def claim(record: IdempotencyRecord): ClaimResult = {
++    check(record)
++    settle(sessionOf(record), 3)
++  }
++
++  @tailrec private def settle(s: SessionRecord, left: Int): ClaimResult =
++    sessions.create(s) match {
++      case CreateResult.Created       => ClaimResult.Claimed
++      case CreateResult.AlreadyExists =>
++        lookup(s.sessionId) match {
++          case RecordLookup.Found(existing) => ClaimResult.Existing(existing)
++          case RecordLookup.Corrupt(why)    => throw new CorruptRecord(s.sessionId, why)
++          case RecordLookup.Absent          =>
++            // expired but not purged (or purged just now)
++            if (sessions.replaceIfExpired(s)) ClaimResult.Claimed
++            else if (left <= 1)
++              throw new IllegalStateException("claim " + s.sessionId + " did not settle")
++            else settle(s, left - 1)
++        }
++    }
++
++  /** A key that is not a record key (`sc-idem:v1:...`) is `Absent` without a table read. */
++  def lookup(recordKey: String): RecordLookup[IdempotencyRecord] =
++    if (!Ids.isIdempotencyRecordKey(recordKey)) RecordLookup.Absent
++    else
++      sessions.get(recordKey) match {
++        case None    => RecordLookup.Absent
++        case Some(s) =>
++          try {
++            val r = read[IdempotencyRecord](s.payloadJson)
++            val errors =
++              (if (r.recordKey == recordKey) Nil else List("recordKey does not match the key")) ++
++                validator.validate(r)
++            if (errors.isEmpty) RecordLookup.Found(r) else RecordLookup.Corrupt(errors)
++          } catch {
++            case NonFatal(_) =>
++              RecordLookup.Corrupt(List("the stored payload is not an idempotency record"))
++          }
++      }
++
++  /** The live record, or `None`. A corrupt payload throws [[CorruptRecord]]. */
++  def get(recordKey: String): Option[IdempotencyRecord] = lookup(recordKey) match {
++    case RecordLookup.Found(r)     => Some(r)
++    case RecordLookup.Absent       => None
++    case RecordLookup.Corrupt(why) => throw new CorruptRecord(recordKey, why)
++  }
++}
++
++object IdempotencyClaims {
++
++  /** Uses `services.idempotency.ttlSeconds`. */
++  def fromConfig(sessions: QuerySessions, cfg: ScholarChainConfig): IdempotencyClaims =
++    new IdempotencyClaims(sessions, cfg.services.idempotency.ttlSeconds)
++}
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/StorageFailure.scala b/modules/storage/src/main/scala/org/scholarchain/storage/StorageFailure.scala
+new file mode 100644
+index 0000000..2b8dfb1
+--- /dev/null
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/StorageFailure.scala
+@@ -0,0 +1,49 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.aws.{AwsErrors, NeptuneCypherExecutor}
++
++/** How a failure that left a storage call should be treated by a caller that retries and breaks
++  * circuits (the Phase 10 service, S12). It adds no second classification: it is the one the AWS
++  * adapters already retry on ([[AwsErrors.isTransient]]), read through the cause chain, plus the
++  * typed storage errors, which are never transient.
++  *
++  * The adapters retry transient errors themselves with `storage.retry.*`; a [[RetriesExhausted]] is
++  * therefore a transient failure that already used that budget. The service decides whether its own
++  * retry fits its deadline (D-1).
++  */
++object StorageFailure {
++  private val MaxDepth = 8
++
++  /** `t` and its causes, outermost first, at most `MaxDepth`, without following a cycle. */
++  private def chain(t: Throwable): List[Throwable] = {
++    val seen = new java.util.IdentityHashMap[Throwable, java.lang.Boolean]()
++    var out = List.empty[Throwable]
++    var c = t
++    var depth = 0
++    while (c != null && depth < MaxDepth && !seen.containsKey(c)) {
++      seen.put(c, java.lang.Boolean.TRUE)
++      out = c :: out
++      c = c.getCause
++      depth += 1
++    }
++    out.reverse
++  }
++
++  /** True for throttling, 5xx, service-side timeouts, SDK call timeouts and IO errors, which a
++    * repeat of an idempotent read can cure. False for everything else, in particular:
++    *   - [[GraphTimeout]], anywhere in the cause chain (P5: a graph query that ran out of its
++    *     budget is not repeated);
++    *   - [[MalformedItem]], [[CorruptRecord]], [[ItemTooLarge]] and conditional-write outcomes;
++    *   - access, validation and not-found errors.
++    */
++  def isTransient(t: Throwable): Boolean = {
++    val c = chain(t)
++    !c.exists(_.isInstanceOf[GraphTimeout]) && c.exists(AwsErrors.isTransient)
++  }
++
++  /** True for a [[GraphTimeout]], an SDK call or attempt timeout, or the service's own time limit
++    * (a timeout is also what a per-call client timeout raises).
++    */
++  def isTimeout(t: Throwable): Boolean =
++    chain(t).exists(e => e.isInstanceOf[GraphTimeout] || NeptuneCypherExecutor.isTimeout(e))
++}
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/StoredRecords.scala b/modules/storage/src/main/scala/org/scholarchain/storage/StoredRecords.scala
+new file mode 100644
+index 0000000..43c7aa0
+--- /dev/null
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/StoredRecords.scala
+@@ -0,0 +1,128 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.EvidenceItem
++
++import Items.Item
++
++// ---------------------------------------------------------------------------------------------
++// Phase 10 wave 1: typed results and errors shared by the evidence-item port and the job and
++// idempotency adapters. DynamoDB service limits used here are the ones the work order states
++// (400 KB per item); they are not re-verified against the service in this change.
++// ---------------------------------------------------------------------------------------------
++
++/** A stored payload that cannot be read back: it is not JSON for the record, the record fails core
++  * validation, or it does not belong to its key. `reasons` never repeat the payload text.
++  */
++final class CorruptRecord(val key: String, val reasons: List[String])
++    extends RuntimeException("stored record " + key + " is corrupt: " + reasons.mkString("; "))
++
++/** An item that would be larger than DynamoDB's item limit. Nothing was written. */
++final class ItemTooLarge(val key: String, val bytes: Long, val limit: Long)
++    extends RuntimeException(
++      "item " + key + " is " + bytes + " bytes, over the " + limit + " byte item limit"
++    )
++
++object ItemLimits {
++
++  /** DynamoDB's maximum item size, 400 KB (the figure of the Phase 10 work order). */
++  val MaxItemBytes: Long = 400L * 1024L
++
++  /** An estimate of the item size: the UTF-8 bytes of every attribute name and string value, and 21
++    * bytes for each number (the documented upper bound of a number's size is not re-verified here;
++    * the constant is a deliberately generous allowance).
++    */
++  def sizeOf(item: Item): Long =
++    item.iterator.map { case (name, v) =>
++      name.getBytes("UTF-8").length.toLong + (v match {
++        case Attr.S(s) => s.getBytes("UTF-8").length.toLong
++        case Attr.N(_) => 21L
++      })
++    }.sum
++
++  /** Throws [[ItemTooLarge]] when the item is over the limit. */
++  def check(key: String, item: Item): Unit = {
++    val n = sizeOf(item)
++    if (n > MaxItemBytes) throw new ItemTooLarge(key, n, MaxItemBytes)
++  }
++}
++
++/** What a typed read of a stored record found. */
++sealed trait RecordLookup[+A]
++object RecordLookup {
++  final case class Found[A](record: A) extends RecordLookup[A]
++  case object Absent extends RecordLookup[Nothing]
++  final case class Corrupt(reasons: List[String]) extends RecordLookup[Nothing]
++}
++
++// ------------------------------------------------------------------------ evidence items
++
++/** Where an evidence item lives in the EvidenceBundle table (`query_id` HASH, `bundle_id` RANGE, no
++  * Terraform change). The hash key is the evidence ID itself (`sc-evidence:v1:<64 hex>`), the sort
++  * key is the constant [[SortKey]]. An audit item has a query ID (`sc-query:v1:...`) as its hash
++  * key, so the two key spaces cannot collide, and one evidence ID is one item however many queries
++  * cite it. The write is write-once (`attribute_not_exists`), with no TTL.
++  */
++object EvidenceItemKeys {
++  val SortKey: String = "item#v1"
++}
++
++/** One stored evidence item with where it was first written. `sha256` is the hash of its JSON. */
++final case class EvidenceItemRecord(
++    item: EvidenceItem,
++    sha256: String,
++    firstQueryId: String,
++    firstBundleId: String,
++    createdAt: String
++)
++
++sealed trait EvidenceItemOutcome
++object EvidenceItemOutcome {
++
++  /** The evidence ID was new: this write stored it. */
++  case object Written extends EvidenceItemOutcome
++
++  /** The evidence ID was stored before with the same content. Nothing changed. */
++  case object Unchanged extends EvidenceItemOutcome
++
++  /** The evidence ID was stored before with different content (for example other provenance). The
++    * first item is kept and nothing was written.
++    */
++  final case class KeptFirst(existingSha256: String, attemptedSha256: String)
++      extends EvidenceItemOutcome
++}
++
++final case class EvidenceItemWrite(evidenceId: String, outcome: EvidenceItemOutcome)
++
++final case class EvidenceItemsResult(writes: List[EvidenceItemWrite]) {
++  def written: Int = writes.count(_.outcome == EvidenceItemOutcome.Written)
++  def unchanged: Int = writes.count(_.outcome == EvidenceItemOutcome.Unchanged)
++  def keptFirst: List[EvidenceItemWrite] =
++    writes.filter(_.outcome.isInstanceOf[EvidenceItemOutcome.KeptFirst])
++}
++
++// ------------------------------------------------------------------------ jobs and idempotency
++
++sealed trait JobUpdateResult
++object JobUpdateResult {
++
++  /** The job was replaced (or was already exactly this record). */
++  case object Updated extends JobUpdateResult
++
++  /** There is no such (unexpired) job. */
++  case object NotFound extends JobUpdateResult
++
++  /** The stored job is SUCCEEDED or FAILED and the new record is not the same record: a finished
++    * job is never replaced. `current` is the stored job.
++    */
++  final case class TerminalKept(current: org.scholarchain.core.JobRecord) extends JobUpdateResult
++}
++
++sealed trait ClaimResult
++object ClaimResult {
++
++  /** This call created the record: the caller owns the request. */
++  case object Claimed extends ClaimResult
++
++  /** A record already holds this key: the caller replays it or reports a conflict. */
++  final case class Existing(record: org.scholarchain.core.IdempotencyRecord) extends ClaimResult
++}
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase10EvidenceItemsSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10EvidenceItemsSpec.scala
+new file mode 100644
+index 0000000..89cb832
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10EvidenceItemsSpec.scala
+@@ -0,0 +1,293 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{EvidenceItem, Hashing, StableIds}
++import org.scholarchain.storage.fake.{FileItemTable, InMemoryItemTable}
++
++import java.nio.file.Files
++import java.time.Instant
++import upickle.default.write
++
++/** Phase 10 wave 1 (S9, R-4): evidence items by ID, written through the `EvidenceBundles` port into
++  * the existing EvidenceBundle table (`query_id` HASH, `bundle_id` RANGE). Run over the in-memory
++  * and the file-backed item table, which must behave alike.
++  */
++class Phase10EvidenceItemsSpec extends munit.FunSuite {
++
++  private val Now = Instant.parse("2026-11-22T12:00:00Z")
++
++  private def memory(): (ItemTable, EvidenceBundles) = {
++    val t = new InMemoryItemTable(TableSchemas.EvidenceBundle, 25)
++    (t, new TableEvidenceBundles(t, () => Now))
++  }
++
++  private def file(): (ItemTable, EvidenceBundles) = {
++    val t = FileItemTable.open(
++      TableSchemas.EvidenceBundle,
++      25,
++      Files.createTempDirectory("p10evidence-")
++    )
++    (t, new TableEvidenceBundles(t, () => Now))
++  }
++
++  private def both(body: (String, ItemTable, EvidenceBundles) => Unit): Unit = {
++    val (mt, mb) = memory()
++    body("in-memory", mt, mb)
++    val (ft, fb) = file()
++    body("file", ft, fb)
++  }
++
++  private val Q1 = P10.queryId(1)
++  private val Q2 = P10.queryId(2)
++  private val B1 = Hashing.hashedId("sc-bundle", List("b1"))
++  private val B2 = Hashing.hashedId("sc-bundle", List("b2"))
++
++  test("items are stored once under their evidence ID and read back whole") {
++    both { (n, _, b) =>
++      val a = P10.evidence("Alpha was published in 2023.")
++      val c = P10.evidence("Gamma was published in 2024.")
++      val r = b.writeItems(Q1, B1, List(a, c))
++      assertEquals(
++        r.writes,
++        List(
++          EvidenceItemWrite(a.evidenceId, EvidenceItemOutcome.Written),
++          EvidenceItemWrite(c.evidenceId, EvidenceItemOutcome.Written)
++        ),
++        n
++      )
++      assertEquals(r.written, 2, n)
++      assertEquals(b.evidenceItem(a.evidenceId), Some(a), n)
++      assertEquals(b.evidenceItem(c.evidenceId), Some(c), n)
++      val rec = b.evidenceItemRecord(a.evidenceId).getOrElse(fail(n + ": no record"))
++      assertEquals(rec.item, a, n)
++      assertEquals(rec.firstQueryId, Q1, n)
++      assertEquals(rec.firstBundleId, B1, n)
++      assertEquals(rec.createdAt, Now.toString, n)
++      assertEquals(rec.sha256, Hashing.sha256Hex(write(a).getBytes("UTF-8")), n)
++    }
++  }
++
++  test("key scheme: the evidence ID is the partition key, a fixed sort key marks the item") {
++    both { (n, t, b) =>
++      val a = P10.evidence("Alpha.")
++      b.writeItems(Q1, B1, List(a))
++      assertEquals(EvidenceItemKeys.SortKey, "item#v1")
++      val item = t.get(Key(a.evidenceId, EvidenceItemKeys.SortKey)).getOrElse(fail(n + ": absent"))
++      assertEquals(Items.str(item, "query_id"), Some(a.evidenceId), n)
++      assertEquals(Items.str(item, "bundle_id"), Some("item#v1"), n)
++      assertEquals(Items.str(item, "bundle_json"), Some(write(a)), n)
++      assertEquals(Items.str(item, "first_query_id"), Some(Q1), n)
++      assertEquals(Items.str(item, "first_bundle_id"), Some(B1), n)
++      assertEquals(item.keySet.contains("expires_at"), false, n) // evidence is not disposable
++    }
++  }
++
++  test("an item can never collide with an audit item: different key spaces, both readable") {
++    both { (n, t, b) =>
++      val a = P10.evidence("Alpha.")
++      val audit =
++        BundleRecord(Q1, B1, Hashing.sha256Hex("{}".getBytes("UTF-8")), Now.toString, "{}")
++      assertEquals(b.write(audit), WriteOnceResult.Written, n)
++      b.writeItems(Q1, B1, List(a))
++      // the audit item is untouched, forQuery sees only audit items, the item is by ID
++      assertEquals(b.get(Q1, B1), Some(audit), n)
++      assertEquals(b.forQuery(Q1, 10), List(audit), n)
++      assertEquals(b.forQuery(a.evidenceId, 10).size, 1, n)
++      assertEquals(t.queryPartition(a.evidenceId, 10).size, 1, n)
++      // a query ID is not an evidence ID, so the two partitions are disjoint by prefix
++      assert(Q1.startsWith("sc-query:v1:") && a.evidenceId.startsWith("sc-evidence:v1:"))
++      // and the bundle write refuses a "query" ID in the evidence key space
++      intercept[MalformedItem](b.write(audit.copy(queryId = a.evidenceId)))
++      assertEquals(b.evidenceItem(a.evidenceId), Some(a), n)
++    }
++  }
++
++  test("the same evidence by another query, same content: Unchanged, first writer stays") {
++    both { (n, t, b) =>
++      val a = P10.evidence("Alpha.")
++      assertEquals(b.writeItems(Q1, B1, List(a)).written, 1, n)
++      val again = b.writeItems(Q2, B2, List(a))
++      assertEquals(
++        again.writes,
++        List(EvidenceItemWrite(a.evidenceId, EvidenceItemOutcome.Unchanged)),
++        n
++      )
++      assertEquals(again.unchanged, 1, n)
++      val rec = b.evidenceItemRecord(a.evidenceId).get
++      assertEquals(rec.firstQueryId, Q1, n)
++      assertEquals(rec.firstBundleId, B1, n)
++      assertEquals(t.queryPartition(a.evidenceId, 10).size, 1, n)
++    }
++  }
++
++  test("the same evidence ID with different provenance keeps the first and reports it, no throw") {
++    both { (n, _, b) =>
++      val first = P10.evidence("Alpha.", run = "run-a")
++      val other = P10.evidence("Alpha.", run = "run-b")
++      assertEquals(first.evidenceId, other.evidenceId, n)
++      assertNotEquals(first, other)
++      b.writeItems(Q1, B1, List(first))
++      val r = b.writeItems(Q2, B2, List(other, P10.evidence("Delta.")))
++      assertEquals(r.written, 1, n)
++      assertEquals(r.keptFirst.map(_.evidenceId), List(first.evidenceId), n)
++      r.keptFirst.head.outcome match {
++        case EvidenceItemOutcome.KeptFirst(existing, attempted) =>
++          assertEquals(existing, Hashing.sha256Hex(write(first).getBytes("UTF-8")), n)
++          assertEquals(attempted, Hashing.sha256Hex(write(other).getBytes("UTF-8")), n)
++        case o => fail(n + ": expected KeptFirst, got " + o)
++      }
++      assertEquals(b.evidenceItem(first.evidenceId), Some(first), n)
++    }
++  }
++
++  test("idempotent reload: the same items again change nothing") {
++    both { (n, t, b) =>
++      val items = List("one", "two", "three").map(P10.evidence(_))
++      assertEquals(b.writeItems(Q1, B1, items).written, 3, n)
++      val size = t.queryPartition(items.head.evidenceId, 10).size
++      val r = b.writeItems(Q1, B1, items)
++      assertEquals(r.written, 0, n)
++      assertEquals(r.unchanged, 3, n)
++      assertEquals(r.keptFirst, Nil, n)
++      assertEquals(t.queryPartition(items.head.evidenceId, 10).size, size, n)
++      // the same ID twice in one call: the second is Unchanged
++      val dup = b.writeItems(Q2, B2, List(P10.evidence("new"), P10.evidence("new")))
++      assertEquals(
++        dup.writes.map(_.outcome),
++        List(EvidenceItemOutcome.Written, EvidenceItemOutcome.Unchanged),
++        n
++      )
++    }
++  }
++
++  test("an invalid item fails the whole call with nothing written") {
++    both { (n, t, b) =>
++      val good = P10.evidence("Good.")
++      val badHash = P10.evidence("Bad.").copy(contentHash = Hashing.contentHash("other text"))
++      val badId = P10.evidence("Worse.").copy(evidenceId = good.evidenceId)
++      val e1 = intercept[MalformedItem](b.writeItems(Q1, B1, List(good, badHash)))
++      assert(e1.getMessage.contains("contentHash"), e1.getMessage)
++      assert(e1.getMessage.contains("items(1)") || e1.getMessage.contains("item 1"), e1.getMessage)
++      intercept[MalformedItem](b.writeItems(Q1, B1, List(good, badId)))
++      intercept[MalformedItem](b.writeItems(Q1, B1, List(good.copy(schemaVersion = 9))))
++      intercept[MalformedItem](b.writeItems("", B1, List(good)))
++      intercept[MalformedItem](b.writeItems(Q1, "", List(good)))
++      intercept[MalformedItem](b.writeItems(good.evidenceId, B1, List(good)))
++      assertEquals(b.evidenceItem(good.evidenceId), None, n)
++      assertEquals(t.queryPartition(good.evidenceId, 10), Nil, n)
++      assertEquals(b.writeItems(Q1, B1, Nil).writes, Nil, n)
++    }
++  }
++
++  test("an item over the 400 KB item limit fails typed, before anything is written") {
++    both { (n, t, b) =>
++      val small = P10.evidence("Small.")
++      val huge = P10.evidence("x" * (ItemLimits.MaxItemBytes.toInt + 10))
++      val e = intercept[ItemTooLarge](b.writeItems(Q1, B1, List(small, huge)))
++      assertEquals(e.limit, 400L * 1024L, n)
++      assert(e.bytes > e.limit, n)
++      assertEquals(e.key, huge.evidenceId, n)
++      assertEquals(t.queryPartition(small.evidenceId, 10), Nil, n)
++      // just under the limit is accepted
++      val big = P10.evidence("y" * (ItemLimits.MaxItemBytes.toInt - 4096))
++      assertEquals(b.writeItems(Q1, B1, List(big)).written, 1, n)
++      assertEquals(b.evidenceItem(big.evidenceId), Some(big), n)
++    }
++  }
++
++  test("reading: a malformed or unknown ID is None; the item is returned as written") {
++    both { (n, _, b) =>
++      assertEquals(b.evidenceItem("nope"), None, n)
++      assertEquals(b.evidenceItem(""), None, n)
++      assertEquals(b.evidenceItem(Q1), None, n)
++      assertEquals(
++        b.evidenceItem(
++          StableIds.evidenceId(
++            org.scholarchain.core.EvidenceType.Metric,
++            Hashing.contentHash("z"),
++            None,
++            None,
++            Nil
++          )
++        ),
++        None,
++        n
++      )
++      assertEquals(b.evidenceItemRecord("sc-evidence:v1:" + "0" * 64), None, n)
++    }
++  }
++
++  test(
++    "reading: a corrupt stored payload is a typed CorruptRecord, never a crash or a wrong item"
++  ) {
++    both { (n, t, b) =>
++      val a = P10.evidence("Alpha.")
++      val other = P10.evidence("Other.")
++      def put(id: String, json: String, sha: Option[String] = None): Unit =
++        t.put(
++          Map(
++            "query_id" -> Attr.S(id),
++            "bundle_id" -> Attr.S(EvidenceItemKeys.SortKey),
++            "sha256" -> Attr.S(sha.getOrElse(Hashing.sha256Hex(json.getBytes("UTF-8")))),
++            "created_at" -> Attr.S(Now.toString),
++            "bundle_json" -> Attr.S(json),
++            "first_query_id" -> Attr.S(Q1),
++            "first_bundle_id" -> Attr.S(B1)
++          )
++        )
++      put(a.evidenceId, "not json at all")
++      assertEquals(intercept[CorruptRecord](b.evidenceItem(a.evidenceId)).key, a.evidenceId, n)
++      // valid JSON of another item stored under this ID
++      put(a.evidenceId, write(other))
++      val e = intercept[CorruptRecord](b.evidenceItem(a.evidenceId))
++      assert(e.reasons.exists(_.contains("evidenceId")), e.reasons.toString)
++      // JSON that fails core validation
++      put(a.evidenceId, write(a.copy(text = "changed text")))
++      intercept[CorruptRecord](b.evidenceItem(a.evidenceId))
++      // a stored hash that is not the hash of the payload
++      put(a.evidenceId, write(a), Some("00" * 32))
++      intercept[CorruptRecord](b.evidenceItem(a.evidenceId))
++      // the message never repeats the payload
++      assert(!e.getMessage.contains("Other."), e.getMessage)
++      // a missing attribute is also corrupt, not a crash
++      t.put(
++        Map(
++          "query_id" -> Attr.S(other.evidenceId),
++          "bundle_id" -> Attr.S(EvidenceItemKeys.SortKey)
++        )
++      )
++      intercept[CorruptRecord](b.evidenceItem(other.evidenceId))
++    }
++  }
++
++  test("an EvidenceBundles written before Phase 10 still compiles and refuses the new calls") {
++    val old = new EvidenceBundles {
++      def write(b: BundleRecord): WriteOnceResult = WriteOnceResult.Written
++      def get(q: String, b: String): Option[BundleRecord] = None
++      def forQuery(q: String, l: Int): List[BundleRecord] = Nil
++    }
++    intercept[UnsupportedOperationException](old.writeItems(Q1, B1, Nil))
++    intercept[UnsupportedOperationException](old.evidenceItem("x"))
++  }
++
++  test("DynamoPorts.over passes the clock to the evidence port") {
++    val ports = DynamoPorts.over(
++      new InMemoryItemTable(TableSchemas.RunLedger, 25),
++      new InMemoryItemTable(TableSchemas.EntityLinkCache, 25),
++      new InMemoryItemTable(TableSchemas.QuerySession, 25),
++      new InMemoryItemTable(TableSchemas.EvidenceBundle, 25),
++      new InMemoryItemTable(TableSchemas.ArtifactRegistry, 25),
++      () => Now
++    )
++    val a = P10.evidence("Alpha.")
++    ports.evidenceBundles.writeItems(Q1, B1, List(a))
++    assertEquals(
++      ports.evidenceBundles.evidenceItemRecord(a.evidenceId).map(_.createdAt),
++      Some(Now.toString)
++    )
++  }
++
++  test("the item JSON is the core wire format: it parses back to the same item") {
++    val a: EvidenceItem = P10.evidence("Alpha.")
++    assertEquals(upickle.default.read[EvidenceItem](write(a)), a)
++  }
++}
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase10FailureSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10FailureSpec.scala
+new file mode 100644
+index 0000000..b9754f9
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10FailureSpec.scala
+@@ -0,0 +1,221 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.aws.{AwsClients, AwsErrors}
++import software.amazon.awssdk.core.exception.{
++  ApiCallAttemptTimeoutException,
++  ApiCallTimeoutException,
++  SdkClientException
++}
++import software.amazon.awssdk.services.neptunedata.model.TimeLimitExceededException
++
++import java.io.IOException
++import java.time.Duration
++
++/** Phase 10 wave 1 (S12, D-1, D-2): the failure classification the service uses, and the optional
++  * per-call timeout of the AWS clients. No AWS call is made: the clients are only constructed and
++  * their configuration read back.
++  */
++class Phase10FailureSpec extends munit.FunSuite {
++
++  private def aws(status: Int, code: String): Throwable = AwsTestErrors.service(status, code)
++
++  private val transient: List[(String, Throwable)] = List(
++    "throttling" -> aws(400, "ThrottlingException"),
++    "provisioned throughput" -> aws(400, "ProvisionedThroughputExceededException"),
++    "service unavailable" -> aws(503, "ServiceUnavailable"),
++    "internal error" -> aws(500, "InternalServerError"),
++    "slow down" -> aws(503, "SlowDown"),
++    "call timeout" -> ApiCallTimeoutException.create(3000L),
++    "attempt timeout" -> ApiCallAttemptTimeoutException.create(3000L),
++    "io" -> SdkClientException.builder().message("io").cause(new IOException("reset")).build()
++  )
++
++  private val permanent: List[(String, Throwable)] = List(
++    "validation" -> aws(400, "ValidationException"),
++    "access denied" -> aws(403, "AccessDeniedException"),
++    "not found" -> aws(404, "ResourceNotFoundException"),
++    "conditional check" -> aws(400, "ConditionalCheckFailedException"),
++    "client error without io" -> SdkClientException.builder().message("bad config").build(),
++    "malformed item" -> new MalformedItem("bad"),
++    "corrupt record" -> new CorruptRecord("k", List("r")),
++    "item too large" -> new ItemTooLarge("k", 500000L, 409600L),
++    "unsupported" -> new UnsupportedOperationException("no"),
++    "illegal state" -> new IllegalStateException("no"),
++    "null pointer" -> new NullPointerException("no")
++  )
++
++  test("transient: throttling, 5xx, call timeouts and IO errors") {
++    transient.foreach { case (n, t) => assert(StorageFailure.isTransient(t), n) }
++  }
++
++  test("not transient: validation, access, conditional, client-side and typed storage errors") {
++    permanent.foreach { case (n, t) => assert(!StorageFailure.isTransient(t), n) }
++  }
++
++  test("it is the classification the AWS adapters already use, not a second one") {
++    (transient ++ permanent).foreach { case (n, t) =>
++      val awsSide = t match {
++        case _: MalformedItem | _: CorruptRecord | _: ItemTooLarge => false
++        case _                                                     => AwsErrors.isTransient(t)
++      }
++      assertEquals(StorageFailure.isTransient(t), awsSide, n)
++    }
++  }
++
++  test("a GraphTimeout is never transient (P5), even though its cause is a call timeout") {
++    assert(!StorageFailure.isTransient(new GraphTimeout(10000L)))
++    assert(
++      !StorageFailure.isTransient(new GraphTimeout(10000L, ApiCallTimeoutException.create(1L)))
++    )
++    assert(
++      !StorageFailure.isTransient(
++        new RuntimeException(
++          "wrapped",
++          new GraphTimeout(10000L, ApiCallTimeoutException.create(1L))
++        )
++      )
++    )
++    // while an ordinary call timeout of a table or vector call is
++    assert(StorageFailure.isTransient(ApiCallTimeoutException.create(3000L)))
++  }
++
++  test("causes are followed; retries that ran out count as transient, with a transient cause") {
++    assert(
++      StorageFailure.isTransient(new RuntimeException("wrapped", aws(400, "ThrottlingException")))
++    )
++    assert(
++      !StorageFailure.isTransient(
++        new RuntimeException("wrapped", aws(403, "AccessDeniedException"))
++      )
++    )
++    assert(StorageFailure.isTransient(new RetriesExhausted(3, aws(503, "ServiceUnavailable"))))
++    assert(!StorageFailure.isTransient(new RetriesExhausted(3, new MalformedItem("x"))))
++    // a cause loop does not hang the classifier
++    val a = new RuntimeException("a")
++    val b = new RuntimeException("b", a)
++    a.initCause(b)
++    assert(!StorageFailure.isTransient(a))
++    assert(!StorageFailure.isTransient(null))
++  }
++
++  test("isTimeout: graph timeouts, SDK call timeouts and the service's own time limit") {
++    List[Throwable](
++      new GraphTimeout(10000L),
++      ApiCallTimeoutException.create(1L),
++      ApiCallAttemptTimeoutException.create(1L),
++      TimeLimitExceededException.builder().message("slow").build(),
++      new RuntimeException("w", ApiCallTimeoutException.create(1L))
++    ).foreach(t => assert(StorageFailure.isTimeout(t), t.toString))
++    List[Throwable](
++      aws(400, "ThrottlingException"),
++      aws(503, "ServiceUnavailable"),
++      new MalformedItem("x"),
++      new IOException("x")
++    ).foreach(t => assert(!StorageFailure.isTimeout(t), t.toString))
++  }
++
++  test("used as the RetryPolicy predicate: a transient error is retried, a GraphTimeout is not") {
++    val sleeper = new RecordingSleeper
++    val policy = TestRetry.policy(sleeper, maxAttempts = 3)
++    var calls = 0
++    val v = policy.run(StorageFailure.isTransient) {
++      calls += 1
++      if (calls < 3) throw aws(503, "ServiceUnavailable") else "ok"
++    }
++    assertEquals((v, calls), ("ok", 3))
++    calls = 0
++    intercept[GraphTimeout](policy.run(StorageFailure.isTransient) {
++      calls += 1
++      throw new GraphTimeout(10000L)
++    })
++    assertEquals(calls, 1)
++    calls = 0
++    intercept[RetriesExhausted](policy.run(StorageFailure.isTransient) {
++      calls += 1
++      throw aws(503, "ServiceUnavailable")
++    })
++    assertEquals(calls, 3)
++  }
++
++  // ------------------------------------------------------------------------- client timeouts
++
++  private val Region = "test-region-1"
++
++  test("by default the clients keep their configuration: no call timeout, SDK retries off") {
++    val d = AwsClients.dynamoDb(Region)
++    val v = AwsClients.s3Vectors(Region)
++    val s = AwsClients.s3(Region)
++    try
++      List(
++        d.serviceClientConfiguration().overrideConfiguration(),
++        v.serviceClientConfiguration().overrideConfiguration(),
++        s.serviceClientConfiguration().overrideConfiguration()
++      ).foreach { c =>
++        assert(!c.apiCallTimeout().isPresent)
++        assert(!c.apiCallAttemptTimeout().isPresent)
++        assertEquals(c.retryStrategy().get().maxAttempts(), 1)
++      }
++    finally { d.close(); v.close(); s.close() }
++  }
++
++  test("the call timeout reaches the DynamoDB client, as the call and the attempt timeout") {
++    val d = AwsClients.dynamoDb(Region, Some(3000L))
++    try {
++      val c = d.serviceClientConfiguration().overrideConfiguration()
++      assertEquals(c.apiCallTimeout().get(), Duration.ofMillis(3000))
++      assertEquals(c.apiCallAttemptTimeout().get(), Duration.ofMillis(3000))
++      assertEquals(c.retryStrategy().get().maxAttempts(), 1) // still one retry policy only
++    } finally d.close()
++  }
++
++  test("the call timeout reaches the S3 Vectors, S3 and Neptune data clients") {
++    val v = AwsClients.s3Vectors(Region, Some(5000L))
++    val s = AwsClients.s3(Region, Some(7000L))
++    val n = AwsClients.neptuneData(Region, "neptune.test.invalid", 8182, Some(9000L))
++    try {
++      assertEquals(
++        v.serviceClientConfiguration().overrideConfiguration().apiCallTimeout().get(),
++        Duration.ofMillis(5000)
++      )
++      assertEquals(
++        v.serviceClientConfiguration().overrideConfiguration().apiCallAttemptTimeout().get(),
++        Duration.ofMillis(5000)
++      )
++      assertEquals(
++        s.serviceClientConfiguration().overrideConfiguration().apiCallTimeout().get(),
++        Duration.ofMillis(7000)
++      )
++      assertEquals(
++        n.serviceClientConfiguration().overrideConfiguration().apiCallTimeout().get(),
++        Duration.ofMillis(9000)
++      )
++    } finally { v.close(); s.close(); n.close() }
++  }
++
++  test("the service passes services.downstream.* through to the clients") {
++    val cfg = TestConfig.cfg
++    val d = AwsClients.dynamoDb(Region, Some(cfg.services.downstream.tablesTimeoutMs.toLong))
++    val v = AwsClients.s3Vectors(Region, Some(cfg.services.downstream.vectorsTimeoutMs.toLong))
++    try {
++      assertEquals(
++        d.serviceClientConfiguration().overrideConfiguration().apiCallTimeout().get(),
++        Duration.ofMillis(cfg.services.downstream.tablesTimeoutMs.toLong)
++      )
++      assertEquals(
++        v.serviceClientConfiguration().overrideConfiguration().apiCallTimeout().get(),
++        Duration.ofMillis(cfg.services.downstream.vectorsTimeoutMs.toLong)
++      )
++    } finally { d.close(); v.close() }
++  }
++
++  test("a timeout of zero or less is refused at construction") {
++    List(0L, -1L).foreach { ms =>
++      intercept[IllegalArgumentException](AwsClients.dynamoDb(Region, Some(ms)))
++      intercept[IllegalArgumentException](AwsClients.s3Vectors(Region, Some(ms)))
++      intercept[IllegalArgumentException](AwsClients.s3(Region, Some(ms)))
++      intercept[IllegalArgumentException](
++        AwsClients.neptuneData(Region, "h.invalid", 8182, Some(ms))
++      )
++    }
++  }
++}
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase10Fixtures.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10Fixtures.scala
+new file mode 100644
+index 0000000..09f3c59
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10Fixtures.scala
+@@ -0,0 +1,83 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core._
++
++import java.time.Instant
++
++/** Deterministic records for the Phase 10 storage tests. Only well-formed IDs of the core formulas
++  * are used, so core's validators accept every record built here.
++  */
++object P10 {
++  val V: Int = SchemaVersions.Records
++  val Researcher: String = StableIds.researcherIdFromExternal("dblp", "homepages/s/JSmith")
++
++  def runId(tag: String): String = Hashing.hashedId("sc-run", List(tag))
++
++  def prov(run: String = "run-a", record: String = "conf/x/Y20"): Provenance =
++    Provenance(SourceType.Dblp, "dblp.test", record, runId(run), "policy-v1", V)
++
++  /** A valid evidence item. The ID is the content-addressed formula, so equal text gives an equal
++    * ID, and `run` changes only the provenance.
++    */
++  def evidence(text: String, run: String = "run-a"): EvidenceItem = {
++    val hash = Hashing.contentHash(text)
++    val subjects = List(Researcher)
++    EvidenceItem(
++      V,
++      StableIds.evidenceId(EvidenceType.Publication, hash, None, None, subjects),
++      EvidenceType.Publication,
++      subjects,
++      text,
++      hash,
++      None,
++      None,
++      None,
++      prov(run)
++    )
++  }
++
++  def queryId(n: Int): String = StableIds.newQueryId("nonce-" + n, 1000L + n)
++
++  val T0: Instant = Instant.parse("2026-11-22T10:00:00Z")
++
++  def queued(n: Int, at: Instant = T0): JobRecord =
++    JobRecord.queued(queryId(n), at, "req-" + n, "trace-" + n)
++
++  /** An abstaining answer with `text` as its message. It validates, and its size follows `text`. */
++  def answer(text: String): AnswerResponse = {
++    val bundleId = Hashing.hashedId("sc-bundle", List("bundle-1"))
++    val reason = AbstentionReason.InsufficientEvidence
++    AnswerResponse(
++      V,
++      StableIds.responseId(Nil, bundleId, text, Some(reason), Nil),
++      Nil,
++      bundleId,
++      Nil,
++      "metrics-v1",
++      runId("run-a"),
++      text,
++      None,
++      Nil,
++      Some(Abstention(V, reason, "there is not enough evidence", Nil, prov())),
++      prov()
++    )
++  }
++
++  def succeeded(job: JobRecord, text: String = "short answer", at: Instant = T0.plusSeconds(5)) =
++    JobRecord.succeeded(job, answer(text), at)
++
++  def failed(job: JobRecord, at: Instant = T0.plusSeconds(5)): JobRecord =
++    JobRecord.failed(job, JobError("INTERNAL_ERROR", "the job failed"), at)
++
++  val CallerA: String = Hashing.callerHash("caller-a")
++  val CallerB: String = Hashing.callerHash("caller-b")
++  val BodyHash: String = Hashing.contentHash("{\"question\":\"Who?\"}")
++
++  def idem(
++      n: Int,
++      key: String = "key-1",
++      caller: String = CallerA,
++      body: String = BodyHash,
++      at: Instant = T0
++  ): IdempotencyRecord = IdempotencyRecord.create(caller, key, body, queryId(n), 202, at)
++}
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase10GraphSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10GraphSpec.scala
+new file mode 100644
+index 0000000..1ede768
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10GraphSpec.scala
+@@ -0,0 +1,782 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.aws.NeptuneCypherExecutor
++import org.scholarchain.storage.fake.{
++  FakeGraphLoader,
++  FileGraph,
++  InMemoryGraph,
++  InMemoryObjectStore,
++  UriFileSource
++}
++import software.amazon.awssdk.core.exception.ApiCallTimeoutException
++import software.amazon.awssdk.services.neptunedata.NeptunedataClient
++import software.amazon.awssdk.services.neptunedata.model.{
++  ExecuteOpenCypherQueryRequest,
++  ExecuteOpenCypherQueryResponse
++}
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import scala.collection.mutable.ListBuffer
++import scala.jdk.CollectionConverters._
++
++/** Phase 10 wave 1 (S10, R-8): `GraphReader.node` and `neighborsPage`, on the hand-written
++  * [[ReadsFixture]] with an `AUTHORED` file that carries the edge years. The in-memory graph, the
++  * file-backed graph and the Cypher reader (over a stub executor) must give the same answers, and
++  * the expected values are written by hand from the fixture tables.
++  */
++class Phase10GraphSpec extends munit.FunSuite {
++
++  private val Windows = ReadsFixture.Windows
++  private val Run = ReadsFixture.Run
++  private val templates = new CypherTemplates(4, Windows)
++
++  /** AUTHORED edges au0..au6 with the work year, as the real export writes it. W4 has no year. */
++  private val authoredCsv: String =
++    "~id,~from,~to,~label,position:Int,year:Int,mentionCount:Long,resolved:Bool,runId:String\n" +
++      List(
++        List("au0", "R1", "W1", "AUTHORED", "0", "2023", "1", "true", Run),
++        List("au1", "R1", "W2", "AUTHORED", "1", "2024", "", "true", Run),
++        List("au2", "R1", "W3", "AUTHORED", "2", "2023", "2", "false", Run),
++        List("au3", "R1", "W4", "AUTHORED", "3", "", "", "", Run),
++        List("au4", "R2", "W1", "AUTHORED", "4", "2023", "1", "true", Run),
++        List("au5", "R2", "W2", "AUTHORED", "5", "2024", "1", "true", Run),
++        List("au6", "R2", "W5", "AUTHORED", "6", "2024", "1", "true", Run)
++      ).map(_.mkString(",")).mkString("", "\n", "\n")
++
++  private lazy val root: Path = {
++    val dir = ReadsFixture.write(Files.createTempDirectory("p10graph-"))
++    Files.write(
++      dir.resolve("export/neptune/edges/AUTHORED-00000.csv"),
++      authoredCsv.getBytes(StandardCharsets.UTF_8)
++    )
++    // an unresolved author is a Researcher vertex whose ID is a mention ID (as in the r4 graph)
++    Files.write(
++      dir.resolve("export/neptune/vertices/Researcher-00001.csv"),
++      ("~id,~label,displayName:String(single),resolved:Bool(single)\n" +
++        UnresolvedId + ",Researcher,Unresolved Person,false\n").getBytes(StandardCharsets.UTF_8)
++    )
++    dir
++  }
++
++  private val UnresolvedId: String = "sc-mention:v1:" + "ab" * 32
++
++  private lazy val mem: InMemoryGraph = {
++    val objects = new InMemoryObjectStore
++    val g = new InMemoryGraph(4, Windows, Some(10000L))
++    val loader = new FakeGraphLoader(g, objects, strictSingle = true)
++    List("vertices", "edges").foreach { d =>
++      Files
++        .list(root.resolve("export/neptune/" + d))
++        .iterator()
++        .asScala
++        .foreach(p =>
++          objects.putIfAbsent(
++            "b",
++            "p/export/neptune/" + d + "/" + p.getFileName,
++            Files.readAllBytes(p),
++            "t"
++          )
++        )
++    }
++    val v = loader.startLoad(
++      GraphLoadRequest(GraphLoadKind.Vertices, "s3://b/p/export/neptune/vertices/")
++    )
++    assertEquals(loader.status(v).state, GraphLoadState.Succeeded)
++    val e =
++      loader.startLoad(GraphLoadRequest(GraphLoadKind.Edges, "s3://b/p/export/neptune/edges/"))
++    assertEquals(loader.status(e).state, GraphLoadState.Succeeded)
++    g
++  }
++
++  private def openFile(
++      timeout: Option[Long] = None,
++      clock: () => Long = () => System.nanoTime()
++  ): FileGraph = {
++    val g = FileGraph.open(
++      Files.createTempDirectory("p10state-"),
++      4,
++      new UriFileSource(new InMemoryObjectStore),
++      Windows,
++      timeout,
++      clock
++    )
++    List("vertices", "edges").foreach { d =>
++      val kind = if (d == "vertices") GraphLoadKind.Vertices else GraphLoadKind.Edges
++      val id = g.loader.startLoad(
++        GraphLoadRequest(kind, root.resolve("export/neptune/" + d + "/").toUri.toString)
++      )
++      assertEquals(g.loader.status(id).state, GraphLoadState.Succeeded)
++    }
++    g
++  }
++
++  private lazy val fileGraph: FileGraph = openFile()
++  private lazy val stub = new GraphStubExecutor(mem, templates)
++  private lazy val cypher = new CypherGraphReader(stub, templates)
++
++  private def readers: List[(String, GraphReader)] =
++    List("in-memory" -> mem, "file" -> fileGraph.reader, "cypher" -> cypher)
++
++  private def each(body: (String, GraphReader) => Unit): Unit =
++    readers.foreach { case (n, r) => body(n, r) }
++
++  private def ids(p: NeighborPage): List[(String, String)] =
++    p.edges.map(e => e.edgeId -> e.neighborId)
++
++  // ------------------------------------------------------------------------- node
++
++  private val r1Keys: Set[String] = Set(
++    "displayName",
++    "resolved",
++    "mentionCount",
++    "hasResearcherRecord",
++    "publicationCount_all",
++    "distinctCoauthorCount_all",
++    "totalCoauthorOccurrences_all",
++    "averageCoauthorsPerPaper_all",
++    "maxCoauthorsOnOnePaper_all",
++    "weightedDegree_all",
++    "crossCommunityDegree_all",
++    "externalCommunitiesTouched_all",
++    "participationCoefficient_all",
++    "coreness_all",
++    "componentId_all",
++    "componentSize_all",
++    "communityId_all",
++    "communitySize_all",
++    "distinctCoauthorCount_2023",
++    "communityId_2023",
++    "communitySize_2023",
++    "componentId_2023",
++    "componentSize_2023"
++  )
++
++  test("node: a researcher has its label, ID and display and window properties only") {
++    each { (n, r) =>
++      val node = r.node("R1").getOrElse(fail(n + ": no node"))
++      assertEquals(node.id, "R1", n)
++      assertEquals(node.label, "Researcher", n)
++      assertEquals(node.properties.keySet, r1Keys, n)
++      assertEquals(node.properties("displayName"), "Wei Wang 0001", n)
++      assertEquals(node.properties("resolved"), "true", n)
++      assertEquals(node.properties("mentionCount"), "7", n)
++      assertEquals(node.properties("publicationCount_all"), "10", n)
++      assertEquals(node.properties("averageCoauthorsPerPaper_all"), "2.5", n)
++      assertEquals(node.properties("communityId_2023"), "com-1", n)
++    }
++  }
++
++  test("node: no internal load field, key, external ID or long text is ever returned") {
++    val forbidden = Set(
++      "nameKey",
++      "baseNameKey",
++      "externalIds",
++      "graphVersion",
++      "runId",
++      "sourceWorkIds",
++      "sourceDatasets",
++      "evidencePointer"
++    )
++    each { (n, r) =>
++      List("R1", "R2", "W1", "T1", "I1", "m-a", Run).foreach { id =>
++        val node = r.node(id).getOrElse(fail(n + ": no node " + id))
++        // the snapshot's own run and version fields are its display properties
++        if (node.label != "DatasetSnapshot")
++          assertEquals(node.properties.keySet.intersect(forbidden), Set(), n + " " + id)
++      }
++    }
++  }
++
++  test(
++    "node: a work, a topic, an institution, a mention and the snapshot (empty cells are absent)"
++  ) {
++    each { (n, r) =>
++      assertEquals(
++        r.node("W1"),
++        Some(
++          GraphNode(
++            "W1",
++            "Work",
++            Map(
++              "title" -> "Alpha, the \"first\"",
++              "year" -> "2023",
++              "teamSize" -> "3",
++              "venueId" -> "V1"
++            )
++          )
++        ),
++        n
++      )
++      assertEquals(
++        r.node("W5").map(_.properties),
++        Some(Map("title" -> "Epsilon", "year" -> "2024", "teamSize" -> "2")),
++        n
++      )
++      assertEquals(r.node("T1"), Some(GraphNode("T1", "Topic", Map("name" -> "Graph Theory"))), n)
++      assertEquals(
++        r.node("I3"),
++        Some(GraphNode("I3", "Institution", Map("name" -> "Other Lab"))),
++        n
++      )
++      assertEquals(
++        r.node("m-a"),
++        Some(
++          GraphNode("m-a", "AuthorMention", Map("matchPath" -> "name_orcid", "clusterSize" -> "2"))
++        ),
++        n
++      )
++      assertEquals(
++        r.node(Run).map(_.properties),
++        Some(
++          Map(
++            "datasetSnapshot" -> "dblp.reads",
++            "graphVersion" -> "spark-graph-v1",
++            "metricVersion" -> "spark-metrics-v1",
++            "exportVersion" -> "spark-exports-v1",
++            "runId" -> Run
++          )
++        ),
++        n
++      )
++    }
++  }
++
++  test("node: an unresolved author (a Researcher vertex with a mention-format ID) is found") {
++    each { (n, r) =>
++      assertEquals(
++        r.node(UnresolvedId),
++        Some(
++          GraphNode(
++            UnresolvedId,
++            "Researcher",
++            Map("displayName" -> "Unresolved Person", "resolved" -> "false")
++          )
++        ),
++        n
++      )
++    }
++  }
++
++  test("node: an unknown, empty or implausible ID is None, and a malformed ID is not an error") {
++    each { (n, r) =>
++      assertEquals(r.node("nope"), None, n)
++      assertEquals(r.node("r1"), None, n) // IDs are case sensitive
++      assertEquals(r.node(""), None, n)
++      assertEquals(r.node("x" * (CypherTemplates.MaxParamChars + 1)), None, n)
++      assertEquals(r.node("R1' OR 1=1 //"), None, n)
++    }
++  }
++
++  test("node: the Cypher reader sends no query for an implausible ID") {
++    val ex = new GraphStubExecutor(mem, templates)
++    val r = new CypherGraphReader(ex, templates)
++    assertEquals(r.node(""), None)
++    assertEquals(r.node("x" * 5000), None)
++    assertEquals(ex.sent.toList, Nil)
++    assertEquals(r.node("R1").map(_.id), Some("R1"))
++    assertEquals(ex.sent.size, 1)
++  }
++
++  test(
++    "node: the Cypher reader decodes numbers and booleans as stored text, and TextChunk is no node"
++  ) {
++    val rows = List(
++      Map[String, ujson.Value](
++        "nodeId" -> ujson.Str("R9"),
++        "labels" -> ujson.Arr(ujson.Str("Researcher")),
++        "displayName" -> ujson.Str("Nine"),
++        "resolved" -> ujson.Bool(true),
++        "mentionCount" -> ujson.Num(3),
++        "averageCoauthorsPerPaper_all" -> ujson.Num(2.5),
++        "nameKey" -> ujson.Str("nine"),
++        "title" -> ujson.Null
++      )
++    )
++    val one = new CypherGraphReader(_ => rows, templates)
++    assertEquals(
++      one.node("R9"),
++      Some(
++        GraphNode(
++          "R9",
++          "Researcher",
++          Map(
++            "displayName" -> "Nine",
++            "resolved" -> "true",
++            "mentionCount" -> "3",
++            "averageCoauthorsPerPaper_all" -> "2.5"
++          )
++        )
++      )
++    )
++    val chunk = new CypherGraphReader(
++      _ =>
++        List(
++          Map[String, ujson.Value](
++            "nodeId" -> ujson.Str("c1"),
++            "labels" -> ujson.Arr(ujson.Str("TextChunk"))
++          )
++        ),
++      templates
++    )
++    assertEquals(chunk.node("c1"), None)
++    val nolabel = new CypherGraphReader(
++      _ => List(Map[String, ujson.Value]("nodeId" -> ujson.Str("c1"))),
++      templates
++    )
++    assertEquals(nolabel.node("c1"), None)
++  }
++
++  // ------------------------------------------------------------------------- neighbours
++
++  test("neighbours: COAUTHORED_WITH of one window, ordered by edge ID, with the full edge") {
++    each { (n, r) =>
++      val p = r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 10)
++      assertEquals(
++        ids(p),
++        List("e1-r1r2-all" -> "R2", "e2-r3r1-all" -> "R3", "e3-r1r4-all" -> "R4"),
++        n
++      )
++      assertEquals(p.hasMore, false, n)
++      assertEquals(p.nextAfter, None, n)
++      assertEquals(p.nodeId, "R1", n)
++      assertEquals(p.window, "all", n)
++      assertEquals(p.edgeType, NeighborEdgeType.Coauthored, n)
++      assertEquals(p.edges.map(_.neighborLabel).distinct, List("Researcher"), n)
++      assertEquals(p.edges.flatMap(_.authored), Nil, n)
++      val e1 = p.edges.head.coauthor.getOrElse(fail(n + ": no edge"))
++      assertEquals(e1.jointPublicationCount, 3L, n)
++      assertEquals(e1.supportingWorkIds, List("W1", "W2", "W3"), n)
++      assertEquals(e1.window, "all", n)
++      // the other direction: R3 -> R1 is stored, R1 is the target
++      assertEquals(p.edges(1).coauthor.map(_.researcherA), Some("R3"), n)
++    }
++  }
++
++  test("neighbours: paging with a cursor, edges strictly after it, hasMore from the probe") {
++    each { (n, r) =>
++      val p1 = r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 2)
++      assertEquals(ids(p1), List("e1-r1r2-all" -> "R2", "e2-r3r1-all" -> "R3"), n)
++      assertEquals(p1.hasMore, true, n)
++      assertEquals(p1.nextAfter, Some("e2-r3r1-all"), n)
++      val p2 = r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", p1.nextAfter, 2)
++      assertEquals(ids(p2), List("e3-r1r4-all" -> "R4"), n)
++      assertEquals(p2.hasMore, false, n)
++      assertEquals(p2.afterEdgeId, Some("e2-r3r1-all"), n)
++      // an exact fit has no next page
++      val exact = r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 3)
++      assertEquals(exact.edges.size, 3, n)
++      assertEquals(exact.hasMore, false, n)
++      // a cursor that is not an edge ID of the node still means "strictly after"
++      val mid = r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", Some("e1-r1r2-all~"), 10)
++      assertEquals(ids(mid), List("e2-r3r1-all" -> "R3", "e3-r1r4-all" -> "R4"), n)
++      // past the end: an empty page, not an error
++      val end = r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", Some("zzz"), 10)
++      assertEquals(end.edges, Nil, n)
++      assertEquals(end.hasMore, false, n)
++    }
++  }
++
++  test("neighbours: the window selects the edges that carry it") {
++    each { (n, r) =>
++      assertEquals(
++        ids(r.neighborsPage("R1", NeighborEdgeType.Coauthored, "2023", None, 10)),
++        List("e6-r1r2-2023" -> "R2"),
++        n
++      )
++      assertEquals(
++        r.neighborsPage("R1", NeighborEdgeType.Coauthored, "2024", None, 10).edges,
++        Nil,
++        n
++      )
++      assertEquals(
++        ids(r.neighborsPage("R2", NeighborEdgeType.Coauthored, "all", None, 10)),
++        List("e1-r1r2-all" -> "R1", "e4-r2r3-all" -> "R3"),
++        n
++      )
++    }
++  }
++
++  test("neighbours: AUTHORED from a researcher lists works whose year is in the window") {
++    each { (n, r) =>
++      val all = r.neighborsPage("R1", NeighborEdgeType.Authored, "all", None, 10)
++      // W4 has no year: it is in no window, `all` included
++      assertEquals(ids(all), List("au0" -> "W1", "au1" -> "W2", "au2" -> "W3"), n)
++      assertEquals(all.edges.map(_.neighborLabel).distinct, List("Work"), n)
++      assertEquals(all.edges.flatMap(_.coauthor), Nil, n)
++      assertEquals(
++        all.edges.head.authored,
++        Some(AuthoredEdge(Some(0), Some(2023), Some(1L), Some(true))),
++        n
++      )
++      assertEquals(
++        all.edges(2).authored,
++        Some(AuthoredEdge(Some(2), Some(2023), Some(2L), Some(false))),
++        n
++      )
++      assertEquals(
++        ids(r.neighborsPage("R1", NeighborEdgeType.Authored, "2023", None, 10)),
++        List("au0" -> "W1", "au2" -> "W3"),
++        n
++      )
++      assertEquals(
++        ids(r.neighborsPage("R1", NeighborEdgeType.Authored, "2024", None, 10)),
++        List("au1" -> "W2"),
++        n
++      )
++    }
++  }
++
++  test("neighbours: AUTHORED into a work lists its researchers, paged") {
++    each { (n, r) =>
++      val p1 = r.neighborsPage("W1", NeighborEdgeType.Authored, "all", None, 1)
++      assertEquals(ids(p1), List("au0" -> "R1"), n)
++      assertEquals(p1.edges.head.neighborLabel, "Researcher", n)
++      assertEquals(p1.hasMore, true, n)
++      val p2 = r.neighborsPage("W1", NeighborEdgeType.Authored, "all", p1.nextAfter, 1)
++      assertEquals(ids(p2), List("au4" -> "R2"), n)
++      assertEquals(p2.hasMore, false, n)
++      assertEquals(
++        ids(r.neighborsPage("W2", NeighborEdgeType.Authored, "2023", None, 10)),
++        Nil,
++        n
++      )
++    }
++  }
++
++  test("neighbours: an unknown node, or a node without such edges, is an empty page") {
++    each { (n, r) =>
++      assertEquals(
++        r.neighborsPage("nope", NeighborEdgeType.Coauthored, "all", None, 5).edges,
++        Nil,
++        n
++      )
++      assertEquals(r.neighborsPage("nope", NeighborEdgeType.Authored, "all", None, 5).edges, Nil, n)
++      assertEquals(r.neighborsPage("T1", NeighborEdgeType.Coauthored, "all", None, 5).edges, Nil, n)
++      assertEquals(r.neighborsPage("R5", NeighborEdgeType.Authored, "all", None, 5).edges, Nil, n)
++    }
++  }
++
++  test("neighbours: bad window, limit and parameters are refused before any query") {
++    val ex = new GraphStubExecutor(mem, templates)
++    val c = new CypherGraphReader(ex, templates)
++    (readers.map(_._2) :+ c).foreach { r =>
++      intercept[MalformedItem](r.neighborsPage("R1", NeighborEdgeType.Coauthored, "1999", None, 5))
++      intercept[MalformedItem](r.neighborsPage("R1", NeighborEdgeType.Authored, "all) //", None, 5))
++      intercept[MalformedItem](r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 0))
++      intercept[MalformedItem](r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, -1))
++      intercept[MalformedItem](
++        r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, CypherTemplates.MaxLimit)
++      )
++      intercept[MalformedItem](r.neighborsPage("", NeighborEdgeType.Coauthored, "all", None, 5))
++      intercept[MalformedItem](
++        r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", Some(""), 5)
++      )
++      intercept[MalformedItem](
++        r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", Some("a" * 2000), 5)
++      )
++    }
++    assertEquals(ex.sent.toList, Nil)
++  }
++
++  test("the edge type is a closed set: only COAUTHORED_WITH and AUTHORED parse") {
++    assertEquals(NeighborEdgeType.parse("COAUTHORED_WITH"), Some(NeighborEdgeType.Coauthored))
++    assertEquals(NeighborEdgeType.parse("AUTHORED"), Some(NeighborEdgeType.Authored))
++    List("authored", "HAS_TOPIC", "AUTHORED ", "", "AFFILIATED_WITH", "*").foreach(s =>
++      assertEquals(NeighborEdgeType.parse(s), None, s)
++    )
++    assertEquals(NeighborEdgeType.all.map(_.wire), List("COAUTHORED_WITH", "AUTHORED"))
++  }
++
++  test("the in-memory graph, the file graph and the Cypher reader agree on every page") {
++    val windows = List("all", "2023", "2024")
++    val nodes = List("R1", "R2", "R3", "R4", "R5", "W1", "W2", "W3", "W4", "W5", "T1", "nope")
++    val afters = List(None, Some("au1"), Some("e2-r3r1-all"), Some("zzz"))
++    for {
++      node <- nodes
++      et <- NeighborEdgeType.all
++      w <- windows
++      a <- afters
++      limit <- List(1, 2, 50)
++    } {
++      val expected = mem.neighborsPage(node, et, w, a, limit)
++      assertEquals(
++        fileGraph.reader.neighborsPage(node, et, w, a, limit),
++        expected,
++        "file " + List(node, et.wire, w, a, limit)
++      )
++      assertEquals(
++        cypher.neighborsPage(node, et, w, a, limit),
++        expected,
++        "cypher " + List(node, et.wire, w, a, limit)
++      )
++    }
++    List("R1", "R2", "W1", "T1", "m-a", "I1", Run, "nope", UnresolvedId).foreach { id =>
++      assertEquals(fileGraph.reader.node(id), mem.node(id), id)
++      assertEquals(cypher.node(id), mem.node(id), id)
++    }
++  }
++
++  // ------------------------------------------------------------------------- templates
++
++  test("exact template texts and parameters of the node read and the neighbour pages") {
++    def p(kv: (String, ParamValue)*) = kv.toMap
++    def t(s: String) = ParamValue.Text(s)
++    def w(n: Long) = ParamValue.Whole(n)
++    val coCols =
++      "id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, " +
++        "e.jointPublicationCount AS jointPublicationCount, " +
++        "e.firstCollaborationYear AS firstCollaborationYear, " +
++        "e.lastCollaborationYear AS lastCollaborationYear, " +
++        "e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, " +
++        "e.evidencePointer AS evidencePointer"
++    val auCols =
++      "id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.position AS position, " +
++        "e.year AS year, e.mentionCount AS mentionCount, e.resolved AS resolved"
++
++    val out = templates.neighborsPageCoauthorOut("R1", "all", None, 6)
++    assertEquals(
++      out.text,
++      "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++        "WHERE id(x) = $nodeId AND e.window = $window AND id(e) > $afterEdgeId " +
++        "RETURN " + coCols + " ORDER BY edgeId LIMIT $limit"
++    )
++    assertEquals(
++      out.parameters,
++      p("nodeId" -> t("R1"), "window" -> t("all"), "afterEdgeId" -> t(""), "limit" -> w(6))
++    )
++    val in = templates.neighborsPageCoauthorIn("R1", "2023", Some("e1"), 6)
++    assertEquals(
++      in.text,
++      "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++        "WHERE id(y) = $nodeId AND e.window = $window AND id(e) > $afterEdgeId " +
++        "RETURN " + coCols + " ORDER BY edgeId LIMIT $limit"
++    )
++    assertEquals(
++      in.parameters,
++      p("nodeId" -> t("R1"), "window" -> t("2023"), "afterEdgeId" -> t("e1"), "limit" -> w(6))
++    )
++    val aOut = templates.neighborsPageAuthoredOut("R1", "2023", None, 3)
++    assertEquals(
++      aOut.text,
++      "MATCH (x:Researcher)-[e:AUTHORED]->(y:Work) " +
++        "WHERE id(x) = $nodeId AND e.year >= $startYear AND e.year <= $endYear " +
++        "AND id(e) > $afterEdgeId RETURN " + auCols + " ORDER BY edgeId LIMIT $limit"
++    )
++    assertEquals(
++      aOut.parameters,
++      p(
++        "nodeId" -> t("R1"),
++        "startYear" -> w(2023),
++        "endYear" -> w(2023),
++        "afterEdgeId" -> t(""),
++        "limit" -> w(3)
++      )
++    )
++    val aIn = templates.neighborsPageAuthoredIn("W1", "all", Some("au0"), 3)
++    assertEquals(
++      aIn.text,
++      "MATCH (x:Researcher)-[e:AUTHORED]->(y:Work) " +
++        "WHERE id(y) = $nodeId AND e.year >= $startYear AND e.year <= $endYear " +
++        "AND id(e) > $afterEdgeId RETURN " + auCols + " ORDER BY edgeId LIMIT $limit"
++    )
++    assertEquals(aIn.parameters("startYear"), w(1))
++    assertEquals(aIn.parameters("endYear"), w(9999))
++    assertEquals(aIn.parameters("afterEdgeId"), t("au0"))
++
++    val nodeQ = templates.node("R1")
++    assert(
++      nodeQ.text.startsWith(
++        "MATCH (n) WHERE id(n) = $nodeId RETURN id(n) AS nodeId, labels(n) AS labels, "
++      )
++    )
++    assert(nodeQ.text.endsWith(" LIMIT 1"))
++    assertEquals(nodeQ.parameters, p("nodeId" -> t("R1")))
++    List(
++      "n.displayName AS displayName",
++      "n.title AS title",
++      "n.name AS name",
++      "n.matchPath AS matchPath",
++      "n.publicationCount_2023 AS publicationCount_2023",
++      "n.componentId_all AS componentId_all",
++      "n.runId AS runId"
++    ).foreach(c => assert(nodeQ.text.contains(c), c))
++    // internal fields are not columns at all (graphVersion and runId are the snapshot's own)
++    List("nameKey", "baseNameKey", "externalIds", "sourceWorkIds", "sourceDatasets")
++      .foreach(c => assert(!nodeQ.text.contains("n." + c + " "), c))
++    // one text for every ID: the ID only ever travels as a parameter
++    assertEquals(templates.node("R2").text, nodeQ.text)
++  }
++
++  test(
++    "the new templates are in allTexts, are constant reads, and take caller values as parameters only"
++  ) {
++    val texts = templates.phase10Texts
++    assertEquals(texts.size, 5)
++    assert(texts.subsetOf(templates.allTexts))
++    assert(templates.phase9Texts.intersect(texts).isEmpty)
++    texts.foreach { t =>
++      assert(t.startsWith("MATCH "), t)
++      assert(t.contains("LIMIT"), t)
++      assert(!t.contains("'") && !t.contains("\""), "a literal in " + t)
++      assert(!t.contains("*"), "a variable-length pattern in " + t)
++      assert("-\\[".r.findAllIn(t).size <= 1, "more than one relationship in " + t)
++      CypherTemplates.WriteWords.foreach { w =>
++        assert(!("(?i)\\b" + w + "\\b").r.findFirstIn(t).isDefined, w + " in " + t)
++      }
++    }
++  }
++
++  private val hostile: List[String] = List(
++    "R1' OR 1=1 //",
++    "R1}) DETACH DELETE n //",
++    "x) MATCH (z) SET z.a = 1 //",
++    "\\\\ ' \" ` { } ( ) $ ; \u0000 \r\n",
++    "$nodeId $limit"
++  )
++
++  test("hostile caller values reach only the parameters of the new reads") {
++    val sent = ListBuffer.empty[OpenCypherQuery]
++    val reader = new CypherGraphReader(q => { sent += q; Nil }, templates)
++    def tryRead(f: => Any): Unit =
++      try { f; () }
++      catch { case _: MalformedItem => () }
++    hostile.foreach { v =>
++      tryRead(reader.node(v))
++      NeighborEdgeType.all.foreach { et =>
++        tryRead(reader.neighborsPage(v, et, "all", None, 5))
++        tryRead(reader.neighborsPage("R1", et, v, None, 5))
++        tryRead(reader.neighborsPage("R1", et, "all", Some(v), 5))
++        tryRead(reader.neighborsPage(v, et, "2023", Some(v), 5))
++      }
++    }
++    assert(sent.size >= 25, "too few queries were sent: " + sent.size)
++    sent.foreach { q =>
++      assert(templates.allTexts.contains(q.text), "text is not a template: " + q.text)
++      hostile.foreach(h => assert(!q.text.contains(h), h))
++    }
++    sent.foreach { q =>
++      val json = ujson.read(ParamsJson.write(q.parameters)).obj
++      q.parameters.foreach {
++        case (k, ParamValue.Text(s))      => assertEquals(json(k).str, s)
++        case (k, ParamValue.Whole(n))     => assertEquals(json(k).num.toLong, n)
++        case (k, ParamValue.TextList(vs)) => assertEquals(json(k).arr.map(_.str).toList, vs)
++      }
++    }
++    // a hostile value really did arrive as a parameter
++    assert(sent.exists(_.parameters.get("nodeId").contains(ParamValue.Text(hostile.head))))
++  }
++
++  test("the Cypher reader asks each direction for limit + 1 and merges by edge ID") {
++    val ex = new GraphStubExecutor(mem, templates)
++    val r = new CypherGraphReader(ex, templates)
++    r.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", Some("e0"), 2)
++    assertEquals(ex.sent.size, 2)
++    assertEquals(
++      ex.sent.map(_.text).toList,
++      List(
++        templates.neighborsPageCoauthorOut("R1", "all", Some("e0"), 3).text,
++        templates.neighborsPageCoauthorIn("R1", "all", Some("e0"), 3).text
++      )
++    )
++    ex.sent.foreach { q =>
++      assertEquals(q.parameters("limit"), ParamValue.Whole(3L))
++      assertEquals(q.parameters("afterEdgeId"), ParamValue.Text("e0"))
++    }
++    ex.sent.clear()
++    r.neighborsPage("W1", NeighborEdgeType.Authored, "2023", None, 4)
++    assertEquals(
++      ex.sent.map(_.text).toList,
++      List(
++        templates.neighborsPageAuthoredOut("W1", "2023", None, 5).text,
++        templates.neighborsPageAuthoredIn("W1", "2023", None, 5).text
++      )
++    )
++  }
++
++  // ------------------------------------------------------------------------- timeout
++
++  private final class StubNeptune(
++      onQuery: ExecuteOpenCypherQueryRequest => ExecuteOpenCypherQueryResponse
++  ) extends NeptunedataClient {
++    val requests: ListBuffer[ExecuteOpenCypherQueryRequest] = ListBuffer.empty
++    override def serviceName(): String = "neptune-db"
++    override def close(): Unit = ()
++    override def executeOpenCypherQuery(
++        r: ExecuteOpenCypherQueryRequest
++    ): ExecuteOpenCypherQueryResponse = {
++      requests += r
++      onQuery(r)
++    }
++  }
++
++  test("the new reads carry the graph timeout; a timeout is a typed GraphTimeout, never retried") {
++    var calls = 0
++    val client = new StubNeptune(_ => { calls += 1; throw ApiCallTimeoutException.create(10000L) })
++    val sleeper = new RecordingSleeper
++    val exec = new NeptuneCypherExecutor(client, TestRetry.policy(sleeper), 10000L)
++    val reader = new CypherGraphReader(exec, templates)
++    intercept[GraphTimeout](reader.node("R1"))
++    assertEquals(calls, 1)
++    val t = intercept[GraphTimeout](
++      reader.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 5)
++    )
++    assertEquals(t.timeoutMs, 10000L)
++    assertEquals(calls, 2) // one attempt, then the page read stops at the first timeout
++    assertEquals(sleeper.waits.toList, Nil)
++    val cfg = client.requests.head.overrideConfiguration().get()
++    assertEquals(cfg.apiCallTimeout().get(), java.time.Duration.ofMillis(10000))
++    assertEquals(client.requests.head.openCypherQuery(), templates.node("R1").text)
++  }
++
++  test("the file-backed graph times out the new reads as a typed error, then has a fresh budget") {
++    var now = 0L
++    var step = 0L
++    val g = openFile(Some(3L), () => { now += step; now })
++    step = 1000000L // 1 ms per CSV row; the budget is 3 ms
++    intercept[GraphTimeout](g.reader.node("R5")) // the 5th Researcher row
++    intercept[GraphTimeout](
++      g.reader.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 5)
++    )
++    step = 0L
++    assertEquals(g.reader.node("R5").map(_.label), Some("Researcher"))
++    assertEquals(
++      g.reader.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 5).edges.size,
++      3
++    )
++  }
++
++  test("the file-backed graph writes nothing when it answers the new reads") {
++    val g = openFile()
++    def listing(dir: Path): List[(String, Long)] = {
++      val s = Files.walk(dir)
++      try
++        s.iterator()
++          .asScala
++          .toList
++          .map(p =>
++            dir.relativize(p).toString -> (if (Files.isRegularFile(p)) Files.size(p) else -1L)
++          )
++          .sorted
++      finally s.close()
++    }
++    // the state directory is the graph's own; compare it around the reads
++    val state = Files.createTempDirectory("p10ro-")
++    val ro = FileGraph.open(state, 4, new UriFileSource(new InMemoryObjectStore), Windows)
++    ro.loader.startLoad(
++      GraphLoadRequest(
++        GraphLoadKind.Vertices,
++        root.resolve("export/neptune/vertices/").toUri.toString
++      )
++    )
++    ro.loader.startLoad(
++      GraphLoadRequest(GraphLoadKind.Edges, root.resolve("export/neptune/edges/").toUri.toString)
++    )
++    val before = listing(state)
++    ro.reader.node("R1")
++    ro.reader.neighborsPage("R1", NeighborEdgeType.Authored, "all", None, 5)
++    ro.reader.neighborsPage("R1", NeighborEdgeType.Coauthored, "all", None, 5)
++    assertEquals(listing(state), before)
++    assertEquals(g.reader.node("W1").map(_.id), Some("W1"))
++  }
++}
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase10JobsSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10JobsSpec.scala
+new file mode 100644
+index 0000000..a191d72
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase10JobsSpec.scala
+@@ -0,0 +1,402 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{Hashing, IdempotencyRecord, JobRecord, JobState, StableIds}
++import org.scholarchain.storage.fake.{FileItemTable, InMemoryItemTable}
++
++import java.nio.file.Files
++import java.time.{Duration, Instant}
++import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
++import java.util.concurrent.atomic.AtomicReference
++import upickle.default.write
++
++/** Phase 10 wave 1 (S3, S4, R-7): job and idempotency records through the `QuerySessions` port. */
++class Phase10JobsSpec extends munit.FunSuite {
++
++  private val JobTtl = 7200L
++  private val IdemTtl = 86400L
++  private val OtherBody = Hashing.contentHash("{\"question\":\"Another?\"}")
++
++  /** A movable clock, so expiry needs no sleeping. */
++  private final class Env(table: ItemTable) {
++    val now = new AtomicReference[Instant](P10.T0)
++    val sessions = new TableQuerySessions(table, () => now.get())
++    val jobs = new QueryJobs(sessions, JobTtl)
++    val idem = new IdempotencyClaims(sessions, IdemTtl)
++    def raw(id: String): Option[Items.Item] = table.get(Key(id))
++  }
++
++  private def memory(): (String, Env) =
++    "in-memory" -> new Env(new InMemoryItemTable(TableSchemas.QuerySession, 25))
++
++  private def file(): (String, Env) =
++    "file" -> new Env(
++      FileItemTable.open(TableSchemas.QuerySession, 25, Files.createTempDirectory("p10jobs-"))
++    )
++
++  private def both(body: (String, Env) => Unit): Unit =
++    List(memory(), file()).foreach { case (n, e) => body(n, e) }
++
++  // ------------------------------------------------------------------------- jobs
++
++  test("job: create is conditional, the payload is the core JSON, the TTL runs from createdAt") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      assertEquals(e.jobs.create(job), CreateResult.Created, n)
++      assertEquals(e.jobs.create(job.copy(stage = Some("other"))), CreateResult.AlreadyExists, n)
++      assertEquals(e.jobs.get(job.jobId), Some(job), n)
++      val item = e.raw(job.jobId).getOrElse(fail(n + ": absent"))
++      assertEquals(Items.str(item, "session_id"), Some(job.jobId), n)
++      assertEquals(Items.str(item, "payload"), Some(write(job)), n)
++      assertEquals(Items.num(item, "created_at"), Some(P10.T0.getEpochSecond), n)
++      assertEquals(Items.num(item, "expires_at"), Some(P10.T0.getEpochSecond + JobTtl), n)
++    }
++  }
++
++  test("job: update replaces; an unknown job is NotFound; createdAt and queryId cannot change") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      assertEquals(e.jobs.update(job), JobUpdateResult.NotFound, n)
++      e.jobs.create(job)
++      val running = JobRecord.running(job, Some("plan"), P10.T0.plusSeconds(1))
++      assertEquals(e.jobs.update(running), JobUpdateResult.Updated, n)
++      assertEquals(e.jobs.get(job.jobId), Some(running), n)
++      val later = JobRecord.running(running, Some("retrieve"), P10.T0.plusSeconds(2))
++      assertEquals(e.jobs.update(later), JobUpdateResult.Updated, n)
++      assertEquals(e.jobs.get(job.jobId).flatMap(_.stage), Some("retrieve"), n)
++      // the expiry is still from createdAt, not from the update
++      assertEquals(
++        Items.num(e.raw(job.jobId).get, "expires_at"),
++        Some(P10.T0.getEpochSecond + JobTtl),
++        n
++      )
++      intercept[MalformedItem](
++        e.jobs.update(later.copy(createdAt = P10.T0.plusSeconds(1).toString))
++      )
++      assertEquals(e.jobs.get(job.jobId), Some(later), n)
++    }
++  }
++
++  test("job: a finished job is never replaced by a different record") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      e.jobs.create(job)
++      val done = P10.succeeded(job)
++      assertEquals(e.jobs.update(done), JobUpdateResult.Updated, n)
++      // back to RUNNING or QUEUED, or on to FAILED: refused, the stored job is reported
++      List(
++        JobRecord.running(job, Some("late"), P10.T0.plusSeconds(9)),
++        job,
++        P10.failed(job, P10.T0.plusSeconds(9))
++      ).foreach(r =>
++        assertEquals(e.jobs.update(r), JobUpdateResult.TerminalKept(done), n + " " + r.state)
++      )
++      assertEquals(e.jobs.get(job.jobId), Some(done), n)
++      // the same record again is accepted (a retried final write)
++      assertEquals(e.jobs.update(done), JobUpdateResult.Updated, n)
++      // FAILED is final too
++      val j2 = P10.queued(2)
++      e.jobs.create(j2)
++      val f = P10.failed(j2)
++      e.jobs.update(f)
++      assertEquals(e.jobs.update(P10.succeeded(j2)), JobUpdateResult.TerminalKept(f), n)
++      assertEquals(e.jobs.get(j2.jobId).map(_.state), Some(JobState.Failed), n)
++    }
++  }
++
++  test("job: an invalid record is refused before any write") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      intercept[MalformedItem](e.jobs.create(job.copy(jobId = StableIds.jobId(P10.queryId(2)))))
++      intercept[MalformedItem](e.jobs.create(job.copy(state = JobState.Succeeded)))
++      intercept[MalformedItem](e.jobs.create(job.copy(requestId = "")))
++      assertEquals(e.jobs.get(job.jobId), None, n)
++      assertEquals(e.raw(job.jobId), None, n)
++      assertEquals(e.jobs.get(StableIds.jobId(P10.queryId(7))), None, n)
++    }
++  }
++
++  test("job: a result larger than the item limit fails typed on create and on update") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      e.jobs.create(job)
++      val huge = P10.succeeded(job, "z" * (ItemLimits.MaxItemBytes.toInt + 100))
++      val t = intercept[ItemTooLarge](e.jobs.update(huge))
++      assertEquals(t.key, job.jobId, n)
++      assertEquals(e.jobs.get(job.jobId), Some(job), n)
++      val j2 = P10.queued(2)
++      intercept[ItemTooLarge](
++        e.jobs.create(P10.succeeded(j2, "z" * (ItemLimits.MaxItemBytes.toInt + 100)))
++      )
++      assertEquals(e.jobs.get(j2.jobId), None, n)
++      // an answer of about 300 KB fits
++      val ok = P10.succeeded(job, "q" * 300000)
++      assertEquals(e.jobs.update(ok), JobUpdateResult.Updated, n)
++      assertEquals(e.jobs.get(job.jobId), Some(ok), n)
++    }
++  }
++
++  test("job: an expired job is gone for reads and updates") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      e.jobs.create(job)
++      e.now.set(P10.T0.plusSeconds(JobTtl - 1))
++      assertEquals(e.jobs.get(job.jobId), Some(job), n)
++      e.now.set(P10.T0.plusSeconds(JobTtl))
++      assertEquals(e.jobs.get(job.jobId), None, n)
++      assertEquals(e.jobs.lookup(job.jobId), RecordLookup.Absent, n)
++      assertEquals(
++        e.jobs.update(JobRecord.running(job, None, P10.T0.plusSeconds(1))),
++        JobUpdateResult.NotFound,
++        n
++      )
++    }
++  }
++
++  test("job: a corrupt payload is a typed error, by lookup and by get") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      val ts = P10.T0.getEpochSecond
++      def put(payload: String): Unit =
++        e.sessions.save(SessionRecord(job.jobId, ts, ts + JobTtl, payload))
++      put("{ not json")
++      assert(e.jobs.lookup(job.jobId).isInstanceOf[RecordLookup.Corrupt], n)
++      assertEquals(intercept[CorruptRecord](e.jobs.get(job.jobId)).key, job.jobId, n)
++      // a valid job of another ID under this key
++      put(write(P10.queued(2)))
++      val c = e.jobs.lookup(job.jobId)
++      assert(c.isInstanceOf[RecordLookup.Corrupt], n)
++      assert(c.asInstanceOf[RecordLookup.Corrupt].reasons.exists(_.contains("jobId")), n)
++      // JSON that fails core validation
++      put(write(job.copy(state = JobState.Succeeded)))
++      intercept[CorruptRecord](e.jobs.get(job.jobId))
++      // an update over a corrupt job is the same typed error, and writes nothing
++      intercept[CorruptRecord](e.jobs.update(JobRecord.running(job, None, P10.T0.plusSeconds(1))))
++      // a payload of another kind of record (an audit summary) is corrupt as a job
++      put("{\"queryId\":\"x\",\"auditVersion\":\"rag-audit@1\"}")
++      intercept[CorruptRecord](e.jobs.get(job.jobId))
++    }
++  }
++
++  test("namespacing: job, idempotency and audit-summary keys never collide with each other") {
++    both { (n, e) =>
++      val job = P10.queued(1)
++      val rec = P10.idem(1)
++      // the audit stage keys its summary by the query ID
++      val summary = "{\"summary\":true}"
++      e.sessions.save(
++        SessionRecord(job.queryId, P10.T0.getEpochSecond, P10.T0.getEpochSecond + 600, summary)
++      )
++      assertEquals(e.jobs.create(job), CreateResult.Created, n)
++      assertEquals(e.idem.claim(rec), ClaimResult.Claimed, n)
++      val keys = List(job.queryId, job.jobId, rec.recordKey)
++      assertEquals(keys.distinct.size, 3, n)
++      assert(job.queryId.startsWith("sc-query:v1:"), n)
++      assert(job.jobId.startsWith("sc-job:v1:"), n)
++      assert(rec.recordKey.startsWith("sc-idem:v1:"), n)
++      assertEquals(e.sessions.get(job.queryId).map(_.payloadJson), Some(summary), n)
++      assertEquals(e.jobs.get(job.jobId), Some(job), n)
++      assertEquals(e.idem.get(rec.recordKey), Some(rec), n)
++      // the three reads are scoped by prefix: a key of one kind is not found as another kind
++      assertEquals(e.jobs.get(job.queryId), None, n)
++      assertEquals(e.jobs.get(rec.recordKey), None, n)
++      assertEquals(e.idem.get(job.jobId), None, n)
++      assertEquals(e.idem.get(job.queryId), None, n)
++      // and the summary was not changed by the job writes
++      assertEquals(e.sessions.get(job.queryId).map(_.payloadJson), Some(summary), n)
++    }
++  }
++
++  test(
++    "TTL sources: the job uses rag.runtime.sessionTtlSeconds, the claim services.idempotency.ttlSeconds"
++  ) {
++    val table = new InMemoryItemTable(TableSchemas.QuerySession, 25)
++    val sessions = new TableQuerySessions(table, () => P10.T0)
++    // two different values, so each adapter can only get its own
++    val cfg = org.scholarchain.core.ConfigLoader.load(
++      TestConfig.env ++ Map(
++        "SCHOLARCHAIN_RAG_RUNTIME_SESSION_TTL_SECONDS" -> "1234",
++        "SCHOLARCHAIN_SERVICES_IDEMPOTENCY_TTL_SECONDS" -> "5678"
++      )
++    ) match {
++      case Right(c) => c
++      case Left(es) => fail(es.mkString("; "))
++    }
++    assertEquals(cfg.rag.runtime.sessionTtlSeconds, 1234L)
++    assertEquals(cfg.services.idempotency.ttlSeconds, 5678L)
++    val jobs = QueryJobs.fromConfig(sessions, cfg)
++    val idem = IdempotencyClaims.fromConfig(sessions, cfg)
++    val job = P10.queued(1)
++    val rec = P10.idem(1)
++    jobs.create(job)
++    idem.claim(rec)
++    assertEquals(
++      Items.num(table.get(Key(job.jobId)).get, "expires_at"),
++      Some(P10.T0.getEpochSecond + cfg.rag.runtime.sessionTtlSeconds)
++    )
++    assertEquals(
++      Items.num(table.get(Key(rec.recordKey)).get, "expires_at"),
++      Some(P10.T0.getEpochSecond + cfg.services.idempotency.ttlSeconds)
++    )
++    intercept[IllegalArgumentException](new QueryJobs(sessions, 0L))
++    intercept[IllegalArgumentException](new IdempotencyClaims(sessions, -1L))
++  }
++
++  // ------------------------------------------------------------------------- idempotency
++
++  test("claim: the first call claims, the second sees the first record") {
++    both { (n, e) =>
++      val first = P10.idem(1)
++      assertEquals(e.idem.claim(first), ClaimResult.Claimed, n)
++      assertEquals(e.idem.claim(first), ClaimResult.Existing(first), n)
++      // a second request with the same key and another query ID (and another body) sees the first
++      val second = P10.idem(2, body = OtherBody)
++      assertEquals(e.idem.claim(second), ClaimResult.Existing(first), n)
++      assert(IdempotencyRecord.sameBody(first, P10.BodyHash))
++      assert(!IdempotencyRecord.sameBody(first, OtherBody))
++      assertEquals(e.idem.get(first.recordKey), Some(first), n)
++      assertEquals(e.idem.get(second.queryId), None, n)
++      val item = e.raw(first.recordKey).get
++      assertEquals(Items.str(item, "payload"), Some(write(first)), n)
++      assertEquals(Items.num(item, "expires_at"), Some(P10.T0.getEpochSecond + IdemTtl), n)
++    }
++  }
++
++  test("claim: another caller or another key is another record") {
++    both { (n, e) =>
++      assertEquals(e.idem.claim(P10.idem(1)), ClaimResult.Claimed, n)
++      assertEquals(e.idem.claim(P10.idem(2, caller = P10.CallerB)), ClaimResult.Claimed, n)
++      assertEquals(e.idem.claim(P10.idem(3, key = "key-2")), ClaimResult.Claimed, n)
++    }
++  }
++
++  test("claim: an invalid record is refused, and no raw caller identity is stored") {
++    both { (n, e) =>
++      val rec = P10.idem(1)
++      intercept[MalformedItem](
++        e.idem.claim(rec.copy(recordKey = P10.idem(2, key = "key-2").recordKey))
++      )
++      intercept[MalformedItem](e.idem.claim(rec.copy(status = 500)))
++      intercept[MalformedItem](e.idem.claim(rec.copy(bodyHash = "nothash")))
++      assertEquals(e.raw(rec.recordKey), None, n)
++      e.idem.claim(rec)
++      val stored = Items.str(e.raw(rec.recordKey).get, "payload").get
++      assert(!stored.contains("caller-a"), n)
++      assert(stored.contains(P10.CallerA), n)
++    }
++  }
++
++  test("claim: a corrupt existing record is a typed error") {
++    both { (n, e) =>
++      val rec = P10.idem(1)
++      val ts = P10.T0.getEpochSecond
++      e.sessions.save(SessionRecord(rec.recordKey, ts, ts + IdemTtl, "garbage"))
++      assertEquals(intercept[CorruptRecord](e.idem.claim(rec)).key, rec.recordKey, n)
++      assert(e.idem.lookup(rec.recordKey).isInstanceOf[RecordLookup.Corrupt], n)
++      intercept[CorruptRecord](e.idem.get(rec.recordKey))
++      // the record of another key under this key
++      e.sessions.save(
++        SessionRecord(rec.recordKey, ts, ts + IdemTtl, write(P10.idem(2, key = "key-9")))
++      )
++      intercept[CorruptRecord](e.idem.claim(rec))
++    }
++  }
++
++  test("claim: N threads claim the same record, exactly one Claimed, all others see it") {
++    both { (n, e) =>
++      val rec = P10.idem(1)
++      val results = raceOf(24)(_ => e.idem.claim(rec))
++      assertEquals(results.count(_ == ClaimResult.Claimed), 1, n)
++      assertEquals(results.count(_ == ClaimResult.Existing(rec)), 23, n)
++      assertEquals(e.idem.get(rec.recordKey), Some(rec), n)
++    }
++  }
++
++  test("claim: N concurrent requests with the same key but their own query IDs make one claim") {
++    both { (n, e) =>
++      val recs = (1 to 24).map(i => P10.idem(i)).toVector
++      val results = raceOf(24)(i => e.idem.claim(recs(i)))
++      assertEquals(results.count(_ == ClaimResult.Claimed), 1, n)
++      val winnerIdx = results.indexOf(ClaimResult.Claimed)
++      val winner = recs(winnerIdx)
++      results.zipWithIndex.foreach { case (r, i) =>
++        if (i != winnerIdx) assertEquals(r, ClaimResult.Existing(winner), n + " " + i)
++      }
++      assertEquals(e.idem.get(winner.recordKey), Some(winner), n)
++    }
++  }
++
++  test("claim: a record that has expired but is not purged yet can be claimed again, once") {
++    both { (n, e) =>
++      val old = P10.idem(1)
++      assertEquals(e.idem.claim(old), ClaimResult.Claimed, n)
++      e.now.set(P10.T0.plusSeconds(IdemTtl - 1))
++      assertEquals(e.idem.claim(P10.idem(2, at = e.now.get())), ClaimResult.Existing(old), n)
++      e.now.set(P10.T0.plusSeconds(IdemTtl + 1))
++      assertEquals(e.idem.get(old.recordKey), None, n) // expired for reads, item still stored
++      assert(e.raw(old.recordKey).isDefined, n)
++      val fresh = P10.idem(3, at = e.now.get())
++      assertEquals(e.idem.claim(fresh), ClaimResult.Claimed, n)
++      assertEquals(e.idem.get(fresh.recordKey), Some(fresh), n)
++      assertEquals(
++        Items.num(e.raw(fresh.recordKey).get, "expires_at"),
++        Some(e.now.get().getEpochSecond + IdemTtl),
++        n
++      )
++      assertEquals(e.idem.claim(P10.idem(4, at = e.now.get())), ClaimResult.Existing(fresh), n)
++    }
++  }
++
++  test("claim: concurrent claims of an expired record make exactly one claim") {
++    both { (n, e) =>
++      assertEquals(e.idem.claim(P10.idem(1)), ClaimResult.Claimed, n)
++      e.now.set(P10.T0.plus(Duration.ofSeconds(IdemTtl + 10)))
++      val recs = (10 to 33).map(i => P10.idem(i, at = e.now.get())).toVector
++      val results = raceOf(24)(i => e.idem.claim(recs(i)))
++      assertEquals(results.count(_ == ClaimResult.Claimed), 1, n)
++      val winner = recs(results.indexOf(ClaimResult.Claimed))
++      results.foreach {
++        case ClaimResult.Claimed     => ()
++        case ClaimResult.Existing(r) => assertEquals(r, winner, n)
++      }
++    }
++  }
++
++  test("replaceIfExpired: only an expired item, only once, and never a live one") {
++    both { (n, e) =>
++      val ts = P10.T0.getEpochSecond
++      val s = SessionRecord("k1", ts, ts + 100, "{\"a\":1}")
++      assertEquals(e.sessions.replaceIfExpired(s), false, n) // absent
++      assertEquals(e.sessions.create(s), CreateResult.Created, n)
++      assertEquals(e.sessions.replaceIfExpired(s.copy(payloadJson = "{}")), false, n) // live
++      assertEquals(e.sessions.get("k1").map(_.payloadJson), Some("{\"a\":1}"), n)
++      e.now.set(P10.T0.plusSeconds(101))
++      val next = SessionRecord("k1", ts + 101, ts + 500, "{\"a\":2}")
++      assertEquals(e.sessions.replaceIfExpired(next), true, n)
++      assertEquals(e.sessions.replaceIfExpired(next.copy(payloadJson = "{\"a\":3}")), false, n)
++      assertEquals(e.sessions.get("k1"), Some(next), n)
++    }
++  }
++
++  // ------------------------------------------------------------------------- helpers
++
++  /** Runs `n` calls at the same moment on `n` threads and returns their results in thread order. */
++  private def raceOf[A](n: Int)(f: Int => A): Vector[A] = {
++    val pool = Executors.newFixedThreadPool(n)
++    try {
++      val ready = new CountDownLatch(n)
++      val go = new CountDownLatch(1)
++      val futures = (0 until n).map { i =>
++        pool.submit(new java.util.concurrent.Callable[A] {
++          def call(): A = {
++            ready.countDown()
++            go.await()
++            f(i)
++          }
++        })
++      }
++      assert(ready.await(10, TimeUnit.SECONDS), "threads did not start")
++      go.countDown()
++      futures.map(_.get(30, TimeUnit.SECONDS)).toVector
++    } finally pool.shutdownNow()
++  }
++}
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/R4Phase10Smoke.scala b/modules/storage/src/test/scala/org/scholarchain/storage/R4Phase10Smoke.scala
+new file mode 100644
+index 0000000..a81e958
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/R4Phase10Smoke.scala
+@@ -0,0 +1,98 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.fake.{FileGraph, InMemoryObjectStore, UriFileSource}
++
++import java.nio.file.{Path, Paths}
++
++/** Phase 10 wave 1 read-only smoke of `node` and `neighborsPage` on the r4 graph. Like [[R4Smoke]]
++  * it opens an existing fake directory (`w3-fake-r1`) through [[FileGraph]], loads nothing and
++  * writes nothing, and asks each new read once with its time. A test-scope tool, run by hand:
++  *
++  * {{{
++  * XDG_RUNTIME_DIR=/tmp/claude-1001/x sbt -J-Xmx9g "storage/Test/runMain
++  *   org.scholarchain.storage.R4Phase10Smoke <fake-dir>"
++  * }}}
++  *
++  * `sbt check` compiles it and never runs it.
++  */
++object R4Phase10Smoke {
++
++  private def timed[A](what: String)(body: => A): A = {
++    val t0 = System.nanoTime()
++    try {
++      val r = body
++      println(f"  [time] $what%-52s ${(System.nanoTime() - t0) / 1e6}%12.1f ms")
++      r
++    } catch {
++      case e: Throwable =>
++        println(f"  [time] $what%-52s ${(System.nanoTime() - t0) / 1e6}%12.1f ms  FAILED: $e")
++        throw e
++    }
++  }
++
++  def main(args: Array[String]): Unit = {
++    require(args.length == 1, "usage: R4Phase10Smoke <fake-dir>")
++    val dir: Path = Paths.get(args(0))
++    val cfg = TestConfig.cfg
++    val graph = FileGraph.open(
++      dir,
++      cfg.algorithms.bridge.maxPathLength,
++      new UriFileSource(new InMemoryObjectStore),
++      cfg.spark.windows
++    )
++    val r = graph.reader
++
++    val top = timed("topResearchers(C_r, all, 1)")(r.topResearchers("C_r", "all", 1))
++    val id = top.headOption.map(_.researcherId).getOrElse(sys.error("no ranked researcher"))
++    println("researcher: " + id + " (" + top.head.displayName + ")")
++
++    val node = timed("node(researcher)")(r.node(id))
++    println("  " + node.map(n => n.label + " " + n.properties.size + " properties"))
++    node.foreach(n => println("  keys: " + n.properties.keys.toList.sorted.mkString(", ")))
++    println(
++      "  internal fields present: " +
++        node.exists(
++          _.properties.keySet.exists(
++            Set("nameKey", "baseNameKey", "externalIds", "runId", "graphVersion")
++          )
++        )
++    )
++
++    val p1 = timed("neighborsPage(COAUTHORED_WITH, all, limit 5)")(
++      r.neighborsPage(id, NeighborEdgeType.Coauthored, "all", None, 5)
++    )
++    println("  edges: " + p1.edges.size + ", hasMore: " + p1.hasMore + ", next: " + p1.nextAfter)
++    p1.edges.foreach(e => println("  " + e.edgeId + " -> " + e.neighborId))
++    // the neighbours that are mention-format IDs are unresolved authors: Researcher vertices
++    p1.edges.find(_.neighborId.startsWith("sc-mention:")).foreach { e =>
++      val nb = timed("node(unresolved neighbour)")(r.node(e.neighborId))
++      println("  " + nb.map(n => n.label + " " + n.properties.get("displayName")))
++    }
++    val p2 = timed("neighborsPage(COAUTHORED_WITH, all, page 2)")(
++      r.neighborsPage(id, NeighborEdgeType.Coauthored, "all", p1.nextAfter, 5)
++    )
++    println("  edges: " + p2.edges.size + ", hasMore: " + p2.hasMore)
++    println(
++      "  pages disjoint and ordered: " +
++        (p1.edges ++ p2.edges).map(_.edgeId).sliding(2).forall {
++          case List(a, b) => a < b
++          case _          => true
++        }
++    )
++
++    val a1 = timed("neighborsPage(AUTHORED, all, limit 5)")(
++      r.neighborsPage(id, NeighborEdgeType.Authored, "all", None, 5)
++    )
++    println("  edges: " + a1.edges.size + ", hasMore: " + a1.hasMore)
++    a1.edges
++      .take(3)
++      .foreach(e => println("  " + e.edgeId + " -> " + e.neighborId + " " + e.authored))
++    a1.edges.headOption.foreach { e =>
++      val w = timed("node(work)")(r.node(e.neighborId))
++      println("  " + w.map(n => n.label + " " + n.properties))
++    }
++    timed("node(unknown)")(r.node("sc-researcher:v1:" + "0" * 64)).foreach(n =>
++      println("  UNEXPECTED " + n)
++    )
++  }
++}

@@ -1,0 +1,167 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.services.RepairRound1Spec[0m started
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM1a: the claim is stored, the job create fails; a retry with the same key gets a job[0m [90m16.602s[0m munit.FailException: modules/services/src/test/scala/org/scholarchain/services/RepairRound1Spec.scala:112 the job exists and completes: HTTP 404
+111:        "the job exists and completes: " + jobState(h, jobId)
+[7m112:      )[0m
+113:      assertEquals(flaky.jobsCreated.get(), 1)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$1$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m112[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m101[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM1b/c: the caller's own claim read back as Existing is Claimed: the job is started[0m [90m0.267s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/RepairRound1Spec.scala:126
+125:      val r = h.post("/v1/query", query(Q.ByYear), KeyHeader -> "own-claim")
+[7m126:      assertEquals(r.status, 200, r.text)[0m
+127:      assertEquals(r.header("Idempotent-Replayed"), None, "not a replay")
+{"queryId":"sc-query:v1:33aeb6f5aca6659c047ad2015e2b50131b5f27930fb1e3259cd99a0a61dcd8d2","jobId":"sc-job:v1:feae4fa10127dbaafa0941108bb4dbe008e6df58dd1c491649df03b4aff72484","state":"QUEUED","stage":null,"jobLink":"/v1/jobs/sc-job:v1:feae4fa10127dbaafa0941108bb4dbe008e6df58dd1c491649df03b4aff72484","resultLink":"/v1/jobs/sc-job:v1:feae4fa10127dbaafa0941108bb4dbe008e6df58dd1c491649df03b4aff72484/result"}
+[1m=> Obtained[0m
+202
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-200[0m
+[92m+202[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$2$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m126[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$2[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m123[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM1b: concurrent replayers after an orphaned claim create exactly one job[0m [90m0.496s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/RepairRound1Spec.scala:167
+166:        assertEquals(rs.map(_.json("jobId").str).distinct.size, 1)
+[7m167:        assertEquals(flaky.jobsCreated.get(), 1, "exactly one job was created")[0m
+168:        val jobId = rs.head.json("jobId").str
+exactly one job was created
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m167[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$3[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m146[0m[1m)[0m
+[33m==> i [0m[33morg.scholarchain.services.RepairRound1Spec[0m.[33mM1d: a claim that outlives its job: the replay recreates the job and it completes[0m[33m ignored[0m [90m0.0s[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM2: the AWS backends are wired with a single-attempt storage policy[0m [90m0.845s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/RepairRound1Spec.scala:228
+227:    val aws = new AwsBackends(cfg, Map.empty, SystemClock)
+[7m228:    assertEquals(aws.storageRetry.maxAttempts, 1)[0m
+229:    assertEquals(AwsBackends.storageRetry(cfg).maxAttempts, 1)
+values are not the same
+[1m=> Obtained[0m
+5
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+5[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$6[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m228[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM2: a storage adapter under the guard: attempts within services.retry.maxAttempts[0m [90m0.179s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/RepairRound1Spec.scala:256
+255:    }
+[7m256:    assertEquals(calls.get(), max, "a guarded read: at most services.retry.maxAttempts in all")[0m
+257:
+a guarded read: at most services.retry.maxAttempts in all
+[1m=> Obtained[0m
+10
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+10[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$7[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m256[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM3: an interrupted half-open trial releases the trial and counts as a failure[0m [90m0.002s[0m java.lang.InterruptedException: cancelled
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$8$$anonfun$4$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m289[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.DownstreamGuard.attempt[0m[1m([0m[1mResilience.scala[0m:[1m144[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.DownstreamGuard.call[0m[1m([0m[1mResilience.scala[0m:[1m137[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$8$$anonfun$4[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m289[0m[1m)[0m
+[90m    at [0m[90mmunit.Assertions.runIntercept[0m[90m([0m[90mAssertions.scala[0m:[90m223[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept[0m[90m([0m[90mAssertions.scala[0m:[90m206[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.intercept[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$8[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m290[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM3: a fatal error during the trial releases it too[0m [90m0.001s[0m java.lang.StackOverflowError: null
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$9$$anonfun$1$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m312[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.DownstreamGuard.attempt[0m[1m([0m[1mResilience.scala[0m:[1m144[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.DownstreamGuard.call[0m[1m([0m[1mResilience.scala[0m:[1m137[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$9$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m312[0m[1m)[0m
+[90m    at [0m[90mmunit.Assertions.runIntercept[0m[90m([0m[90mAssertions.scala[0m:[90m223[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept[0m[90m([0m[90mAssertions.scala[0m:[90m206[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.intercept[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$9[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m312[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM3: the model guard releases the trial when the call is interrupted[0m [90m0.001s[0m java.lang.InterruptedException: cancelled
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec$$anon$3.complete[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m333[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.GuardedLlm.complete[0m[1m([0m[1mResilience.scala[0m:[1m239[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$10$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m339[0m[1m)[0m
+[90m    at [0m[90mmunit.Assertions.runIntercept[0m[90m([0m[90mAssertions.scala[0m:[90m223[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept[0m[90m([0m[90mAssertions.scala[0m:[90m206[0m[90m)[0m
+[90m    at [0m[90mmunit.Assertions.intercept$[0m[90m([0m[90mAssertions.scala[0m:[90m20[0m[90m)[0m
+[90m    at [0m[90mmunit.FunSuite.intercept[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$10[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m339[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM4: a successful query carries no evidence-persistence field[0m [90m0.011s[0m java.lang.InterruptedException: null
+[90m    at [0m[90mjdk.internal.net.http.HttpClientImpl.send[0m[90m([0m[90mHttpClientImpl.java[0m:[90m876[0m[90m)[0m
+[90m    at [0m[90mjdk.internal.net.http.HttpClientFacade.send[0m[90m([0m[90mHttpClientFacade.java[0m:[90m133[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.send[0m[1m([0m[1mTestKit.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.post[0m[1m([0m[1mTestKit.scala[0m:[1m237[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$11$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m357[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$11[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m356[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM4: an audit write that fails: logged, counted, and shown on the sync response[0m [90m0.014s[0m java.lang.InterruptedException: null
+[90m    at [0m[90mjdk.internal.net.http.HttpClientImpl.send[0m[90m([0m[90mHttpClientImpl.java[0m:[90m876[0m[90m)[0m
+[90m    at [0m[90mjdk.internal.net.http.HttpClientFacade.send[0m[90m([0m[90mHttpClientFacade.java[0m:[90m133[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.send[0m[1m([0m[1mTestKit.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.post[0m[1m([0m[1mTestKit.scala[0m:[1m237[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$12$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m367[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$12[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m364[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM4: an evidence-item write that fails: logged, counted, and shown[0m [90m0.011s[0m java.lang.InterruptedException: null
+[90m    at [0m[90mjdk.internal.net.http.HttpClientImpl.send[0m[90m([0m[90mHttpClientImpl.java[0m:[90m876[0m[90m)[0m
+[90m    at [0m[90mjdk.internal.net.http.HttpClientFacade.send[0m[90m([0m[90mHttpClientFacade.java[0m:[90m133[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.send[0m[1m([0m[1mTestKit.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.post[0m[1m([0m[1mTestKit.scala[0m:[1m237[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$13$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m396[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$13[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m393[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mm4: one query-accepted line per accepted query carries the four IDs and no question[0m [90m0.01s[0m java.lang.InterruptedException: null
+[90m    at [0m[90mjdk.internal.net.http.HttpClientImpl.send[0m[90m([0m[90mHttpClientImpl.java[0m:[90m876[0m[90m)[0m
+[90m    at [0m[90mjdk.internal.net.http.HttpClientFacade.send[0m[90m([0m[90mHttpClientFacade.java[0m:[90m133[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.send[0m[1m([0m[1mTestKit.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.post[0m[1m([0m[1mTestKit.scala[0m:[1m237[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$14$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m410[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$14[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m409[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mm4: the job-failed line carries jobId, queryId, requestId and traceId[0m [90m0.011s[0m java.lang.InterruptedException: null
+[90m    at [0m[90mjdk.internal.net.http.HttpClientImpl.send[0m[90m([0m[90mHttpClientImpl.java[0m:[90m876[0m[90m)[0m
+[90m    at [0m[90mjdk.internal.net.http.HttpClientFacade.send[0m[90m([0m[90mHttpClientFacade.java[0m:[90m133[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.send[0m[1m([0m[1mTestKit.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.get[0m[1m([0m[1mTestKit.scala[0m:[1m229[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$15$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m425[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$15[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m424[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mm4: the job-write-failed line carries the four IDs[0m [90m0.012s[0m java.lang.InterruptedException: null
+[90m    at [0m[90mjdk.internal.net.http.HttpClientImpl.send[0m[90m([0m[90mHttpClientImpl.java[0m:[90m876[0m[90m)[0m
+[90m    at [0m[90mjdk.internal.net.http.HttpClientFacade.send[0m[90m([0m[90mHttpClientFacade.java[0m:[90m133[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.send[0m[1m([0m[1mTestKit.scala[0m:[1m224[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness.post[0m[1m([0m[1mTestKit.scala[0m:[1m237[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$16$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m445[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFaults[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m352[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$16[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m442[0m[1m)[0m
+[32morg.scholarchain.services.RepairRound1Spec[0m: finished [90m18.488s[0m
+Test run [36morg.scholarchain.services.RepairRound1Spec[0m finished: [91m14 failed[0m, [33m1 ignored[0m, 14 total [90m18.509s[0m
+[error] Failed: Total 14, Failed 14, Errors 0, Passed 0, Ignored 1
+[error] Failed tests:
+[error] 	org.scholarchain.services.RepairRound1Spec
+[error] (services / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 24 s, completed Nov 22, 2026, 3:15:25 PM

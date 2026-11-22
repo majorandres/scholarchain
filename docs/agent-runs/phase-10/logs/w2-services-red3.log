@@ -1,0 +1,35 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.services.JobsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.services.JobsSpec[0m.[91ma wall clock that steps backwards does not stop a job from finishing[0m [90m15.175s[0m munit.FailException: modules/services/src/test/scala/org/scholarchain/services/JobsSpec.scala:92
+91:        h.log.lines.filter(_.contains("job-")).mkString("\n")
+[7m92:      )[0m
+93:      val job = h.get("/v1/jobs/" + jobId).json
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"RUNNING","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"SUCCEEDED","error":"MalformedItem"}
+{"event":"job-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5","state":"SUCCEEDED","error":"MalformedItem"}
+{"event":"job-final-write-failed","jobId":"sc-job:v1:b6235a3f9140d1b6e0470e670defc8ee506c1009d67cf0edc17775370030c9f5"}
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.JobsSpec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mJobsSpec.scala[0m:[1m92[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.JobsSpec.$init$$$anonfun$3[0m[1m([0m[1mJobsSpec.scala[0m:[1m84[0m[1m)[0m
+[32morg.scholarchain.services.JobsSpec[0m: finished [90m17.382s[0m
+Test run [36morg.scholarchain.services.JobsSpec[0m finished: [91m1 failed[0m, 0 ignored, 4 total [90m17.405s[0m
+[error] Failed: Total 4, Failed 1, Errors 0, Passed 3
+[error] Failed tests:
+[error] 	org.scholarchain.services.JobsSpec
+[error] (services / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 25 s, completed Nov 22, 2026, 1:21:24 PM

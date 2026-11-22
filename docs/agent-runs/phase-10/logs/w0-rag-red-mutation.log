@@ -1,0 +1,562 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 7 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.ReadinessSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.ReadinessSpec[0m.[91mthe anthropic provider needs ANTHROPIC_API_KEY, and the semantic stage VOYAGE_API_KEY[0m [90m0.205s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ReadinessSpec.scala:109
+108:      )
+[7m109:    )[0m
+110:  }
+values are not the same
+[1m=> Obtained[0m
+Nil
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-List([0m
+[91m-  ReadinessProblem([0m
+[91m-    code = "ANTHROPIC_KEY_MISSING",[0m
+[91m-    subjects = List([0m
+[91m-      "ANTHROPIC_API_KEY"[0m
+[91m-    )[0m
+[91m-  ),[0m
+[91m-  ReadinessProblem([0m
+[91m-    code = "VOYAGE_KEY_MISSING",[0m
+[91m-    subjects = List([0m
+[91m-      "VOYAGE_API_KEY"[0m
+[91m-    )[0m
+[91m-  )[0m
+[91m-)[0m
+[92m+Nil[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ReadinessSpec.$init$$$anonfun$8[0m[1m([0m[1mReadinessSpec.scala[0m:[1m109[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ReadinessSpec[0m.[91meach key is reported on its own, and an empty value counts as missing[0m [90m0.003s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ReadinessSpec.scala:116
+115:      List("VOYAGE_KEY_MISSING")
+[7m116:    )[0m
+117:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+Nil
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-List([0m
+[91m-  "VOYAGE_KEY_MISSING"[0m
+[91m-)[0m
+[92m+Nil[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ReadinessSpec.$init$$$anonfun$9[0m[1m([0m[1mReadinessSpec.scala[0m:[1m116[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ReadinessSpec[0m.[91mthe bedrock provider needs no Anthropic key (the AWS role is the credential), only Voyage[0m [90m0.056s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ReadinessSpec.scala:148
+147:      List("VOYAGE_KEY_MISSING")
+[7m148:    )[0m
+149:  }
+values are not the same
+[1m=> Obtained[0m
+Nil
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-List([0m
+[91m-  "VOYAGE_KEY_MISSING"[0m
+[91m-)[0m
+[92m+Nil[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ReadinessSpec.$init$$$anonfun$11[0m[1m([0m[1mReadinessSpec.scala[0m:[1m148[0m[1m)[0m
+[32morg.scholarchain.rag.ReadinessSpec[0m: finished [90m0.418s[0m
+Test run [36morg.scholarchain.rag.ReadinessSpec[0m finished: [91m3 failed[0m, 0 ignored, 14 total [90m0.446s[0m
+Test run [36morg.scholarchain.rag.AuditGoldenSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.AuditGoldenSpec[0m.[91mgolden: an answered question (MAX_TEAM_SIZE) is the same bytes as the Phase 9 code wrote[0m [90m0.922s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala:67
+66:    val expected = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).stripSuffix("\n")
+[7m67:    assertEquals(actual, expected, name)[0m
+68:  }
+b06-answered
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:2360f6ab78c11109332810f5cec85cc6034fce8d0bb660d57ce7291789f5b72b","createdAt":"2026-11-21T12:00:00Z","questionSha256":"57087f2d38a04d9c54551163f1b4d9a418ca6ee9a4d1e5ce7da875a36454bb24","questionChars":52,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:f533d713e09d021280e756f268cf034591eb3200aa193c9feee47b2ed3a31e42","operation":"MAX_TEAM_SIZE","templateId":"graph.largestTeams","parameters":{"name.0":"Alice Archer","windows":"all","limit":"2"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":["dblp:homepages/r/R01"],"nameResolution":[{"researcherId":"dblp:homepages/r/R01","resolved":true,"unresolvedNameMatches":0,"unresolvedResearchers":0,"skippedHints":[]}],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:31cca6c44af8e57648c0535a46a64f43959455148384a38fa3b1d78722b9ece2","evidence":[{"evidenceId":"sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365","evidenceType":"IDENTITY","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:eed8755beea3d1fe731c0f2cec57003f94be26e4e6ce0683d2728e345b3f0675","s3Pointer":null,"window":null},{"evidenceId":"sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W01"],"contentHash":"sha256:e7ed5cacc6a92fb3c607096a97560579a8b41f021f4b230af926c53ace3df62f","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W02"],"contentHash":"sha256:fc478627df18a01d987598821b16cad032878fce4ade290296d147a529f7d4c3","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39","evidenceType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:2bcb6a9ef9ec15046445cd1aeab3e38997baa9fc8b4eae2fb5f8835091a49e2b","s3Pointer":null,"window":{"startYear":1,"endYear":9999}}],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"},{"stage":"synthesis","attempt":0,"inputTokens":2500,"outputTokens":400,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":3200,"output":520,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3,"retrieve":3,"semantic":3,"evidence":3,"synthesis":9,"verify":3},"semantic":{"skipped":"the question could not be embedded (permanent embedding failure, 1 attempt(s): no recorded query vector for this question)","entries":[]},"verification":[{"claimId":"sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45","claimType":"IDENTITY","statedClaimType":"IDENTITY","status":"VERIFIED","reason":"identity-in-evidence","evidenceIds":["sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"]},{"claimId":"sc-claim:v1:1651c16fcd9f4665a9a192c37db2ea285902ffff0a2d0246aca97884f58313c0","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261"]},{"claimId":"sc-claim:v1:641c142c59e073f0d6376ccb5d7c52822ec09754a03331e315e9ae46dbe5b2eb","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e"]},{"claimId":"sc-claim:v1:748986539b4c5693734241f64007ec12bdefbc4fb9a58cbd98326f3585d7c5f4","claimType":"METRIC","statedClaimType":"METRIC","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39"]}],"answerStatus":"VERIFIED","abstention":null,"responseId":"sc-response:v1:0828e7512eeac00cf18a93c82173b80966459cf9823654bce91286348de14c7d","answerSha256":"fa62f84b17d736707c7bccb11e00a03afbbf59cc274e07f68b6efddba6411806"}[0m
+[92m+{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:2360f6ab78c11109332810f5cec85cc6034fce8d0bb660d57ce7291789f5b72b","createdAt":"2026-11-21T12:00:00Z","questionSha256":"57087f2d38a04d9c54551163f1b4d9a418ca6ee9a4d1e5ce7da875a36454bb24","questionChars":52,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:f533d713e09d021280e756f268cf034591eb3200aa193c9feee47b2ed3a31e42","operation":"MAX_TEAM_SIZE","templateId":"graph.largestTeams","parameters":{"name.0":"Alice Archer","windows":"all","limit":"2"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":["dblp:homepages/r/R01"],"nameResolution":[{"researcherId":"dblp:homepages/r/R01","resolved":true,"unresolvedNameMatches":0,"unresolvedResearchers":0,"skippedHints":[]}],"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:31cca6c44af8e57648c0535a46a64f43959455148384a38fa3b1d78722b9ece2","evidence":[{"evidenceId":"sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365","evidenceType":"IDENTITY","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:eed8755beea3d1fe731c0f2cec57003f94be26e4e6ce0683d2728e345b3f0675","s3Pointer":null,"window":null},{"evidenceId":"sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W01"],"contentHash":"sha256:e7ed5cacc6a92fb3c607096a97560579a8b41f021f4b230af926c53ace3df62f","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W02"],"contentHash":"sha256:fc478627df18a01d987598821b16cad032878fce4ade290296d147a529f7d4c3","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39","evidenceType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:2bcb6a9ef9ec15046445cd1aeab3e38997baa9fc8b4eae2fb5f8835091a49e2b","s3Pointer":null,"window":{"startYear":1,"endYear":9999}}],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"},{"stage":"synthesis","attempt":0,"inputTokens":2500,"outputTokens":400,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":3200,"output":520,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3,"retrieve":3,"semantic":3,"evidence":3,"synthesis":9,"verify":3},"semantic":{"skipped":"the question could not be embedded (permanent embedding failure, 1 attempt(s): no recorded query vector for this question)","entries":[]},"verification":[{"claimId":"sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45","claimType":"IDENTITY","statedClaimType":"IDENTITY","status":"VERIFIED","reason":"identity-in-evidence","evidenceIds":["sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"]},{"claimId":"sc-claim:v1:1651c16fcd9f4665a9a192c37db2ea285902ffff0a2d0246aca97884f58313c0","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261"]},{"claimId":"sc-claim:v1:641c142c59e073f0d6376ccb5d7c52822ec09754a03331e315e9ae46dbe5b2eb","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e"]},{"claimId":"sc-claim:v1:748986539b4c5693734241f64007ec12bdefbc4fb9a58cbd98326f3585d7c5f4","claimType":"METRIC","statedClaimType":"METRIC","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39"]}],"answerStatus":"VERIFIED","abstention":null,"responseId":"sc-response:v1:0828e7512eeac00cf18a93c82173b80966459cf9823654bce91286348de14c7d","answerSha256":"fa62f84b17d736707c7bccb11e00a03afbbf59cc274e07f68b6efddba6411806"}[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.golden[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m67[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.$init$$$anonfun$2[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m71[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditGoldenSpec[0m.[91mgolden: an answer with a removed UNSUPPORTED claim is the same bytes[0m [90m0.019s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala:67
+66:    val expected = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).stripSuffix("\n")
+[7m67:    assertEquals(actual, expected, name)[0m
+68:  }
+b06-unsupported
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:2360f6ab78c11109332810f5cec85cc6034fce8d0bb660d57ce7291789f5b72b","createdAt":"2026-11-21T12:00:00Z","questionSha256":"57087f2d38a04d9c54551163f1b4d9a418ca6ee9a4d1e5ce7da875a36454bb24","questionChars":52,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:f533d713e09d021280e756f268cf034591eb3200aa193c9feee47b2ed3a31e42","operation":"MAX_TEAM_SIZE","templateId":"graph.largestTeams","parameters":{"name.0":"Alice Archer","windows":"all","limit":"2"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":["dblp:homepages/r/R01"],"nameResolution":[{"researcherId":"dblp:homepages/r/R01","resolved":true,"unresolvedNameMatches":0,"unresolvedResearchers":0,"skippedHints":[]}],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:31cca6c44af8e57648c0535a46a64f43959455148384a38fa3b1d78722b9ece2","evidence":[{"evidenceId":"sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365","evidenceType":"IDENTITY","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:eed8755beea3d1fe731c0f2cec57003f94be26e4e6ce0683d2728e345b3f0675","s3Pointer":null,"window":null},{"evidenceId":"sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W01"],"contentHash":"sha256:e7ed5cacc6a92fb3c607096a97560579a8b41f021f4b230af926c53ace3df62f","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W02"],"contentHash":"sha256:fc478627df18a01d987598821b16cad032878fce4ade290296d147a529f7d4c3","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39","evidenceType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:2bcb6a9ef9ec15046445cd1aeab3e38997baa9fc8b4eae2fb5f8835091a49e2b","s3Pointer":null,"window":{"startYear":1,"endYear":9999}}],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"},{"stage":"synthesis","attempt":0,"inputTokens":2500,"outputTokens":400,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":3200,"output":520,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3,"retrieve":3,"semantic":3,"evidence":3,"synthesis":9,"verify":3},"semantic":{"skipped":"the question could not be embedded (permanent embedding failure, 1 attempt(s): no recorded query vector for this question)","entries":[]},"verification":[{"claimId":"sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45","claimType":"IDENTITY","statedClaimType":"IDENTITY","status":"VERIFIED","reason":"identity-in-evidence","evidenceIds":["sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"]},{"claimId":"sc-claim:v1:1651c16fcd9f4665a9a192c37db2ea285902ffff0a2d0246aca97884f58313c0","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261"]},{"claimId":"sc-claim:v1:641c142c59e073f0d6376ccb5d7c52822ec09754a03331e315e9ae46dbe5b2eb","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e"]},{"claimId":"sc-claim:v1:748986539b4c5693734241f64007ec12bdefbc4fb9a58cbd98326f3585d7c5f4","claimType":"METRIC","statedClaimType":"METRIC","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39"]},{"claimId":"sc-claim:v1:31d42e66c419c000031e89d4137e9bbb186f6e8ca5d2115bb5d585e1e0c11351","claimType":"DESCRIPTIVE","statedClaimType":"DESCRIPTIVE","status":"UNSUPPORTED","reason":"unknown-evidence-id","evidenceIds":["sc-evidence:v1:efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"]}],"answerStatus":"VERIFIED","abstention":null,"responseId":"sc-response:v1:b8a0e5c4f20043e35274d7e2de1d60813951a2f584562e50bffae193976c4c77","answerSha256":"3cc6b24f482415ed5f4966889faaaef31f28d1ac1a42909ebbbe727f42cddaed"}[0m
+[92m+{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:2360f6ab78c11109332810f5cec85cc6034fce8d0bb660d57ce7291789f5b72b","createdAt":"2026-11-21T12:00:00Z","questionSha256":"57087f2d38a04d9c54551163f1b4d9a418ca6ee9a4d1e5ce7da875a36454bb24","questionChars":52,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:f533d713e09d021280e756f268cf034591eb3200aa193c9feee47b2ed3a31e42","operation":"MAX_TEAM_SIZE","templateId":"graph.largestTeams","parameters":{"name.0":"Alice Archer","windows":"all","limit":"2"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":["dblp:homepages/r/R01"],"nameResolution":[{"researcherId":"dblp:homepages/r/R01","resolved":true,"unresolvedNameMatches":0,"unresolvedResearchers":0,"skippedHints":[]}],"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:31cca6c44af8e57648c0535a46a64f43959455148384a38fa3b1d78722b9ece2","evidence":[{"evidenceId":"sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365","evidenceType":"IDENTITY","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:eed8755beea3d1fe731c0f2cec57003f94be26e4e6ce0683d2728e345b3f0675","s3Pointer":null,"window":null},{"evidenceId":"sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W01"],"contentHash":"sha256:e7ed5cacc6a92fb3c607096a97560579a8b41f021f4b230af926c53ace3df62f","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e","evidenceType":"PUBLICATION","subjectIds":["dblp:homepages/r/R01","dblp:conf/t/W02"],"contentHash":"sha256:fc478627df18a01d987598821b16cad032878fce4ade290296d147a529f7d4c3","s3Pointer":null,"window":{"startYear":1,"endYear":9999}},{"evidenceId":"sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39","evidenceType":"METRIC","subjectIds":["dblp:homepages/r/R01"],"contentHash":"sha256:2bcb6a9ef9ec15046445cd1aeab3e38997baa9fc8b4eae2fb5f8835091a49e2b","s3Pointer":null,"window":{"startYear":1,"endYear":9999}}],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"},{"stage":"synthesis","attempt":0,"inputTokens":2500,"outputTokens":400,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":3200,"output":520,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3,"retrieve":3,"semantic":3,"evidence":3,"synthesis":9,"verify":3},"semantic":{"skipped":"the question could not be embedded (permanent embedding failure, 1 attempt(s): no recorded query vector for this question)","entries":[]},"verification":[{"claimId":"sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45","claimType":"IDENTITY","statedClaimType":"IDENTITY","status":"VERIFIED","reason":"identity-in-evidence","evidenceIds":["sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"]},{"claimId":"sc-claim:v1:1651c16fcd9f4665a9a192c37db2ea285902ffff0a2d0246aca97884f58313c0","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:6f561044322e67a744094141e026e417ab18015f434c3bb0316cbb0da4f04261"]},{"claimId":"sc-claim:v1:641c142c59e073f0d6376ccb5d7c52822ec09754a03331e315e9ae46dbe5b2eb","claimType":"TEAM_SIZE","statedClaimType":"TEAM_SIZE","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:5f2ddf89286e9988bafd0bfb20ecaab8792921c8495aa7dbc977294266c56e9e"]},{"claimId":"sc-claim:v1:748986539b4c5693734241f64007ec12bdefbc4fb9a58cbd98326f3585d7c5f4","claimType":"METRIC","statedClaimType":"METRIC","status":"VERIFIED","reason":"value-equals-record","evidenceIds":["sc-evidence:v1:9c811ecb2b19b444b46e0442042f74169c6674949f237913da37b2a138b4ce39"]},{"claimId":"sc-claim:v1:31d42e66c419c000031e89d4137e9bbb186f6e8ca5d2115bb5d585e1e0c11351","claimType":"DESCRIPTIVE","statedClaimType":"DESCRIPTIVE","status":"UNSUPPORTED","reason":"unknown-evidence-id","evidenceIds":["sc-evidence:v1:efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"]}],"answerStatus":"VERIFIED","abstention":null,"responseId":"sc-response:v1:b8a0e5c4f20043e35274d7e2de1d60813951a2f584562e50bffae193976c4c77","answerSha256":"3cc6b24f482415ed5f4966889faaaef31f28d1ac1a42909ebbbe727f42cddaed"}[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.golden[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m67[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.$init$$$anonfun$3[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m75[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditGoldenSpec[0m.[91mgolden: an AMBIGUOUS_RESEARCHER abstention is the same bytes[0m [90m0.047s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala:67
+66:    val expected = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).stripSuffix("\n")
+[7m67:    assertEquals(actual, expected, name)[0m
+68:  }
+b40-ambiguous
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:29901e642e2a1668084fe556e3f9c44a509cd05e00c9b9bea4e276c2fe27f824","createdAt":"2026-11-21T12:00:00Z","questionSha256":"3779e6888129fdafeedb4a887092d7ca88840f80717ceeb138a56f5de2a9e785","questionChars":32,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:a9122310ee18ae0b1d30c8893aced40d0de7f4b93b43f6caac21858bc65426fb","operation":"DIRECT_COAUTHORS","templateId":"graph.strongestCoauthors","parameters":{"name.0":"Wei Wang","windows":"all","limit":"5"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":[],"nameResolution":[],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:cc6ba4779c93a3ea92437e1c84ab657733ab2e469cde99a716c042cf0c881d58","evidence":[],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":700,"output":120,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3},"semantic":{"skipped":null,"entries":[]},"verification":[],"answerStatus":null,"abstention":{"reason":"AMBIGUOUS_RESEARCHER","candidates":2},"responseId":"sc-response:v1:4dbf7e20d3a304a7986f61c2dbd7fb6c7604dacf6e977afb418930d50246d083","answerSha256":"e5511a7875b6c6d2a2b0f64e7c17000a1340d0ae207b6cce27bfa83838d1fdb8"}[0m
+[92m+{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:29901e642e2a1668084fe556e3f9c44a509cd05e00c9b9bea4e276c2fe27f824","createdAt":"2026-11-21T12:00:00Z","questionSha256":"3779e6888129fdafeedb4a887092d7ca88840f80717ceeb138a56f5de2a9e785","questionChars":32,"plans":[{"schemaVersion":1,"planId":"sc-plan:v1:a9122310ee18ae0b1d30c8893aced40d0de7f4b93b43f6caac21858bc65426fb","operation":"DIRECT_COAUTHORS","templateId":"graph.strongestCoauthors","parameters":{"name.0":"Wei Wang","windows":"all","limit":"5"},"window":{"startYear":1,"endYear":9999},"provenance":{"sourceDataset":"scholarchain","snapshot":"fixture.2026","sourceRecordId":"query-planner","runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","policyVersion":"query-plan-validator@1","schemaVersion":1}}],"resolvedResearcherIds":[],"nameResolution":[],"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:cc6ba4779c93a3ea92437e1c84ab657733ab2e469cde99a716c042cf0c881d58","evidence":[],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":700,"output":120,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9,"resolve":3},"semantic":{"skipped":null,"entries":[]},"verification":[],"answerStatus":null,"abstention":{"reason":"AMBIGUOUS_RESEARCHER","candidates":2},"responseId":"sc-response:v1:4dbf7e20d3a304a7986f61c2dbd7fb6c7604dacf6e977afb418930d50246d083","answerSha256":"e5511a7875b6c6d2a2b0f64e7c17000a1340d0ae207b6cce27bfa83838d1fdb8"}[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.golden[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m67[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.$init$$$anonfun$4[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m79[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditGoldenSpec[0m.[91mgolden: a NO_VALID_PLAN abstention is the same bytes[0m [90m0.006s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala:67
+66:    val expected = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).stripSuffix("\n")
+[7m67:    assertEquals(actual, expected, name)[0m
+68:  }
+b49-no-plan
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:f42387e66db76f2376e866d404c5b163dfec1cf4cf612b9e780c80e76618c389","createdAt":"2026-11-21T12:00:00Z","questionSha256":"120b667e86f0d0a668e994a9ebbf8f42b4eca758d83b2d42f6313d69c394f6f3","questionChars":60,"plans":[],"resolvedResearcherIds":[],"nameResolution":[],"limitations":{"kept":0,"dropped":0},"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0","evidence":[],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":700,"output":120,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9},"semantic":{"skipped":null,"entries":[]},"verification":[],"answerStatus":null,"abstention":{"reason":"NO_VALID_PLAN","candidates":0},"responseId":"sc-response:v1:86bb85f05eb1260e65ad6d49ae49cb3f9ae28ddbb31441c0a9ecd1f6d657389b","answerSha256":"e3e621916f0a9f6ca3b951b5d8f6cd3356a65e729fc6d75465fd8de182b812a9"}[0m
+[92m+{"auditVersion":"rag-audit@1","queryId":"sc-query:v1:f42387e66db76f2376e866d404c5b163dfec1cf4cf612b9e780c80e76618c389","createdAt":"2026-11-21T12:00:00Z","questionSha256":"120b667e86f0d0a668e994a9ebbf8f42b4eca758d83b2d42f6313d69c394f6f3","questionChars":60,"plans":[],"resolvedResearcherIds":[],"nameResolution":[],"run":{"runId":"sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","datasetSnapshot":"fixture.2026","graphVersion":"spark-graph-v1","metricVersion":"spark-metrics-v1"},"bundleId":"sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0","evidence":[],"truncation":null,"prompts":[{"name":"query-planner","version":"query-planner@1","file":"runtime/query-planner.v1.md","sha256":"60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},{"name":"answer-synthesis","version":"answer-synthesis@2","file":"runtime/answer-synthesis.v2.md","sha256":"90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"}],"schemas":[{"name":"query-plan","version":"query-plan@1","file":"schemas/query-plan.v1.schema.json","sha256":"7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},{"name":"answer","version":"answer@2","file":"schemas/answer.v2.schema.json","sha256":"ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},{"name":"evidence-bundle","version":"evidence-bundle@1","file":"schemas/evidence-bundle.v1.schema.json","sha256":"1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"}],"models":{"provider":"anthropic","modelId":"test-synthesis-model","plannerEffort":"low","synthesisEffort":"medium","maxOutputTokensPerCall":8192},"calls":[{"stage":"planner","attempt":0,"inputTokens":700,"outputTokens":120,"stopReason":"end_turn","latencyMs":3,"outcome":"ok"}],"tokens":{"input":700,"output":120,"budget":50000,"semanticQueryEmbedding":0},"latencyMs":{"plan":9},"semantic":{"skipped":null,"entries":[]},"verification":[],"answerStatus":null,"abstention":{"reason":"NO_VALID_PLAN","candidates":0},"responseId":"sc-response:v1:86bb85f05eb1260e65ad6d49ae49cb3f9ae28ddbb31441c0a9ecd1f6d657389b","answerSha256":"e3e621916f0a9f6ca3b951b5d8f6cd3356a65e729fc6d75465fd8de182b812a9"}[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.golden[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m67[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.$init$$$anonfun$5[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m83[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.AuditGoldenSpec[0m.[91mbuild returns the core record, and the text, the JSON and the hash are exactly its write[0m [90m0.012s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/AuditGoldenSpec.scala:97 assertion failed
+96:    // always written, as Phase 9 did: the optional keys are Some, never absent
+[7m97:    assert(r.audit.record.nameResolution.isDefined && r.audit.record.limitations.isDefined)[0m
+98:    assert(r.audit.record.verification.forall(_.statedClaimType.isDefined))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AuditGoldenSpec.$init$$$anonfun$6[0m[1m([0m[1mAuditGoldenSpec.scala[0m:[1m97[0m[1m)[0m
+[32morg.scholarchain.rag.AuditGoldenSpec[0m: finished [90m1.051s[0m
+Test run [36morg.scholarchain.rag.AuditGoldenSpec[0m finished: [91m5 failed[0m, 0 ignored, 9 total [90m1.052s[0m
+Test run [36morg.scholarchain.rag.ScoreComponentsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91ma RESEARCHER_RANKING records the metric, window and stored value of each ranked researcher[0m [90m0.76s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ScoreComponentsSpec.scala:31
+30:    val s = scores(r)
+[7m31:    assertEquals(s.size, 1)[0m
+32:    val p = s.head
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$1[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m31[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91mthe record with score components still validates, and writes back byte for byte[0m [90m0.025s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ScoreComponentsSpec.scala:49
+48:    assertEquals(RagAuditRecord.write(rec), r.audit.text)
+[7m49:    assertEquals(r.audit.record.scoreComponents.map(_.size), Some(1))[0m
+50:  }
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = 1[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$2[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m49[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91manother window and metric: B02 ranks C_r in 2023[0m [90m0.011s[0m java.util.NoSuchElementException: head of empty list
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m652[0m[90m)[0m
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m651[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$3[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m53[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91ma BRIDGE_RANKING records the bridge measure, with the stored C_r and W_r of each researcher[0m [90m0.019s[0m java.util.NoSuchElementException: head of empty list
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m652[0m[90m)[0m
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m651[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$4[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m61[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91mthe participation coefficient keeps its stored decimal value[0m [90m0.012s[0m java.util.NoSuchElementException: head of empty list
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m652[0m[90m)[0m
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m651[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$5[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m84[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91mDIRECT_COAUTHORS records the strongest coauthors, ranked by the stored joint publication count[0m [90m0.027s[0m java.util.NoSuchElementException: head of empty list
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m652[0m[90m)[0m
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m651[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$6[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m96[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91mtwo ranking plans give one entry each, keyed by plan ID[0m [90m0.013s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ScoreComponentsSpec.scala:117
+116:    val s = scores(r)
+[7m117:    assertEquals(s.map(_.planId), r.plans.map(_.planId))[0m
+118:    assertEquals(s.map(_.window.map(_.startYear)), r.plans.map(_.window.map(_.startYear)))
+values are not the same
+[1m=> Obtained[0m
+Nil
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-List([0m
+[91m-  "sc-plan:v1:38cadfceab66d05286bb370803f8ed97dbed3a89d4f84396c0411cebef27643b",[0m
+[91m-  "sc-plan:v1:1bc8160fb0f1605114391e12dd2ca42d9d0f168f063a7697303852e9cccc6f19"[0m
+[91m-)[0m
+[92m+Nil[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$8[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m117[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ScoreComponentsSpec[0m.[91mthe values come from the store: a changed stored value changes the record[0m [90m0.007s[0m java.util.NoSuchElementException: head of empty list
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m652[0m[90m)[0m
+[90m    at [0m[90mscala.collection.immutable.Nil$.head[0m[90m([0m[90mList.scala[0m:[90m651[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ScoreComponentsSpec.$init$$$anonfun$9[0m[1m([0m[1mScoreComponentsSpec.scala[0m:[1m129[0m[1m)[0m
+[32morg.scholarchain.rag.ScoreComponentsSpec[0m: finished [90m0.913s[0m
+Test run [36morg.scholarchain.rag.ScoreComponentsSpec[0m finished: [91m8 failed[0m, 0 ignored, 10 total [90m0.914s[0m
+Test run [36morg.scholarchain.rag.RuntimeRequestSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mthe listener is called when each stage starts, before the stage's work, audit last[0m [90m0.021s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:101
+100:      )
+[7m101:    )[0m
+102:  }
+values are not the same
+[1m=> Obtained[0m
+List(
+  "llm:planner",
+  "llm:synthesis"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "plan",[0m
+   "llm:planner",
+[91m-  "resolve",[0m
+[91m-  "retrieve",[0m
+[91m-  "semantic",[0m
+[91m-  "evidence",[0m
+[91m-  "synthesis",[0m
+[91m-  "llm:synthesis",[0m
+[91m-  "verify",[0m
+[91m-  "audit"[0m
+[92m+  "llm:synthesis"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$4[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m101[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91man abstention reports only the stages that started, then audit[0m [90m0.009s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:109
+108:    assertEquals(abstention(r), Some(AbstentionReason.AmbiguousResearcher))
+[7m109:    assertEquals(events.toList, List("plan", "resolve", "audit"))[0m
+110:  }
+values are not the same
+[1m=> Obtained[0m
+Nil
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-List([0m
+[91m-  "plan",[0m
+[91m-  "resolve",[0m
+[91m-  "audit"[0m
+[91m-)[0m
+[92m+Nil[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$5[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m109[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91ma listener that throws does not break the answer or change it[0m [90m0.024s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:118 0
+117:    )
+[7m118:    assert(calls >= 8, calls)[0m
+119:    assertEquals(boom.response, plain.response)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$6[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m118[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mP4: the ambiguous Wei Wang abstains without an ID, and resolves once one candidate is given[0m [90m0.011s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:138
+137:      .answer(req("b40", QueryConstraints(None, None, List(Wang1), Nil)))
+[7m138:    assertEquals(abstention(picked), None)[0m
+139:    assertEquals(picked.audit.json("resolvedResearcherIds").arr.map(_.str).toList, List(Wang1))
+values are not the same
+[1m=> Obtained[0m
+Some(
+  value = AmbiguousResearcher()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-None[0m
+[92m+Some([0m
+[92m+  value = AmbiguousResearcher()[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$7[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m138[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mP4: the chosen ID settles the name even when a stated hint would narrow to another[0m [90m0.011s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:158
+157:      )
+[7m158:    assertEquals(r.audit.json("resolvedResearcherIds").arr.map(_.str).toList, List(Wang1))[0m
+159:  }
+values are not the same
+[1m=> Obtained[0m
+Nil
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-List([0m
+[91m-  "dblp:homepages/w/Wang0001"[0m
+[91m-)[0m
+[92m+Nil[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$8[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m158[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mP4: the ID that does match the one name leaves that answer unchanged[0m [90m0.024s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:209
+208:      .answer(req("b09", QueryConstraints(None, None, List(R01), Nil)))
+[7m209:    assertEquals(chosen.response, plain.response)[0m
+210:    assertEquals(chosen.audit.text, plain.audit.text)
+values are not the same
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   schemaVersion = 1,
+[91m-  responseId = "sc-response:v1:7d7fd1426d3ee67cfeb0019adf6e9873f3a8523e4cf4760caed6df32c7f32a02",[0m
+[92m+  responseId = "sc-response:v1:57b07f264ad5e8f3aa47326384cacc91c58514687c5c759c1e462b1e0ed3998d",[0m
+   planIds = List(
+   ),
+[91m-  bundleId = "sc-bundle:v1:ae1c22f171b43c9fc375f00bdadd651d90a04f0d082b47300c9314344583ec67",[0m
+[92m+  bundleId = "sc-bundle:v1:565939d458756d1406b7522ae8602802560ce3fe77964eae2df2e075fefd40e6",[0m
+   windows = List(
+   runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+[91m-  answerText = "identity hop joint publications hop joint publications metric metric team size team size",[0m
+[91m-  answerStatus = Some([0m
+[91m-    value = Verified()[0m
+[91m-  ),[0m
+[91m-  claims = List([0m
+[91m-    AnswerClaim([0m
+[92m+  answerText = "The researcher ID \"dblp:homepages/r/R01\" matches no name in the question, so it cannot settle one.",[0m
+[92m+  answerStatus = None,[0m
+[92m+  claims = Nil,[0m
+[92m+  abstention = Some([0m
+[92m+    value = Abstention([0m
+       schemaVersion = 1,
+[91m-      claimId = "sc-claim:v1:54fc964ba99b614506cd6ccfdcaba02995857390544efd462498f85b11f04c45",[0m
+[91m-      text = "identity",[0m
+[91m-      claimType = IdentityClaim(),[0m
+[91m-      subjectIds = List([0m
+[91m-        "dblp:homepages/r/R01"[0m
+[91m-      ),[0m
+[91m-      metricName = None,[0m
+[91m-      window = None,[0m
+[91m-      value = None,[0m
+[91m-      hopFrom = None,[0m
+[91m-      hopTo = None,[0m
+[91m-      workId = None,[0m
+[91m-      evidenceIds = List([0m
+[91m-        "sc-evidence:v1:0f5512973437dc4c0765ba36e1614d2e055df39d35baa1bdf9068f238d679365"[0m
+[91m-      ),[0m
+[91m-      status = Verified(),[0m
+[92m+      reason = ResearcherNotFound(),[0m
+[92m+      message = "The researcher ID \"dblp:homepages/r/R01\" matches no name in the question, so it cannot settle one.",[0m
+[92m+      candidates = Nil,[0m
+       provenance = Provenance(
+         snapshot = "fixture.2026",
+[91m-        sourceRecordId = "answer-synthesis",[0m
+[92m+        sourceRecordId = "abstention",[0m
+         runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+[91m-        policyVersion = "claim-verifier@1",[0m
+[92m+        policyVersion = "runtime-answer@1",[0m
+         schemaVersion = 1
+       )
+[91m-    ),[0m
+[91m-    AnswerClaim([0m
+[91m-      schemaVersion = 1,[0m
+[91m-      claimId = "sc-claim:v1:32ca72d7a539edf03e97c365c7c192265ee7a78aa28882d30efcc0380acecfc2",[0m
+[91m-      text = "hop",[0m
+[91m-      claimType = PathHopClaim(),[0m
+[91m-      subjectIds = Nil,[0m
+[91m-      metricName = None,[0m
+[91m-      window = Some([0m
+[91m-        value = TimeWindow([0m
+[91m-          startYear = 1,[0m
+[91m-          endYear = 9999[0m
+[91m-        )[0m
+[91m-      ),[0m
+[91m-      value = None,[0m
+[91m-      hopFrom = Some([0m
+[91m-        value = "dblp:homepages/r/R01"[0m
+[91m-      ),[0m
+[91m-      hopTo = Some([0m
+[91m-        value = "dblp:homepages/r/R02"[0m
+[91m-      ),[0m
+[91m-      workId = None,[0m
+[91m-      evidenceIds = List([0m
+[91m-        "sc-evidence:v1:e4f56551475a58e9c4cb0b662f3d3d9faafb3714bb3d105e3dd85904dc1b5475"[0m
+[91m-      ),[0m
+[91m-      status = Verified(),[0m
+[91m-      provenance = Provenance([0m
+[91m-        sourceDataset = ScholarChain(),[0m
+[91m-        snapshot = "fixture.2026",[0m
+[91m-        sourceRecordId = "answer-synthesis",[0m
+[91m-        runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",[0m
+[91m-        policyVersion = "claim-verifier@1",[0m
+[91m-        schemaVersion = 1[0m
+[91m-      )[0m
+[91m-    ),[0m
+[91m-    AnswerClaim([0m
+[91m-      schemaVersion = 1,[0m
+[91m-      claimId = "sc-claim:v1:fc6a0efd0b7a89710f7f35b11f1903b64b573308cc35e315f94660d69f0a433a",[0m
+[91m-      text = "joint publications",[0m
+[91m-      claimType = MetricClaim(),[0m
+[91m-      subjectIds = List([0m
+[91m-        "dblp:homepages/r/R01",[0m
+[91m-        "dblp:homepages/r/R02"[0m
+[91m-      ),[0m
+[91m-      metricName = Some([0m
+[91m-        value = "jointPublicationCount"[0m
+[91m-      ),[0m
+[91m-      window = Some([0m
+[91m-        value = TimeWindow([0m
+[91m-          startYear = 1,[0m
+[91m-          endYear = 9999[0m
+[91m-        )[0m
+[91m-      ),[0m
+[91m-      value = Some([0m
+[91m-        value = "2"[0m
+[91m-      ),[0m
+[91m-      hopFrom = None,[0m
+[91m-      hopTo = None,[0m
+[91m-      workId = None,[0m
+[91m-      evidenceIds = List([0m
+[91m-        "sc-evidence:v1:e4f56551475a58e9c4cb0b662f3d3d9faafb3714bb3d105e3dd85904dc1b5475"[0m
+[91m-      ),[0m
+[91m-      status = Verified(),[0m
+[91m-      provenance = Provenance([0m
+[91m-        sourceDataset = ScholarChain(),[0m
+[91m-        snapshot = "fixture.2026",[0m
+[91m-        sourceRecordId = "answer-synthesis",[0m
+[91m-        runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",[0m
+[91m-        policyVersion = "claim-verifier@1",[0m
+[91m-        schemaVersion = 1[0m
+[91m-      )[0m
+[91m-    ),[0m
+[91m-    AnswerClaim([0m
+[91m-      schemaVersion = 1,[0m
+[91m-      claimId = "sc-claim:v1:d4b5d606aa4a828208553951b2e138886e06877ffbc434b2c6360d1a1cde4ce6",[0m
+[91m-      text = "hop",[0m
+[91m-      claimType = PathHopClaim(),[0m
+[91m-      subjectIds = ...,[0m
+[91m-      metricName = ...,[0m
+[91m-      window = ...,[0m
+[91m-      value = ...,[0m
+[91m-      hopFrom = ...,[0m
+[91m-      hopTo = ...,[0m
+[91m-      workId = ...,[0m
+[91m-      evidenceIds = ...,[0m
+[91m-      status = ...,[0m
+[91m-      provenance = ...[0m
+[91m-    ),[0m
+[91m-    ...,[0m
+[91m-    ...,[0m
+[91m-    ...,[0m
+[91m-    ...,[0m
+[91m-    ...[0m
+[92m+    )[0m
+   ),
+[91m-  abstention = ...,[0m
+[91m-  provenance = ...[0m
+[92m+  provenance = Provenance([0m
+[92m+    sourceDataset = ScholarChain(),[0m
+[92m+    snapshot = "fixture.2026",[0m
+[92m+    sourceRecordId = "answer",[0m
+[92m+    runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",[0m
+[92m+    policyVersion = "runtime-answer@1",[0m
+[92m+    schemaVersion = 1[0m
+[92m+  )[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$13[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m209[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mwindow forces the window of every plan, after planning (the plan ID follows the new window)[0m [90m0.012s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:223
+222:      .answer(req("b02", QueryConstraints(Some("all"), None, Nil, Nil)))
+[7m223:    assertEquals(forced.plans.head.parameters("windows"), "all")[0m
+224:    assertEquals(forced.plans.head.window, Some(allWindow))
+values are not the same
+[1m=> Obtained[0m
+2023
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-all[0m
+[92m+2023[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$14[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m223[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mwindow on a question that named none is applied, and the default-window note goes away[0m [90m0.028s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:241
+240:      .answer(req("b32", QueryConstraints(Some("2024"), None, Nil, Nil)))
+[7m241:    assertEquals(forced.plans.head.parameters("windows"), "2024")[0m
+242:    assertEquals(plain.plans.head.parameters("windows"), "all")
+values are not the same
+[1m=> Obtained[0m
+all
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2024[0m
+[92m+all[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$15[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m241[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91ma window constraint removes a temporal comparison, which needs two windows: NO_VALID_PLAN[0m [90m0.013s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:250
+249:    val r = RT.runtime(llm).answer(req("b28", QueryConstraints(Some("2023"), None, Nil, Nil)))
+[7m250:    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))[0m
+251:    assert(llm.requests.forall(_.stage == "planner"))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = NoValidPlan()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$16[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m250[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91ma window label that is not configured is refused by the runtime too: NO_VALID_PLAN[0m [90m0.006s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:258
+257:      .answer(req("b02", QueryConstraints(Some("1999"), None, Nil, Nil)))
+[7m258:    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))[0m
+259:  }
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = NoValidPlan()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$17[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m258[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91mtopK caps each plan's k, and a larger topK changes nothing[0m [90m0.015s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:269
+268:      .answer(req("b01", QueryConstraints(None, Some(2), Nil, Nil)))
+[7m269:    assertEquals(capped.plans.head.parameters("limit"), "2")[0m
+270:    assertEquals(capped.bundle.items.count(_.evidenceType == EvidenceType.Metric), 2)
+values are not the same
+[1m=> Obtained[0m
+3
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+3[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$18[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m269[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91moperations keeps only the plans whose operation is listed[0m [90m0.042s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:297
+296:    )
+[7m297:    assertEquals(kept.plans.map(_.operation), List(QueryOperation.ResearcherRanking))[0m
+298:    assertEquals(kept.response.planIds, kept.plans.map(_.planId))
+values are not the same
+[1m=> Obtained[0m
+List(
+  DirectCoauthors(),
+  ResearcherRanking()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[92m+  DirectCoauthors(),[0m
+   ResearcherRanking()
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$19[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m297[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91moperations that leave no plan give the NO_VALID_PLAN abstention, and no model call[0m [90m0.019s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:307
+306:      withPlans(QueryConstraints(None, None, Nil, List(QueryOperation.ShortestPath)), llm)
+[7m307:    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))[0m
+308:    assertEquals(llm.requests, Nil)
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = NoValidPlan()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$20[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m307[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeRequestSpec[0m.[91moperations also filter the plans of the model's planner[0m [90m0.011s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeRequestSpec.scala:318
+317:      .answer(req("b09", QueryConstraints(None, None, Nil, List(QueryOperation.ResearcherRanking))))
+[7m318:    assertEquals(abstention(r), Some(AbstentionReason.NoValidPlan))[0m
+319:    assertEquals(llm.requests.map(_.stage), List("planner"))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = NoValidPlan()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeRequestSpec.$init$$$anonfun$21[0m[1m([0m[1mRuntimeRequestSpec.scala[0m:[1m318[0m[1m)[0m
+[32morg.scholarchain.rag.RuntimeRequestSpec[0m: finished [90m1.064s[0m
+Test run [36morg.scholarchain.rag.RuntimeRequestSpec[0m finished: [91m14 failed[0m, 0 ignored, 23 total [90m1.065s[0m
+Test run [36morg.scholarchain.rag.LlmTimeoutSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.LlmTimeoutSpec[0m.[91ma timeout given reaches the Anthropic client builder: the request timeout is that duration[0m [90m0.004s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/LlmTimeoutSpec.scala:43
+42:    val t = c.options().timeout()
+[7m43:    assertEquals(t.request(), d)[0m
+44:    assertEquals(t.read(), d)
+values are not the same
+[1m=> Obtained[0m
+PT10M
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-PT2M[0m
+[92m+PT10M[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.LlmTimeoutSpec.$init$$$anonfun$2[0m[1m([0m[1mLlmTimeoutSpec.scala[0m:[1m43[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.LlmTimeoutSpec[0m.[91mthe timeout is enforced: a slow server gives a failure without text, not a hang[0m [90m4.14s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/LlmTimeoutSpec.scala:85 took 4112 ms
+84:      assert(r.isLeft, r.toString)
+[7m85:      assert(ms < 2500L, "took " + ms + " ms")[0m
+86:      r match {
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.LlmTimeoutSpec.$init$$$anonfun$4[0m[1m([0m[1mLlmTimeoutSpec.scala[0m:[1m85[0m[1m)[0m
+[32morg.scholarchain.rag.LlmTimeoutSpec[0m: finished [90m4.844s[0m
+Test run [36morg.scholarchain.rag.LlmTimeoutSpec[0m finished: [91m2 failed[0m, 0 ignored, 5 total [90m4.862s[0m
+[error] Failed: Total 61, Failed 32, Errors 0, Passed 29
+[error] Failed tests:
+[error] 	org.scholarchain.rag.ScoreComponentsSpec
+[error] 	org.scholarchain.rag.AuditGoldenSpec
+[error] 	org.scholarchain.rag.ReadinessSpec
+[error] 	org.scholarchain.rag.RuntimeRequestSpec
+[error] 	org.scholarchain.rag.LlmTimeoutSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 14 s, completed Nov 22, 2026, 9:52:07 AM

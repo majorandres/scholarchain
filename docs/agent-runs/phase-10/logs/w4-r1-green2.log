@@ -1,0 +1,49 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] scalafmt: Formatting 1 Scala sources (/home/majorandres/scholarchain/modules/services)...
+[success] Total time: 3 s, completed Nov 22, 2026, 3:18:47 PM
+[info] scalafmt: Formatting 1 Scala sources (/home/majorandres/scholarchain/modules/services)...
+[success] Total time: 0 s, completed Nov 22, 2026, 3:18:47 PM
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.services.JobsSpec[0m started
+[32morg.scholarchain.services.JobsSpec[0m: finished [90m2.54s[0m
+Test run [36morg.scholarchain.services.JobsSpec[0m finished: 0 failed, 0 ignored, 4 total [90m2.62s[0m
+Test run [36morg.scholarchain.services.RepairRound1Spec[0m started
+[91m==> X [0m[91morg.scholarchain.services.RepairRound1Spec[0m.[91mM1d: a claim that outlives its job: the replay recreates the job and it completes[0m [90m0.275s[0m munit.ComparisonFailException: modules/services/src/test/scala/org/scholarchain/services/RepairRound1Spec.scala:201
+200:      assertEquals(jobState(h, jobId), "SUCCEEDED")
+[7m201:      assertEquals(flaky.jobsCreated.get(), 2)[0m
+202:    }
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$4$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m201[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky$$anonfun$1[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.Harness$.run[0m[1m([0m[1mTestKit.scala[0m:[1m285[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.withFlaky[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m89[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.services.RepairRound1Spec.$init$$$anonfun$4[0m[1m([0m[1mRepairRound1Spec.scala[0m:[1m191[0m[1m)[0m
+[32morg.scholarchain.services.RepairRound1Spec[0m: finished [90m3.928s[0m
+Test run [36morg.scholarchain.services.RepairRound1Spec[0m finished: [91m1 failed[0m, 0 ignored, 15 total [90m4.006s[0m
+Exception in thread "sc-query-1" java.lang.InterruptedException: sleep interrupted
+	at java.base/java.lang.Thread.sleep(Native Method)
+	at org.scholarchain.services.ServiceApp$.$lessinit$greater$default$8$$anonfun$1(ServiceApp.scala:57)
+	at org.scholarchain.services.QueryService.persistFinal(QueryService.scala:465)
+	at org.scholarchain.services.QueryService.runJob(QueryService.scala:502)
+	at org.scholarchain.services.QueryService.launch$$anonfun$2(QueryService.scala:345)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+[error] Failed: Total 19, Failed 1, Errors 0, Passed 18
+[error] Failed tests:
+[error] 	org.scholarchain.services.RepairRound1Spec
+[error] (services / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 11 s, completed Nov 22, 2026, 3:18:59 PM

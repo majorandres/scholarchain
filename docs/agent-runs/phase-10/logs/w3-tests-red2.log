@@ -1,0 +1,69 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/tests/target/scala-3.3.9/test-classes ...
+[info] done compiling
+[info] compiling 4 Scala sources to /home/majorandres/scholarchain/tests/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.tests.Q15ForwardingSpec[0m started
+[32morg.scholarchain.tests.Q15ForwardingSpec[0m: finished [90m0.876s[0m
+Test run [36morg.scholarchain.tests.Q15ForwardingSpec[0m finished: 0 failed, 0 ignored, 2 total [90m0.906s[0m
+Test run [36morg.scholarchain.tests.QueryLifecycleSpec[0m started
+[91m==> X [0m[91morg.scholarchain.tests.QueryLifecycleSpec[0m.[91msync: POST /v1/query, GET /v1/explain, GET /v1/evidence for every cited evidence ID[0m [90m1.247s[0m munit.ComparisonFailException: tests/integration/QueryLifecycleSpec.scala:70
+69:      // cross-module: the audit record (rag + storage) and the evidence API (services) agree
+[7m70:      assertEquals(j("contentHash").str, auditHash(id) + "MUTATION", "contentHash differs from the audit record")[0m
+71:      if (!j("support")("truncated").bool)
+contentHash differs from the audit record
+[1m=> Obtained[0m
+sha256:9afa9813ed046d3c69a15924c203954e0bd3d1914c75d79ce6d49563cbeec7e4
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-sha256:9afa9813ed046d3c69a15924c203954e0bd3d1914c75d79ce6d49563cbeec7e4MUTATION[0m
+[92m+sha256:9afa9813ed046d3c69a15924c203954e0bd3d1914c75d79ce6d49563cbeec7e4[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.walk$$anonfun$11[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m70[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.HashSet.foreach[0m[90m([0m[90mHashSet.scala[0m:[90m951[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.walk[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m63[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.$init$$$anonfun$1$$anonfun$1[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m87[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.ServiceFx$.withService[0m[1m([0m[1mServiceFx.scala[0m:[1m125[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.$init$$$anonfun$1[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m82[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.QueryLifecycleSpec[0m.[91masync: 202 with a job reference, poll the job to SUCCEEDED, result, explain, evidence[0m [90m0.128s[0m munit.ComparisonFailException: tests/integration/QueryLifecycleSpec.scala:99
+98:       val post = s.post("/v1/query", queryBody(Q.DirectCoauthors, "async"))
+[7m99:       assertEquals(post.status, 200, post.text) // MUTATION[0m
+100:      assertIds(post, "query async")
+{"queryId":"sc-query:v1:9df45914c36cb7f65a0200ec75636f1b432fc1f65a13172628e5a645a88c3f75","jobId":"sc-job:v1:48bfacbc1dcaf273377db4ea85751a3e99bf855ece70bbdb1fa4fcc41bf07fe9","state":"QUEUED","stage":null,"jobLink":"/v1/jobs/sc-job:v1:48bfacbc1dcaf273377db4ea85751a3e99bf855ece70bbdb1fa4fcc41bf07fe9","resultLink":"/v1/jobs/sc-job:v1:48bfacbc1dcaf273377db4ea85751a3e99bf855ece70bbdb1fa4fcc41bf07fe9/result"}
+[1m=> Obtained[0m
+202
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-200[0m
+[92m+202[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.$init$$$anonfun$2$$anonfun$1[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m99[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.ServiceFx$.withService[0m[1m([0m[1mServiceFx.scala[0m:[1m125[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.$init$$$anonfun$2[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m97[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.QueryLifecycleSpec[0m.[91man idempotent replay returns the same query ID, the replay header and the same evidence[0m [90m-0.664s[0m munit.ComparisonFailException: tests/integration/QueryLifecycleSpec.scala:139
+138:      assertIds(again, "replay")
+[7m139:      assertEquals(again.header("Idempotent-Replayed"), Some("false")) // MUTATION[0m
+140:      assertEquals(again.json("queryId").str, first.json("queryId").str)
+values are not the same
+[1m=> Obtained[0m
+Some(
+  value = "true"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Some(
+[91m-  value = "false"[0m
+[92m+  value = "true"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m139[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.ServiceFx$.withService[0m[1m([0m[1mServiceFx.scala[0m:[1m125[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.tests.QueryLifecycleSpec.$init$$$anonfun$3[0m[1m([0m[1mQueryLifecycleSpec.scala[0m:[1m130[0m[1m)[0m
+[32morg.scholarchain.tests.QueryLifecycleSpec[0m: finished [90m0.714s[0m
+Test run [36morg.scholarchain.tests.QueryLifecycleSpec[0m finished: [91m3 failed[0m, 0 ignored, 3 total [90m0.714s[0m
+[error] Failed: Total 5, Failed 3, Errors 0, Passed 2
+[error] Failed tests:
+[error] 	org.scholarchain.tests.QueryLifecycleSpec
+[error] (integrationTests / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 17 s, completed Nov 22, 2026, 1:57:00 PM
