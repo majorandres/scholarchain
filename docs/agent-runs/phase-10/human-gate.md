@@ -53,3 +53,5 @@
 
 ## Kept after the gate
 Until the Phase 16 gate (G9): `modules/spark/target/w3-r4` (with `export.phase7/` and `load-manifest.phase7.json`), `modules/storage/target/w3-fake-r1`, `modules/rag/target/w3-store` and `modules/rag/target/ask-audit`. Deleting any of them is the human's action.
+
+**Accepted commit (as recorded in commit.txt):** 263e5a7f1934bde7d982cadf884bb5d963770a24
