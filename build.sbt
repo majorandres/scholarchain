@@ -184,7 +184,14 @@ lazy val services = (project in file("modules/services"))
   .settings(commonSettings, scala3Only, assemblySettings)
   .settings(
     name := "scholarchain-services",
-    libraryDependencies ++= Seq(slf4jApi, logbackClassic)
+    libraryDependencies ++= Seq(slf4jApi, logbackClassic),
+    // ServiceMain arrives in Phase 10 wave 2. Only run and assembly read this, so check is
+    // unaffected while the class is missing.
+    Compile / mainClass := Some("org.scholarchain.services.ServiceMain"),
+    assembly / mainClass := Some("org.scholarchain.services.ServiceMain"),
+    // Not forked: the JVM is sbt's, so -J-Xmx... reaches it, and the working directory is the
+    // repository root where PromptAssets.find works. No heap size is set here.
+    run / fork := false
   )
 
 // Cross-module tests under tests/**. Depends on every module except sparkAnalytics (X-06-2).
@@ -278,9 +285,52 @@ lazy val dockerBuildLocal = taskKey[Unit]("Build the local services image with t
 
 ThisBuild / dockerImageName := "scholarchain/services:local"
 
+lazy val dockerStagePrompts = taskKey[Unit](
+  "Copy prompts/ into the docker context and fail unless every sha256 equals the repository's (P1)."
+)
+
+def sha256Of(f: File): String =
+  java.security.MessageDigest
+    .getInstance("SHA-256")
+    .digest(IO.readBytes(f))
+    .map("%02x".format(_))
+    .mkString
+
+// Phase 10 P1: the image holds prompts/ at /app/prompts, byte-identical to the repository, because
+// the audit records prompt sha256 values and PromptAssets.find looks for prompts/runtime from the
+// working directory (/app). The staged context copy is rebuilt each time, so stale files cannot stay.
+dockerStagePrompts := {
+  val log = streams.value.log
+  val root = (ThisBuild / baseDirectory).value
+  val src = root / "prompts"
+  val dst = root / "target" / "docker" / "services" / "prompts"
+  if (!(src / "runtime").isDirectory || !(src / "schemas").isDirectory)
+    sys.error(s"prompts/runtime and prompts/schemas must exist under $src")
+  IO.delete(dst)
+  IO.copyDirectory(src, dst)
+  def files(d: File): Map[String, String] =
+    (d ** -DirectoryFilter).get
+      .map(f => IO.relativize(d, f).get -> sha256Of(f))
+      .toMap
+  val expected = files(src)
+  val staged = files(dst)
+  if (expected != staged)
+    sys.error(
+      "staged prompts differ from the repository. Differing or missing: " +
+        ((expected.toSet ++ staged.toSet) -- (expected.toSet intersect staged.toSet))
+          .map(_._1)
+          .toSeq
+          .sorted
+          .mkString(", ")
+    )
+  expected.toSeq.sorted.foreach { case (p, h) => log.info(s"prompts/$p sha256 $h") }
+  log.info(s"Staged ${expected.size} prompt files, sha256 values equal the repository's")
+}
+
 dockerBuildLocal := {
   val log = streams.value.log
   val jar = (services / assembly).value
+  dockerStagePrompts.value
   val context = (ThisBuild / baseDirectory).value / "target" / "docker" / "services"
   IO.copyFile(jar, context / "app.jar")
   IO.copyFile(
