@@ -1,0 +1,47 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.VerifierSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.VerifierSpec[0m.[91mH14: a VERIFIED kept claim and an UNSUPPORTED removed claim give VERIFIED[0m [90m0.043s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierSpec.scala:649
+648:    assertEquals(a.claims.map(_.status), List(Verified, Unsupported))
+[7m649:    assertEquals(a.status, Some(Verified))[0m
+650:    assertEquals(a.removed, 1)
+values are not the same
+[1m=> Obtained[0m
+Some(
+  value = Unsupported()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Some(
+[91m-  value = Verified()[0m
+[92m+  value = Unsupported()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierSpec.$init$$$anonfun$20[0m[1m([0m[1mVerifierSpec.scala[0m:[1m649[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierSpec[0m.[91mH14: a CONFLICTING removed claim and a VERIFIED kept claim give VERIFIED[0m [90m0.008s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierSpec.scala:660
+659:    assertEquals(a.claims.map(_.status), List(Verified, Conflicting))
+[7m660:    assertEquals(a.status, Some(Verified))[0m
+661:    assert(!a.text.contains("5 distinct"), a.text)
+values are not the same
+[1m=> Obtained[0m
+Some(
+  value = Conflicting()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Some(
+[91m-  value = Verified()[0m
+[92m+  value = Conflicting()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierSpec.$init$$$anonfun$21[0m[1m([0m[1mVerifierSpec.scala[0m:[1m660[0m[1m)[0m
+[32morg.scholarchain.rag.VerifierSpec[0m: finished [90m1.174s[0m
+Test run [36morg.scholarchain.rag.VerifierSpec[0m finished: [91m2 failed[0m, 0 ignored, 27 total [90m1.2s[0m
+[error] Failed: Total 27, Failed 2, Errors 0, Passed 25
+[error] Failed tests:
+[error] 	org.scholarchain.rag.VerifierSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 7 s, completed Nov 21, 2026, 11:05:48 PM

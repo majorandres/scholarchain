@@ -1,0 +1,50 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/project/Dependencies.scala project/Dependencies.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/project/Dependencies.scala	2026-11-20 15:39:20.000000000 -0600
++++ project/Dependencies.scala	2026-11-21 15:45:37.760046332 -0600
+@@ -44,6 +44,13 @@
+   val typesafeConfig = "com.typesafe" % "config" % Versions.typesafeConfig
+ 
+   val anthropicJava = "com.anthropic" % "anthropic-java" % Versions.anthropicJava
++  // Bedrock backend of the Anthropic SDK (phase-09 D16). Released together with anthropic-java, so
++  // it takes the same version value. Its AWS SDK modules resolve to Versions.awsSdk (newer wins).
++  val anthropicJavaBedrock =
++    ("com.anthropic" % "anthropic-java-bedrock" % Versions.anthropicJava)
++      .exclude("software.amazon.awssdk", "netty-nio-client")
++      .exclude("software.amazon.awssdk", "apache-client")
++      .exclude("software.amazon.awssdk", "apache5-client")
+ 
+   // AWS SDK v2 (phase-07 L3). sbt cannot import a Maven BOM, so every SDK module takes the one
+   // Versions.awsSdk value, which is the BOM version. Each module's own POM pins its sibling
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/build.sbt	2026-11-20 15:30:36.000000000 -0600
++++ build.sbt	2026-11-22 00:03:44.260135771 -0600
+@@ -176,7 +176,7 @@
+   .settings(commonSettings, scala3Only)
+   .settings(
+     name := "scholarchain-rag",
+-    libraryDependencies += slf4jApi
++    libraryDependencies ++= Seq(slf4jApi, anthropicJava, anthropicJavaBedrock)
+   )
+ 
+ lazy val services = (project in file("modules/services"))
+@@ -256,8 +256,19 @@
+               Seq(".SF", ".DSA", ".RSA").exists(p.toUpperCase.endsWith) =>
+           MergeStrategy.discard
+         case p if p.startsWith("META-INF/versions/") => MergeStrategy.first
+-        case "module-info.class"                     => MergeStrategy.discard
+-        case other                                   => default(other)
++        // Phase 9 (D16): the Anthropic SDK (Kotlin, okio, Jackson) and the AWS SDK's bundled
++        // Jackson ship license text and Kotlin module metadata under the same names.
++        case p if p.startsWith("META-INF/") && p.endsWith(".kotlin_module") =>
++          MergeStrategy.first
++        case p
++            if p.startsWith("META-INF/") &&
++              Seq("LICENSE", "NOTICE").exists(p.toUpperCase.contains) =>
++          // Concatenate every source jar's text (Apache-2.0 asks that NOTICE texts be kept).
++          // filterDistinctLines would drop repeated lines inside license texts, and the plugin's
++          // MergeStrategy is sealed, so a custom de-duplicating strategy is not possible.
++          MergeStrategy.concat
++        case "module-info.class" => MergeStrategy.discard
++        case other               => default(other)
+       }
+   }
+ )

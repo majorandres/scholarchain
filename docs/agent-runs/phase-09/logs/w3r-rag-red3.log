@@ -1,0 +1,90 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 3 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.ResolverMentionSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91mRadu Timofte shape through the whole workflow: an answer, with a limits note[0m [90m0.115s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala:154 identity hop joint publications hop joint publications metric metric team size team size
+153:      r.response.answerText
+[7m154:    )[0m
+155:    assertEquals(r.audit.json("resolvedResearcherIds").arr.toList.map(_.str), List(R01))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$9[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m154[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91munresolvedNameMatches counts the unresolved and mention-only matches, not the chosen one[0m [90m0.002s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala:163
+162:  test("unresolvedNameMatches counts the unresolved and mention-only matches, not the chosen one") {
+[7m163:    assertEquals(resolveOn(new NameWorld(List(R01), 0, 2)).toOption.get.unresolvedNameMatches, 2)[0m
+164:    assertEquals(resolveOn(new NameWorld(List(R01), 1, 3)).toOption.get.unresolvedNameMatches, 4)
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$10[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m163[0m[1m)[0m
+[32morg.scholarchain.rag.ResolverMentionSpec[0m: finished [90m0.967s[0m
+Test run [36morg.scholarchain.rag.ResolverMentionSpec[0m finished: [91m2 failed[0m, 0 ignored, 11 total [90m0.993s[0m
+Test run [36morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m.[91mthe graph-layer reference claims of these fact kinds are typed, not DESCRIPTIVE[0m [90m0.07s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ClaimFormsRuntimeSpec.scala:37
+36:      )
+[7m37:    )[0m
+38:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+List(
+  Tuple2(
+    _1 = DescriptiveClaim(),
+    _2 = None
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Tuple2(
+[91m-    _1 = MetricClaim(),[0m
+[91m-    _2 = Some([0m
+[91m-      value = "topicWorkCount"[0m
+[91m-    )[0m
+[91m-  ),[0m
+[91m-  Tuple2([0m
+[91m-    _1 = MetricClaim(),[0m
+[91m-    _2 = Some([0m
+[91m-      value = "topicRank"[0m
+[91m-    )[0m
+[92m+    _1 = DescriptiveClaim(),[0m
+[92m+    _2 = None[0m
+   )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ClaimFormsRuntimeSpec.$init$$$anonfun$1[0m[1m([0m[1mClaimFormsRuntimeSpec.scala[0m:[1m37[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m.[91mthe graph layer no longer gives a DESCRIPTIVE stand-in for the facts of the typed kinds[0m [90m0.9s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/ClaimFormsRuntimeSpec.scala:107 List((edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (metricAbsent,WindowClaim), (metricAbsent,WindowClaim), (topicResearcher,DescriptiveClaim), (topicResearcher,DescriptiveClaim), (topicResearcher,DescriptiveClaim), (topicResearcher,DescriptiveClaim), (topicResearcher,DescriptiveClaim), (topicResearcher,DescriptiveClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (path,PathHopClaim), (path,PathHopClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim), (edge,PathHopClaim), (edge,MetricClaim))
+106:    assert(results.nonEmpty)
+[7m107:    assert(results.forall(_._2 != ClaimType.DescriptiveClaim), results.toString)[0m
+108:  }
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ClaimFormsRuntimeSpec.$init$$$anonfun$2[0m[1m([0m[1mClaimFormsRuntimeSpec.scala[0m:[1m107[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m.[91ma topic answer (b31) is VERIFIED: the counts and ranks are typed METRIC claims[0m [90m0.006s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/ClaimFormsRuntimeSpec.scala:123 Set()
+122:    val names = r.response.claims.flatMap(_.metricName).toSet
+[7m123:    assert(names.contains("topicWorkCount") && names.contains("topicRank"), names.toString)[0m
+124:    assert(r.bundle.items.exists(_.evidenceType == EvidenceType.Publication))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ClaimFormsRuntimeSpec.$init$$$anonfun$4[0m[1m([0m[1mClaimFormsRuntimeSpec.scala[0m:[1m123[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m.[91mthe audit record keeps the claim type the model stated, next to the final type[0m [90m0.011s[0m java.util.NoSuchElementException: key not found: statedClaimType
+[90m    at [0m[90mscala.collection.MapOps.default[0m[90m([0m[90mMap.scala[0m:[90m289[0m[90m)[0m
+[90m    at [0m[90mscala.collection.MapOps.default$[0m[90m([0m[90mMap.scala[0m:[90m288[0m[90m)[0m
+[90m    at [0m[90mupickle.core.LinkedHashMap.default[0m[90m([0m[90mLinkedHashMap.scala[0m:[90m12[0m[90m)[0m
+[90m    at [0m[90mscala.collection.MapOps.apply[0m[90m([0m[90mMap.scala[0m:[90m176[0m[90m)[0m
+[90m    at [0m[90mscala.collection.MapOps.apply$[0m[90m([0m[90mMap.scala[0m:[90m175[0m[90m)[0m
+[90m    at [0m[90mupickle.core.LinkedHashMap.apply[0m[90m([0m[90mLinkedHashMap.scala[0m:[90m12[0m[90m)[0m
+[90m    at [0m[90mujson.Value$Selector$StringSelector.apply[0m[90m([0m[90mValue.scala[0m:[90m138[0m[90m)[0m
+[90m    at [0m[90mujson.Value.apply[0m[90m([0m[90mValue.scala[0m:[90m98[0m[90m)[0m
+[90m    at [0m[90mujson.Value.apply$[0m[90m([0m[90mValue.scala[0m:[90m9[0m[90m)[0m
+[90m    at [0m[90mujson.Obj.apply[0m[90m([0m[90mValue.scala[0m:[90m207[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ClaimFormsRuntimeSpec.$init$$$anonfun$5[0m[1m([0m[1mClaimFormsRuntimeSpec.scala[0m:[1m152[0m[1m)[0m
+[32morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m: finished [90m1.005s[0m
+Test run [36morg.scholarchain.rag.ClaimFormsRuntimeSpec[0m finished: [91m4 failed[0m, 0 ignored, 5 total [90m1.007s[0m
+[error] Failed: Total 16, Failed 6, Errors 0, Passed 10
+[error] Failed tests:
+[error] 	org.scholarchain.rag.ClaimFormsRuntimeSpec
+[error] 	org.scholarchain.rag.ResolverMentionSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 10 s, completed Nov 21, 2026, 8:34:45 PM

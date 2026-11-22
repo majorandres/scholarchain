@@ -1,0 +1,57 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.RuntimeBudgetSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeBudgetSpec[0m.[91mb28 shape: at the old 2048 / 20000 the valid retry is discarded, TOKEN_BUDGET_EXCEEDED[0m [90m0.773s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeBudgetSpec.scala:49
+48:    val r = b28(old)
+[7m49:    assertEquals(r.response.abstention, None) // TEMP-RED: the defect shown at the old values[0m
+50:    assertEquals(r.response.abstention.map(_.reason), Some(AbstentionReason.TokenBudgetExceeded))
+values are not the same
+[1m=> Obtained[0m
+Some(
+  value = Abstention(
+    schemaVersion = 1,
+    reason = TokenBudgetExceeded(),
+    message = "The token budget of 20000 tokens for one question was exceeded by the call (stage synthesis, 20018 tokens used). No answer was produced.",
+    candidates = Nil,
+    provenance = Provenance(
+      sourceDataset = ScholarChain(),
+      snapshot = "fixture.2026",
+      sourceRecordId = "abstention",
+      runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      policyVersion = "runtime-answer@1",
+      schemaVersion = 1
+    )
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-None[0m
+[92m+Some([0m
+[92m+  value = Abstention([0m
+[92m+    schemaVersion = 1,[0m
+[92m+    reason = TokenBudgetExceeded(),[0m
+[92m+    message = "The token budget of 20000 tokens for one question was exceeded by the call (stage synthesis, 20018 tokens used). No answer was produced.",[0m
+[92m+    candidates = Nil,[0m
+[92m+    provenance = Provenance([0m
+[92m+      sourceDataset = ScholarChain(),[0m
+[92m+      snapshot = "fixture.2026",[0m
+[92m+      sourceRecordId = "abstention",[0m
+[92m+      runId = "sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",[0m
+[92m+      policyVersion = "runtime-answer@1",[0m
+[92m+      schemaVersion = 1[0m
+[92m+    )[0m
+[92m+  )[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeBudgetSpec.$init$$$anonfun$1[0m[1m([0m[1mRuntimeBudgetSpec.scala[0m:[1m49[0m[1m)[0m
+[32morg.scholarchain.rag.RuntimeBudgetSpec[0m: finished [90m0.851s[0m
+Test run [36morg.scholarchain.rag.RuntimeBudgetSpec[0m finished: [91m1 failed[0m, 0 ignored, 2 total [90m0.876s[0m
+[error] Failed: Total 2, Failed 1, Errors 0, Passed 1
+[error] Failed tests:
+[error] 	org.scholarchain.rag.RuntimeBudgetSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 7 s, completed Nov 21, 2026, 8:28:30 PM

@@ -1,0 +1,323 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 4 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.ResolverMentionSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91mone resolved researcher hidden behind a full page of mention vertices is found by a second read[0m [90m0.055s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala:67
+66:    val r = resolveOn(world)
+[7m67:    assertEquals(r.map(_.researcherId), Right(realUnresolvedResolved))[0m
+68:    assertEquals(world.calls.toList, List(max + 1, org.scholarchain.storage.CypherTemplates.MaxLimit))
+values are not the same
+[1m=> Obtained[0m
+Left(
+  value = AbstentionSpec(
+    reason = InsufficientEvidence(),
+    message = "The name \"Radu Timofte\" matches more than 5 researchers, and the question does not say which one. None was chosen. Say which you mean, for example by institution, topic or a coauthor.",
+    candidates = Nil
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Right([0m
+[91m-  value = "sc-researcher:v1:0000000000000000000000000000000000000000000000000000000000001388"[0m
+[92m+Left([0m
+[92m+  value = AbstentionSpec([0m
+[92m+    reason = InsufficientEvidence(),[0m
+[92m+    message = "The name \"Radu Timofte\" matches more than 5 researchers, and the question does not say which one. None was chosen. Say which you mean, for example by institution, topic or a coauthor.",[0m
+[92m+    candidates = Nil[0m
+[92m+  )[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$2[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m67[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91mone unresolved real researcher plus mentions resolves to it, shown as unresolved[0m [90m0.001s[0m java.util.NoSuchElementException: None.get
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m627[0m[90m)[0m
+[90m    at [0m[90mscala.None$.get[0m[90m([0m[90mOption.scala[0m:[90m626[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$5[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m88[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91monly mention vertices abstain RESEARCHER_NOT_FOUND, and the message says so[0m [90m0.002s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala:95
+94:    val spec = resolveOn(new NameWorld(Nil, 0, 3)).left.toOption.get
+[7m95:    assertEquals(spec.reason, AbstentionReason.ResearcherNotFound)[0m
+96:    assertEquals(spec.candidates, Nil)
+values are not the same
+[1m=> Obtained[0m
+InsufficientEvidence()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-ResearcherNotFound()[0m
+[92m+InsufficientEvidence()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$6[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m95[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91mno name path ends in INSUFFICIENT_EVIDENCE, whatever mix of vertices matches[0m [90m0.164s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala:111 (0,0,2), expected 2 different values: Some(InsufficientEvidence) is equal to Some(InsufficientEvidence)
+110:    reasons.foreach { case (shape, reason) =>
+[7m111:      assertNotEquals(reason, Some(AbstentionReason.InsufficientEvidence), shape.toString)[0m
+112:    }
+[90m    at [0m[90mmunit.FunSuite.assertNotEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$7$$anonfun$1[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m111[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$7[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m110[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.ResolverMentionSpec[0m.[91mRadu Timofte shape through the whole workflow: an answer, with a limits note[0m [90m0.022s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala:145 identity hop hop metric metric team size team size
+144:      r.response.answerText
+[7m145:    )[0m
+146:    assertEquals(r.audit.json("resolvedResearcherIds").arr.toList.map(_.str), List(R01))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.ResolverMentionSpec.$init$$$anonfun$9[0m[1m([0m[1mResolverMentionSpec.scala[0m:[1m145[0m[1m)[0m
+[32morg.scholarchain.rag.ResolverMentionSpec[0m: finished [90m0.888s[0m
+Test run [36morg.scholarchain.rag.VerifierFormsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma topic work count equal to the topicResearcher fact is VERIFIED[0m [90m0.486s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:69
+68:  test("a topic work count equal to the topicResearcher fact is VERIFIED") {
+[7m69:    assertEquals(verdict(topic, count(X03, "3")), Verdict(Verified, "value-equals-record"))[0m
+70:    assertEquals(verdict(topic, count(X01, "2")), Verdict(Verified, "value-equals-record"))
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "missing-or-unknown-field"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Verified(),[0m
+[91m-  reason = "value-equals-record"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "missing-or-unknown-field"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$1[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m69[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma topic work count: a different value or window is CONFLICTING, never VERIFIED[0m [90m0.003s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:74
+73:  test("a topic work count: a different value or window is CONFLICTING, never VERIFIED") {
+[7m74:    assertEquals(verdict(topic, count(X03, "2")), Verdict(Conflicting, "value-differs"))[0m
+75:    assertEquals(verdict(topic, count(X03, "3", w = "all")), Verdict(Conflicting, "window-differs"))
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "missing-or-unknown-field"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Conflicting(),[0m
+[91m-  reason = "value-differs"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "missing-or-unknown-field"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$2[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m74[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma topic work count for another researcher or topic, or with no fact cited, is UNSUPPORTED[0m [90m0.002s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:83
+82:      Verdict(Unsupported, "no-matching-evidence")
+[7m83:    )[0m
+84:    // the topic ID is not the one of the fact
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "missing-or-unknown-field"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   status = Unsupported(),
+[91m-  reason = "no-matching-evidence"[0m
+[92m+  reason = "missing-or-unknown-field"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$3[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m83[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma topic rank is checked against the rank of the fact, in the same window[0m [90m0.002s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:113
+112:      )
+[7m113:    assertEquals(verdict(topic, rank(X03, "1")), Verdict(Verified, "value-equals-record"))[0m
+114:    assertEquals(verdict(topic, rank(X01, "2")), Verdict(Verified, "value-equals-record"))
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "missing-or-unknown-field"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Verified(),[0m
+[91m-  reason = "value-equals-record"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "missing-or-unknown-field"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$5[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m113[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91mthe metric names of the new forms are matched case-insensitively, with a small alias table[0m [90m0.003s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:122
+121:      n =>
+[7m122:        assertEquals(verdict(topic, count(X03, "3", name = n)).status, Verified, n)[0m
+123:    }
+TOPICWORKCOUNT
+[1m=> Obtained[0m
+Unsupported()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Verified()[0m
+[92m+Unsupported()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$6$$anonfun$1[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m122[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$6[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m121[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91man edge weight equal to the edge fact is VERIFIED, in either order of the two researchers[0m [90m0.023s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:149
+148:  test("an edge weight equal to the edge fact is VERIFIED, in either order of the two researchers") {
+[7m149:    assertEquals(verdict(edges, weight(R01, R02, "2")), Verdict(Verified, "value-equals-record"))[0m
+150:    assertEquals(verdict(edges, weight(R02, R01, "2")), Verdict(Verified, "value-equals-record"))
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "missing-or-unknown-field"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Verified(),[0m
+[91m-  reason = "value-equals-record"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "missing-or-unknown-field"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$7[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m149[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91man edge weight with another value, window or pair is not VERIFIED[0m [90m0.002s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:155
+154:  test("an edge weight with another value, window or pair is not VERIFIED") {
+[7m155:    assertEquals(verdict(edges, weight(R01, R02, "3")), Verdict(Conflicting, "value-differs"))[0m
+156:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "missing-or-unknown-field"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Conflicting(),[0m
+[91m-  reason = "value-differs"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "missing-or-unknown-field"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$8[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m155[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma path found: the length and the endpoints are checked, in either direction[0m [90m0.019s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:198
+197:      Verdict(Verified, "path-length-equals-record")
+[7m198:    )[0m
+199:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "hop-not-in-bundle"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Verified(),[0m
+[91m-  reason = "path-length-equals-record"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "hop-not-in-bundle"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$9[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m198[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma path that was not found: noPathWithin states the bound, and a found path contradicts it[0m [90m0.009s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:224
+223:      Verdict(Verified, "no-path-within-bound")
+[7m224:    )[0m
+225:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "hop-not-in-bundle"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Verified(),[0m
+[91m-  reason = "no-path-within-bound"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "hop-not-in-bundle"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$10[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m224[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma WINDOW claim with a researcher is the absent-metric form[0m [90m0.005s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:272
+271:      Verdict(Verified, "metric-absent-in-evidence")
+[7m272:    )[0m
+273:    // another researcher
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Verified(),
+  reason = "window-in-evidence"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   status = Verified(),
+[91m-  reason = "metric-absent-in-evidence"[0m
+[92m+  reason = "window-in-evidence"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$12[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m272[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma metric that is stored in the window contradicts an absence claim[0m [90m0.006s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:294
+293:      Verdict(Conflicting, "metric-present-in-evidence")
+[7m294:    )[0m
+295:  }
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Verified(),
+  reason = "window-in-evidence"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Conflicting(),[0m
+[91m-  reason = "metric-present-in-evidence"[0m
+[92m+  status = Verified(),[0m
+[92m+  reason = "window-in-evidence"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$13[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m294[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.VerifierFormsSpec[0m.[91ma cross-community edge count is also read from a neighbors fact[0m [90m0.018s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala:323
+322:      )
+[7m323:    assertEquals(verdict(b, cross("1")), Verdict(Verified, "value-equals-record"))[0m
+324:    assertEquals(verdict(b, cross("2")), Verdict(Conflicting, "value-differs"))
+values are not the same
+[1m=> Obtained[0m
+Verdict(
+  status = Unsupported(),
+  reason = "no-matching-evidence"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ Verdict(
+[91m-  status = Verified(),[0m
+[91m-  reason = "value-equals-record"[0m
+[92m+  status = Unsupported(),[0m
+[92m+  reason = "no-matching-evidence"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.VerifierFormsSpec.$init$$$anonfun$15[0m[1m([0m[1mVerifierFormsSpec.scala[0m:[1m323[0m[1m)[0m
+[32morg.scholarchain.rag.VerifierFormsSpec[0m: finished [90m0.704s[0m
+Test run [36morg.scholarchain.rag.VerifierFormsSpec[0m finished: [91m12 failed[0m, 0 ignored, 19 total [90m0.712s[0m
+Test run [36morg.scholarchain.rag.ResolverMentionSpec[0m finished: [91m5 failed[0m, 0 ignored, 9 total [90m0.922s[0m
+Test run [36morg.scholarchain.rag.RuntimeBudgetSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeBudgetSpec[0m.[91mH3: maxQuestionChars comes from cfg.rag.runtime, not from a code default[0m [90m0.027s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeBudgetSpec.scala:119
+118:    val r = runtimeWith(c, llm).answer(RT.question("b09").question)
+[7m119:    assertEquals(r.response.abstention.map(_.reason), Some(AbstentionReason.NoValidPlan))[0m
+120:    assertEquals(llm.requests, Nil)
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = NoValidPlan()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeBudgetSpec.$init$$$anonfun$5[0m[1m([0m[1mRuntimeBudgetSpec.scala[0m:[1m119[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeBudgetSpec[0m.[91mH3: the session expires after cfg.rag.runtime.sessionTtlSeconds[0m [90m0.037s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeBudgetSpec.scala:132
+131:    val s = ports.sessions.get(r.queryId).get
+[7m132:    assertEquals(s.expiresAtEpochSec - s.createdAtEpochSec, 777L)[0m
+133:    val ports2 = new RT.Ports
+values are not the same
+[1m=> Obtained[0m
+86400
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-777[0m
+[92m+86400[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeBudgetSpec.$init$$$anonfun$6[0m[1m([0m[1mRuntimeBudgetSpec.scala[0m:[1m132[0m[1m)[0m
+[32morg.scholarchain.rag.RuntimeBudgetSpec[0m: finished [90m0.957s[0m
+Test run [36morg.scholarchain.rag.RuntimeBudgetSpec[0m finished: [91m2 failed[0m, 0 ignored, 6 total [90m0.957s[0m
+[error] Failed: Total 34, Failed 19, Errors 0, Passed 15
+[error] Failed tests:
+[error] 	org.scholarchain.rag.RuntimeBudgetSpec
+[error] 	org.scholarchain.rag.ResolverMentionSpec
+[error] 	org.scholarchain.rag.VerifierFormsSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 10 s, completed Nov 21, 2026, 8:28:11 PM

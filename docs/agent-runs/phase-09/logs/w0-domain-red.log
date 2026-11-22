@@ -1,0 +1,153 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 7 Scala sources to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/classes ...
+[info] done compiling
+[info] compiling 3 Scala sources to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.core.Phase5Spec[0m started
+[32morg.scholarchain.core.Phase5Spec[0m: finished [90m0.301s[0m
+Test run [36morg.scholarchain.core.Phase5Spec[0m finished: 0 failed, 0 ignored, 18 total [90m0.341s[0m
+Test run [36morg.scholarchain.core.StableIdSpec[0m started
+[91m==> X [0m[91morg.scholarchain.core.StableIdSpec[0m.[91mPhase 9: the typed-claim, empty-bundle and abstention IDs are pinned[0m [90m0.073s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala:112
+111:      "sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0"
+[7m112:    )[0m
+113:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+sc-bundle:v1:a34c8cfaa70015f2ac37c5a2e405986da897ffac5bfa347808f64e1b9c62995d
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0[0m
+[92m+sc-bundle:v1:a34c8cfaa70015f2ac37c5a2e405986da897ffac5bfa347808f64e1b9c62995d[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.StableIdSpec.$init$$$anonfun$8[0m[1m([0m[1mStableIdSpec.scala[0m:[1m112[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.StableIdSpec[0m.[91mplan, bundle, claim, response, candidate, decision, mention IDs are pinned[0m [90m0.003s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala:127
+126:      "sc-bundle:v1:7fc4015832d7da3b03d20957da77903c60d0e4bca0af2eb0665ced18a11e1851"
+[7m127:    )[0m
+128:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+sc-bundle:v1:967913957cab55bf3cd8486d7be516bc524b24bce22000b17af42378afcb22be
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-sc-bundle:v1:7fc4015832d7da3b03d20957da77903c60d0e4bca0af2eb0665ced18a11e1851[0m
+[92m+sc-bundle:v1:967913957cab55bf3cd8486d7be516bc524b24bce22000b17af42378afcb22be[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.StableIdSpec.$init$$$anonfun$9[0m[1m([0m[1mStableIdSpec.scala[0m:[1m127[0m[1m)[0m
+[32morg.scholarchain.core.StableIdSpec[0m: finished [90m0.455s[0m
+Test run [36morg.scholarchain.core.StableIdSpec[0m finished: [91m2 failed[0m, 0 ignored, 32 total [90m0.474s[0m
+Test run [36morg.scholarchain.core.ValidationSpec[0m started
+[91m==> X [0m[91morg.scholarchain.core.ValidationSpec[0m.[91mplan, bundle, claim and response IDs are recomputed from their fields (N4)[0m [90m0.009s[0m munit.FailException: modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala:14 expected a violation containing 'bundleId does not match', got List()
+13:      "expected a violation containing '" + fragment + "', got " + es
+[7m14:    )[0m
+15:  }
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.ValidationSpec.assertRejected[0m[1m([0m[1mValidationSpec.scala[0m:[1m14[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.core.ValidationSpec.$init$$$anonfun$24[0m[1m([0m[1mValidationSpec.scala[0m:[1m353[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.ValidationSpec[0m.[91ma supported claim must cite evidence[0m [90m0.002s[0m munit.FailException: modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala:14 expected a violation containing 'at least one evidence ID', got List(claimId does not match the stable ID formula for its fields)
+13:      "expected a violation containing '" + fragment + "', got " + es
+[7m14:    )[0m
+15:  }
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.ValidationSpec.assertRejected[0m[1m([0m[1mValidationSpec.scala[0m:[1m14[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.core.ValidationSpec.$init$$$anonfun$32[0m[1m([0m[1mValidationSpec.scala[0m:[1m415[0m[1m)[0m
+[32morg.scholarchain.core.ValidationSpec[0m: finished [90m-2.074s[0m
+Test run [36morg.scholarchain.core.ValidationSpec[0m finished: [91m2 failed[0m, 0 ignored, 47 total [90m-2.073s[0m
+Test run [36morg.scholarchain.core.WireContractSpec[0m started
+[91m==> X [0m[91morg.scholarchain.core.WireContractSpec[0m.[91mwire example EvidenceBundle round-trips and is frozen[0m [90m0.036s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala:29
+28:      val frozen = ujson.read(text)
+[7m29:      assertEquals(frozen, written)[0m
+30:      assertEquals(Wire.read[T](text), Right(sample))
+values are not the same
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+       _2 = Str(
+[91m-        value = "sc-bundle:v1:967913957cab55bf3cd8486d7be516bc524b24bce22000b17af42378afcb22be"[0m
+[92m+        value = "sc-bundle:v1:7fc4015832d7da3b03d20957da77903c60d0e4bca0af2eb0665ced18a11e1851"[0m
+       )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.WireContractSpec.check$$anonfun$1[0m[1m([0m[1mWireContractSpec.scala[0m:[1m29[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.WireContractSpec[0m.[91mwire example AnswerResponse round-trips and is frozen[0m [90m0.017s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala:29
+28:      val frozen = ujson.read(text)
+[7m29:      assertEquals(frozen, written)[0m
+30:      assertEquals(Wire.read[T](text), Right(sample))
+values are not the same
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+       _2 = Str(
+[91m-        value = "sc-response:v1:f6fb83bd25e44bf245f7828da5c8cb237c547e07a0f5312cd3e222b70bc6c9b5"[0m
+[92m+        value = "sc-response:v1:f5043b3ebbc0addf7e78d55ab0e97399b20cc2bfea812588cc9d24d663e70178"[0m
+       )
+       _2 = Str(
+[91m-        value = "sc-bundle:v1:967913957cab55bf3cd8486d7be516bc524b24bce22000b17af42378afcb22be"[0m
+[92m+        value = "sc-bundle:v1:7fc4015832d7da3b03d20957da77903c60d0e4bca0af2eb0665ced18a11e1851"[0m
+       )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.WireContractSpec.check$$anonfun$1[0m[1m([0m[1mWireContractSpec.scala[0m:[1m29[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.WireContractSpec[0m.[91mwire example AnswerResponseAbstention round-trips and is frozen[0m [90m0.015s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala:29
+28:      val frozen = ujson.read(text)
+[7m29:      assertEquals(frozen, written)[0m
+30:      assertEquals(Wire.read[T](text), Right(sample))
+values are not the same
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+       _2 = Str(
+[91m-        value = "sc-response:v1:89609db5853b9a09e6e22b5a9f4b93d71ddc1d3bf967e6901d14cb83ac28cda7"[0m
+[92m+        value = "sc-response:v1:7f2a5d85b25553195fa39685f9a52ae0d13f0c0456980fbb2180e26038a987b7"[0m
+       )
+       _2 = Str(
+[91m-        value = "sc-bundle:v1:a34c8cfaa70015f2ac37c5a2e405986da897ffac5bfa347808f64e1b9c62995d"[0m
+[92m+        value = "sc-bundle:v1:71586417201c90693ab66d12e3a53e3ac27dc756a977caf40cb4a566949a51f0"[0m
+       )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.WireContractSpec.check$$anonfun$1[0m[1m([0m[1mWireContractSpec.scala[0m:[1m29[0m[1m)[0m
+[32morg.scholarchain.core.WireContractSpec[0m: finished [90m-1.957s[0m
+Test run [36morg.scholarchain.core.WireContractSpec[0m finished: [91m3 failed[0m, 0 ignored, 51 total [90m-1.955s[0m
+Test run [36morg.scholarchain.core.EmbeddingConfigSpec[0m started
+[32morg.scholarchain.core.EmbeddingConfigSpec[0m: finished [90m-1.642s[0m
+Test run [36morg.scholarchain.core.EmbeddingConfigSpec[0m finished: 0 failed, 0 ignored, 12 total [90m-1.623s[0m
+Test run [36morg.scholarchain.core.Phase9Spec[0m started
+[91m==> X [0m[91morg.scholarchain.core.Phase9Spec[0m.[91mD2: claim values compare exactly for integers and doubles[0m [90m0.007s[0m munit.FailException: modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:181 assertion failed
+180:    assert(ClaimValues.equalExact("12", "12"))
+[7m181:    assert(ClaimValues.equalExact("12", "12.0"))[0m
+182:    assert(!ClaimValues.equalExact("12", "13"))
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.Phase9Spec.$init$$$anonfun$8[0m[1m([0m[1mPhase9Spec.scala[0m:[1m181[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.Phase9Spec[0m.[91mD1: the bundle and response IDs cover the ordered plan list[0m [90m0.004s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:213 values are the same, expected 2 different values: sc-bundle:v1:3dfbf0c48fd378a93e2b58d54ad11bafa90ce69556e9af73e02a127184a67dec is equal to sc-bundle:v1:3dfbf0c48fd378a93e2b58d54ad11bafa90ce69556e9af73e02a127184a67dec
+212:      StableIds.bundleId(List(PlanB, PlanId), Nil)
+[7m213:    )[0m
+214:    assertNotEquals(
+[90m    at [0m[90mmunit.FunSuite.assertNotEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.Phase9Spec.$init$$$anonfun$10[0m[1m([0m[1mPhase9Spec.scala[0m:[1m213[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.core.Phase9Spec[0m.[91mK5: the runtime defaults load with no model ID in the environment[0m [90m-2.384s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:447
+446:      )
+[7m447:    )[0m
+448:    assertEquals(c.rag.ranking.bridgeMetric, "externalCommunitiesTouched")
+values are not the same
+[1m=> Obtained[0m
+RagLimitsConfig(
+  maxCandidates = 5,
+  maxResults = 50,
+  graphTimeoutMs = 10000,
+  maxEvidenceItems = 60,
+  maxContextChars = 24000,
+  maxOperations = 3
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   maxContextChars = 24000,
+[91m-  maxOperations = 4[0m
+[92m+  maxOperations = 3[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.Phase9Spec.$init$$$anonfun$19[0m[1m([0m[1mPhase9Spec.scala[0m:[1m447[0m[1m)[0m
+[32morg.scholarchain.core.Phase9Spec[0m: finished [90m-1.771s[0m
+Test run [36morg.scholarchain.core.Phase9Spec[0m finished: [91m3 failed[0m, 0 ignored, 26 total [90m-1.771s[0m
+Test run [36morg.scholarchain.core.ConfigSpec[0m started
+[32morg.scholarchain.core.ConfigSpec[0m: finished [90m-0.65s[0m
+Test run [36morg.scholarchain.core.ConfigSpec[0m finished: 0 failed, 0 ignored, 49 total [90m-0.631s[0m
+[error] Failed: Total 235, Failed 10, Errors 0, Passed 225
+[error] Failed tests:
+[error] 	org.scholarchain.core.ValidationSpec
+[error] 	org.scholarchain.core.StableIdSpec
+[error] 	org.scholarchain.core.WireContractSpec
+[error] 	org.scholarchain.core.Phase9Spec
+[error] (core / Test / test) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 28 s, completed Nov 21, 2026, 2:16:42 PM

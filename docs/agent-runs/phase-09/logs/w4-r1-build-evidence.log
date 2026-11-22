@@ -1,0 +1,31 @@
+Phase 9 wave 4 repair round, finding 13: LICENSE and NOTICE merge in services/assembly
+Jar: modules/services/target/scala-3.3.9/scholarchain-services-0.1.0-SNAPSHOT.jar
+Counter script: scratchpad lic.py (python3 -I, zipfile). Columns: size, 'Apache License' count, lines starting with 'Copyright', 'This product includes' count (one per NOTICE-style paragraph from a source jar).
+
+BEFORE (META-INF LICENSE/NOTICE entries merged with MergeStrategy.first; sbt log: 111 files merged 'First', 7 'Concat'; jar hash 0b47c72f696b217ce64d477fbf4f3e190003df4f; jar 82380475 bytes)
+META-INF/FastDoubleParser-LICENSE        bytes=  11358  Apache License=4    Copyright=3   This product includes=0
+META-INF/FastDoubleParser-NOTICE         bytes=   1999  Apache License=0    Copyright=1   This product includes=0
+META-INF/FastDoubleParser-ThirdParty-LICENSE bytes=4578 Apache License=0    Copyright=3   This product includes=0
+META-INF/LICENSE                         bytes=    301  Apache License=0    Copyright=0   This product includes=0
+META-INF/LICENSE.txt                     bytes=   1159  Apache License=0    Copyright=1   This product includes=0
+META-INF/NOTICE                          bytes=    223  Apache License=0    Copyright=1   This product includes=0
+META-INF/NOTICE.txt                      bytes=   1169  Apache License=0    Copyright=2   This product includes=2
+META-INF/Schubfach-LICENSE               bytes=   1064  Apache License=0    Copyright=1   This product includes=0
+META-INF/thirdparty-LICENSE              bytes=   3047  Apache License=0    Copyright=2   This product includes=0
+(plus META-INF/licenses/anthropic-java*/LICENSE and LICENSE-MIT, unchanged, one source each)
+
+AFTER (MergeStrategy.concat; sbt log: 22 files merged 'First', 96 'Concat'; jar hash bcf210f7aa4e0bfd76046c23830c44909e9684ce; jar 82394877 bytes, +14502)
+META-INF/FastDoubleParser-LICENSE        bytes=  14586  Apache License=4    Copyright=5   This product includes=0
+META-INF/FastDoubleParser-NOTICE         bytes=   1999  Apache License=0    Copyright=1   This product includes=0
+META-INF/FastDoubleParser-ThirdParty-LICENSE bytes=4578 Apache License=0    Copyright=3   This product includes=0
+META-INF/LICENSE                         bytes=  58076  Apache License=20   Copyright=15  This product includes=0
+META-INF/LICENSE.txt                     bytes= 398279  Apache License=136  Copyright=103 This product includes=0
+META-INF/NOTICE                          bytes=   6875  Apache License=4    Copyright=10  This product includes=0
+META-INF/NOTICE.txt                      bytes=  39746  Apache License=0    Copyright=68  This product includes=68
+META-INF/Schubfach-LICENSE               bytes=   1064  Apache License=0    Copyright=1   This product includes=0
+META-INF/thirdparty-LICENSE              bytes=   3047  Apache License=0    Copyright=2   This product includes=0
+
+Reading: META-INF/NOTICE went from 223 bytes (one jar's text) to 6875 bytes; META-INF/NOTICE.txt went from 2 'This product includes' paragraphs to 68, so it now holds the NOTICE texts of 68 source jars; META-INF/LICENSE.txt holds 136 Apache License headers instead of none.
+Caveat: sbt-assembly's concat does not de-duplicate byte-identical copies, so LICENSE.txt (398279 bytes) repeats the Apache text per source jar. The jar grew by 14502 bytes (compressed).
+Why not the other options: filterDistinctLines de-duplicates by line, which would delete repeated and blank lines inside license texts and scramble them. A custom de-duplicating strategy is not possible from build.sbt: MergeStrategy is a sealed trait and MergeStrategy.apply is private[sbtassembly] in sbt-assembly 2.5.0 (build.sbt compile errors seen: 'illegal inheritance from sealed trait MergeStrategy', 'method apply ... cannot be accessed').
+Unchanged: *.kotlin_module (first), META-INF/services/ (concat), signatures and module-info.class (discard), META-INF/versions/ (first).

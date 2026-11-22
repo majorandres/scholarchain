@@ -1,0 +1,4743 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/aws/NeptuneAdapters.scala modules/storage/src/main/scala/org/scholarchain/storage/aws/NeptuneAdapters.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/aws/NeptuneAdapters.scala	2026-11-20 18:39:11.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/aws/NeptuneAdapters.scala	2026-11-21 16:37:22.170733047 -0600
+@@ -1,14 +1,21 @@
+ package org.scholarchain.storage.aws
+ 
+ import org.scholarchain.storage._
++import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration
+ import software.amazon.awssdk.core.document.Document
++import software.amazon.awssdk.core.exception.{
++  ApiCallAttemptTimeoutException,
++  ApiCallTimeoutException
++}
+ import software.amazon.awssdk.services.neptunedata.NeptunedataClient
+ import software.amazon.awssdk.services.neptunedata.model.{
+   ExecuteOpenCypherQueryRequest,
+   GetLoaderJobStatusRequest,
+-  StartLoaderJobRequest
++  StartLoaderJobRequest,
++  TimeLimitExceededException
+ }
+ 
++import java.time.Duration
+ import scala.jdk.CollectionConverters._
+ 
+ object DocumentJson {
+@@ -30,24 +37,69 @@
+   * runtime side because the runtime's IAM role has only `neptune-db:ReadDataViaQuery`. Transient
+   * errors are retried with the policy of `storage.retry.*`.
+   */
+-final class NeptuneCypherExecutor(client: NeptunedataClient, retry: RetryPolicy)
+-    extends CypherExecutor {
+-
+-  /** The request the adapter sends. Public so tests can inspect it without a network. */
++final class NeptuneCypherExecutor(
++    client: NeptunedataClient,
++    retry: RetryPolicy,
++    timeoutMs: Long
++) extends CypherExecutor {
++  require(timeoutMs >= 1, "timeoutMs must be at least 1, was " + timeoutMs)
++
++  /** The request the adapter sends. Public so tests can inspect it without a network.
++    *
++    * The timeout (`rag.limits.graphTimeoutMs`) is set the way the SDK supports it. The
++    * `ExecuteOpenCypherQuery` request has no query-timeout field (checked with `javap` on SDK
++    * 2.59.0: only `openCypherQuery` and `parameters`), so the per-request override configuration
++    * carries `apiCallTimeout` and `apiCallAttemptTimeout`, both set to the timeout. The client's
++    * own retries are off (see `AwsClients`), so the two are the same one attempt. The cluster's
++    * server-side `neptune_query_timeout` is a parameter-group setting, owned by infra-engineer.
++    */
+   def request(q: OpenCypherQuery): ExecuteOpenCypherQueryRequest = {
+-    val b = ExecuteOpenCypherQueryRequest.builder().openCypherQuery(q.text)
++    val b = ExecuteOpenCypherQueryRequest
++      .builder()
++      .openCypherQuery(q.text)
++      .overrideConfiguration(
++        AwsRequestOverrideConfiguration
++          .builder()
++          .apiCallTimeout(Duration.ofMillis(timeoutMs))
++          .apiCallAttemptTimeout(Duration.ofMillis(timeoutMs))
++          .build()
++      )
+     if (q.parameters.nonEmpty) b.parameters(ParamsJson.write(q.parameters))
+     b.build()
+   }
+ 
++  /** A timeout is a typed [[GraphTimeout]]. It is not retried: the budget is for the whole call. */
+   def run(q: OpenCypherQuery): List[Map[String, ujson.Value]] = {
+-    val response = retry.run(AwsErrors.isTransient)(client.executeOpenCypherQuery(request(q)))
++    val response =
++      try
++        retry.run(t => !NeptuneCypherExecutor.isTimeout(t) && AwsErrors.isTransient(t))(
++          client.executeOpenCypherQuery(request(q))
++        )
++      catch {
++        case t: Throwable if NeptuneCypherExecutor.isTimeout(t) =>
++          throw new GraphTimeout(timeoutMs, t)
++      }
+     NeptuneCypherExecutor.rows(DocumentJson.toJson(response.results()))
+   }
+ }
+ 
+ object NeptuneCypherExecutor {
+ 
++  /** The SDK's call timeouts, and the service's own `TimeLimitExceededException`. */
++  def isTimeout(t: Throwable): Boolean = {
++    var c: Throwable = t
++    var depth = 0
++    while (c != null && depth < 4) {
++      if (
++        c.isInstanceOf[ApiCallTimeoutException] || c.isInstanceOf[ApiCallAttemptTimeoutException] ||
++        c.isInstanceOf[TimeLimitExceededException]
++      ) return true
++      c = c.getCause
++      depth += 1
++    }
++    false
++  }
++
+   /** The rows of a `results` document: a list of objects. Some responses wrap the list in an object
+     * with a `results` key, which is unwrapped.
+     */
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala	2026-11-20 22:10:30.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala	2026-11-21 16:37:22.177163835 -0600
+@@ -16,8 +16,9 @@
+     val o = ujson.Obj()
+     params.toList.sortBy(_._1).foreach { case (k, v) =>
+       o(k) = v match {
+-        case ParamValue.Text(s)  => ujson.Str(s)
+-        case ParamValue.Whole(n) => ujson.Num(n.toDouble)
++        case ParamValue.Text(s)      => ujson.Str(s)
++        case ParamValue.Whole(n)     => ujson.Num(n.toDouble)
++        case ParamValue.TextList(vs) => ujson.Arr.from(vs.map(ujson.Str(_)))
+       }
+     }
+     ujson.write(o)
+@@ -112,6 +113,272 @@
+     found
+   }
+ 
++  // ------------------------------------------------------------------------ phase 9 reads
++
++  private type Row = Map[String, ujson.Value]
++
++  private def optWhole(r: Row, n: String): Option[Long] = r.get(n) match {
++    case Some(ujson.Num(d)) if d.isWhole => Some(d.toLong)
++    case Some(ujson.Null) | None         => None
++    case other => throw new MalformedItem("column " + n + " is not a whole number: " + other)
++  }
++
++  private def flag(r: Row, n: String): Boolean = r.get(n) match {
++    case Some(ujson.Bool(b))     => b
++    case Some(ujson.Null) | None => false
++    case other => throw new MalformedItem("column " + n + " is not a boolean: " + other)
++  }
++
++  private def decimalOf(r: Row, n: String): BigDecimal = r.get(n) match {
++    case Some(ujson.Num(d)) => if (d.isWhole) BigDecimal(d.toLong) else BigDecimal.decimal(d)
++    case other              => throw new MalformedItem("column " + n + " is not a number: " + other)
++  }
++
++  /** A stored property as text, for the shared decoders. A missing, null or empty one is `None`. */
++  private def raw(r: Row): String => Option[String] =
++    n =>
++      r.get(n) match {
++        case Some(ujson.Str(s)) if s.nonEmpty => Some(s)
++        case Some(ujson.Num(d))  => Some(if (d.isWhole) d.toLong.toString else d.toString)
++        case Some(ujson.Bool(b)) => Some(b.toString)
++        case _                   => None
++      }
++
++  private def names(r: Row): (String, String, Boolean) =
++    (str(r, "researcherId"), optStr(r, "displayName").getOrElse(""), flag(r, "resolved"))
++
++  private def strings(r: Row, n: String): List[String] = r.get(n) match {
++    case Some(ujson.Arr(items)) =>
++      items.toList.map {
++        case ujson.Str(s) => s
++        case other        => throw new MalformedItem("column " + n + " has a non-string: " + other)
++      }
++    case Some(ujson.Null) | None => Nil
++    case other => throw new MalformedItem("column " + n + " is not a list: " + other)
++  }
++
++  def snapshots(): List[SnapshotInfo] =
++    rows(templates.snapshotInfo).map { r =>
++      SnapshotInfo(
++        str(r, "runId"),
++        optStr(r, "datasetSnapshot"),
++        optStr(r, "graphVersion"),
++        optStr(r, "metricVersion"),
++        optStr(r, "exportVersion")
++      )
++    }
++
++  def researchersByNameKey(key: String, limit: Int): List[NameCandidate] = {
++    val direct = rows(templates.nameDirect(key, limit)).flatMap { r =>
++      val (id, name, resolved) = names(r)
++      def hit(p: NameProperty) =
++        GraphReads.NameHit(
++          id,
++          name,
++          resolved,
++          NameMatch(MatchVia.Direct, p, 0L, None, Nil)
++        )
++      (if (flag(r, "byNameKey")) List(hit(NameProperty.NameKey)) else Nil) ++
++        (if (flag(r, "byBaseNameKey")) List(hit(NameProperty.BaseNameKey)) else Nil)
++    }
++    def mention(q: OpenCypherQuery, p: NameProperty): List[GraphReads.NameHit] =
++      rows(q).map { r =>
++        val (id, name, resolved) = names(r)
++        GraphReads.NameHit(
++          id,
++          name,
++          resolved,
++          NameMatch(
++            MatchVia.ByMention,
++            p,
++            whole(r, "mentionHits"),
++            optStr(r, "firstMentionId"),
++            strings(r, "matchPaths").distinct.sorted
++          )
++        )
++      }
++    val byName = mention(templates.nameMentionsByNameKey(key, limit), NameProperty.NameKey)
++    val byBase = mention(templates.nameMentionsByBaseNameKey(key, limit), NameProperty.BaseNameKey)
++    GraphReads.assemble(direct ++ byName ++ byBase, limit)
++  }
++
++  private def affiliation(r: Row): Affiliation =
++    Affiliation(
++      str(r, "institutionId"),
++      optStr(r, "name"),
++      optStr(r, "country"),
++      whole(r, "affiliationRecordCount")
++    )
++
++  def researcherProfile(researcherId: String, affiliationLimit: Int): Option[ResearcherProfile] = {
++    GraphReads.checkLimit(affiliationLimit)
++    rows(templates.profile(researcherId)).headOption.map { r =>
++      val affs = rows(templates.affiliations(researcherId, affiliationLimit)).map(affiliation)
++      GraphReads.profile(
++        str(r, "researcherId"),
++        raw(r),
++        templates.windows,
++        GraphReads.orderAffiliations(affs, affiliationLimit)
++      )
++    }
++  }
++
++  def topResearchers(metric: String, window: String, k: Int): List[RankedResearcher] = {
++    val stem = GraphReads.rankingStem(metric)
++    val found = rows(templates.ranking(metric, window, k)).map { r =>
++      val (id, name, resolved) = names(r)
++      (id, name, resolved, decimalOf(r, "value"))
++    }
++    GraphReads.rank(found, stem, window, k)
++  }
++
++  def strongestCoauthors(researcherId: String, window: String, k: Int): List[CoauthorNeighbor] = {
++    val out = rows(templates.strongestOut(researcherId, window, k)).map(edge)
++    val in = rows(templates.strongestIn(researcherId, window, k)).map(edge)
++    (out ++ in)
++      .groupBy(_.edgeId)
++      .values
++      .map(_.head)
++      .toList
++      .sortBy(GraphReads.strongestOrder)
++      .take(k)
++      .map(e =>
++        CoauthorNeighbor(if (e.researcherA == researcherId) e.researcherB else e.researcherA, e)
++      )
++  }
++
++  def largestTeams(researcherId: String, window: String, k: Int): List[TeamWork] =
++    rows(templates.largestTeams(researcherId, window, k))
++      .map(r =>
++        TeamWork(
++          str(r, "workId"),
++          optStr(r, "title").getOrElse(""),
++          optWhole(r, "year").map(_.toInt),
++          whole(r, "teamSize")
++        )
++      )
++      .sortBy(GraphReads.teamOrder)
++      .take(k)
++
++  private def group(
++      q: OpenCypherQuery,
++      groupId: String,
++      window: String,
++      limit: Int
++  ): GroupView = {
++    val rs = rows(q)
++    GraphReads.groupView(
++      groupId,
++      window,
++      rs.headOption.flatMap(optWhole(_, "size")),
++      rs.map(r => GroupMember(str(r, "researcherId"), optStr(r, "displayName").getOrElse(""))),
++      limit
++    )
++  }
++
++  def componentMembers(componentId: String, window: String, limit: Int): GroupView =
++    group(
++      templates.componentMembers(componentId, window, GraphReads.probe(limit)),
++      componentId,
++      window,
++      limit
++    )
++
++  def communityMembers(communityId: String, window: String, limit: Int): GroupView =
++    group(
++      templates.communityMembers(communityId, window, GraphReads.probe(limit)),
++      communityId,
++      window,
++      limit
++    )
++
++  def crossCommunityEdges(
++      communityA: String,
++      communityB: String,
++      window: String,
++      sampleLimit: Int
++  ): CrossCommunityEdges = {
++    val n = rows(templates.crossCount(communityA, communityB, window)).headOption
++      .map(whole(_, "c"))
++      .getOrElse(0L)
++    val sample =
++      if (n == 0L) Nil
++      else {
++        val out = rows(templates.crossSampleOut(communityA, communityB, window, sampleLimit))
++        val in = rows(templates.crossSampleIn(communityA, communityB, window, sampleLimit))
++        (out ++ in)
++          .map(edge)
++          .groupBy(_.edgeId)
++          .values
++          .map(_.head)
++          .toList
++          .sortBy(GraphReads.strongestOrder)
++          .take(sampleLimit)
++      }
++    CrossCommunityEdges(communityA, communityB, window, n, sample)
++  }
++
++  def neighboringCommunities(communityId: String, window: String, k: Int): List[NeighborCommunity] =
++    rows(templates.neighborCommunities(communityId, window, k))
++      .map(r => NeighborCommunity(str(r, "communityId"), whole(r, "edgeCount")))
++      .sortBy(GraphReads.neighborOrder)
++      .take(k)
++
++  private def named(rs: List[Row]): List[NamedEntity] =
++    rs.map(r =>
++      NamedEntity(
++        str(r, "entityId"),
++        optStr(r, "name").getOrElse(""),
++        optWhole(r, "matchRank").contains(0L),
++        optStr(r, "country")
++      )
++    )
++
++  def findTopics(name: String, limit: Int): List[NamedEntity] =
++    named(rows(templates.findTopics(name, limit))).sortBy(GraphReads.namedOrder).take(limit)
++
++  def findInstitutions(name: String, limit: Int): List[NamedEntity] =
++    named(rows(templates.findInstitutions(name, limit))).sortBy(GraphReads.namedOrder).take(limit)
++
++  def researchersAtInstitution(institutionId: String, limit: Int): List[AffiliatedResearcher] =
++    rows(templates.researchersAtInstitution(institutionId, limit))
++      .map(r =>
++        AffiliatedResearcher(
++          str(r, "researcherId"),
++          optStr(r, "displayName").getOrElse(""),
++          whole(r, "affiliationRecordCount")
++        )
++      )
++      .sortBy(GraphReads.affiliatedOrder)
++      .take(limit)
++
++  def researchersWithTopic(topicId: String, window: String, limit: Int): List[TopicResearcher] =
++    rows(templates.researchersWithTopic(topicId, window, limit))
++      .map(r =>
++        TopicResearcher(
++          str(r, "researcherId"),
++          optStr(r, "displayName").getOrElse(""),
++          whole(r, "workCount")
++        )
++      )
++      .sortBy(GraphReads.topicResearcherOrder)
++      .take(limit)
++
++  def worksByIds(workIds: Set[String]): List[WorkSupport] =
++    if (GraphReads.checkIds(workIds).isEmpty) Nil
++    else
++      rows(templates.worksByIds(workIds))
++        .map(r =>
++          WorkSupport(
++            str(r, "workId"),
++            optStr(r, "title").getOrElse(""),
++            optWhole(r, "year").map(_.toInt),
++            optWhole(r, "teamSize"),
++            optStr(r, "venueId")
++          )
++        )
++        .sortBy(_.workId)
++
+   private def toPath(r: Map[String, ujson.Value]): GraphPath = {
+     def ids(n: String): List[String] = r.get(n) match {
+       case Some(ujson.Arr(items)) =>
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala	2026-11-20 22:10:30.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala	2026-11-21 16:37:22.174082291 -0600
+@@ -1,18 +1,31 @@
+ package org.scholarchain.storage
+ 
+-/** Every openCypher text the graph reader can send (phase-07 L6). The texts are constants: they are
+-  * built once, from this file and from the allowlist of core `graphLabel`s, and from the one
+-  * configured bound `algorithms.bridge.maxPathLength`. No caller value is ever put into a text.
+-  * Caller values travel only in `parameters` of `ExecuteOpenCypherQuery`. A label and a hop count
+-  * cannot be parameters in openCypher, so each label and each hop count has its own constant
+-  * template, and a value that is not on the allowlist is refused before any query is built.
++import org.scholarchain.core.TimeWindow
++
++/** Every openCypher text the graph reader can send (phase-07 L6, phase-09 Q5). The texts are
++  * constants: they are built once, from this file, from the allowlist of core `graphLabel`s, from
++  * the closed ranking allowlists of [[GraphReads]], from the configured window labels
++  * (`spark.windows`, each checked to be a safe identifier) and from the one configured bound
++  * `algorithms.bridge.maxPathLength`. No caller value is ever put into a text. Caller values travel
++  * only in `parameters` of `ExecuteOpenCypherQuery`. A label, a hop count and a property name
++  * cannot be parameters in openCypher, so each has its own constant template, and a value that is
++  * not on the allowlist is refused before any query is built.
+   *
+   * Only `MATCH ... RETURN` reads exist here. A test checks that no template holds a write keyword.
++  * Every Phase 9 template has a `LIMIT`, and none walks more than the two relationships of
++  * `researchersWithTopic`.
+   *
+   * Neptune ID rule (L6, orchestrator-verified in the Neptune openCypher data model page): vertex
+   * and edge IDs loaded through Gremlin CSV are Strings, and openCypher matches them with `id(n)`.
++  *
++  * @param windowRanges
++  *   the configured windows (`spark.windows`). Empty gives no window-dependent template, and every
++  *   window is refused by the Phase 9 reads.
+   */
+-final class CypherTemplates(val maxPathLength: Int) {
++final class CypherTemplates(
++    val maxPathLength: Int,
++    windowRanges: Map[String, TimeWindow] = Map.empty
++) {
+   import CypherTemplates._
+ 
+   require(
+@@ -20,6 +33,9 @@
+     "maxPathLength must be 1 to " + AbsoluteMaxHops + ", was " + maxPathLength
+   )
+ 
++  /** The configured windows. Their labels are safe identifiers (checked here). */
++  val windows: GraphWindows = new GraphWindows(windowRanges)
++
+   private val nodeCountText: Map[String, String] =
+     GraphLabels.nodeLabels.map(l => l -> ("MATCH (n:" + l + ") RETURN count(n) AS c")).toMap
+   private val edgeCountText: Map[String, String] =
+@@ -29,6 +45,27 @@
+   private val pathText: Map[Int, String] =
+     (1 to maxPathLength).map(h => h -> pathTemplate(h)).toMap
+ 
++  private val labels: List[String] = windows.labels
++
++  private val profileTexts: String = profileText(labels)
++  private val rankingTexts: Map[(String, String), String] =
++    (for {
++      stem <- GraphReads.RankingStems
++      l <- labels
++    } yield (stem, l) -> rankingText(stem, l)).toMap
++  private val componentTexts: Map[String, String] =
++    labels.map(l => l -> groupMembersText("componentId", "componentSize", l)).toMap
++  private val communityTexts: Map[String, String] =
++    labels.map(l => l -> groupMembersText("communityId", "communitySize", l)).toMap
++  private val crossCountTexts: Map[String, String] =
++    labels.map(l => l -> crossCountText(l)).toMap
++  private val crossSampleOutTexts: Map[String, String] =
++    labels.map(l => l -> crossSampleText(l, "$communityA", "$communityB")).toMap
++  private val crossSampleInTexts: Map[String, String] =
++    labels.map(l => l -> crossSampleText(l, "$communityB", "$communityA")).toMap
++  private val neighborCommunityTexts: Map[String, String] =
++    labels.map(l => l -> neighborCommunityText(l)).toMap
++
+   /** `runId` of every `DatasetSnapshot` vertex. */
+   def snapshotRunIds: OpenCypherQuery =
+     OpenCypherQuery(SnapshotRunIds, Map.empty)
+@@ -79,6 +116,152 @@
+       )
+     )
+ 
++  // ------------------------------------------------------------------------ phase 9 reads
++
++  def snapshotInfo: OpenCypherQuery = OpenCypherQuery(SnapshotInfo, Map.empty)
++
++  /** Researchers whose own `nameKey` or `baseNameKey` equals the key. */
++  def nameDirect(key: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(NameDirect, Map("key" -> text(key), "limit" -> lim(limit)))
++
++  /** Mentions with this `nameKey`, grouped by the researcher they resolve to. */
++  def nameMentionsByNameKey(key: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(NameMentionsByNameKey, Map("key" -> text(key), "limit" -> lim(limit)))
++
++  /** Mentions with this `baseNameKey`, grouped by the researcher they resolve to. */
++  def nameMentionsByBaseNameKey(key: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(NameMentionsByBaseNameKey, Map("key" -> text(key), "limit" -> lim(limit)))
++
++  def profile(researcherId: String): OpenCypherQuery =
++    OpenCypherQuery(profileTexts, Map("researcherId" -> text(researcherId)))
++
++  def affiliations(researcherId: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      Affiliations,
++      Map("researcherId" -> text(researcherId), "limit" -> lim(limit))
++    )
++
++  /** The ranking template of one allowed stem (or metric name) in one configured window. */
++  def ranking(metric: String, window: String, k: Int): OpenCypherQuery = {
++    val stem = GraphReads.rankingStem(metric)
++    OpenCypherQuery(
++      rankingTexts.getOrElse(
++        (stem, window),
++        throw new MalformedItem("window is not allowed: " + window)
++      ),
++      Map("limit" -> lim(k))
++    )
++  }
++
++  def strongestOut(researcherId: String, window: String, k: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      StrongestOut,
++      Map("researcherId" -> text(researcherId), "window" -> text(window), "limit" -> lim(k))
++    )
++
++  def strongestIn(researcherId: String, window: String, k: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      StrongestIn,
++      Map("researcherId" -> text(researcherId), "window" -> text(window), "limit" -> lim(k))
++    )
++
++  def largestTeams(researcherId: String, window: String, k: Int): OpenCypherQuery = {
++    val range = windows.range(window)
++    OpenCypherQuery(
++      LargestTeams,
++      Map(
++        "researcherId" -> text(researcherId),
++        "startYear" -> ParamValue.Whole(range.startYear.toLong),
++        "endYear" -> ParamValue.Whole(range.endYear.toLong),
++        "limit" -> lim(k)
++      )
++    )
++  }
++
++  def componentMembers(componentId: String, window: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      byWindow(componentTexts, window),
++      Map("groupId" -> text(componentId), "limit" -> lim(limit))
++    )
++
++  def communityMembers(communityId: String, window: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      byWindow(communityTexts, window),
++      Map("groupId" -> text(communityId), "limit" -> lim(limit))
++    )
++
++  private def twoCommunities(a: String, b: String): Map[String, ParamValue] = {
++    if (a == b) throw new MalformedItem("two different communities are needed")
++    Map("communityA" -> text(a), "communityB" -> text(b))
++  }
++
++  def crossCount(a: String, b: String, window: String): OpenCypherQuery =
++    OpenCypherQuery(
++      byWindow(crossCountTexts, window),
++      twoCommunities(a, b) + ("window" -> text(window))
++    )
++
++  /** Edges stored from a member of A to a member of B. */
++  def crossSampleOut(a: String, b: String, window: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      byWindow(crossSampleOutTexts, window),
++      twoCommunities(a, b) + ("window" -> text(window)) + ("limit" -> lim(limit))
++    )
++
++  /** Edges stored from a member of B to a member of A. */
++  def crossSampleIn(a: String, b: String, window: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      byWindow(crossSampleInTexts, window),
++      twoCommunities(a, b) + ("window" -> text(window)) + ("limit" -> lim(limit))
++    )
++
++  def neighborCommunities(communityId: String, window: String, k: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      byWindow(neighborCommunityTexts, window),
++      Map("communityId" -> text(communityId), "window" -> text(window), "limit" -> lim(k))
++    )
++
++  def findTopics(name: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      FindTopics,
++      Map("needle" -> text(GraphReads.needle(name)), "limit" -> lim(limit))
++    )
++
++  def findInstitutions(name: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      FindInstitutions,
++      Map("needle" -> text(GraphReads.needle(name)), "limit" -> lim(limit))
++    )
++
++  def researchersAtInstitution(institutionId: String, limit: Int): OpenCypherQuery =
++    OpenCypherQuery(
++      ResearchersAtInstitution,
++      Map("institutionId" -> text(institutionId), "limit" -> lim(limit))
++    )
++
++  def researchersWithTopic(topicId: String, window: String, limit: Int): OpenCypherQuery = {
++    val range = windows.range(window)
++    OpenCypherQuery(
++      ResearchersWithTopic,
++      Map(
++        "topicId" -> text(topicId),
++        "startYear" -> ParamValue.Whole(range.startYear.toLong),
++        "endYear" -> ParamValue.Whole(range.endYear.toLong),
++        "limit" -> lim(limit)
++      )
++    )
++  }
++
++  def worksByIds(workIds: Set[String]): OpenCypherQuery = {
++    val ids = GraphReads.checkIds(workIds)
++    if (ids.isEmpty) throw new MalformedItem("no work IDs given")
++    ids.foreach(text)
++    OpenCypherQuery(
++      WorksByIds,
++      Map("workIds" -> ParamValue.TextList(ids), "limit" -> lim(ids.size))
++    )
++  }
++
+   /** Every text this object can ever produce. For tests and review. */
+   def allTexts: Set[String] =
+     (Set(
+@@ -87,7 +270,31 @@
+       NeighborsIn,
+       CoauthorEdgeById,
+       AuthoredWorks
+-    ) ++ nodeCountText.values ++ edgeCountText.values ++ pathText.values)
++    ) ++ nodeCountText.values ++ edgeCountText.values ++ pathText.values) ++ phase9Texts
++
++  /** The Phase 9 templates only. */
++  def phase9Texts: Set[String] =
++    (Set(
++      SnapshotInfo,
++      NameDirect,
++      NameMentionsByNameKey,
++      NameMentionsByBaseNameKey,
++      profileTexts,
++      Affiliations,
++      StrongestOut,
++      StrongestIn,
++      LargestTeams,
++      FindTopics,
++      FindInstitutions,
++      ResearchersAtInstitution,
++      ResearchersWithTopic,
++      WorksByIds
++    ) ++ rankingTexts.values ++ componentTexts.values ++ communityTexts.values ++
++      crossCountTexts.values ++ crossSampleOutTexts.values ++ crossSampleInTexts.values ++
++      neighborCommunityTexts.values)
++
++  private def byWindow(m: Map[String, String], window: String): String =
++    m.getOrElse(window, throw new MalformedItem("window is not allowed: " + window))
+ 
+   private def text(v: String): ParamValue = {
+     if (v.isEmpty) throw new MalformedItem("a query parameter is empty")
+@@ -139,6 +346,163 @@
+     "MATCH (r:Researcher)-[:AUTHORED]->(w:Work) WHERE id(r) = $researcherId " +
+       "RETURN id(w) AS workId ORDER BY workId"
+ 
++  // ---------------------------------------------------------------------- phase 9 constants
++
++  val SnapshotInfo: String =
++    "MATCH (s:DatasetSnapshot) RETURN s.runId AS runId, s.datasetSnapshot AS datasetSnapshot, " +
++      "s.graphVersion AS graphVersion, s.metricVersion AS metricVersion, " +
++      "s.exportVersion AS exportVersion ORDER BY runId LIMIT 100"
++
++  /** `r.nameKey = $key AS byNameKey` is null when the vertex has no such property, which the reader
++    * reads as false. A vertex without the property never matches the WHERE.
++    */
++  val NameDirect: String =
++    "MATCH (r:Researcher) WHERE r.nameKey = $key OR r.baseNameKey = $key " +
++      "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++      "r.nameKey = $key AS byNameKey, r.baseNameKey = $key AS byBaseNameKey " +
++      "ORDER BY researcherId LIMIT $limit"
++
++  private def nameMentions(prop: String): String =
++    "MATCH (m:AuthorMention)-[rt:RESOLVES_TO]->(r:Researcher) WHERE m." + prop + " = $key " +
++      "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++      "count(m) AS mentionHits, min(id(m)) AS firstMentionId, " +
++      "collect(DISTINCT rt.matchPath) AS matchPaths ORDER BY researcherId LIMIT $limit"
++
++  val NameMentionsByNameKey: String = nameMentions("nameKey")
++  val NameMentionsByBaseNameKey: String = nameMentions("baseNameKey")
++
++  val Affiliations: String =
++    "MATCH (r:Researcher)-[a:AFFILIATED_WITH]->(i:Institution) WHERE id(r) = $researcherId " +
++      "RETURN id(i) AS institutionId, i.name AS name, i.country AS country, " +
++      "a.affiliationRecordCount AS affiliationRecordCount " +
++      "ORDER BY affiliationRecordCount DESC, institutionId LIMIT $limit"
++
++  /** One text for every configured window: the scalar properties, then every stem of every window,
++    * each aliased by its property name.
++    */
++  private[storage] def profileText(labels: List[String]): String = {
++    val windowCols = for {
++      l <- labels
++      s <- GraphReads.WindowStems
++    } yield {
++      val p = GraphReads.property(s, l)
++      "r." + p + " AS " + p
++    }
++    val cols = List(
++      "id(r) AS researcherId",
++      "r.displayName AS displayName",
++      "r.resolved AS resolved",
++      "r.mentionCount AS mentionCount",
++      "r.hasResearcherRecord AS hasResearcherRecord",
++      "r.externalIds AS externalIds",
++      "r.nameKey AS nameKey",
++      "r.baseNameKey AS baseNameKey",
++      "r.graphVersion AS graphVersion",
++      "r.runId AS runId"
++    ) ++ windowCols
++    "MATCH (r:Researcher) WHERE id(r) = $researcherId RETURN " + cols.mkString(", ") + " LIMIT 1"
++  }
++
++  /** One text per allowed (stem, window label). The property name is built from two allowlisted
++    * words. Rows without the property are not ranked (`IS NOT NULL`), because a null would sort
++    * first in a descending order.
++    */
++  private[storage] def rankingText(stem: String, label: String): String = {
++    val p = GraphReads.property(stem, label)
++    "MATCH (r:Researcher) WHERE r." + p + " IS NOT NULL " +
++      "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++      "r." + p + " AS value ORDER BY value DESC, researcherId LIMIT $limit"
++  }
++
++  val StrongestOut: String =
++    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++      "WHERE id(x) = $researcherId AND e.window = $window " +
++      "RETURN " + CoauthorColumns + " ORDER BY jointPublicationCount DESC, edgeId LIMIT $limit"
++
++  val StrongestIn: String =
++    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++      "WHERE id(y) = $researcherId AND e.window = $window " +
++      "RETURN " + CoauthorColumns + " ORDER BY jointPublicationCount DESC, edgeId LIMIT $limit"
++
++  /** The window is a year range in two parameters. A work without a year compares null and is
++    * dropped, as Phase 6 puts it in no window.
++    */
++  val LargestTeams: String =
++    "MATCH (r:Researcher)-[:AUTHORED]->(w:Work) WHERE id(r) = $researcherId " +
++      "AND w.year >= $startYear AND w.year <= $endYear AND w.teamSize IS NOT NULL " +
++      "RETURN id(w) AS workId, w.title AS title, w.year AS year, w.teamSize AS teamSize " +
++      "ORDER BY teamSize DESC, workId LIMIT $limit"
++
++  private[storage] def groupMembersText(idStem: String, sizeStem: String, label: String): String = {
++    val idp = GraphReads.property(idStem, label)
++    val sizep = GraphReads.property(sizeStem, label)
++    "MATCH (r:Researcher) WHERE r." + idp + " = $groupId " +
++      "RETURN id(r) AS researcherId, r.displayName AS displayName, r." + sizep + " AS size " +
++      "ORDER BY researcherId LIMIT $limit"
++  }
++
++  /** Edges between two communities, either stored direction (the pattern has no arrow). */
++  private[storage] def crossCountText(label: String): String = {
++    val p = GraphReads.property("communityId", label)
++    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]-(y:Researcher) " +
++      "WHERE x." + p + " = $communityA AND y." + p + " = $communityB AND e.window = $window " +
++      "RETURN count(e) AS c LIMIT 1"
++  }
++
++  /** The sample keeps the stored direction, so the edge is read as the other reads read it: `x` is
++    * the first parameter's community.
++    */
++  private[storage] def crossSampleText(
++      label: String,
++      fromParam: String,
++      toParam: String
++  ): String = {
++    val p = GraphReads.property("communityId", label)
++    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++      "WHERE x." + p + " = " + fromParam + " AND y." + p + " = " + toParam +
++      " AND e.window = $window " +
++      "RETURN " + CoauthorColumns + " ORDER BY jointPublicationCount DESC, edgeId LIMIT $limit"
++  }
++
++  /** Undirected, so each edge from a member of the community to an outsider counts once. */
++  private[storage] def neighborCommunityText(label: String): String = {
++    val p = GraphReads.property("communityId", label)
++    "MATCH (x:Researcher)-[e:COAUTHORED_WITH]-(y:Researcher) " +
++      "WHERE x." + p + " = $communityId AND y." + p + " <> $communityId AND e.window = $window " +
++      "RETURN y." + p + " AS communityId, count(e) AS edgeCount " +
++      "ORDER BY edgeCount DESC, communityId LIMIT $limit"
++  }
++
++  /** Equality and containment on the lower-cased name; `$needle` is lower-cased by the reader. */
++  val FindTopics: String =
++    "MATCH (t:Topic) WHERE toLower(t.name) CONTAINS $needle " +
++      "RETURN id(t) AS entityId, t.name AS name, " +
++      "CASE WHEN toLower(t.name) = $needle THEN 0 ELSE 1 END AS matchRank " +
++      "ORDER BY matchRank, name, entityId LIMIT $limit"
++
++  val FindInstitutions: String =
++    "MATCH (i:Institution) WHERE toLower(i.name) CONTAINS $needle " +
++      "RETURN id(i) AS entityId, i.name AS name, i.country AS country, " +
++      "CASE WHEN toLower(i.name) = $needle THEN 0 ELSE 1 END AS matchRank " +
++      "ORDER BY matchRank, name, entityId LIMIT $limit"
++
++  val ResearchersAtInstitution: String =
++    "MATCH (r:Researcher)-[a:AFFILIATED_WITH]->(i:Institution) WHERE id(i) = $institutionId " +
++      "RETURN id(r) AS researcherId, r.displayName AS displayName, " +
++      "a.affiliationRecordCount AS affiliationRecordCount " +
++      "ORDER BY affiliationRecordCount DESC, researcherId LIMIT $limit"
++
++  val ResearchersWithTopic: String =
++    "MATCH (r:Researcher)-[:AUTHORED]->(w:Work)-[:HAS_TOPIC]->(t:Topic) " +
++      "WHERE id(t) = $topicId AND w.year >= $startYear AND w.year <= $endYear " +
++      "RETURN id(r) AS researcherId, r.displayName AS displayName, " +
++      "count(DISTINCT w) AS workCount ORDER BY workCount DESC, researcherId LIMIT $limit"
++
++  val WorksByIds: String =
++    "MATCH (w:Work) WHERE id(w) IN $workIds " +
++      "RETURN id(w) AS workId, w.title AS title, w.year AS year, w.teamSize AS teamSize, " +
++      "w.venueId AS venueId ORDER BY workId LIMIT $limit"
++
+   /** The paths of EXACTLY `hops` relationships, written as an explicit chain (no `*1..k` and no
+     * `ORDER BY length(p)`, which would make Neptune enumerate every path before it picks one).
+     * Every relationship `r1..rN` is tested against `$window`. The reader asks for 1, 2, ... k hops
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala	2026-11-21 16:37:22.176302637 -0600
+@@ -0,0 +1,479 @@
++package org.scholarchain.storage.fake
++
++import org.scholarchain.storage._
++
++import scala.collection.mutable
++
++/** The Phase 9 runtime reads of [[FileGraph]] (Q5). The file-backed graph keeps no properties in
++  * memory, by design, so every read streams the loaded CSV files, once per pass, and keeps only
++  * what the answer needs (a bounded top list, a set of IDs). Columns are read by header name. An
++  * empty cell is a missing property: such a vertex never matches a key and is never dropped.
++  * Nothing here writes.
++  *
++  * What each read costs on the r4 export is measured and reported by the Phase 9 wave 1 smoke
++  * (`p9-w1-r4-smoke.log`); the passes are listed on each method.
++  */
++private[fake] trait FileGraphReads extends GraphReader {
++
++  /** The configured windows (`spark.windows`). */
++  protected def windows: GraphWindows
++
++  /** Streams the data rows of the loaded files that hold `label`; `f` returns false to stop. */
++  protected def scanLabel(kind: GraphLoadKind, label: String)(
++      f: (Map[String, Int], Array[String]) => Boolean
++  ): Unit
++
++  /** Runs one read under the graph's lock and, when a timeout is set, its deadline. A read that
++    * runs past it throws [[GraphTimeout]].
++    */
++  protected def guarded[A](body: => A): A
++
++  private def cell(n: Map[String, Int], c: Array[String], name: String): Option[String] =
++    n.get(name).map(c(_)).filter(_.nonEmpty)
++
++  private def idOf(n: Map[String, Int], c: Array[String]): String = c(n("~id"))
++
++  private def edgeOf(n: Map[String, Int], c: Array[String]): CoauthorEdge =
++    GremlinCsv.coauthorEdge(c(n("~id")), c(n("~from")), c(n("~to")), name => cell(n, c, name))
++
++  private def inYears(
++      n: Map[String, Int],
++      c: Array[String],
++      range: org.scholarchain.core.TimeWindow
++  ) =
++    cell(n, c, "year").exists { y =>
++      val v = y.toInt
++      v >= range.startYear && v <= range.endYear
++    }
++
++  /** Display names of researchers: one Researcher pass. */
++  private def displayNames(ids: Set[String]): Map[String, String] = {
++    val out = mutable.Map.empty[String, String]
++    if (ids.nonEmpty)
++      scanLabel(GraphLoadKind.Vertices, "Researcher") { (n, c) =>
++        val id = idOf(n, c)
++        if (ids.contains(id)) out(id) = cell(n, c, "displayName").getOrElse("")
++        out.size < ids.size
++      }
++    out.toMap
++  }
++
++  // ------------------------------------------------------------------------------ snapshots
++
++  /** One pass over the DatasetSnapshot file (one row). */
++  def snapshots(): List[SnapshotInfo] = guarded {
++    val out = mutable.ListBuffer.empty[SnapshotInfo]
++    scanLabel(GraphLoadKind.Vertices, GraphLabels.DatasetSnapshot) { (n, c) =>
++      cell(n, c, "runId").foreach(r =>
++        out += SnapshotInfo(
++          r,
++          cell(n, c, "datasetSnapshot"),
++          cell(n, c, "graphVersion"),
++          cell(n, c, "metricVersion"),
++          cell(n, c, "exportVersion")
++        )
++      )
++      true
++    }
++    out.toList.distinct.sortBy(_.runId)
++  }
++
++  // ------------------------------------------------------------------------------ name lookup
++
++  /** Three passes: AuthorMention (the mentions that hold the key), RESOLVES_TO (only when a mention
++    * held it), Researcher (direct matches and display names).
++    */
++  def researchersByNameKey(key: String, limit: Int): List[NameCandidate] = guarded {
++    GraphReads.checkParam(key)
++    GraphReads.checkLimit(limit)
++    val byName = mutable.Set.empty[String]
++    val byBase = mutable.Set.empty[String]
++    scanLabel(GraphLoadKind.Vertices, "AuthorMention") { (n, c) =>
++      val id = idOf(n, c)
++      if (cell(n, c, "nameKey").contains(key)) byName += id
++      if (cell(n, c, "baseNameKey").contains(key)) byBase += id
++      true
++    }
++    // researcher -> (mentions, matchPaths) per property
++    final class Acc { var hits = 0L; var first = ""; val paths = mutable.Set.empty[String] }
++    val accName = mutable.Map.empty[String, Acc]
++    val accBase = mutable.Map.empty[String, Acc]
++    if (byName.nonEmpty || byBase.nonEmpty)
++      scanLabel(GraphLoadKind.Edges, "RESOLVES_TO") { (n, c) =>
++        val from = c(n("~from"))
++        def add(held: mutable.Set[String], acc: mutable.Map[String, Acc]): Unit =
++          if (held.contains(from)) {
++            val a = acc.getOrElseUpdate(c(n("~to")), new Acc)
++            a.hits += 1
++            if (a.first.isEmpty || from < a.first) a.first = from
++            cell(n, c, "matchPath").foreach(a.paths += _)
++          }
++        add(byName, accName)
++        add(byBase, accBase)
++        true
++      }
++    val wanted = accName.keySet ++ accBase.keySet
++    val hits = mutable.ListBuffer.empty[GraphReads.NameHit]
++    val mentionRows = mutable.Map.empty[String, (String, Boolean)]
++    scanLabel(GraphLoadKind.Vertices, "Researcher") { (n, c) =>
++      val id = idOf(n, c)
++      val name = cell(n, c, "displayName").getOrElse("")
++      val resolved = cell(n, c, "resolved").contains("true")
++      def direct(p: NameProperty): Unit =
++        hits += GraphReads.NameHit(id, name, resolved, NameMatch(MatchVia.Direct, p, 0L, None, Nil))
++      if (cell(n, c, "nameKey").contains(key)) direct(NameProperty.NameKey)
++      if (cell(n, c, "baseNameKey").contains(key)) direct(NameProperty.BaseNameKey)
++      if (wanted.contains(id)) mentionRows(id) = (name, resolved)
++      true
++    }
++    def mention(acc: mutable.Map[String, Acc], p: NameProperty): Unit =
++      acc.foreach { case (r, a) =>
++        mentionRows.get(r).foreach { case (name, resolved) =>
++          hits += GraphReads.NameHit(
++            r,
++            name,
++            resolved,
++            NameMatch(MatchVia.ByMention, p, a.hits, Some(a.first), a.paths.toList.sorted)
++          )
++        }
++      }
++    mention(accName, NameProperty.NameKey)
++    mention(accBase, NameProperty.BaseNameKey)
++    GraphReads.assemble(hits.toList, limit)
++  }
++
++  // ------------------------------------------------------------------------------ profile
++
++  def researcherProfile(researcherId: String, affiliationLimit: Int): Option[ResearcherProfile] =
++    researcherProfiles(Set(researcherId), affiliationLimit).get(researcherId)
++
++  /** Three passes for any number of researchers: Researcher, AFFILIATED_WITH, Institution. */
++  override def researcherProfiles(
++      researcherIds: Set[String],
++      affiliationLimit: Int
++  ): Map[String, ResearcherProfile] = guarded {
++    researcherIds.foreach(GraphReads.checkParam)
++    GraphReads.checkLimit(affiliationLimit)
++    val props = mutable.Map.empty[String, Map[String, String]]
++    if (researcherIds.nonEmpty)
++      scanLabel(GraphLoadKind.Vertices, "Researcher") { (n, c) =>
++        val id = idOf(n, c)
++        if (researcherIds.contains(id))
++          props(id) = n.collect {
++            case (name, i) if !name.startsWith("~") && c(i).nonEmpty => name -> c(i)
++          }
++        props.size < researcherIds.size
++      }
++    val affs = mutable.Map.empty[String, mutable.ListBuffer[(String, Long)]]
++    if (props.nonEmpty)
++      scanLabel(GraphLoadKind.Edges, "AFFILIATED_WITH") { (n, c) =>
++        val from = c(n("~from"))
++        if (props.contains(from))
++          affs.getOrElseUpdate(from, mutable.ListBuffer.empty) +=
++            ((c(n("~to")), cell(n, c, "affiliationRecordCount").map(_.toLong).getOrElse(0L)))
++        true
++      }
++    val kept: Map[String, List[(String, Long)]] = affs.map { case (r, l) =>
++      r -> l.toList.sortBy { case (i, k) => (-k, i) }.take(affiliationLimit)
++    }.toMap
++    val wantedInst = kept.values.flatten.map(_._1).toSet
++    val inst = mutable.Map.empty[String, (Option[String], Option[String])]
++    if (wantedInst.nonEmpty)
++      scanLabel(GraphLoadKind.Vertices, "Institution") { (n, c) =>
++        val id = idOf(n, c)
++        if (wantedInst.contains(id)) inst(id) = (cell(n, c, "name"), cell(n, c, "country"))
++        inst.size < wantedInst.size
++      }
++    props.toMap.map { case (id, p) =>
++      id -> GraphReads.profile(
++        id,
++        p.get,
++        windows,
++        kept
++          .getOrElse(id, Nil)
++          .flatMap { case (i, k) =>
++            inst.get(i).map { case (name, country) => Affiliation(i, name, country, k) }
++          }
++      )
++    }
++  }
++
++  // ------------------------------------------------------------------------------ ranking
++
++  /** One pass over Researcher, with a top-k list of `k` rows in memory. */
++  def topResearchers(metric: String, window: String, k: Int): List[RankedResearcher] = guarded {
++    val stem = GraphReads.rankingStem(metric)
++    windows.range(window)
++    GraphReads.checkLimit(k)
++    val p = GraphReads.property(stem, window)
++    val ord: Ordering[(BigDecimal, String, String, Boolean)] =
++      Ordering.by { case (v, id, _, _) => (-v, id) }
++    val top = mutable.TreeSet.empty[(BigDecimal, String, String, Boolean)](ord)
++    scanLabel(GraphLoadKind.Vertices, "Researcher") { (n, c) =>
++      GraphReads.decimal(p, cell(n, c, p)).foreach { v =>
++        top += ((
++          v,
++          idOf(n, c),
++          cell(n, c, "displayName").getOrElse(""),
++          cell(n, c, "resolved").contains("true")
++        ))
++        if (top.size > k) top -= top.last
++      }
++      true
++    }
++    GraphReads.rank(top.toList.map { case (v, id, name, r) => (id, name, r, v) }, stem, window, k)
++  }
++
++  // ------------------------------------------------------------------------------ coauthors
++
++  /** One pass over COAUTHORED_WITH (the same cost as `neighbors`). */
++  def strongestCoauthors(researcherId: String, window: String, k: Int): List[CoauthorNeighbor] =
++    guarded {
++      GraphReads.checkParam(researcherId)
++      GraphReads.checkParam(window)
++      GraphReads.checkLimit(k)
++      val found = mutable.ListBuffer.empty[CoauthorNeighbor]
++      scanLabel(GraphLoadKind.Edges, GraphLabels.Coauthored) { (n, c) =>
++        val (from, to) = (c(n("~from")), c(n("~to")))
++        if ((from == researcherId || to == researcherId) && cell(n, c, "window").contains(window))
++          found += CoauthorNeighbor(if (from == researcherId) to else from, edgeOf(n, c))
++        true
++      }
++      found.toList.sortBy(x => GraphReads.strongestOrder(x.edge)).take(k)
++    }
++
++  // ------------------------------------------------------------------------------ team size
++
++  /** Two passes: AUTHORED (the researcher's works), Work (year, title, team size). */
++  def largestTeams(researcherId: String, window: String, k: Int): List[TeamWork] = guarded {
++    GraphReads.checkParam(researcherId)
++    val range = windows.range(window)
++    GraphReads.checkLimit(k)
++    val works = mutable.Set.empty[String]
++    scanLabel(GraphLoadKind.Edges, "AUTHORED") { (n, c) =>
++      if (c(n("~from")) == researcherId) works += c(n("~to"))
++      true
++    }
++    val out = mutable.ListBuffer.empty[TeamWork]
++    if (works.nonEmpty)
++      scanLabel(GraphLoadKind.Vertices, "Work") { (n, c) =>
++        val id = idOf(n, c)
++        if (works.contains(id) && inYears(n, c, range))
++          GraphReads
++            .whole("teamSize", cell(n, c, "teamSize"))
++            .foreach(t =>
++              out += TeamWork(
++                id,
++                cell(n, c, "title").getOrElse(""),
++                cell(n, c, "year").map(_.toInt),
++                t
++              )
++            )
++        true
++      }
++    out.toList.sortBy(GraphReads.teamOrder).take(k)
++  }
++
++  // ------------------------------------------------------------------------------ groups
++
++  /** One pass over Researcher, keeping the first `limit + 1` members by ID. */
++  private def groupOf(
++      idStem: String,
++      sizeStem: String,
++      groupId: String,
++      window: String,
++      limit: Int
++  ): GroupView = {
++    GraphReads.checkParam(groupId)
++    windows.range(window)
++    val keep = GraphReads.probe(limit)
++    val idp = GraphReads.property(idStem, window)
++    val sizep = GraphReads.property(sizeStem, window)
++    val first = mutable.TreeMap.empty[String, (String, Option[String])]
++    scanLabel(GraphLoadKind.Vertices, "Researcher") { (n, c) =>
++      if (cell(n, c, idp).contains(groupId)) {
++        first(idOf(n, c)) = (cell(n, c, "displayName").getOrElse(""), cell(n, c, sizep))
++        if (first.size > keep) first -= first.lastKey
++      }
++      true
++    }
++    GraphReads.groupView(
++      groupId,
++      window,
++      first.headOption.flatMap { case (_, (_, s)) => GraphReads.whole(sizep, s) },
++      first.toList.map { case (id, (name, _)) => GroupMember(id, name) },
++      limit
++    )
++  }
++
++  def componentMembers(componentId: String, window: String, limit: Int): GroupView =
++    guarded(groupOf("componentId", "componentSize", componentId, window, limit))
++
++  def communityMembers(communityId: String, window: String, limit: Int): GroupView =
++    guarded(groupOf("communityId", "communitySize", communityId, window, limit))
++
++  /** Researcher ID to community of the window, by one pass. */
++  private def communities(window: String): Map[String, String] = {
++    val p = GraphReads.property("communityId", window)
++    val m = mutable.Map.empty[String, String]
++    scanLabel(GraphLoadKind.Vertices, "Researcher") { (n, c) =>
++      cell(n, c, p).foreach(cm => m(idOf(n, c)) = cm.intern())
++      true
++    }
++    m.toMap
++  }
++
++  /** Two passes: Researcher (communities), COAUTHORED_WITH (the window's edges). */
++  def crossCommunityEdges(
++      communityA: String,
++      communityB: String,
++      window: String,
++      sampleLimit: Int
++  ): CrossCommunityEdges = guarded {
++    GraphReads.checkParam(communityA)
++    GraphReads.checkParam(communityB)
++    if (communityA == communityB) throw new MalformedItem("two different communities are needed")
++    windows.range(window)
++    GraphReads.checkLimit(sampleLimit)
++    val comm = communities(window)
++    var count = 0L
++    val ord: Ordering[CoauthorEdge] = Ordering.by(GraphReads.strongestOrder)
++    val sample = mutable.TreeSet.empty[CoauthorEdge](ord)
++    scanLabel(GraphLoadKind.Edges, GraphLabels.Coauthored) { (n, c) =>
++      if (cell(n, c, "window").contains(window)) {
++        val (cx, cy) = (comm.get(c(n("~from"))), comm.get(c(n("~to"))))
++        if (
++          (cx.contains(communityA) && cy.contains(communityB)) ||
++          (cx.contains(communityB) && cy.contains(communityA))
++        ) {
++          count += 1
++          sample += edgeOf(n, c)
++          if (sample.size > sampleLimit) sample -= sample.last
++        }
++      }
++      true
++    }
++    CrossCommunityEdges(communityA, communityB, window, count, sample.toList)
++  }
++
++  /** Two passes: Researcher (communities), COAUTHORED_WITH. */
++  def neighboringCommunities(communityId: String, window: String, k: Int): List[NeighborCommunity] =
++    guarded {
++      GraphReads.checkParam(communityId)
++      windows.range(window)
++      GraphReads.checkLimit(k)
++      val comm = communities(window)
++      val counts = mutable.Map.empty[String, Long]
++      scanLabel(GraphLoadKind.Edges, GraphLabels.Coauthored) { (n, c) =>
++        if (cell(n, c, "window").contains(window)) {
++          val (cx, cy) = (comm.get(c(n("~from"))), comm.get(c(n("~to"))))
++          def count(inside: Option[String], other: Option[String]): Unit =
++            if (inside.contains(communityId))
++              other.filter(_ != communityId).foreach(o => counts(o) = counts.getOrElse(o, 0L) + 1)
++          count(cx, cy)
++          count(cy, cx)
++        }
++        true
++      }
++      counts.toList
++        .map { case (cm, v) => NeighborCommunity(cm, v) }
++        .sortBy(GraphReads.neighborOrder)
++        .take(k)
++    }
++
++  // ------------------------------------------------------------------------------ topics
++
++  /** One pass over the Topic or Institution file. */
++  private def find(label: String, name: String, limit: Int): List[NamedEntity] = {
++    val needle = GraphReads.needle(name)
++    GraphReads.checkLimit(limit)
++    val out = mutable.ListBuffer.empty[NamedEntity]
++    scanLabel(GraphLoadKind.Vertices, label) { (n, c) =>
++      val nm = cell(n, c, "name").getOrElse("")
++      val low = GraphReads.lower(nm)
++      if (low.contains(needle))
++        out += NamedEntity(idOf(n, c), nm, low == needle, cell(n, c, "country"))
++      true
++    }
++    out.toList.sortBy(GraphReads.namedOrder).take(limit)
++  }
++
++  def findTopics(name: String, limit: Int): List[NamedEntity] = guarded(find("Topic", name, limit))
++
++  def findInstitutions(name: String, limit: Int): List[NamedEntity] =
++    guarded(find("Institution", name, limit))
++
++  /** Two passes: AFFILIATED_WITH, then Researcher for the display names of the answer. */
++  def researchersAtInstitution(institutionId: String, limit: Int): List[AffiliatedResearcher] =
++    guarded {
++      GraphReads.checkParam(institutionId)
++      GraphReads.checkLimit(limit)
++      val found = mutable.ListBuffer.empty[(String, Long)]
++      scanLabel(GraphLoadKind.Edges, "AFFILIATED_WITH") { (n, c) =>
++        if (c(n("~to")) == institutionId)
++          found += ((
++            c(n("~from")),
++            cell(n, c, "affiliationRecordCount").map(_.toLong).getOrElse(0L)
++          ))
++        true
++      }
++      val top = found.toList.sortBy { case (r, k) => (-k, r) }.take(limit)
++      val names = displayNames(top.map(_._1).toSet)
++      top.map { case (r, k) => AffiliatedResearcher(r, names.getOrElse(r, ""), k) }
++    }
++
++  /** Four passes: HAS_TOPIC, Work (years), AUTHORED, then Researcher for the names of the answer.
++    */
++  def researchersWithTopic(topicId: String, window: String, limit: Int): List[TopicResearcher] =
++    guarded {
++      GraphReads.checkParam(topicId)
++      val range = windows.range(window)
++      GraphReads.checkLimit(limit)
++      val withTopic = mutable.Set.empty[String]
++      scanLabel(GraphLoadKind.Edges, "HAS_TOPIC") { (n, c) =>
++        if (c(n("~to")) == topicId) withTopic += c(n("~from"))
++        true
++      }
++      val inWindow = mutable.Set.empty[String]
++      if (withTopic.nonEmpty)
++        scanLabel(GraphLoadKind.Vertices, "Work") { (n, c) =>
++          if (withTopic.contains(idOf(n, c)) && inYears(n, c, range)) inWindow += idOf(n, c)
++          true
++        }
++      val counts = mutable.Map.empty[String, mutable.Set[String]]
++      if (inWindow.nonEmpty)
++        scanLabel(GraphLoadKind.Edges, "AUTHORED") { (n, c) =>
++          val w = c(n("~to"))
++          if (inWindow.contains(w)) counts.getOrElseUpdate(c(n("~from")), mutable.Set.empty) += w
++          true
++        }
++      val top = counts.toList
++        .map { case (r, ws) => (r, ws.size.toLong) }
++        .sortBy { case (r, v) => (-v, r) }
++        .take(limit)
++      val names = displayNames(top.map(_._1).toSet)
++      top.map { case (r, v) => TopicResearcher(r, names.getOrElse(r, ""), v) }
++    }
++
++  // ------------------------------------------------------------------------------ works
++
++  /** One pass over Work. */
++  def worksByIds(workIds: Set[String]): List[WorkSupport] = guarded {
++    val ids = GraphReads.checkIds(workIds).toSet
++    val out = mutable.ListBuffer.empty[WorkSupport]
++    if (ids.nonEmpty)
++      scanLabel(GraphLoadKind.Vertices, "Work") { (n, c) =>
++        val id = idOf(n, c)
++        if (ids.contains(id))
++          out += WorkSupport(
++            id,
++            cell(n, c, "title").getOrElse(""),
++            cell(n, c, "year").map(_.toInt),
++            GraphReads.whole("teamSize", cell(n, c, "teamSize")),
++            cell(n, c, "venueId")
++          )
++        out.size < ids.size
++      }
++    out.toList.sortBy(_.workId)
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraph.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraph.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraph.scala	2026-11-20 18:41:11.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraph.scala	2026-11-21 16:37:22.169787020 -0600
+@@ -1,5 +1,6 @@
+ package org.scholarchain.storage.fake
+ 
++import org.scholarchain.core.TimeWindow
+ import org.scholarchain.storage._
+ 
+ import java.nio.charset.StandardCharsets
+@@ -146,7 +147,18 @@
+   * Neptune, which may keep rows committed before the error (unverified). The same `~id` and content
+   * again is a no-op, so a reload counts no new elements.
+   */
+-final class FileGraph(dir: Path, maxPathLength: Int, files: UriFileSource) {
++final class FileGraph(
++    dir: Path,
++    maxPathLength: Int,
++    files: UriFileSource,
++    windowRanges: Map[String, TimeWindow] = Map.empty,
++    graphTimeoutMs: Option[Long] = None,
++    clock: () => Long = () => System.nanoTime()
++) {
++  private val windowSet = new GraphWindows(windowRanges)
++
++  /** Nanosecond deadline of the Phase 9 read that is running, or 0. Set by `guarded`. */
++  private var deadline = 0L
+   private val jobsFile = dir.resolve("graph").resolve("jobs.jsonl")
+   private val jobs = mutable.ListBuffer.empty[FileGraphJob]
+   private val vertices = mutable.HashMap.empty[String, String]
+@@ -372,6 +384,7 @@
+       j.files.filter(_._2.contains(label)).foreach { case (uri, _) =>
+         if (go && visited.add(uri))
+           streamRows(uri) { (names, cells) =>
++            checkDeadline()
+             if (cells(names("~label")) == label) go = f(names, cells)
+             go
+           }
+@@ -379,6 +392,23 @@
+     }
+   }
+ 
++  private def checkDeadline(): Unit =
++    if (deadline != 0L && clock() - deadline > 0L)
++      throw new GraphTimeout(graphTimeoutMs.getOrElse(0L))
++
++  /** Runs a Phase 9 read under the lock. When `graphTimeoutMs` is set, the read has that long, and
++    * a read past it throws [[GraphTimeout]] (checked once per CSV row). The deadline is cleared
++    * after the read, so the loader's and `boundedPath`'s own scans are never timed.
++    */
++  private def guardedRead[A](body: => A): A = synchronized {
++    deadline = graphTimeoutMs
++      .map(ms => clock() + ms * 1000000L)
++      .map(d => if (d == 0L) 1L else d)
++      .getOrElse(0L)
++    try body
++    finally deadline = 0L
++  }
++
+   private def edgeFrom(names: Map[String, Int], cells: Array[String]): CoauthorEdge =
+     GremlinCsv.coauthorEdge(
+       cells(names("~id")),
+@@ -387,7 +417,15 @@
+       n => names.get(n).map(cells(_)).filter(_.nonEmpty)
+     )
+ 
+-  val reader: GraphReader = new GraphReader {
++  val reader: GraphReader = new FileGraphReads {
++    protected def windows: GraphWindows = windowSet
++
++    protected def scanLabel(kind: GraphLoadKind, label: String)(
++        f: (Map[String, Int], Array[String]) => Boolean
++    ): Unit = scan(kind, label)(f)
++
++    protected def guarded[A](body: => A): A = guardedRead(body)
++
+     def snapshotRunIds(): List[String] = FileGraph.this.synchronized {
+       okJobs(GraphLoadKind.Vertices).flatMap(_.snapshotRunIds).distinct
+     }
+@@ -507,6 +545,13 @@
+ object FileGraph {
+ 
+   /** Opens (or creates) the graph state under `<dir>/graph/`. */
+-  def open(dir: Path, maxPathLength: Int, files: UriFileSource): FileGraph =
+-    new FileGraph(dir, maxPathLength, files)
++  def open(
++      dir: Path,
++      maxPathLength: Int,
++      files: UriFileSource,
++      windowRanges: Map[String, TimeWindow] = Map.empty,
++      graphTimeoutMs: Option[Long] = None,
++      clock: () => Long = () => System.nanoTime()
++  ): FileGraph =
++    new FileGraph(dir, maxPathLength, files, windowRanges, graphTimeoutMs, clock)
+ }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala	2026-11-20 18:18:54.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala	2026-11-21 16:37:22.177823800 -0600
+@@ -1,5 +1,6 @@
+ package org.scholarchain.storage.fake
+ 
++import org.scholarchain.core.TimeWindow
+ import org.scholarchain.storage._
+ 
+ import scala.collection.mutable
+@@ -19,7 +20,17 @@
+   * endpoint vertex does not exist fails the load. It also answers the [[GraphReader]] queries. For
+   * fixtures only: the real export goes through [[FileGraph]].
+   */
+-final class InMemoryGraph(maxPathLength: Int) extends GraphReader {
++final class InMemoryGraph(
++    maxPathLength: Int,
++    windowRanges: Map[String, TimeWindow] = Map.empty,
++    graphTimeoutMs: Option[Long] = None
++) extends GraphReader {
++
++  /** The configured windows. An in-memory read is not interruptible and finishes at once, so
++    * `graphTimeoutMs` (`rag.limits.graphTimeoutMs`) is accepted and has no effect here. The timeout
++    * is enforced by the Neptune adapter and, opt-in, by [[FileGraph]].
++    */
++  private val windows = new GraphWindows(windowRanges)
+   private val vertices = mutable.TreeMap.empty[String, GVertex]
+   private val edges = mutable.TreeMap.empty[String, GEdge]
+   private val coauthorAt = mutable.Map.empty[String, mutable.TreeSet[String]]
+@@ -81,6 +92,318 @@
+     authored.get(researcherId).map(_.toSet).getOrElse(Set.empty)
+   }
+ 
++  // ------------------------------------------------------------------ phase 9 reads
++
++  private def prop(v: GVertex, n: String): Option[String] =
++    v.props.get(n).flatMap(_.headOption).filter(_.nonEmpty)
++
++  private def eprop(e: GEdge, n: String): Option[String] = e.props.get(n).filter(_.nonEmpty)
++
++  private def vertexOf(id: String, label: String): Option[GVertex] =
++    vertices.get(id).filter(_.label == label)
++
++  private def labelled(label: String): Iterator[GVertex] =
++    vertices.valuesIterator.filter(_.label == label)
++
++  private def edgesOf(label: String): Iterator[GEdge] =
++    edges.valuesIterator.filter(_.label == label)
++
++  private def nameOf(v: GVertex): String = prop(v, "displayName").getOrElse("")
++
++  private def inYears(v: GVertex, range: TimeWindow): Boolean =
++    prop(v, "year").exists { y =>
++      val n = y.toInt
++      n >= range.startYear && n <= range.endYear
++    }
++
++  def snapshots(): List[SnapshotInfo] = synchronized {
++    labelled(GraphLabels.DatasetSnapshot).toList
++      .flatMap(v =>
++        prop(v, "runId").map(r =>
++          SnapshotInfo(
++            r,
++            prop(v, "datasetSnapshot"),
++            prop(v, "graphVersion"),
++            prop(v, "metricVersion"),
++            prop(v, "exportVersion")
++          )
++        )
++      )
++      .sortBy(_.runId)
++  }
++
++  def researchersByNameKey(key: String, limit: Int): List[NameCandidate] = synchronized {
++    GraphReads.checkParam(key)
++    GraphReads.checkLimit(limit)
++    val direct = labelled("Researcher").toList.flatMap { v =>
++      def hit(p: NameProperty) =
++        GraphReads.NameHit(
++          v.id,
++          nameOf(v),
++          resolvedOf(v),
++          NameMatch(MatchVia.Direct, p, 0L, None, Nil)
++        )
++      (if (prop(v, "nameKey").contains(key)) List(hit(NameProperty.NameKey)) else Nil) ++
++        (if (prop(v, "baseNameKey").contains(key)) List(hit(NameProperty.BaseNameKey)) else Nil)
++    }
++    def mentions(p: NameProperty): List[GraphReads.NameHit] = {
++      val held =
++        labelled("AuthorMention").filter(m => prop(m, p.property).contains(key)).map(_.id).toSet
++      val resolved = edgesOf("RESOLVES_TO").filter(e => held.contains(e.from)).toList.flatMap { e =>
++        vertexOf(e.to, "Researcher").map(r => (r, e))
++      }
++      resolved.groupBy(_._1.id).toList.map { case (_, es) =>
++        val r = es.head._1
++        GraphReads.NameHit(
++          r.id,
++          nameOf(r),
++          resolvedOf(r),
++          NameMatch(
++            MatchVia.ByMention,
++            p,
++            es.size.toLong,
++            Some(es.map(_._2.from).min),
++            es.flatMap(x => eprop(x._2, "matchPath")).distinct.sorted
++          )
++        )
++      }
++    }
++    GraphReads.assemble(
++      direct ++ mentions(NameProperty.NameKey) ++ mentions(NameProperty.BaseNameKey),
++      limit
++    )
++  }
++
++  private def resolvedOf(v: GVertex): Boolean = prop(v, "resolved").contains("true")
++
++  private def profileOf(v: GVertex, affiliationLimit: Int): ResearcherProfile = {
++    val affs = edgesOf("AFFILIATED_WITH").filter(_.from == v.id).toList.flatMap { e =>
++      vertexOf(e.to, "Institution").map { i =>
++        Affiliation(
++          i.id,
++          prop(i, "name"),
++          prop(i, "country"),
++          GraphReads
++            .whole("affiliationRecordCount", eprop(e, "affiliationRecordCount"))
++            .getOrElse(0L)
++        )
++      }
++    }
++    GraphReads.profile(
++      v.id,
++      prop(v, _),
++      windows,
++      GraphReads.orderAffiliations(affs, affiliationLimit)
++    )
++  }
++
++  def researcherProfile(researcherId: String, affiliationLimit: Int): Option[ResearcherProfile] =
++    synchronized {
++      GraphReads.checkParam(researcherId)
++      GraphReads.checkLimit(affiliationLimit)
++      vertexOf(researcherId, "Researcher").map(profileOf(_, affiliationLimit))
++    }
++
++  def topResearchers(metric: String, window: String, k: Int): List[RankedResearcher] =
++    synchronized {
++      val stem = GraphReads.rankingStem(metric)
++      windows.range(window)
++      GraphReads.checkLimit(k)
++      val p = GraphReads.property(stem, window)
++      val rows = labelled("Researcher").toList.flatMap { v =>
++        GraphReads
++          .decimal(p, prop(v, p))
++          .map(d => (v.id, nameOf(v), resolvedOf(v), d))
++      }
++      GraphReads.rank(rows, stem, window, k)
++    }
++
++  def strongestCoauthors(researcherId: String, window: String, k: Int): List[CoauthorNeighbor] =
++    synchronized {
++      GraphReads.checkParam(researcherId)
++      GraphReads.checkParam(window)
++      GraphReads.checkLimit(k)
++      neighbors(researcherId, window, Int.MaxValue)
++        .sortBy(n => GraphReads.strongestOrder(n.edge))
++        .take(k)
++    }
++
++  def largestTeams(researcherId: String, window: String, k: Int): List[TeamWork] = synchronized {
++    GraphReads.checkParam(researcherId)
++    val range = windows.range(window)
++    GraphReads.checkLimit(k)
++    authored
++      .get(researcherId)
++      .map(_.toList)
++      .getOrElse(Nil)
++      .flatMap(vertexOf(_, "Work"))
++      .filter(inYears(_, range))
++      .flatMap { w =>
++        GraphReads
++          .whole("teamSize", prop(w, "teamSize"))
++          .map(t => TeamWork(w.id, prop(w, "title").getOrElse(""), prop(w, "year").map(_.toInt), t))
++      }
++      .sortBy(GraphReads.teamOrder)
++      .take(k)
++  }
++
++  private def members(
++      idStem: String,
++      sizeStem: String,
++      groupId: String,
++      window: String,
++      limit: Int
++  ): GroupView = {
++    GraphReads.checkParam(groupId)
++    windows.range(window)
++    GraphReads.probe(limit)
++    val idp = GraphReads.property(idStem, window)
++    val sizep = GraphReads.property(sizeStem, window)
++    val hits = labelled("Researcher").filter(prop(_, idp).contains(groupId)).toList
++    GraphReads.groupView(
++      groupId,
++      window,
++      hits.headOption.flatMap(h => GraphReads.whole(sizep, prop(h, sizep))),
++      hits.map(h => GroupMember(h.id, nameOf(h))),
++      limit
++    )
++  }
++
++  def componentMembers(componentId: String, window: String, limit: Int): GroupView =
++    synchronized(members("componentId", "componentSize", componentId, window, limit))
++
++  def communityMembers(communityId: String, window: String, limit: Int): GroupView =
++    synchronized(members("communityId", "communitySize", communityId, window, limit))
++
++  private def communityOf(id: String, window: String): Option[String] =
++    vertices.get(id).flatMap(prop(_, GraphReads.property("communityId", window)))
++
++  private def windowEdges(window: String): List[GEdge] =
++    edgesOf(GraphLabels.Coauthored).filter(_.props.get("window").contains(window)).toList
++
++  def crossCommunityEdges(
++      communityA: String,
++      communityB: String,
++      window: String,
++      sampleLimit: Int
++  ): CrossCommunityEdges = synchronized {
++    GraphReads.checkParam(communityA)
++    GraphReads.checkParam(communityB)
++    if (communityA == communityB) throw new MalformedItem("two different communities are needed")
++    windows.range(window)
++    GraphReads.checkLimit(sampleLimit)
++    val between = windowEdges(window).filter { e =>
++      val (cx, cy) = (communityOf(e.from, window), communityOf(e.to, window))
++      (cx.contains(communityA) && cy.contains(communityB)) ||
++      (cx.contains(communityB) && cy.contains(communityA))
++    }
++    CrossCommunityEdges(
++      communityA,
++      communityB,
++      window,
++      between.size.toLong,
++      between.map(toCoauthor).sortBy(GraphReads.strongestOrder).take(sampleLimit)
++    )
++  }
++
++  def neighboringCommunities(communityId: String, window: String, k: Int): List[NeighborCommunity] =
++    synchronized {
++      GraphReads.checkParam(communityId)
++      windows.range(window)
++      GraphReads.checkLimit(k)
++      val counts = mutable.Map.empty[String, Long]
++      windowEdges(window).foreach { e =>
++        val (cx, cy) = (communityOf(e.from, window), communityOf(e.to, window))
++        def count(inside: Option[String], other: Option[String]): Unit =
++          if (inside.contains(communityId))
++            other.filter(_ != communityId).foreach(o => counts(o) = counts.getOrElse(o, 0L) + 1)
++        count(cx, cy)
++        count(cy, cx)
++      }
++      counts.toList
++        .map { case (c, n) => NeighborCommunity(c, n) }
++        .sortBy(GraphReads.neighborOrder)
++        .take(k)
++    }
++
++  private def find(label: String, name: String, limit: Int): List[NamedEntity] = {
++    val n = GraphReads.needle(name)
++    GraphReads.checkLimit(limit)
++    labelled(label).toList
++      .flatMap { v =>
++        val nm = prop(v, "name").getOrElse("")
++        if (GraphReads.lower(nm).contains(n))
++          List(NamedEntity(v.id, nm, GraphReads.lower(nm) == n, prop(v, "country")))
++        else Nil
++      }
++      .sortBy(GraphReads.namedOrder)
++      .take(limit)
++  }
++
++  def findTopics(name: String, limit: Int): List[NamedEntity] =
++    synchronized(find("Topic", name, limit))
++
++  def findInstitutions(name: String, limit: Int): List[NamedEntity] =
++    synchronized(find("Institution", name, limit))
++
++  def researchersAtInstitution(institutionId: String, limit: Int): List[AffiliatedResearcher] =
++    synchronized {
++      GraphReads.checkParam(institutionId)
++      GraphReads.checkLimit(limit)
++      edgesOf("AFFILIATED_WITH")
++        .filter(e => e.to == institutionId && vertexOf(e.to, "Institution").isDefined)
++        .toList
++        .flatMap { e =>
++          vertexOf(e.from, "Researcher").map(r =>
++            AffiliatedResearcher(
++              r.id,
++              nameOf(r),
++              GraphReads
++                .whole("affiliationRecordCount", eprop(e, "affiliationRecordCount"))
++                .getOrElse(0L)
++            )
++          )
++        }
++        .sortBy(GraphReads.affiliatedOrder)
++        .take(limit)
++    }
++
++  def researchersWithTopic(topicId: String, window: String, limit: Int): List[TopicResearcher] =
++    synchronized {
++      GraphReads.checkParam(topicId)
++      val range = windows.range(window)
++      GraphReads.checkLimit(limit)
++      val topicWorks = edgesOf("HAS_TOPIC")
++        .filter(_.to == topicId)
++        .flatMap(e => vertexOf(e.from, "Work"))
++        .filter(inYears(_, range))
++        .map(_.id)
++        .toSet
++      val counts = mutable.Map.empty[String, mutable.Set[String]]
++      authored.foreach { case (r, ws) =>
++        ws.filter(topicWorks.contains)
++          .foreach(w => counts.getOrElseUpdate(r, mutable.Set.empty) += w)
++      }
++      counts.toList
++        .flatMap { case (r, ws) =>
++          vertexOf(r, "Researcher").map(v => TopicResearcher(r, nameOf(v), ws.size.toLong))
++        }
++        .sortBy(GraphReads.topicResearcherOrder)
++        .take(limit)
++    }
++
++  def worksByIds(workIds: Set[String]): List[WorkSupport] = synchronized {
++    GraphReads.checkIds(workIds).flatMap(vertexOf(_, "Work")).map { w =>
++      WorkSupport(
++        w.id,
++        prop(w, "title").getOrElse(""),
++        prop(w, "year").map(_.toInt),
++        GraphReads.whole("teamSize", prop(w, "teamSize")),
++        prop(w, "venueId")
++      )
++    }
++  }
++
+   def boundedPath(
+       fromResearcherId: String,
+       toResearcherId: String,
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/GraphReads.scala modules/storage/src/main/scala/org/scholarchain/storage/GraphReads.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/GraphReads.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/GraphReads.scala	2026-11-21 16:37:22.175638836 -0600
+@@ -0,0 +1,464 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{RagRankingConfig, TimeWindow}
++
++// ---------------------------------------------------------------------------------------------
++// Phase 9 runtime reads (Q5, K7). These are the result types of the new [[GraphReader]] methods.
++// They are defined here, in storage, like CoauthorEdge and GraphPath (the accepted Phase 7 and 8
++// pattern). Nothing here writes.
++// ---------------------------------------------------------------------------------------------
++
++/** How a name key matched a researcher. */
++sealed trait MatchVia
++object MatchVia {
++
++  /** The `Researcher` vertex itself holds the key. */
++  case object Direct extends MatchVia
++
++  /** An `AuthorMention` that `RESOLVES_TO` the researcher holds the key (a name variant). */
++  case object ByMention extends MatchVia
++}
++
++/** Which property held the key: `nameKey` (the full normalized name, with a DBLP homonym number if
++  * there is one) or `baseNameKey` (the same without a trailing four-digit homonym number).
++  */
++sealed trait NameProperty { def property: String }
++object NameProperty {
++  case object NameKey extends NameProperty { val property = "nameKey" }
++  case object BaseNameKey extends NameProperty { val property = "baseNameKey" }
++}
++
++/** One way a key matched one researcher. For `Direct`, `mentionHits` is 0, `firstMentionId` is
++  * empty and `matchPaths` is empty. For `ByMention`, `mentionHits` counts the mentions of this
++  * researcher that hold the key, `firstMentionId` is the smallest such mention ID, and `matchPaths`
++  * lists the distinct `RESOLVES_TO.matchPath` values of those mentions, sorted.
++  */
++final case class NameMatch(
++    via: MatchVia,
++    property: NameProperty,
++    mentionHits: Long,
++    firstMentionId: Option[String],
++    matchPaths: List[String]
++)
++
++/** A researcher that a name key matched, with every way it matched. */
++final case class NameCandidate(
++    researcherId: String,
++    displayName: String,
++    resolved: Boolean,
++    matches: List[NameMatch]
++)
++
++/** The stored per-window metric, component, community and bridge properties of one researcher in
++  * one window. A property the export did not write is `None`. The values are the stored ones.
++  */
++final case class WindowMetrics(
++    window: String,
++    publicationCount: Option[Long],
++    distinctCoauthorCount: Option[Long],
++    totalCoauthorOccurrences: Option[Long],
++    averageCoauthorsPerPaper: Option[BigDecimal],
++    maxCoauthorsOnOnePaper: Option[Long],
++    weightedDegree: Option[Long],
++    oversizeWorkCount: Option[Long],
++    crossCommunityDegree: Option[Long],
++    externalCommunitiesTouched: Option[Long],
++    participationCoefficient: Option[BigDecimal],
++    coreness: Option[Int],
++    componentId: Option[String],
++    componentSize: Option[Long],
++    communityId: Option[String],
++    communitySize: Option[Long]
++)
++
++final case class Affiliation(
++    institutionId: String,
++    name: Option[String],
++    country: Option[String],
++    affiliationRecordCount: Long
++)
++
++/** The vertex properties of one researcher, every configured window, and its affiliations (at most
++  * the limit asked for, by `affiliationRecordCount` descending then institution ID).
++  */
++final case class ResearcherProfile(
++    researcherId: String,
++    displayName: String,
++    resolved: Boolean,
++    mentionCount: Option[Long],
++    hasResearcherRecord: Option[Boolean],
++    externalIds: Option[String],
++    nameKey: Option[String],
++    baseNameKey: Option[String],
++    graphVersion: Option[String],
++    runId: Option[String],
++    windows: List[WindowMetrics],
++    affiliations: List[Affiliation]
++)
++
++/** One row of a ranking. `value` is the stored value of `metricStem` in `window`. Rank starts at 1.
++  * `resolved` is false for an unresolved mention node: a caller may label it.
++  */
++final case class RankedResearcher(
++    rank: Int,
++    researcherId: String,
++    displayName: String,
++    resolved: Boolean,
++    metricStem: String,
++    window: String,
++    value: BigDecimal
++)
++
++/** One authored work with its team size. `year` is empty when the work has no year. */
++final case class TeamWork(workId: String, title: String, year: Option[Int], teamSize: Long)
++
++final case class GroupMember(researcherId: String, displayName: String)
++
++/** A component or a community in one window. `size` is the stored size (`componentSize_<w>` or
++  * `communitySize_<w>`), empty when no member exists. `members` is ordered by researcher ID and
++  * holds at most the limit asked for. `truncated` is true when more members exist.
++  */
++final case class GroupView(
++    groupId: String,
++    window: String,
++    size: Option[Long],
++    members: List[GroupMember],
++    truncated: Boolean
++)
++
++/** `COAUTHORED_WITH` edges of one window between two communities: the exact count, and a sample
++  * (the strongest edges first: `jointPublicationCount` descending, then edge ID).
++  */
++final case class CrossCommunityEdges(
++    communityA: String,
++    communityB: String,
++    window: String,
++    edgeCount: Long,
++    sample: List[CoauthorEdge]
++)
++
++/** Another community that the members of a community have edges to, with the edge count. */
++final case class NeighborCommunity(communityId: String, edgeCount: Long)
++
++/** A topic or institution found by name. `exact` is true for a case-insensitive equal name. */
++final case class NamedEntity(
++    entityId: String,
++    name: String,
++    exact: Boolean,
++    country: Option[String]
++)
++
++final case class AffiliatedResearcher(
++    researcherId: String,
++    displayName: String,
++    affiliationRecordCount: Long
++)
++
++/** A researcher with `workCount` distinct works in the window that have the topic. */
++final case class TopicResearcher(researcherId: String, displayName: String, workCount: Long)
++
++final case class WorkSupport(
++    workId: String,
++    title: String,
++    year: Option[Int],
++    teamSize: Option[Long],
++    venueId: Option[String]
++)
++
++/** The run that a graph holds, from its `DatasetSnapshot` vertex. */
++final case class SnapshotInfo(
++    runId: String,
++    datasetSnapshot: Option[String],
++    graphVersion: Option[String],
++    metricVersion: Option[String],
++    exportVersion: Option[String]
++)
++
++/** A graph query that did not finish within `rag.limits.graphTimeoutMs`. It is a typed error: a
++  * timeout is never an empty result.
++  */
++final class GraphTimeout(val timeoutMs: Long, cause: Throwable)
++    extends RuntimeException("graph query timed out after " + timeoutMs + " ms", cause) {
++  def this(timeoutMs: Long) = this(timeoutMs, null)
++}
++
++/** The configured windows (`spark.windows`): label to inclusive year range. A property name and a
++  * template cannot take a parameter for the label, so every label must be a safe identifier. It is
++  * checked here, before any template is built.
++  */
++final class GraphWindows(val ranges: Map[String, TimeWindow]) {
++  ranges.keys.foreach(GraphWindows.requireSafe)
++
++  def labels: List[String] = ranges.keys.toList.sorted
++
++  /** The year range of a configured label, else a [[MalformedItem]]. */
++  def range(label: String): TimeWindow =
++    ranges.getOrElse(label, throw new MalformedItem("window is not allowed: " + label))
++}
++
++object GraphWindows {
++  val SafeLabel: scala.util.matching.Regex = "[A-Za-z0-9_]{1,32}".r
++
++  def requireSafe(label: String): Unit =
++    require(
++      SafeLabel.pattern.matcher(label).matches(),
++      "window label is not a safe identifier: " + label
++    )
++
++  val empty: GraphWindows = new GraphWindows(Map.empty)
++}
++
++/** The closed allowlists of the runtime reads, and the helpers that the three implementations of
++  * [[GraphReader]] share, so they cannot drift.
++  */
++object GraphReads {
++
++  /** The six Phase 6 metrics and their Phase 7 property stems (checked against the r4 export header
++    * of `Researcher`).
++    */
++  val MetricStems: List[(String, String)] = List(
++    "P_r" -> "publicationCount",
++    "C_r" -> "distinctCoauthorCount",
++    "T_r" -> "totalCoauthorOccurrences",
++    "A_r" -> "averageCoauthorsPerPaper",
++    "M_r" -> "maxCoauthorsOnOnePaper",
++    "W_r" -> "weightedDegree"
++  )
++
++  /** The three bridge measures (core `RagRankingConfig.AllowedBridgeMetrics`). */
++  val BridgeStems: List[String] = RagRankingConfig.AllowedBridgeMetrics
++
++  /** Every stem that may be ranked. */
++  val RankingStems: List[String] = MetricStems.map(_._2) ++ BridgeStems
++
++  /** Stems stored as decimals; every other ranked stem is a whole number. */
++  val DecimalStems: Set[String] = Set("averageCoauthorsPerPaper", "participationCoefficient")
++
++  /** `C_r` or `distinctCoauthorCount` gives `distinctCoauthorCount`. Anything else is refused. */
++  def rankingStem(metricOrStem: String): String =
++    MetricStems
++      .collectFirst { case (name, stem) if name == metricOrStem => stem }
++      .orElse(RankingStems.find(_ == metricOrStem))
++      .getOrElse(throw new MalformedItem("ranking metric is not allowed: " + metricOrStem))
++
++  /** All per-window `Researcher` property stems, in the order of the Phase 7 export header. */
++  val WindowStems: List[String] = List(
++    "publicationCount",
++    "distinctCoauthorCount",
++    "totalCoauthorOccurrences",
++    "averageCoauthorsPerPaper",
++    "maxCoauthorsOnOnePaper",
++    "weightedDegree",
++    "oversizeWorkCount",
++    "crossCommunityDegree",
++    "externalCommunitiesTouched",
++    "participationCoefficient",
++    "coreness",
++    "componentId",
++    "componentSize",
++    "communityId",
++    "communitySize"
++  )
++
++  /** Caps on list-valued reads. */
++  val MaxWorkIds = 500
++  val MaxNeedleChars = 200
++
++  def property(stem: String, window: String): String = stem + "_" + window
++
++  // ---------------------------------------------------------------------------- decoding
++
++  private def num[A](what: String, raw: String)(f: String => A): A =
++    try f(raw)
++    catch {
++      case _: NumberFormatException =>
++        throw new MalformedItem("property " + what + " is not a number: " + raw)
++    }
++
++  def whole(what: String, raw: Option[String]): Option[Long] =
++    raw.map(r => num(what, r)(_.toLong))
++
++  def decimal(what: String, raw: Option[String]): Option[BigDecimal] =
++    raw.map(r => num(what, r)(BigDecimal(_)))
++
++  def bool(raw: Option[String]): Option[Boolean] = raw.map(_ == "true")
++
++  /** `get` returns the stored value of a property of one `Researcher` by name (an empty or missing
++    * property is `None`).
++    */
++  def windowMetrics(window: String, get: String => Option[String]): WindowMetrics = {
++    def p(stem: String): Option[String] = get(property(stem, window))
++    def w(stem: String): Option[Long] = whole(property(stem, window), p(stem))
++    def d(stem: String): Option[BigDecimal] = decimal(property(stem, window), p(stem))
++    WindowMetrics(
++      window,
++      w("publicationCount"),
++      w("distinctCoauthorCount"),
++      w("totalCoauthorOccurrences"),
++      d("averageCoauthorsPerPaper"),
++      w("maxCoauthorsOnOnePaper"),
++      w("weightedDegree"),
++      w("oversizeWorkCount"),
++      w("crossCommunityDegree"),
++      w("externalCommunitiesTouched"),
++      d("participationCoefficient"),
++      w("coreness").map(_.toInt),
++      p("componentId"),
++      w("componentSize"),
++      p("communityId"),
++      w("communitySize")
++    )
++  }
++
++  def profile(
++      researcherId: String,
++      get: String => Option[String],
++      windows: GraphWindows,
++      affiliations: List[Affiliation]
++  ): ResearcherProfile =
++    ResearcherProfile(
++      researcherId,
++      get("displayName").getOrElse(""),
++      bool(get("resolved")).getOrElse(false),
++      whole("mentionCount", get("mentionCount")),
++      bool(get("hasResearcherRecord")),
++      get("externalIds"),
++      get("nameKey"),
++      get("baseNameKey"),
++      get("graphVersion"),
++      get("runId"),
++      windows.labels.map(windowMetrics(_, get)),
++      affiliations
++    )
++
++  /** The affiliations of one researcher in the order of the read: count descending, ID ascending.
++    */
++  def orderAffiliations(all: List[Affiliation], limit: Int): List[Affiliation] =
++    all.sortBy(a => (-a.affiliationRecordCount, a.institutionId)).take(limit)
++
++  // ---------------------------------------------------------------------------- name lookup
++
++  /** One way a key matched, before the hits of one researcher are put together. */
++  final case class NameHit(
++      researcherId: String,
++      displayName: String,
++      resolved: Boolean,
++      found: NameMatch
++  )
++
++  private val ViaOrder: Map[MatchVia, Int] = Map(MatchVia.Direct -> 0, MatchVia.ByMention -> 1)
++  private val PropOrder: Map[NameProperty, Int] =
++    Map(NameProperty.NameKey -> 0, NameProperty.BaseNameKey -> 1)
++
++  /** Groups hits by researcher, orders by researcher ID, and keeps the first `limit` researchers.
++    * Each reader returns, from each of its parts, the first `limit` researchers by ID, so the first
++    * `limit` of the union is complete.
++    */
++  def assemble(hits: Seq[NameHit], limit: Int): List[NameCandidate] =
++    hits
++      .groupBy(_.researcherId)
++      .toList
++      .sortBy(_._1)
++      .take(limit)
++      .map { case (id, hs) =>
++        NameCandidate(
++          id,
++          hs.head.displayName,
++          hs.head.resolved,
++          hs.map(_.found).sortBy(m => (ViaOrder(m.via), PropOrder(m.property))).toList
++        )
++      }
++
++  // ---------------------------------------------------------------------------- orderings
++
++  /** Ranking order: value descending, then researcher ID. */
++  def rankOrder(valueAndId: (BigDecimal, String)): (BigDecimal, String) =
++    (-valueAndId._1, valueAndId._2)
++
++  def rank(
++      rows: Seq[(String, String, Boolean, BigDecimal)],
++      stem: String,
++      window: String,
++      k: Int
++  ): List[RankedResearcher] =
++    rows
++      .sortBy { case (id, _, _, v) => rankOrder((v, id)) }
++      .take(k)
++      .zipWithIndex
++      .map { case ((id, name, resolved, v), i) =>
++        RankedResearcher(i + 1, id, name, resolved, stem, window, v)
++      }
++      .toList
++
++  /** Strongest first: `jointPublicationCount` descending, then edge ID. */
++  def strongestOrder(e: CoauthorEdge): (Long, String) = (-e.jointPublicationCount, e.edgeId)
++
++  /** Largest team first, then work ID. */
++  def teamOrder(w: TeamWork): (Long, String) = (-w.teamSize, w.workId)
++
++  /** Edge count descending, then community ID. */
++  def neighborOrder(n: NeighborCommunity): (Long, String) = (-n.edgeCount, n.communityId)
++
++  def affiliatedOrder(a: AffiliatedResearcher): (Long, String) =
++    (-a.affiliationRecordCount, a.researcherId)
++
++  def topicResearcherOrder(t: TopicResearcher): (Long, String) = (-t.workCount, t.researcherId)
++
++  /** `name` lowered for the needle comparison. Both sides are lowered with the root locale. */
++  def lower(s: String): String = s.toLowerCase(java.util.Locale.ROOT)
++
++  /** The needle of a name search: lower case, not empty, bounded. */
++  def needle(name: String): String = {
++    val n = lower(name.trim)
++    if (n.isEmpty) throw new MalformedItem("a name to look up is empty")
++    if (n.length > MaxNeedleChars)
++      throw new MalformedItem("a name to look up is longer than " + MaxNeedleChars + " characters")
++    n
++  }
++
++  /** Name search order: equal names first, then by name, then by ID. */
++  def namedOrder(e: NamedEntity): (Int, String, String) =
++    (if (e.exact) 0 else 1, e.name, e.entityId)
++
++  def checkLimit(n: Int): Int = {
++    if (n < 1 || n > CypherTemplates.MaxLimit)
++      throw new MalformedItem("limit must be 1 to " + CypherTemplates.MaxLimit)
++    n
++  }
++
++  /** The same parameter rule as the templates: not empty, at most `MaxParamChars`. */
++  def checkParam(v: String): String = {
++    if (v.isEmpty) throw new MalformedItem("a query parameter is empty")
++    if (v.length > CypherTemplates.MaxParamChars)
++      throw new MalformedItem(
++        "a query parameter is longer than " + CypherTemplates.MaxParamChars + " characters"
++      )
++    v
++  }
++
++  def checkIds(ids: Set[String]): List[String] = {
++    if (ids.size > MaxWorkIds)
++      throw new MalformedItem("at most " + MaxWorkIds + " IDs may be asked for, was " + ids.size)
++    ids.toList.sorted
++  }
++
++  /** `limit + 1` for the "is there more" probe. A limit of MaxLimit is refused, so the probe fits.
++    */
++  def probe(limit: Int): Int = {
++    if (limit < 1 || limit > CypherTemplates.MaxLimit - 1)
++      throw new MalformedItem("limit must be 1 to " + (CypherTemplates.MaxLimit - 1))
++    limit + 1
++  }
++
++  /** Builds a [[GroupView]] from every member the read returned (at most `limit + 1`). */
++  def groupView(
++      groupId: String,
++      window: String,
++      size: Option[Long],
++      members: Seq[GroupMember],
++      limit: Int
++  ): GroupView = {
++    val sorted = members.sortBy(_.researcherId).toList
++    GroupView(groupId, window, size, sorted.take(limit), sorted.size > limit)
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala	2026-11-21 00:16:39.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala	2026-11-21 16:37:22.167992810 -0600
+@@ -7,6 +7,9 @@
+ object ParamValue {
+   final case class Text(value: String) extends ParamValue
+   final case class Whole(value: Long) extends ParamValue
++
++  /** A list of strings, for `IN $workIds`. It is bounded by [[GraphReads.MaxWorkIds]]. */
++  final case class TextList(values: List[String]) extends ParamValue
+ }
+ 
+ /** A parameterized openCypher query. `text` is constant text chosen from a fixed template set, and
+@@ -98,6 +101,103 @@
+       window: String,
+       maxHops: Int
+   ): Option[GraphPath]
++
++  // ------------------------------------------------------------------------------------------
++  // Phase 9 runtime reads (Q5). Each is backed by constant openCypher templates in
++  // [[CypherTemplates]]. A `limit` or `k` is 1 to `CypherTemplates.MaxLimit`: a larger one is
++  // refused with a MalformedItem (the callers cap at `rag.limits.*` first). A `window` is a label of
++  // `spark.windows`, else a MalformedItem. A call that runs past `rag.limits.graphTimeoutMs` throws
++  // [[GraphTimeout]], never an empty result.
++  // ------------------------------------------------------------------------------------------
++
++  /** The run, graph version and metric version of the `DatasetSnapshot` vertices (every read result
++    * is reported with them).
++    */
++  def snapshots(): List[SnapshotInfo]
++
++  /** Name lookup (QueryPlanner, ResearcherResolver). `key` is `Hashing.normalizeKey` of the user's
++    * text. Returns the researchers whose `nameKey` or `baseNameKey` equals it, directly or through
++    * an `AuthorMention` that `RESOLVES_TO` them, ordered by researcher ID, at most `limit`. To see
++    * whether more exist, ask for `limit + 1`. A vertex without the property never matches.
++    */
++  def researchersByNameKey(key: String, limit: Int): List[NameCandidate]
++
++  /** One researcher's properties for every configured window, and at most `affiliationLimit`
++    * affiliations. Serves RESEARCHER_RANKING context, TEMPORAL_COMPARISON (every window is in the
++    * profile), and the metric records.
++    */
++  def researcherProfile(researcherId: String, affiliationLimit: Int): Option[ResearcherProfile]
++
++  /** [[researcherProfile]] for several researchers. An adapter may answer it with one scan. */
++  def researcherProfiles(
++      researcherIds: Set[String],
++      affiliationLimit: Int
++  ): Map[String, ResearcherProfile] =
++    researcherIds.toList.sorted
++      .flatMap(i => researcherProfile(i, affiliationLimit).map(i -> _))
++      .toMap
++
++  /** RESEARCHER_RANKING and BRIDGE_RANKING. The top `k` researchers in `window` by one stored
++    * property. `metric` is a metric name (`P_r`, `C_r`, `T_r`, `A_r`, `M_r`, `W_r`) or a property
++    * stem of [[GraphReads.RankingStems]] (including the three bridge stems). Value descending, ties
++    * by researcher ID. A researcher without the property is not ranked.
++    */
++  def topResearchers(metric: String, window: String, k: Int): List[RankedResearcher]
++
++  /** DIRECT_COAUTHORS. The strongest coauthors in a window: `jointPublicationCount` descending,
++    * ties by edge ID, at most `k`, over both edge directions, with the full edge. ([[neighbors]]
++    * keeps its edge ID order.)
++    */
++  def strongestCoauthors(researcherId: String, window: String, k: Int): List[CoauthorNeighbor]
++
++  /** MAX_TEAM_SIZE. A researcher's authored works in a window by `teamSize` descending, ties by
++    * work ID, at most `k`. A work is in a window when its `year` is in the window's inclusive
++    * range. A work with no year is in no window, `all` included (as Phase 6 counts).
++    */
++  def largestTeams(researcherId: String, window: String, k: Int): List[TeamWork]
++
++  /** COMPONENT_LOOKUP. The stored size of a component and its first `limit` members by ID. */
++  def componentMembers(componentId: String, window: String, limit: Int): GroupView
++
++  /** COMMUNITY_COMPARISON. The stored size of a community and its first `limit` members by ID. */
++  def communityMembers(communityId: String, window: String, limit: Int): GroupView
++
++  /** COMMUNITY_COMPARISON. The `COAUTHORED_WITH` edges of the window between two different
++    * communities: the exact count and a sample of at most `sampleLimit` (strongest first).
++    */
++  def crossCommunityEdges(
++      communityA: String,
++      communityB: String,
++      window: String,
++      sampleLimit: Int
++  ): CrossCommunityEdges
++
++  /** COMMUNITY_COMPARISON. The other communities that the members of a community have edges to,
++    * with the edge counts, count descending, ties by community ID, at most `k`.
++    */
++  def neighboringCommunities(communityId: String, window: String, k: Int): List[NeighborCommunity]
++
++  /** TOPIC_FILTER. Topics whose name equals the text or contains it, ignoring case. Equal names
++    * first, then by name and ID, at most `limit`.
++    */
++  def findTopics(name: String, limit: Int): List[NamedEntity]
++
++  /** INSTITUTION_FILTER. As [[findTopics]], for institutions. */
++  def findInstitutions(name: String, limit: Int): List[NamedEntity]
++
++  /** INSTITUTION_FILTER. Researchers with an `AFFILIATED_WITH` edge to the institution:
++    * `affiliationRecordCount` descending, ties by researcher ID, at most `limit`.
++    */
++  def researchersAtInstitution(institutionId: String, limit: Int): List[AffiliatedResearcher]
++
++  /** TOPIC_FILTER. Researchers with works in the window that have the topic (`AUTHORED`, then
++    * `HAS_TOPIC`): distinct work count descending, ties by researcher ID, at most `limit`.
++    */
++  def researchersWithTopic(topicId: String, window: String, limit: Int): List[TopicResearcher]
++
++  /** Publication support. The works with these IDs, by ID. At most [[GraphReads.MaxWorkIds]] IDs.
++    */
++  def worksByIds(workIds: Set[String]): List[WorkSupport]
+ }
+ 
+ sealed trait GraphLoadKind
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala	2026-11-21 00:20:06.000000000 -0600
++++ modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala	2026-11-21 16:24:11.217831264 -0600
+@@ -226,7 +226,12 @@
+       table(TableSchemas.ArtifactRegistry),
+       clock
+     )
+-    val graph = FileGraph.open(dir, cfg.algorithms.bridge.maxPathLength, files)
++    val graph = FileGraph.open(
++      dir,
++      cfg.algorithms.bridge.maxPathLength,
++      files,
++      cfg.spark.windows
++    ) // no graphTimeoutMs: a local scan of the 2 GB export cannot meet a Neptune query budget
+     LoadEnv(cfg, objects, files, ports, graph.loader, graph.reader, Sleeper.Real, clock)
+   }
+ 
+@@ -254,8 +259,8 @@
+       retry
+     )
+     val reader = new CypherGraphReader(
+-      new NeptuneCypherExecutor(neptune, retry),
+-      new CypherTemplates(cfg.algorithms.bridge.maxPathLength)
++      new NeptuneCypherExecutor(neptune, retry, cfg.rag.limits.graphTimeoutMs.toLong),
++      new CypherTemplates(cfg.algorithms.bridge.maxPathLength, cfg.spark.windows)
+     )
+     LoadEnv(cfg, objects, new UriFileSource(objects), ports, loader, reader, Sleeper.Real, clock)
+   }
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala	2026-11-20 22:08:09.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala	2026-11-21 16:37:23.177111767 -0600
+@@ -230,8 +230,9 @@
+     ex.sent.foreach { q =>
+       val json = ujson.read(ParamsJson.write(q.parameters)).obj
+       q.parameters.foreach {
+-        case (k, ParamValue.Text(s))  => assertEquals(json(k).str, s)
+-        case (k, ParamValue.Whole(n)) => assertEquals(json(k).num.toLong, n)
++        case (k, ParamValue.Text(s))      => assertEquals(json(k).str, s)
++        case (k, ParamValue.Whole(n))     => assertEquals(json(k).num.toLong, n)
++        case (k, ParamValue.TextList(vs)) => assertEquals(json(k).arr.map(_.str).toList, vs)
+       }
+     }
+     // a text without any `$` or quote of a caller cannot be built from a caller value
+@@ -387,7 +388,7 @@
+       ExecuteOpenCypherQueryResponse.builder().results(rows).build()
+     }
+     val sleeper = new RecordingSleeper
+-    val exec = new NeptuneCypherExecutor(client, TestRetry.policy(sleeper))
++    val exec = new NeptuneCypherExecutor(client, TestRetry.policy(sleeper), 10000L)
+     val reader = new CypherGraphReader(exec, templates)
+     val evil = "R1' }) DETACH DELETE (n //"
+     assertEquals(reader.countByLabel("Work"), 7L)
+@@ -415,7 +416,10 @@
+     }
+     val sleeper = new RecordingSleeper
+     val r1 =
+-      new CypherGraphReader(new NeptuneCypherExecutor(flaky, TestRetry.policy(sleeper)), templates)
++      new CypherGraphReader(
++        new NeptuneCypherExecutor(flaky, TestRetry.policy(sleeper), 10000L),
++        templates
++      )
+     assertEquals(r1.countByLabel("Topic"), 2L)
+     assertEquals(calls, 3)
+     assertEquals(sleeper.waits.toList, List(100L, 200L))
+@@ -424,7 +428,7 @@
+       denied += 1; throw AwsTestErrors.service(403, "AccessDeniedException")
+     }
+     val r2 = new CypherGraphReader(
+-      new NeptuneCypherExecutor(forbidden, TestRetry.policy(new RecordingSleeper)),
++      new NeptuneCypherExecutor(forbidden, TestRetry.policy(new RecordingSleeper), 10000L),
+       templates
+     )
+     intercept[software.amazon.awssdk.awscore.exception.AwsServiceException](
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala	2026-11-20 22:04:17.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala	2026-11-21 16:37:23.176525564 -0600
+@@ -277,3 +277,439 @@
+     n
+   }
+ }
++
++/** The Phase 9 read fixture (wave 1): a small export in the Phase 7 and 9 layout, with the
++  * `nameKey` and `baseNameKey` columns, the per-window properties of every stem of every window
++  * (`all`, `2023`, `2024`), `AuthorMention` vertices with `RESOLVES_TO`, institutions, topics and a
++  * homonym pair. It is separate from [[FixtureExport]] so the Phase 7 and 8 tests keep their
++  * counts. The expected values in `Phase9ReadsSpec` are written by hand from the tables below, not
++  * computed from the code under test.
++  *
++  * Researchers (`name`, `nameKey`, `baseNameKey`, community and component in `all`):
++  * {{{
++  * R1 "Wei Wang 0001"  wei wang 0001   wei wang   com-1 cmp-1
++  * R2 "Wang Wei"       wang wei        wang wei   com-2 cmp-1   (reached as "wei wang" only by mentions)
++  * R3 "Quiet Person"   (blank)         (blank)    com-2 cmp-2   (blank keys: kept, never matches)
++  * R4 "Ada Lovelace"   ada lovelace    ada lovelace com-1 cmp-1
++  * R5 "Ed Fifth"       ed fifth        ed fifth   com-3 cmp-1
++  * }}}
++  * Mentions: `m-a` and `m-b` (nameKey and baseNameKey `wei wang`) resolve to R2 (matchPath
++  * `name_orcid`, `exact_id`); `m-c` (nameKey `wei wang 0001`, baseNameKey `wei wang`) resolves to
++  * R1 (`exact_id`).
++  *
++  * COAUTHORED_WITH, window `all` (stored from to, joint publications): e1 R1 R2 3; e2 R3 R1 5; e3
++  * R1 R4 3; e4 R2 R3 2; e5 R4 R5 1. Window `2023`: e6 R1 R2 1.
++  */
++object ReadsFixture {
++  val Run = "sc-run:v1:reads-run-1"
++
++  val Windows: Map[String, org.scholarchain.core.TimeWindow] = Map(
++    "all" -> org.scholarchain.core.TimeWindow(1, 9999),
++    "2023" -> org.scholarchain.core.TimeWindow(2023, 2023),
++    "2024" -> org.scholarchain.core.TimeWindow(2024, 2024)
++  )
++
++  private val WindowLabels = List("2023", "2024", "all")
++
++  private def q(s: String): String =
++    if (s.exists(c => c == ',' || c == '"' || c == '\n')) "\"" + s.replace("\"", "\"\"") + "\""
++    else s
++
++  private def csv(header: List[String], rows: List[List[String]]): String =
++    (header :: rows).map(_.map(q).mkString(",")).mkString("", "\n", "\n")
++
++  private def write(dir: Path, rel: String, s: String): Unit = {
++    val p = dir.resolve(rel)
++    Files.createDirectories(p.getParent)
++    Files.write(p, s.getBytes(StandardCharsets.UTF_8))
++  }
++
++  private val stemTypes: List[(String, String)] = List(
++    "publicationCount" -> "Long",
++    "distinctCoauthorCount" -> "Long",
++    "totalCoauthorOccurrences" -> "Long",
++    "averageCoauthorsPerPaper" -> "Double",
++    "maxCoauthorsOnOnePaper" -> "Long",
++    "weightedDegree" -> "Long",
++    "oversizeWorkCount" -> "Long",
++    "crossCommunityDegree" -> "Long",
++    "externalCommunitiesTouched" -> "Long",
++    "participationCoefficient" -> "Double",
++    "coreness" -> "Int",
++    "componentId" -> "String",
++    "componentSize" -> "Long",
++    "communityId" -> "String",
++    "communitySize" -> "Long"
++  )
++
++  private val windowHeader: List[String] = for {
++    w <- WindowLabels
++    (s, t) <- stemTypes
++  } yield s + "_" + w + ":" + t + "(single)"
++
++  /** `stem_window` to value, per researcher. Absent means an empty cell (no property). */
++  private val metrics: Map[String, Map[String, String]] = Map(
++    "R1" -> Map(
++      "publicationCount_all" -> "10",
++      "distinctCoauthorCount_all" -> "3",
++      "totalCoauthorOccurrences_all" -> "11",
++      "averageCoauthorsPerPaper_all" -> "2.5",
++      "maxCoauthorsOnOnePaper_all" -> "5",
++      "weightedDegree_all" -> "11",
++      "crossCommunityDegree_all" -> "2",
++      "externalCommunitiesTouched_all" -> "1",
++      "participationCoefficient_all" -> "0.5",
++      "coreness_all" -> "2",
++      "componentId_all" -> "cmp-1",
++      "componentSize_all" -> "4",
++      "communityId_all" -> "com-1",
++      "communitySize_all" -> "2",
++      "distinctCoauthorCount_2023" -> "2",
++      "communityId_2023" -> "com-1",
++      "communitySize_2023" -> "1",
++      "componentId_2023" -> "cmp-9",
++      "componentSize_2023" -> "2"
++    ),
++    "R2" -> Map(
++      "publicationCount_all" -> "7",
++      "distinctCoauthorCount_all" -> "5",
++      "totalCoauthorOccurrences_all" -> "9",
++      "averageCoauthorsPerPaper_all" -> "1.75",
++      "maxCoauthorsOnOnePaper_all" -> "4",
++      "weightedDegree_all" -> "5",
++      "crossCommunityDegree_all" -> "4",
++      "externalCommunitiesTouched_all" -> "3",
++      "participationCoefficient_all" -> "0.64",
++      "coreness_all" -> "1",
++      "componentId_all" -> "cmp-1",
++      "componentSize_all" -> "4",
++      "communityId_all" -> "com-2",
++      "communitySize_all" -> "2",
++      "distinctCoauthorCount_2023" -> "1",
++      "communityId_2023" -> "com-2",
++      "communitySize_2023" -> "1",
++      "componentId_2023" -> "cmp-9",
++      "componentSize_2023" -> "2"
++    ),
++    "R3" -> Map(
++      "publicationCount_all" -> "7",
++      "distinctCoauthorCount_all" -> "5",
++      "averageCoauthorsPerPaper_all" -> "3.0",
++      "weightedDegree_all" -> "7",
++      "crossCommunityDegree_all" -> "2",
++      "externalCommunitiesTouched_all" -> "2",
++      "participationCoefficient_all" -> "0.32",
++      "componentId_all" -> "cmp-2",
++      "componentSize_all" -> "1",
++      "communityId_all" -> "com-2",
++      "communitySize_all" -> "2"
++    ),
++    "R4" -> Map(
++      "publicationCount_all" -> "2",
++      "distinctCoauthorCount_all" -> "1",
++      "averageCoauthorsPerPaper_all" -> "1.0",
++      "weightedDegree_all" -> "4",
++      "crossCommunityDegree_all" -> "0",
++      "externalCommunitiesTouched_all" -> "0",
++      "participationCoefficient_all" -> "0.0",
++      "componentId_all" -> "cmp-1",
++      "componentSize_all" -> "4",
++      "communityId_all" -> "com-1",
++      "communitySize_all" -> "2"
++    ),
++    "R5" -> Map(
++      "publicationCount_all" -> "1",
++      "distinctCoauthorCount_all" -> "1",
++      "weightedDegree_all" -> "1",
++      "componentId_all" -> "cmp-1",
++      "componentSize_all" -> "4",
++      "communityId_all" -> "com-3",
++      "communitySize_all" -> "1"
++    )
++  )
++
++  private val researchers: List[(String, String, String, String, String, String)] = List(
++    ("R1", "Wei Wang 0001", "wei wang 0001", "wei wang", "7", "true"),
++    ("R2", "Wang Wei", "wang wei", "wang wei", "3", "true"),
++    ("R3", "Quiet Person", "", "", "1", "true"),
++    ("R4", "Ada Lovelace", "ada lovelace", "ada lovelace", "1", "true"),
++    ("R5", "Ed Fifth", "ed fifth", "ed fifth", "1", "false")
++  )
++
++  private def coRow(
++      id: String,
++      from: String,
++      to: String,
++      window: String,
++      joint: Int,
++      works: List[String]
++  ): List[String] = {
++    val (s, e) = if (window == "all") ("1", "9999") else (window, window)
++    List(
++      id,
++      from,
++      to,
++      "COAUTHORED_WITH",
++      window,
++      s,
++      e,
++      joint.toString,
++      "2023",
++      "2024",
++      works.sorted.mkString(";"),
++      works.size.toString,
++      "export/evidence/coauthor/shard=0000.jsonl#" + id,
++      "true",
++      "spark-graph-v1",
++      Run
++    )
++  }
++
++  def write(dir: Path): Path = {
++    write(
++      dir,
++      "export/neptune/vertices/Researcher-00000.csv",
++      csv(
++        List(
++          "~id",
++          "~label",
++          "displayName:String(single)",
++          "resolved:Bool(single)",
++          "mentionCount:Long(single)",
++          "hasResearcherRecord:Bool(single)",
++          "externalIds:String(single)",
++          "graphVersion:String(single)",
++          "runId:String(single)"
++        ) ++ windowHeader ++ List("nameKey:String(single)", "baseNameKey:String(single)"),
++        researchers.map { case (id, name, nk, bk, mentions, resolved) =>
++          List(
++            id,
++            "Researcher",
++            name,
++            resolved,
++            mentions,
++            resolved,
++            if (id == "R1") "dblp:homepages/1/1;orcid:0000-0000-0000-0001" else "",
++            "spark-graph-v1",
++            Run
++          ) ++ (for { w <- WindowLabels; (s, _) <- stemTypes } yield metrics
++            .getOrElse(id, Map.empty)
++            .getOrElse(s + "_" + w, "")) ++ List(nk, bk)
++        }
++      )
++    )
++    write(
++      dir,
++      "export/neptune/vertices/AuthorMention-00000.csv",
++      csv(
++        List(
++          "~id",
++          "~label",
++          "matchPath:String(single)",
++          "clusterSize:Int(single)",
++          "graphVersion:String(single)",
++          "runId:String(single)",
++          "nameKey:String(single)",
++          "baseNameKey:String(single)"
++        ),
++        List(
++          List(
++            "m-a",
++            "AuthorMention",
++            "name_orcid",
++            "2",
++            "spark-graph-v1",
++            Run,
++            "wei wang",
++            "wei wang"
++          ),
++          List(
++            "m-b",
++            "AuthorMention",
++            "exact_id",
++            "2",
++            "spark-graph-v1",
++            Run,
++            "wei wang",
++            "wei wang"
++          ),
++          List(
++            "m-c",
++            "AuthorMention",
++            "exact_id",
++            "1",
++            "spark-graph-v1",
++            Run,
++            "wei wang 0001",
++            "wei wang"
++          ),
++          List("m-d", "AuthorMention", "exact_id", "1", "spark-graph-v1", Run, "", "")
++        )
++      )
++    )
++    write(
++      dir,
++      "export/neptune/vertices/Work-00000.csv",
++      csv(
++        List(
++          "~id",
++          "~label",
++          "title:String(single)",
++          "year:Int(single)",
++          "teamSize:Long(single)",
++          "venueId:String(single)",
++          "runId:String(single)"
++        ),
++        List(
++          List("W1", "Work", "Alpha, the \"first\"", "2023", "3", "V1", Run),
++          List("W2", "Work", "Beta", "2024", "5", "V1", Run),
++          List("W3", "Work", "Gamma", "2023", "5", "V2", Run),
++          List("W4", "Work", "Delta (no year)", "", "9", "V2", Run),
++          List("W5", "Work", "Epsilon", "2024", "2", "", Run)
++        )
++      )
++    )
++    write(
++      dir,
++      "export/neptune/vertices/Topic-00000.csv",
++      csv(
++        List("~id", "~label", "name:String(single)", "runId:String(single)"),
++        List(
++          List("T1", "Topic", "Graph Theory", Run),
++          List("T2", "Topic", "Machine Learning", Run),
++          List("T3", "Topic", "Graph Databases", Run)
++        )
++      )
++    )
++    write(
++      dir,
++      "export/neptune/vertices/Institution-00000.csv",
++      csv(
++        List(
++          "~id",
++          "~label",
++          "name:String(single)",
++          "country:String(single)",
++          "runId:String(single)"
++        ),
++        List(
++          List("I1", "Institution", "University of Graphs", "US", Run),
++          List("I2", "Institution", "Graph Institute", "DE", Run),
++          List("I3", "Institution", "Other Lab", "", Run)
++        )
++      )
++    )
++    write(
++      dir,
++      "export/neptune/vertices/DatasetSnapshot-00000.csv",
++      csv(
++        List(
++          "~id",
++          "~label",
++          "datasetSnapshot:String(single)",
++          "graphVersion:String(single)",
++          "metricVersion:String(single)",
++          "exportVersion:String(single)",
++          "runId:String(single)"
++        ),
++        List(
++          List(
++            Run,
++            "DatasetSnapshot",
++            "dblp.reads",
++            "spark-graph-v1",
++            "spark-metrics-v1",
++            "spark-exports-v1",
++            Run
++          )
++        )
++      )
++    )
++    val coHeader = List(
++      "~id",
++      "~from",
++      "~to",
++      "~label",
++      "window:String",
++      "windowStart:Int",
++      "windowEnd:Int",
++      "jointPublicationCount:Long",
++      "firstCollaborationYear:Int",
++      "lastCollaborationYear:Int",
++      "supportingWorkIds:String",
++      "supportingWorkCount:Int",
++      "evidencePointer:String",
++      "bothResolved:Bool",
++      "graphVersion:String",
++      "runId:String"
++    )
++    write(
++      dir,
++      "export/neptune/edges/COAUTHORED_WITH-00000.csv",
++      csv(
++        coHeader,
++        List(
++          coRow("e1-r1r2-all", "R1", "R2", "all", 3, List("W1", "W2", "W3")),
++          coRow("e2-r3r1-all", "R3", "R1", "all", 5, List("W1", "W2", "W3", "W4", "W5")),
++          coRow("e3-r1r4-all", "R1", "R4", "all", 3, List("W1", "W2", "W3")),
++          coRow("e4-r2r3-all", "R2", "R3", "all", 2, List("W1", "W2")),
++          coRow("e5-r4r5-all", "R4", "R5", "all", 1, List("W5")),
++          coRow("e6-r1r2-2023", "R1", "R2", "2023", 1, List("W1"))
++        )
++      )
++    )
++    def plain(label: String, header: List[String], rows: List[List[String]]): Unit =
++      write(dir, "export/neptune/edges/" + label + "-00000.csv", csv(header, rows))
++    val authored = List(
++      "R1" -> "W1",
++      "R1" -> "W2",
++      "R1" -> "W3",
++      "R1" -> "W4",
++      "R2" -> "W1",
++      "R2" -> "W2",
++      "R2" -> "W5"
++    )
++    plain(
++      "AUTHORED",
++      List("~id", "~from", "~to", "~label", "position:Int", "runId:String"),
++      authored.zipWithIndex.map { case ((r, w), i) =>
++        List("au" + i, r, w, "AUTHORED", i.toString, Run)
++      }
++    )
++    plain(
++      "HAS_TOPIC",
++      List("~id", "~from", "~to", "~label", "score:Double", "runId:String"),
++      List("W1" -> "T1", "W2" -> "T1", "W3" -> "T2", "W4" -> "T1", "W5" -> "T1").zipWithIndex.map {
++        case ((w, t), i) => List("ht" + i, w, t, "HAS_TOPIC", "0.5", Run)
++      }
++    )
++    plain(
++      "AFFILIATED_WITH",
++      List("~id", "~from", "~to", "~label", "affiliationRecordCount:Long", "runId:String"),
++      List(
++        ("R1", "I1", "4"),
++        ("R1", "I2", "4"),
++        ("R1", "I3", "9"),
++        ("R2", "I1", "2"),
++        ("R3", "I1", "7")
++      ).zipWithIndex.map { case ((r, i, n), k) =>
++        List("af" + k, r, i, "AFFILIATED_WITH", n, Run)
++      }
++    )
++    plain(
++      "RESOLVES_TO",
++      List("~id", "~from", "~to", "~label", "matchPath:String", "runId:String"),
++      List(
++        List("rt-a", "m-a", "R2", "RESOLVES_TO", "name_orcid", Run),
++        List("rt-b", "m-b", "R2", "RESOLVES_TO", "exact_id", Run),
++        List("rt-c", "m-c", "R1", "RESOLVES_TO", "exact_id", Run),
++        List("rt-d", "m-d", "R3", "RESOLVES_TO", "exact_id", Run)
++      )
++    )
++    dir
++  }
++
++  /** The files as `(kind, relative path)`, vertices first, for loading through a loader. */
++  def vertexDir: String = "export/neptune/vertices/"
++  def edgeDir: String = "export/neptune/edges/"
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala	2026-11-21 16:37:23.179317661 -0600
+@@ -0,0 +1,343 @@
++package org.scholarchain.storage
++
++import scala.collection.mutable.ListBuffer
++
++/** Stands in for Neptune for the Phase 9 templates: it recognises a query by its exact constant
++  * text and answers from a [[GraphReader]] (an in-memory graph) in the row shape the service
++  * returns. It records every query. It proves the reader's parameter hand-off and row decoding, not
++  * the correctness of the openCypher text, which only the real service can show (Phase 14, by the
++  * human).
++  */
++final class GraphStubExecutor(g: GraphReader, t: CypherTemplates) extends CypherExecutor {
++  type Row = Map[String, ujson.Value]
++  val sent: ListBuffer[OpenCypherQuery] = ListBuffer.empty
++
++  private val Big = CypherTemplates.MaxLimit
++
++  private def txt(q: OpenCypherQuery, n: String): String = q.parameters(n) match {
++    case ParamValue.Text(s) => s
++    case other              => throw new IllegalStateException(n + " is not text: " + other)
++  }
++  private def num(q: OpenCypherQuery, n: String): Int = q.parameters(n) match {
++    case ParamValue.Whole(v) => v.toInt
++    case other               => throw new IllegalStateException(n + " is not a number: " + other)
++  }
++  private def list(q: OpenCypherQuery, n: String): List[String] = q.parameters(n) match {
++    case ParamValue.TextList(v) => v
++    case other                  => throw new IllegalStateException(n + " is not a list: " + other)
++  }
++
++  private def s(v: String): ujson.Value = ujson.Str(v)
++  private def n(v: Long): ujson.Value = ujson.Num(v.toDouble)
++  private def opt(v: Option[String]): ujson.Value = v.map(s).getOrElse(ujson.Null)
++
++  private def edgeRow(e: CoauthorEdge): Row = Map(
++    "edgeId" -> s(e.edgeId),
++    "fromId" -> s(e.researcherA),
++    "toId" -> s(e.researcherB),
++    "window" -> s(e.window),
++    "jointPublicationCount" -> n(e.jointPublicationCount),
++    "firstCollaborationYear" -> n(e.firstCollaborationYear.toLong),
++    "lastCollaborationYear" -> n(e.lastCollaborationYear.toLong),
++    "supportingWorkIds" -> s(e.supportingWorkIds.mkString(";")),
++    "supportingWorkCount" -> n(e.supportingWorkCount),
++    "evidencePointer" -> s(e.evidencePointer)
++  )
++
++  private def windowCols(m: WindowMetrics): Row = {
++    def w(stem: String, v: Option[Long]): Option[(String, ujson.Value)] =
++      v.map(x => GraphReads.property(stem, m.window) -> n(x))
++    def d(stem: String, v: Option[BigDecimal]): Option[(String, ujson.Value)] =
++      v.map(x => GraphReads.property(stem, m.window) -> ujson.Num(x.toDouble))
++    def str(stem: String, v: Option[String]): Option[(String, ujson.Value)] =
++      v.map(x => GraphReads.property(stem, m.window) -> s(x))
++    List(
++      w("publicationCount", m.publicationCount),
++      w("distinctCoauthorCount", m.distinctCoauthorCount),
++      w("totalCoauthorOccurrences", m.totalCoauthorOccurrences),
++      d("averageCoauthorsPerPaper", m.averageCoauthorsPerPaper),
++      w("maxCoauthorsOnOnePaper", m.maxCoauthorsOnOnePaper),
++      w("weightedDegree", m.weightedDegree),
++      w("oversizeWorkCount", m.oversizeWorkCount),
++      w("crossCommunityDegree", m.crossCommunityDegree),
++      w("externalCommunitiesTouched", m.externalCommunitiesTouched),
++      d("participationCoefficient", m.participationCoefficient),
++      w("coreness", m.coreness.map(_.toLong)),
++      str("componentId", m.componentId),
++      w("componentSize", m.componentSize),
++      str("communityId", m.communityId),
++      w("communitySize", m.communitySize)
++    ).flatten.toMap
++  }
++
++  private def labelOf(q: OpenCypherQuery): String = {
++    val (a, b) = (num(q, "startYear"), num(q, "endYear"))
++    t.windows.ranges.collectFirst { case (l, w) if w.startYear == a && w.endYear == b => l }.get
++  }
++
++  private def membersOf(community: String, window: String): Set[String] =
++    g.communityMembers(community, window, Big - 1).members.map(_.researcherId).toSet
++
++  private val fixed: Map[String, OpenCypherQuery => List[Row]] = Map(
++    CypherTemplates.NeighborsOut -> { q =>
++      val r = txt(q, "researcherId")
++      g.neighbors(r, txt(q, "window"), Int.MaxValue)
++        .filter(_.edge.researcherA == r)
++        .take(num(q, "limit"))
++        .map(x => edgeRow(x.edge))
++    },
++    CypherTemplates.NeighborsIn -> { q =>
++      val r = txt(q, "researcherId")
++      g.neighbors(r, txt(q, "window"), Int.MaxValue)
++        .filter(_.edge.researcherB == r)
++        .take(num(q, "limit"))
++        .map(x => edgeRow(x.edge))
++    },
++    CypherTemplates.CoauthorEdgeById -> { q =>
++      g.coauthorEdge(txt(q, "edgeId")).toList.map(edgeRow)
++    },
++    CypherTemplates.SnapshotInfo -> { _ =>
++      g.snapshots()
++        .map(x =>
++          Map(
++            "runId" -> s(x.runId),
++            "datasetSnapshot" -> opt(x.datasetSnapshot),
++            "graphVersion" -> opt(x.graphVersion),
++            "metricVersion" -> opt(x.metricVersion),
++            "exportVersion" -> opt(x.exportVersion)
++          )
++        )
++    },
++    CypherTemplates.NameDirect -> { q =>
++      g.researchersByNameKey(txt(q, "key"), Big)
++        .filter(_.matches.exists(_.via == MatchVia.Direct))
++        .take(num(q, "limit"))
++        .map { c =>
++          def by(p: NameProperty): ujson.Value =
++            if (c.matches.exists(m => m.via == MatchVia.Direct && m.property == p)) ujson.True
++            else ujson.Null // the stored property is missing or different: null or false
++          Map(
++            "researcherId" -> s(c.researcherId),
++            "displayName" -> s(c.displayName),
++            "resolved" -> ujson.Bool(c.resolved),
++            "byNameKey" -> by(NameProperty.NameKey),
++            "byBaseNameKey" -> by(NameProperty.BaseNameKey)
++          )
++        }
++    },
++    CypherTemplates.NameMentionsByNameKey -> mentionRows(NameProperty.NameKey),
++    CypherTemplates.NameMentionsByBaseNameKey -> mentionRows(NameProperty.BaseNameKey),
++    t.profile("x").text -> { q =>
++      g.researcherProfile(txt(q, "researcherId"), 1).toList.map { p =>
++        Map(
++          "researcherId" -> s(p.researcherId),
++          "displayName" -> s(p.displayName),
++          "resolved" -> ujson.Bool(p.resolved),
++          "mentionCount" -> p.mentionCount.map(n).getOrElse(ujson.Null),
++          "hasResearcherRecord" -> p.hasResearcherRecord.map(ujson.Bool(_)).getOrElse(ujson.Null),
++          "externalIds" -> opt(p.externalIds),
++          "nameKey" -> opt(p.nameKey),
++          "baseNameKey" -> opt(p.baseNameKey),
++          "graphVersion" -> opt(p.graphVersion),
++          "runId" -> opt(p.runId)
++        ) ++ p.windows.flatMap(windowCols)
++      }
++    },
++    CypherTemplates.Affiliations -> { q =>
++      g.researcherProfile(txt(q, "researcherId"), num(q, "limit"))
++        .toList
++        .flatMap(_.affiliations)
++        .map { a =>
++          Map(
++            "institutionId" -> s(a.institutionId),
++            "name" -> opt(a.name),
++            "country" -> opt(a.country),
++            "affiliationRecordCount" -> n(a.affiliationRecordCount)
++          )
++        }
++    },
++    CypherTemplates.StrongestOut -> { q =>
++      val r = txt(q, "researcherId")
++      g.strongestCoauthors(r, txt(q, "window"), Big)
++        .filter(_.edge.researcherA == r)
++        .take(num(q, "limit"))
++        .map(x => edgeRow(x.edge))
++    },
++    CypherTemplates.StrongestIn -> { q =>
++      val r = txt(q, "researcherId")
++      g.strongestCoauthors(r, txt(q, "window"), Big)
++        .filter(_.edge.researcherB == r)
++        .take(num(q, "limit"))
++        .map(x => edgeRow(x.edge))
++    },
++    CypherTemplates.LargestTeams -> { q =>
++      g.largestTeams(txt(q, "researcherId"), labelOf(q), num(q, "limit")).map { w =>
++        Map(
++          "workId" -> s(w.workId),
++          "title" -> s(w.title),
++          "year" -> w.year.map(y => n(y.toLong)).getOrElse(ujson.Null),
++          "teamSize" -> n(w.teamSize)
++        )
++      }
++    },
++    CypherTemplates.FindTopics -> { q =>
++      g.findTopics(txt(q, "needle"), num(q, "limit")).map(namedRow)
++    },
++    CypherTemplates.FindInstitutions -> { q =>
++      g.findInstitutions(txt(q, "needle"), num(q, "limit")).map(namedRow)
++    },
++    CypherTemplates.ResearchersAtInstitution -> { q =>
++      g.researchersAtInstitution(txt(q, "institutionId"), num(q, "limit")).map { r =>
++        Map(
++          "researcherId" -> s(r.researcherId),
++          "displayName" -> s(r.displayName),
++          "affiliationRecordCount" -> n(r.affiliationRecordCount)
++        )
++      }
++    },
++    CypherTemplates.ResearchersWithTopic -> { q =>
++      g.researchersWithTopic(txt(q, "topicId"), labelOf(q), num(q, "limit")).map { r =>
++        Map(
++          "researcherId" -> s(r.researcherId),
++          "displayName" -> s(r.displayName),
++          "workCount" -> n(r.workCount)
++        )
++      }
++    },
++    CypherTemplates.WorksByIds -> { q =>
++      g.worksByIds(list(q, "workIds").toSet).map { w =>
++        Map(
++          "workId" -> s(w.workId),
++          "title" -> s(w.title),
++          "year" -> w.year.map(y => n(y.toLong)).getOrElse(ujson.Null),
++          "teamSize" -> w.teamSize.map(n).getOrElse(ujson.Null),
++          "venueId" -> opt(w.venueId)
++        )
++      }
++    }
++  )
++
++  private def namedRow(e: NamedEntity): Row = Map(
++    "entityId" -> s(e.entityId),
++    "name" -> s(e.name),
++    "matchRank" -> n(if (e.exact) 0L else 1L),
++    "country" -> opt(e.country)
++  )
++
++  private def mentionRows(p: NameProperty): OpenCypherQuery => List[Row] = { q =>
++    g.researchersByNameKey(txt(q, "key"), Big)
++      .flatMap(c =>
++        c.matches
++          .find(m => m.via == MatchVia.ByMention && m.property == p)
++          .map(m =>
++            Map(
++              "researcherId" -> s(c.researcherId),
++              "displayName" -> s(c.displayName),
++              "resolved" -> ujson.Bool(c.resolved),
++              "mentionHits" -> n(m.mentionHits),
++              "firstMentionId" -> opt(m.firstMentionId),
++              "matchPaths" -> ujson.Arr.from(m.matchPaths.map(s))
++            )
++          )
++      )
++      .take(num(q, "limit"))
++  }
++
++  private val perWindow: Map[String, OpenCypherQuery => List[Row]] = {
++    val entries = for {
++      l <- t.windows.labels
++    } yield List(
++      t.componentMembers("x", l, 1).text -> groupRows(true),
++      t.communityMembers("x", l, 1).text -> groupRows(false),
++      t.crossCount("a", "b", l).text -> { (q: OpenCypherQuery) =>
++        List(
++          Map(
++            "c" -> n(
++              g.crossCommunityEdges(txt(q, "communityA"), txt(q, "communityB"), l, 1).edgeCount
++            )
++          )
++        )
++      },
++      t.crossSampleOut("a", "b", l, 1).text -> { (q: OpenCypherQuery) =>
++        val (a, b) = (txt(q, "communityA"), txt(q, "communityB"))
++        val inA = membersOf(a, l)
++        g.crossCommunityEdges(a, b, l, Big)
++          .sample
++          .filter(e => inA.contains(e.researcherA))
++          .take(num(q, "limit"))
++          .map(edgeRow)
++      },
++      t.crossSampleIn("a", "b", l, 1).text -> { (q: OpenCypherQuery) =>
++        val (a, b) = (txt(q, "communityA"), txt(q, "communityB"))
++        val inB = membersOf(b, l)
++        g.crossCommunityEdges(a, b, l, Big)
++          .sample
++          .filter(e => inB.contains(e.researcherA))
++          .take(num(q, "limit"))
++          .map(edgeRow)
++      },
++      t.neighborCommunities("x", l, 1).text -> { (q: OpenCypherQuery) =>
++        g.neighboringCommunities(txt(q, "communityId"), l, num(q, "limit"))
++          .map(c => Map("communityId" -> s(c.communityId), "edgeCount" -> n(c.edgeCount)))
++      }
++    ) ++ GraphReads.RankingStems.map { stem =>
++      t.ranking(stem, l, 1).text -> { (q: OpenCypherQuery) =>
++        g.topResearchers(stem, l, num(q, "limit"))
++          .map(r =>
++            Map(
++              "researcherId" -> s(r.researcherId),
++              "displayName" -> s(r.displayName),
++              "resolved" -> ujson.Bool(r.resolved),
++              "value" -> ujson.Num(r.value.toDouble)
++            )
++          )
++      }
++    }
++    entries.flatten.toMap
++  }
++
++  private def groupRows(component: Boolean): OpenCypherQuery => List[Row] = { q =>
++    // the template's window is in its text; find it from the registered key
++    val id = txt(q, "groupId")
++    val limit = num(q, "limit")
++    val label = windowOfText(q.text)
++    val v =
++      if (component) g.componentMembers(id, label, limit - 1)
++      else g.communityMembers(id, label, limit - 1)
++    // the template returns the first `limit` members, each with the stored size
++    (v.members ++ (if (v.truncated) List(GroupMember("~more", "")) else Nil)).take(limit).map { m =>
++      Map(
++        "researcherId" -> s(m.researcherId),
++        "displayName" -> s(m.displayName),
++        "size" -> v.size.map(n).getOrElse(ujson.Null)
++      )
++    }
++  }
++
++  private def windowOfText(text: String): String =
++    t.windows.labels
++      .find(l => text.contains("componentId_" + l + " ") || text.contains("communityId_" + l + " "))
++      .get
++
++  private val paths: Map[String, Int] =
++    (1 to t.maxPathLength).map(h => t.path("a", "b", "w", h).text -> h).toMap
++
++  private def pathRows(q: OpenCypherQuery, hops: Int): List[Row] =
++    g.boundedPath(txt(q, "fromId"), txt(q, "toId"), txt(q, "window"), hops).toList.map { p =>
++      Map(
++        "researcherIds" -> ujson.Arr.from(p.researchers.map(s)),
++        "edgeIds" -> ujson.Arr.from(p.edges.map(e => s(e.edgeId)))
++      )
++    }
++
++  def run(q: OpenCypherQuery): List[Row] = {
++    sent += q
++    if (paths.contains(q.text)) return pathRows(q, paths(q.text))
++    fixed
++      .get(q.text)
++      .orElse(perWindow.get(q.text))
++      .getOrElse(throw new IllegalStateException("a query text that is not a template: " + q.text))(
++        q
++      )
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala	2026-11-21 16:37:23.178195020 -0600
+@@ -0,0 +1,1270 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.aws.NeptuneCypherExecutor
++import org.scholarchain.storage.fake.{
++  FakeGraphLoader,
++  FileGraph,
++  InMemoryGraph,
++  InMemoryObjectStore,
++  UriFileSource
++}
++import software.amazon.awssdk.core.exception.{
++  ApiCallAttemptTimeoutException,
++  ApiCallTimeoutException
++}
++import software.amazon.awssdk.services.neptunedata.NeptunedataClient
++import software.amazon.awssdk.services.neptunedata.model.{
++  ExecuteOpenCypherQueryRequest,
++  ExecuteOpenCypherQueryResponse,
++  TimeLimitExceededException
++}
++
++import java.nio.file.{Files, Path}
++import java.time.Duration
++import scala.collection.mutable.ListBuffer
++import scala.jdk.CollectionConverters._
++
++/** Phase 9 wave 1: the runtime reads of [[GraphReader]] (Q5, K7) on the hand-written
++  * [[ReadsFixture]]. The in-memory graph, the file-backed graph and the Cypher reader (over a stub
++  * executor) must all give the expected answers, which are written by hand from the fixture tables,
++  * not computed from the code under test.
++  */
++class Phase9ReadsSpec extends munit.FunSuite {
++
++  private val Windows = ReadsFixture.Windows
++  private val Run = ReadsFixture.Run
++  private val templates = new CypherTemplates(4, Windows)
++
++  private lazy val root: Path = ReadsFixture.write(Files.createTempDirectory("p9reads-"))
++
++  private lazy val mem: InMemoryGraph = {
++    val objects = new InMemoryObjectStore
++    val g = new InMemoryGraph(4, Windows, Some(10000L))
++    val loader = new FakeGraphLoader(g, objects, strictSingle = true)
++    List("vertices", "edges").foreach { d =>
++      Files
++        .list(root.resolve("export/neptune/" + d))
++        .iterator()
++        .asScala
++        .foreach(p =>
++          objects.putIfAbsent(
++            "b",
++            "p/export/neptune/" + d + "/" + p.getFileName,
++            Files.readAllBytes(p),
++            "t"
++          )
++        )
++    }
++    val v = loader.startLoad(
++      GraphLoadRequest(GraphLoadKind.Vertices, "s3://b/p/export/neptune/vertices/")
++    )
++    assertEquals(loader.status(v).state, GraphLoadState.Succeeded)
++    val e =
++      loader.startLoad(GraphLoadRequest(GraphLoadKind.Edges, "s3://b/p/export/neptune/edges/"))
++    assertEquals(loader.status(e).state, GraphLoadState.Succeeded)
++    g
++  }
++
++  private def openFile(
++      state: Path,
++      timeout: Option[Long] = None,
++      clock: () => Long = () => System.nanoTime()
++  ) = {
++    val g =
++      FileGraph.open(state, 4, new UriFileSource(new InMemoryObjectStore), Windows, timeout, clock)
++    val v = g.loader.startLoad(
++      GraphLoadRequest(
++        GraphLoadKind.Vertices,
++        root.resolve("export/neptune/vertices/").toUri.toString
++      )
++    )
++    assertEquals(g.loader.status(v).state, GraphLoadState.Succeeded)
++    val e = g.loader.startLoad(
++      GraphLoadRequest(GraphLoadKind.Edges, root.resolve("export/neptune/edges/").toUri.toString)
++    )
++    assertEquals(g.loader.status(e).state, GraphLoadState.Succeeded)
++    g
++  }
++
++  private lazy val fileGraph: FileGraph = openFile(Files.createTempDirectory("p9state-"))
++  private lazy val stub = new GraphStubExecutor(mem, templates)
++  private lazy val cypher = new CypherGraphReader(stub, templates)
++
++  private def readers: List[(String, GraphReader)] =
++    List("in-memory" -> mem, "file" -> fileGraph.reader, "cypher" -> cypher)
++
++  private def each(body: (String, GraphReader) => Unit): Unit =
++    readers.foreach { case (n, r) => body(n, r) }
++
++  // ------------------------------------------------------------------ expected values
++
++  private def direct(p: NameProperty) = NameMatch(MatchVia.Direct, p, 0L, None, Nil)
++  private def viaMention(p: NameProperty, hits: Long, first: String, paths: List[String]) =
++    NameMatch(MatchVia.ByMention, p, hits, Some(first), paths)
++
++  private val r1Wei = NameCandidate(
++    "R1",
++    "Wei Wang 0001",
++    resolved = true,
++    List(
++      direct(NameProperty.BaseNameKey),
++      viaMention(NameProperty.BaseNameKey, 1, "m-c", List("exact_id"))
++    )
++  )
++  private val r2Wei = NameCandidate(
++    "R2",
++    "Wang Wei",
++    resolved = true,
++    List(
++      viaMention(NameProperty.NameKey, 2, "m-a", List("exact_id", "name_orcid")),
++      viaMention(NameProperty.BaseNameKey, 2, "m-a", List("exact_id", "name_orcid"))
++    )
++  )
++
++  private def edgeIds(ns: List[CoauthorNeighbor]): List[String] = ns.map(_.edge.edgeId)
++
++  // ------------------------------------------------------------------ 1. name lookup
++
++  test("name lookup: baseNameKey finds the homonyms, directly and through a mention (Q4, D17)") {
++    each { (n, r) =>
++      assertEquals(r.researchersByNameKey("wei wang", 10), List(r1Wei, r2Wei), n)
++    }
++  }
++
++  test("name lookup: the full key with a homonym number resolves to one researcher") {
++    each { (n, r) =>
++      assertEquals(
++        r.researchersByNameKey("wei wang 0001", 10),
++        List(
++          NameCandidate(
++            "R1",
++            "Wei Wang 0001",
++            resolved = true,
++            List(
++              direct(NameProperty.NameKey),
++              viaMention(NameProperty.NameKey, 1, "m-c", List("exact_id"))
++            )
++          )
++        ),
++        n
++      )
++      assertEquals(
++        r.researchersByNameKey("ada lovelace", 10),
++        List(
++          NameCandidate(
++            "R4",
++            "Ada Lovelace",
++            resolved = true,
++            List(direct(NameProperty.NameKey), direct(NameProperty.BaseNameKey))
++          )
++        ),
++        n
++      )
++    }
++  }
++
++  test("name lookup: bounded by the limit, ordered by ID, so a caller can probe with limit + 1") {
++    each { (n, r) =>
++      assertEquals(r.researchersByNameKey("wei wang", 1).map(_.researcherId), List("R1"), n)
++      assertEquals(r.researchersByNameKey("wei wang", 2).map(_.researcherId), List("R1", "R2"), n)
++    }
++  }
++
++  test("name lookup: a blank key never matches, a vertex without the property is not dropped") {
++    each { (n, r) =>
++      assertEquals(r.researchersByNameKey("quiet person", 10), Nil, n)
++      assertEquals(r.researchersByNameKey("nobody", 10), Nil, n)
++      // R3 has blank keys and a blank mention m-d resolves to it: it is still in the graph
++      assertEquals(r.researcherProfile("R3", 5).map(_.displayName), Some("Quiet Person"), n)
++    }
++  }
++
++  test("name lookup: an empty key and a bad limit are refused, before any query") {
++    each { (n, r) =>
++      intercept[MalformedItem](r.researchersByNameKey("", 5))
++      intercept[MalformedItem](r.researchersByNameKey("wei wang", 0))
++      intercept[MalformedItem](r.researchersByNameKey("wei wang", CypherTemplates.MaxLimit + 1))
++      intercept[MalformedItem](r.researchersByNameKey("x" * 2000, 5))
++    }
++  }
++
++  test("an export without the key columns (a Phase 7 file) answers no match and does not fail") {
++    val old = FixtureExport.write(Files.createTempDirectory("p9old-"))
++    val g = FileGraph.open(
++      Files.createTempDirectory("p9oldstate-"),
++      4,
++      new UriFileSource(new InMemoryObjectStore),
++      Windows
++    )
++    g.loader.startLoad(
++      GraphLoadRequest(
++        GraphLoadKind.Vertices,
++        old.root.resolve("export/neptune/vertices/").toUri.toString
++      )
++    )
++    assertEquals(g.reader.researchersByNameKey("name of r1", 10), Nil)
++    val p = g.reader.researcherProfile("R1", 5).get
++    assertEquals(p.displayName, "Name of R1")
++    assertEquals(p.nameKey, None)
++    assertEquals(p.windows.map(_.publicationCount), List(None, None, None))
++  }
++
++  // ------------------------------------------------------------------ 2. profile
++
++  private val r1All = WindowMetrics(
++    "all",
++    Some(10L),
++    Some(3L),
++    Some(11L),
++    Some(BigDecimal("2.5")),
++    Some(5L),
++    Some(11L),
++    None,
++    Some(2L),
++    Some(1L),
++    Some(BigDecimal("0.5")),
++    Some(2),
++    Some("cmp-1"),
++    Some(4L),
++    Some("com-1"),
++    Some(2L)
++  )
++  private val r1y2023 = WindowMetrics(
++    "2023",
++    None,
++    Some(2L),
++    None,
++    None,
++    None,
++    None,
++    None,
++    None,
++    None,
++    None,
++    None,
++    Some("cmp-9"),
++    Some(2L),
++    Some("com-1"),
++    Some(1L)
++  )
++  private val emptyWindow = (l: String) =>
++    WindowMetrics(
++      l,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None,
++      None
++    )
++
++  test("profile: the vertex properties, every window, and the bounded affiliations") {
++    each { (n, r) =>
++      val expected = ResearcherProfile(
++        "R1",
++        "Wei Wang 0001",
++        resolved = true,
++        Some(7L),
++        Some(true),
++        Some("dblp:homepages/1/1;orcid:0000-0000-0000-0001"),
++        Some("wei wang 0001"),
++        Some("wei wang"),
++        Some("spark-graph-v1"),
++        Some(Run),
++        List(r1y2023, emptyWindow("2024"), r1All),
++        List(
++          Affiliation("I3", Some("Other Lab"), None, 9L),
++          Affiliation("I1", Some("University of Graphs"), Some("US"), 4L)
++        )
++      )
++      assertEquals(r.researcherProfile("R1", 2), Some(expected), n)
++      assertEquals(r.researcherProfile("nobody", 2), None, n)
++      assertEquals(
++        r.researcherProfile("R1", 3).map(_.affiliations.map(_.institutionId)),
++        Some(List("I3", "I1", "I2")),
++        n
++      )
++    }
++  }
++
++  test("profile: a blank key is no property; the batch read answers like the single read") {
++    each { (n, r) =>
++      val p = r.researcherProfile("R3", 5).get
++      assertEquals(p.nameKey, None, n)
++      assertEquals(p.baseNameKey, None, n)
++      assertEquals(p.windows.last.componentId, Some("cmp-2"), n)
++      assertEquals(
++        r.researcherProfiles(Set("R1", "R3", "nobody"), 2).keySet,
++        Set("R1", "R3"),
++        n
++      )
++      assertEquals(r.researcherProfiles(Set("R3"), 5)("R3"), p, n)
++    }
++  }
++
++  // ------------------------------------------------------------------ 3. ranking
++
++  private def ranked(rows: (String, String, Boolean, String)*)(stem: String, window: String) =
++    rows.toList.zipWithIndex.map { case ((id, name, res, v), i) =>
++      RankedResearcher(i + 1, id, name, res, stem, window, BigDecimal(v))
++    }
++
++  test("ranking: C_r in window all, ties by researcher ID") {
++    each { (n, r) =>
++      assertEquals(
++        r.topResearchers("C_r", "all", 10),
++        ranked(
++          ("R2", "Wang Wei", true, "5"),
++          ("R3", "Quiet Person", true, "5"),
++          ("R1", "Wei Wang 0001", true, "3"),
++          ("R4", "Ada Lovelace", true, "1"),
++          ("R5", "Ed Fifth", false, "1")
++        )("distinctCoauthorCount", "all"),
++        n
++      )
++      assertEquals(r.topResearchers("C_r", "all", 3).map(_.researcherId), List("R2", "R3", "R1"), n)
++      // a stem name is the same as the metric name
++      assertEquals(
++        r.topResearchers("distinctCoauthorCount", "all", 3),
++        r.topResearchers("C_r", "all", 3),
++        n
++      )
++    }
++  }
++
++  test("ranking: every metric maps to its property stem; a missing property is not ranked") {
++    each { (n, r) =>
++      assertEquals(
++        r.topResearchers("P_r", "all", 2).map(x => (x.researcherId, x.value)),
++        List(("R1", BigDecimal(10)), ("R2", BigDecimal(7))),
++        n
++      )
++      assertEquals(
++        r.topResearchers("A_r", "all", 10).map(x => (x.researcherId, x.value)),
++        List(
++          ("R3", BigDecimal("3.0")),
++          ("R1", BigDecimal("2.5")),
++          ("R2", BigDecimal("1.75")),
++          ("R4", BigDecimal("1.0"))
++        ),
++        n
++      )
++      assertEquals(r.topResearchers("W_r", "all", 1).map(_.researcherId), List("R1"), n)
++      assertEquals(r.topResearchers("T_r", "all", 5).map(_.researcherId), List("R1", "R2"), n)
++      assertEquals(r.topResearchers("M_r", "all", 5).map(_.researcherId), List("R1", "R2"), n)
++      assertEquals(r.topResearchers("C_r", "2023", 5).map(_.researcherId), List("R1", "R2"), n)
++      assertEquals(r.topResearchers("C_r", "2024", 5), Nil, n)
++    }
++  }
++
++  test("ranking: the three bridge stems") {
++    each { (n, r) =>
++      assertEquals(
++        r.topResearchers("externalCommunitiesTouched", "all", 10)
++          .map(x => (x.researcherId, x.value)),
++        List(
++          ("R2", BigDecimal(3)),
++          ("R3", BigDecimal(2)),
++          ("R1", BigDecimal(1)),
++          ("R4", BigDecimal(0))
++        ),
++        n
++      )
++      assertEquals(
++        r.topResearchers("crossCommunityDegree", "all", 2).map(x => (x.researcherId, x.value)),
++        List(("R2", BigDecimal(4)), ("R1", BigDecimal(2))),
++        n
++      )
++      assertEquals(
++        r.topResearchers("participationCoefficient", "all", 10).map(x => (x.researcherId, x.value)),
++        List(
++          ("R2", BigDecimal("0.64")),
++          ("R1", BigDecimal("0.5")),
++          ("R3", BigDecimal("0.32")),
++          ("R4", BigDecimal("0.0"))
++        ),
++        n
++      )
++    }
++  }
++
++  test("ranking: a metric or window outside the allowlists is refused, before any query") {
++    val ex = new GraphStubExecutor(mem, templates)
++    val c = new CypherGraphReader(ex, templates)
++    val bad = List(
++      "bogus",
++      "",
++      "C_r; DETACH DELETE n",
++      "weightedDegree_all",
++      "oversizeWorkCount",
++      "coreness",
++      "c_r",
++      "publicationCount) RETURN 1 //"
++    )
++    (("in-memory" -> (mem: GraphReader)) :: ("file" -> fileGraph.reader) :: ("cypher" -> (c: GraphReader)) :: Nil)
++      .foreach { case (n, r) =>
++        bad.foreach(m => intercept[MalformedItem](r.topResearchers(m, "all", 5)))
++        List("2025", "", "all'", "ALL", "all) //").foreach(w =>
++          intercept[MalformedItem](r.topResearchers("C_r", w, 5))
++        )
++        intercept[MalformedItem](r.topResearchers("C_r", "all", 0))
++        intercept[MalformedItem](r.topResearchers("C_r", "all", CypherTemplates.MaxLimit + 1))
++        assert(n.nonEmpty)
++      }
++    assertEquals(ex.sent.size, 0)
++  }
++
++  test("ranking: the metric mapping is the six Phase 6 metrics and the three bridge stems") {
++    assertEquals(
++      GraphReads.MetricStems,
++      List(
++        "P_r" -> "publicationCount",
++        "C_r" -> "distinctCoauthorCount",
++        "T_r" -> "totalCoauthorOccurrences",
++        "A_r" -> "averageCoauthorsPerPaper",
++        "M_r" -> "maxCoauthorsOnOnePaper",
++        "W_r" -> "weightedDegree"
++      )
++    )
++    assertEquals(
++      GraphReads.BridgeStems,
++      List("crossCommunityDegree", "externalCommunitiesTouched", "participationCoefficient")
++    )
++    assertEquals(GraphReads.RankingStems.size, 9)
++    assertEquals(GraphReads.rankingStem("W_r"), "weightedDegree")
++    assertEquals(GraphReads.rankingStem("participationCoefficient"), "participationCoefficient")
++  }
++
++  // ------------------------------------------------------------------ 4. direct coauthors, paths
++
++  test(
++    "direct coauthors: strongest first (ties by edge ID), both directions; neighbors keeps edge order"
++  ) {
++    each { (n, r) =>
++      val all = r.strongestCoauthors("R1", "all", 10)
++      assertEquals(edgeIds(all), List("e2-r3r1-all", "e1-r1r2-all", "e3-r1r4-all"), n)
++      assertEquals(all.map(_.researcherId), List("R3", "R2", "R4"), n)
++      assertEquals(
++        edgeIds(r.strongestCoauthors("R1", "all", 2)),
++        List("e2-r3r1-all", "e1-r1r2-all"),
++        n
++      )
++      assertEquals(edgeIds(r.strongestCoauthors("R1", "2023", 10)), List("e6-r1r2-2023"), n)
++      assertEquals(edgeIds(r.strongestCoauthors("R5", "all", 10)), List("e5-r4r5-all"), n)
++      assertEquals(r.strongestCoauthors("nobody", "all", 10), Nil, n)
++      // the full edge is carried
++      val e = all.head.edge
++      assertEquals(e.jointPublicationCount, 5L, n)
++      assertEquals(e.supportingWorkCount, 5L, n)
++      assertEquals(e.supportingWorkIds, List("W1", "W2", "W3", "W4", "W5"), n)
++      assertEquals(e.evidencePointer, "export/evidence/coauthor/shard=0000.jsonl#e2-r3r1-all", n)
++      assertEquals((e.firstCollaborationYear, e.lastCollaborationYear), (2023, 2024), n)
++      assertEquals(
++        edgeIds(r.neighbors("R1", "all", 10)),
++        List("e1-r1r2-all", "e2-r3r1-all", "e3-r1r4-all"),
++        n
++      )
++    }
++  }
++
++  test("shortest path: every hop returns the weight, supporting works, count, pointer and years") {
++    each { (n, r) =>
++      val p = r.boundedPath("R4", "R2", "all", 4).get
++      assertEquals(p.researchers, List("R4", "R1", "R2"), n)
++      assertEquals(p.edges.map(_.edgeId), List("e3-r1r4-all", "e1-r1r2-all"), n)
++      p.edges.foreach { e =>
++        assertEquals(e.jointPublicationCount, 3L, n)
++        assertEquals(e.supportingWorkIds, List("W1", "W2", "W3"), n)
++        assertEquals(e.supportingWorkCount, 3L, n)
++        assert(e.evidencePointer.startsWith("export/evidence/coauthor/"), n)
++        assertEquals((e.firstCollaborationYear, e.lastCollaborationYear), (2023, 2024), n)
++      }
++      assertEquals(r.boundedPath("R4", "R2", "all", 1), None, n)
++      assertEquals(r.boundedPath("R4", "R2", "2023", 4), None, n)
++    }
++  }
++
++  // ------------------------------------------------------------------ 5. max team size
++
++  private def tw(id: String, title: String, year: Option[Int], size: Long) =
++    TeamWork(id, title, year, size)
++  private val w1 = tw("W1", "Alpha, the \"first\"", Some(2023), 3)
++  private val w2 = tw("W2", "Beta", Some(2024), 5)
++  private val w3 = tw("W3", "Gamma", Some(2023), 5)
++
++  test(
++    "max team size: by teamSize, ties by work ID, window by publication year; no year is in no window"
++  ) {
++    each { (n, r) =>
++      assertEquals(r.largestTeams("R1", "all", 10), List(w2, w3, w1), n) // W4 has no year
++      assertEquals(r.largestTeams("R1", "all", 1), List(w2), n)
++      assertEquals(r.largestTeams("R1", "2023", 10), List(w3, w1), n)
++      assertEquals(r.largestTeams("R1", "2024", 10), List(w2), n)
++      assertEquals(
++        r.largestTeams("R2", "all", 10).map(x => (x.workId, x.teamSize)),
++        List(("W2", 5L), ("W1", 3L), ("W5", 2L)),
++        n
++      )
++      assertEquals(r.largestTeams("R4", "all", 10), Nil, n)
++      intercept[MalformedItem](r.largestTeams("R1", "2025", 10))
++      intercept[MalformedItem](r.largestTeams("R1", "all", 0))
++    }
++  }
++
++  // ------------------------------------------------------------------ 6. components, communities
++
++  private def m(id: String, name: String) = GroupMember(id, name)
++
++  test("component lookup: the stored size and the first members by ID, with a truncation flag") {
++    each { (n, r) =>
++      val all = r.componentMembers("cmp-1", "all", 10)
++      assertEquals(all.size, Some(4L), n)
++      assertEquals(
++        all.members,
++        List(
++          m("R1", "Wei Wang 0001"),
++          m("R2", "Wang Wei"),
++          m("R4", "Ada Lovelace"),
++          m("R5", "Ed Fifth")
++        ),
++        n
++      )
++      assert(!all.truncated, n)
++      val two = r.componentMembers("cmp-1", "all", 2)
++      assertEquals(two.members.map(_.researcherId), List("R1", "R2"), n)
++      assert(two.truncated, n)
++      assertEquals(two.size, Some(4L), n)
++      val exactly = r.componentMembers("cmp-1", "all", 4)
++      assert(!exactly.truncated, n)
++      assertEquals(
++        r.componentMembers("cmp-2", "all", 10).members.map(_.researcherId),
++        List("R3"),
++        n
++      )
++      assertEquals(
++        r.componentMembers("cmp-9", "2023", 10).members.map(_.researcherId),
++        List("R1", "R2"),
++        n
++      )
++      assertEquals(
++        r.componentMembers("cmp-9", "all", 10),
++        GroupView("cmp-9", "all", None, Nil, truncated = false),
++        n
++      )
++      intercept[MalformedItem](r.componentMembers("cmp-1", "2025", 10))
++      intercept[MalformedItem](r.componentMembers("cmp-1", "all", CypherTemplates.MaxLimit))
++    }
++  }
++
++  test("community members: the stored size and the first members by ID") {
++    each { (n, r) =>
++      assertEquals(
++        r.communityMembers("com-2", "all", 10),
++        GroupView(
++          "com-2",
++          "all",
++          Some(2L),
++          List(m("R2", "Wang Wei"), m("R3", "Quiet Person")),
++          truncated = false
++        ),
++        n
++      )
++      assertEquals(
++        r.communityMembers("com-1", "all", 10).members.map(_.researcherId),
++        List("R1", "R4"),
++        n
++      )
++      assertEquals(r.communityMembers("com-3", "all", 10).size, Some(1L), n)
++      assertEquals(
++        r.communityMembers("com-1", "2023", 10).members.map(_.researcherId),
++        List("R1"),
++        n
++      )
++      assertEquals(r.communityMembers("com-1", "all", 1).truncated, true, n)
++    }
++  }
++
++  test("cross-community edges: exact count, strongest sample, either argument order") {
++    each { (n, r) =>
++      val x = r.crossCommunityEdges("com-1", "com-2", "all", 10)
++      assertEquals(x.edgeCount, 2L, n)
++      assertEquals(x.sample.map(_.edgeId), List("e2-r3r1-all", "e1-r1r2-all"), n)
++      val y = r.crossCommunityEdges("com-2", "com-1", "all", 10)
++      assertEquals((y.edgeCount, y.sample.map(_.edgeId)), (x.edgeCount, x.sample.map(_.edgeId)), n)
++      val one = r.crossCommunityEdges("com-1", "com-2", "all", 1)
++      assertEquals((one.edgeCount, one.sample.map(_.edgeId)), (2L, List("e2-r3r1-all")), n)
++      assertEquals(
++        r.crossCommunityEdges("com-1", "com-3", "all", 10).sample.map(_.edgeId),
++        List("e5-r4r5-all"),
++        n
++      )
++      assertEquals(r.crossCommunityEdges("com-2", "com-3", "all", 10).edgeCount, 0L, n)
++      assertEquals(r.crossCommunityEdges("com-2", "com-3", "all", 10).sample, Nil, n)
++      assertEquals(
++        r.crossCommunityEdges("com-1", "com-2", "2023", 10).sample.map(_.edgeId),
++        List("e6-r1r2-2023"),
++        n
++      )
++      intercept[MalformedItem](r.crossCommunityEdges("com-1", "com-1", "all", 10))
++      intercept[MalformedItem](r.crossCommunityEdges("com-1", "com-2", "nope", 10))
++    }
++  }
++
++  test("neighboring communities: edge counts, count descending, ties by community ID") {
++    each { (n, r) =>
++      assertEquals(
++        r.neighboringCommunities("com-1", "all", 10),
++        List(NeighborCommunity("com-2", 2L), NeighborCommunity("com-3", 1L)),
++        n
++      )
++      assertEquals(
++        r.neighboringCommunities("com-1", "all", 1),
++        List(NeighborCommunity("com-2", 2L)),
++        n
++      )
++      assertEquals(
++        r.neighboringCommunities("com-2", "all", 10),
++        List(NeighborCommunity("com-1", 2L)),
++        n
++      )
++      assertEquals(
++        r.neighboringCommunities("com-3", "all", 10),
++        List(NeighborCommunity("com-1", 1L)),
++        n
++      )
++      assertEquals(r.neighboringCommunities("com-1", "2024", 10), Nil, n)
++    }
++  }
++
++  // ------------------------------------------------------------------ 7. topics, institutions
++
++  test("topic and institution lookup: case-insensitive equality or containment, equal first") {
++    each { (n, r) =>
++      assertEquals(
++        r.findTopics("graph", 10),
++        List(
++          NamedEntity("T3", "Graph Databases", false, None),
++          NamedEntity("T1", "Graph Theory", false, None)
++        ),
++        n
++      )
++      assertEquals(
++        r.findTopics("GRAPH THEORY", 10),
++        List(NamedEntity("T1", "Graph Theory", true, None)),
++        n
++      )
++      assertEquals(r.findTopics("  machine ", 10).map(_.entityId), List("T2"), n)
++      assertEquals(r.findTopics("zzz", 10), Nil, n)
++      assertEquals(r.findTopics("graph", 1).map(_.entityId), List("T3"), n)
++      assertEquals(
++        r.findInstitutions("graph", 10),
++        List(
++          NamedEntity("I2", "Graph Institute", false, Some("DE")),
++          NamedEntity("I1", "University of Graphs", false, Some("US"))
++        ),
++        n
++      )
++      assertEquals(
++        r.findInstitutions("OTHER LAB", 10),
++        List(NamedEntity("I3", "Other Lab", true, None)),
++        n
++      )
++      intercept[MalformedItem](r.findTopics("   ", 10))
++      intercept[MalformedItem](r.findInstitutions("x" * 300, 10))
++      intercept[MalformedItem](r.findTopics("graph", 0))
++    }
++  }
++
++  test("institution filter: researchers by affiliation count, then ID") {
++    each { (n, r) =>
++      assertEquals(
++        r.researchersAtInstitution("I1", 10),
++        List(
++          AffiliatedResearcher("R3", "Quiet Person", 7L),
++          AffiliatedResearcher("R1", "Wei Wang 0001", 4L),
++          AffiliatedResearcher("R2", "Wang Wei", 2L)
++        ),
++        n
++      )
++      assertEquals(r.researchersAtInstitution("I1", 2).map(_.researcherId), List("R3", "R1"), n)
++      assertEquals(
++        r.researchersAtInstitution("I3", 10),
++        List(AffiliatedResearcher("R1", "Wei Wang 0001", 9L)),
++        n
++      )
++      assertEquals(r.researchersAtInstitution("nowhere", 10), Nil, n)
++    }
++  }
++
++  test("topic filter: researchers with works of the topic in the window, by distinct work count") {
++    each { (n, r) =>
++      assertEquals(
++        r.researchersWithTopic("T1", "all", 10),
++        List(
++          TopicResearcher("R2", "Wang Wei", 3L),
++          TopicResearcher("R1", "Wei Wang 0001", 2L)
++        ), // W4 has no year
++        n
++      )
++      assertEquals(
++        r.researchersWithTopic("T1", "2023", 10),
++        List(TopicResearcher("R1", "Wei Wang 0001", 1L), TopicResearcher("R2", "Wang Wei", 1L)),
++        n
++      )
++      assertEquals(
++        r.researchersWithTopic("T1", "2024", 10),
++        List(TopicResearcher("R2", "Wang Wei", 2L), TopicResearcher("R1", "Wei Wang 0001", 1L)),
++        n
++      )
++      assertEquals(
++        r.researchersWithTopic("T2", "all", 10),
++        List(TopicResearcher("R1", "Wei Wang 0001", 1L)),
++        n
++      )
++      assertEquals(r.researchersWithTopic("T3", "all", 10), Nil, n)
++      assertEquals(r.researchersWithTopic("T1", "all", 1).map(_.researcherId), List("R2"), n)
++      intercept[MalformedItem](r.researchersWithTopic("T1", "2025", 10))
++    }
++  }
++
++  // ------------------------------------------------------------------ 8. works, snapshots
++
++  test("publication support: works by ID, bounded by the set") {
++    each { (n, r) =>
++      assertEquals(
++        r.worksByIds(Set("W4", "W1", "nope")),
++        List(
++          WorkSupport("W1", "Alpha, the \"first\"", Some(2023), Some(3L), Some("V1")),
++          WorkSupport("W4", "Delta (no year)", None, Some(9L), Some("V2"))
++        ),
++        n
++      )
++      assertEquals(
++        r.worksByIds(Set("W5")),
++        List(WorkSupport("W5", "Epsilon", Some(2024), Some(2L), None)),
++        n
++      )
++      assertEquals(r.worksByIds(Set.empty), Nil, n)
++      intercept[MalformedItem](r.worksByIds((1 to GraphReads.MaxWorkIds + 1).map("W" + _).toSet))
++    }
++  }
++
++  test("snapshots: run, graph version and metric version of the DatasetSnapshot vertex") {
++    each { (n, r) =>
++      assertEquals(
++        r.snapshots(),
++        List(
++          SnapshotInfo(
++            Run,
++            Some("dblp.reads"),
++            Some("spark-graph-v1"),
++            Some("spark-metrics-v1"),
++            Some("spark-exports-v1")
++          )
++        ),
++        n
++      )
++    }
++  }
++
++  // ------------------------------------------------------------------ 9. templates
++
++  test(
++    "every new template: constant text, MATCH only, a LIMIT, at most two relationships, no write word"
++  ) {
++    val texts = templates.phase9Texts
++    // 14 fixed + 6 per window + 9 stems per window, three windows
++    assertEquals(texts.size, 14 + 3 * 6 + 3 * 9)
++    texts.foreach { t =>
++      assert(t.startsWith("MATCH "), t)
++      assert("\\bLIMIT (\\$limit|\\d+)".r.findFirstIn(t).isDefined, "no LIMIT in " + t)
++      assert(!t.contains("'") && !t.contains("\""), "a literal in " + t)
++      assert("-\\[".r.findAllIn(t).size <= 2, "more than two relationships in " + t)
++      assert(!t.contains("*"), "a variable-length pattern in " + t)
++      CypherTemplates.WriteWords.foreach { w =>
++        assert(!("(?i)\\b" + w + "\\b").r.findFirstIn(t).isDefined, w + " in " + t)
++      }
++    }
++    assert(texts.subsetOf(templates.allTexts))
++  }
++
++  test("exact template texts and parameters of the fixed reads") {
++    val cols =
++      "id(e) AS edgeId, id(x) AS fromId, id(y) AS toId, e.window AS window, " +
++        "e.jointPublicationCount AS jointPublicationCount, " +
++        "e.firstCollaborationYear AS firstCollaborationYear, " +
++        "e.lastCollaborationYear AS lastCollaborationYear, " +
++        "e.supportingWorkIds AS supportingWorkIds, e.supportingWorkCount AS supportingWorkCount, " +
++        "e.evidencePointer AS evidencePointer"
++    def p(kv: (String, ParamValue)*) = kv.toMap
++    def t(s: String) = ParamValue.Text(s)
++    def w(n: Long) = ParamValue.Whole(n)
++
++    val nd = templates.nameDirect("wei wang", 6)
++    assertEquals(
++      nd.text,
++      "MATCH (r:Researcher) WHERE r.nameKey = $key OR r.baseNameKey = $key " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++        "r.nameKey = $key AS byNameKey, r.baseNameKey = $key AS byBaseNameKey " +
++        "ORDER BY researcherId LIMIT $limit"
++    )
++    assertEquals(nd.parameters, p("key" -> t("wei wang"), "limit" -> w(6)))
++    val nm = templates.nameMentionsByBaseNameKey("wei wang", 6)
++    assertEquals(
++      nm.text,
++      "MATCH (m:AuthorMention)-[rt:RESOLVES_TO]->(r:Researcher) WHERE m.baseNameKey = $key " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++        "count(m) AS mentionHits, min(id(m)) AS firstMentionId, " +
++        "collect(DISTINCT rt.matchPath) AS matchPaths ORDER BY researcherId LIMIT $limit"
++    )
++    assertEquals(nm.parameters, nd.parameters)
++    assertEquals(
++      templates.nameMentionsByNameKey("k", 1).text,
++      nm.text.replace("m.baseNameKey", "m.nameKey")
++    )
++    assertEquals(
++      templates.affiliations("R1", 2).text,
++      "MATCH (r:Researcher)-[a:AFFILIATED_WITH]->(i:Institution) WHERE id(r) = $researcherId " +
++        "RETURN id(i) AS institutionId, i.name AS name, i.country AS country, " +
++        "a.affiliationRecordCount AS affiliationRecordCount " +
++        "ORDER BY affiliationRecordCount DESC, institutionId LIMIT $limit"
++    )
++    assertEquals(
++      templates.affiliations("R1", 2).parameters,
++      p("researcherId" -> t("R1"), "limit" -> w(2))
++    )
++    val prof = templates.profile("R1")
++    assert(
++      prof.text.startsWith(
++        "MATCH (r:Researcher) WHERE id(r) = $researcherId RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, r.mentionCount AS mentionCount, r.hasResearcherRecord AS hasResearcherRecord, r.externalIds AS externalIds, r.nameKey AS nameKey, r.baseNameKey AS baseNameKey, r.graphVersion AS graphVersion, r.runId AS runId, r.publicationCount_2023 AS publicationCount_2023, "
++      ),
++      prof.text
++    )
++    assert(prof.text.endsWith("r.communitySize_all AS communitySize_all LIMIT 1"), prof.text)
++    assertEquals("AS [A-Za-z]+_(2023|2024|all)".r.findAllIn(prof.text).size, 45)
++    assertEquals(prof.parameters, p("researcherId" -> t("R1")))
++    assertEquals(
++      templates.strongestOut("R1", "all", 5).text,
++      "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++        "WHERE id(x) = $researcherId AND e.window = $window RETURN " + cols +
++        " ORDER BY jointPublicationCount DESC, edgeId LIMIT $limit"
++    )
++    assertEquals(
++      templates.strongestIn("R1", "all", 5).text,
++      "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++        "WHERE id(y) = $researcherId AND e.window = $window RETURN " + cols +
++        " ORDER BY jointPublicationCount DESC, edgeId LIMIT $limit"
++    )
++    assertEquals(
++      templates.strongestOut("R1", "all", 5).parameters,
++      p("researcherId" -> t("R1"), "window" -> t("all"), "limit" -> w(5))
++    )
++    val lt = templates.largestTeams("R1", "2023", 3)
++    assertEquals(
++      lt.text,
++      "MATCH (r:Researcher)-[:AUTHORED]->(w:Work) WHERE id(r) = $researcherId " +
++        "AND w.year >= $startYear AND w.year <= $endYear AND w.teamSize IS NOT NULL " +
++        "RETURN id(w) AS workId, w.title AS title, w.year AS year, w.teamSize AS teamSize " +
++        "ORDER BY teamSize DESC, workId LIMIT $limit"
++    )
++    assertEquals(
++      lt.parameters,
++      p("researcherId" -> t("R1"), "startYear" -> w(2023), "endYear" -> w(2023), "limit" -> w(3))
++    )
++    assertEquals(templates.largestTeams("R1", "all", 3).parameters("endYear"), w(9999))
++    assertEquals(
++      templates.findTopics("  Graph ", 7).text,
++      "MATCH (t:Topic) WHERE toLower(t.name) CONTAINS $needle " +
++        "RETURN id(t) AS entityId, t.name AS name, " +
++        "CASE WHEN toLower(t.name) = $needle THEN 0 ELSE 1 END AS matchRank " +
++        "ORDER BY matchRank, name, entityId LIMIT $limit"
++    )
++    assertEquals(
++      templates.findTopics("  Graph ", 7).parameters,
++      p("needle" -> t("graph"), "limit" -> w(7))
++    )
++    assertEquals(
++      templates.findInstitutions("Graph", 7).text,
++      "MATCH (i:Institution) WHERE toLower(i.name) CONTAINS $needle " +
++        "RETURN id(i) AS entityId, i.name AS name, i.country AS country, " +
++        "CASE WHEN toLower(i.name) = $needle THEN 0 ELSE 1 END AS matchRank " +
++        "ORDER BY matchRank, name, entityId LIMIT $limit"
++    )
++    assertEquals(
++      templates.researchersAtInstitution("I1", 4).text,
++      "MATCH (r:Researcher)-[a:AFFILIATED_WITH]->(i:Institution) WHERE id(i) = $institutionId " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, " +
++        "a.affiliationRecordCount AS affiliationRecordCount " +
++        "ORDER BY affiliationRecordCount DESC, researcherId LIMIT $limit"
++    )
++    assertEquals(
++      templates.researchersAtInstitution("I1", 4).parameters,
++      p("institutionId" -> t("I1"), "limit" -> w(4))
++    )
++    val rt = templates.researchersWithTopic("T1", "2024", 4)
++    assertEquals(
++      rt.text,
++      "MATCH (r:Researcher)-[:AUTHORED]->(w:Work)-[:HAS_TOPIC]->(t:Topic) " +
++        "WHERE id(t) = $topicId AND w.year >= $startYear AND w.year <= $endYear " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, " +
++        "count(DISTINCT w) AS workCount ORDER BY workCount DESC, researcherId LIMIT $limit"
++    )
++    assertEquals(
++      rt.parameters,
++      p("topicId" -> t("T1"), "startYear" -> w(2024), "endYear" -> w(2024), "limit" -> w(4))
++    )
++    val wb = templates.worksByIds(Set("W2", "W1"))
++    assertEquals(
++      wb.text,
++      "MATCH (w:Work) WHERE id(w) IN $workIds " +
++        "RETURN id(w) AS workId, w.title AS title, w.year AS year, w.teamSize AS teamSize, " +
++        "w.venueId AS venueId ORDER BY workId LIMIT $limit"
++    )
++    assertEquals(
++      wb.parameters,
++      p("workIds" -> ParamValue.TextList(List("W1", "W2")), "limit" -> w(2))
++    )
++    assertEquals(
++      ujson.read(ParamsJson.write(wb.parameters)).obj("workIds").arr.map(_.str).toList,
++      List("W1", "W2")
++    )
++    assertEquals(
++      templates.snapshotInfo.text,
++      "MATCH (s:DatasetSnapshot) RETURN s.runId AS runId, s.datasetSnapshot AS datasetSnapshot, " +
++        "s.graphVersion AS graphVersion, s.metricVersion AS metricVersion, " +
++        "s.exportVersion AS exportVersion ORDER BY runId LIMIT 100"
++    )
++  }
++
++  test("exact template texts and parameters of the per-window reads") {
++    def p(kv: (String, ParamValue)*) = kv.toMap
++    def t(s: String) = ParamValue.Text(s)
++    def w(n: Long) = ParamValue.Whole(n)
++    val rk = templates.ranking("C_r", "2023", 5)
++    assertEquals(
++      rk.text,
++      "MATCH (r:Researcher) WHERE r.distinctCoauthorCount_2023 IS NOT NULL " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++        "r.distinctCoauthorCount_2023 AS value ORDER BY value DESC, researcherId LIMIT $limit"
++    )
++    assertEquals(rk.parameters, p("limit" -> w(5)))
++    assertEquals(
++      templates.ranking("participationCoefficient", "all", 1).text,
++      "MATCH (r:Researcher) WHERE r.participationCoefficient_all IS NOT NULL " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, " +
++        "r.participationCoefficient_all AS value ORDER BY value DESC, researcherId LIMIT $limit"
++    )
++    // 27 distinct ranking texts: nine stems in three windows
++    val ranking = for {
++      s <- GraphReads.RankingStems; l <- List("all", "2023", "2024")
++    } yield templates.ranking(s, l, 1).text
++    assertEquals(ranking.distinct.size, 27)
++    val cm = templates.componentMembers("cmp-1", "all", 11)
++    assertEquals(
++      cm.text,
++      "MATCH (r:Researcher) WHERE r.componentId_all = $groupId " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, r.componentSize_all AS size " +
++        "ORDER BY researcherId LIMIT $limit"
++    )
++    assertEquals(cm.parameters, p("groupId" -> t("cmp-1"), "limit" -> w(11)))
++    assertEquals(
++      templates.communityMembers("com-1", "2024", 3).text,
++      "MATCH (r:Researcher) WHERE r.communityId_2024 = $groupId " +
++        "RETURN id(r) AS researcherId, r.displayName AS displayName, r.communitySize_2024 AS size " +
++        "ORDER BY researcherId LIMIT $limit"
++    )
++    val cc = templates.crossCount("com-1", "com-2", "all")
++    assertEquals(
++      cc.text,
++      "MATCH (x:Researcher)-[e:COAUTHORED_WITH]-(y:Researcher) " +
++        "WHERE x.communityId_all = $communityA AND y.communityId_all = $communityB AND e.window = $window " +
++        "RETURN count(e) AS c LIMIT 1"
++    )
++    assertEquals(
++      cc.parameters,
++      p("communityA" -> t("com-1"), "communityB" -> t("com-2"), "window" -> t("all"))
++    )
++    val so = templates.crossSampleOut("com-1", "com-2", "all", 5)
++    assert(
++      so.text.startsWith(
++        "MATCH (x:Researcher)-[e:COAUTHORED_WITH]->(y:Researcher) " +
++          "WHERE x.communityId_all = $communityA AND y.communityId_all = $communityB AND e.window = $window RETURN id(e) AS edgeId"
++      ),
++      so.text
++    )
++    assert(so.text.endsWith("ORDER BY jointPublicationCount DESC, edgeId LIMIT $limit"), so.text)
++    assertEquals(
++      so.parameters,
++      p(
++        "communityA" -> t("com-1"),
++        "communityB" -> t("com-2"),
++        "window" -> t("all"),
++        "limit" -> w(5)
++      )
++    )
++    assert(
++      templates
++        .crossSampleIn("com-1", "com-2", "all", 5)
++        .text
++        .contains("WHERE x.communityId_all = $communityB AND y.communityId_all = $communityA")
++    )
++    val nc = templates.neighborCommunities("com-1", "2024", 4)
++    assertEquals(
++      nc.text,
++      "MATCH (x:Researcher)-[e:COAUTHORED_WITH]-(y:Researcher) " +
++        "WHERE x.communityId_2024 = $communityId AND y.communityId_2024 <> $communityId AND e.window = $window " +
++        "RETURN y.communityId_2024 AS communityId, count(e) AS edgeCount " +
++        "ORDER BY edgeCount DESC, communityId LIMIT $limit"
++    )
++    assertEquals(
++      nc.parameters,
++      p("communityId" -> t("com-1"), "window" -> t("2024"), "limit" -> w(4))
++    )
++  }
++
++  private val hostile: List[String] = List(
++    "x' OR 1=1 //",
++    "R1\" RETURN 1 //",
++    "`n`) DETACH DELETE (n",
++    "}) MATCH (m) DETACH DELETE m //",
++    "a\nMATCH (n) DELETE n",
++    "R1 ; CALL db.labels()",
++    "MERGE (x:Evil) SET x.a = 1",
++    "R1' UNION MATCH (n) RETURN n.secret AS edgeId //",
++    "all) MATCH (n) DETACH DELETE n //",
++    "\\\\ ' \" ` { } ( ) $ ; \u0000 \r\n"
++  )
++
++  test("no new query text ever contains a caller value; hostile values reach only the parameters") {
++    val sent = ListBuffer.empty[OpenCypherQuery]
++    val reader = new CypherGraphReader(
++      q => { sent += q; Nil },
++      templates
++    )
++    def tryRead(f: => Any): Unit =
++      try { f; () }
++      catch { case _: MalformedItem => () }
++    hostile.foreach { v =>
++      tryRead(reader.researchersByNameKey(v, 5))
++      tryRead(reader.researcherProfile(v, 5))
++      tryRead(reader.topResearchers(v, "all", 5))
++      tryRead(reader.topResearchers("C_r", v, 5))
++      tryRead(reader.strongestCoauthors(v, v, 5))
++      tryRead(reader.strongestCoauthors(v, "all", 5))
++      tryRead(reader.largestTeams(v, v, 5))
++      tryRead(reader.largestTeams(v, "all", 5))
++      tryRead(reader.componentMembers(v, v, 5))
++      tryRead(reader.componentMembers(v, "all", 5))
++      tryRead(reader.communityMembers(v, "2023", 5))
++      tryRead(reader.crossCommunityEdges(v, v + "x", "all", 5))
++      tryRead(reader.crossCommunityEdges(v, "com-2", "all", 5))
++      tryRead(reader.neighboringCommunities(v, "all", 5))
++      tryRead(reader.neighboringCommunities("com-1", v, 5))
++      tryRead(reader.findTopics(v, 5))
++      tryRead(reader.findInstitutions(v, 5))
++      tryRead(reader.researchersAtInstitution(v, 5))
++      tryRead(reader.researchersWithTopic(v, "2024", 5))
++      tryRead(reader.researchersWithTopic("T1", v, 5))
++      tryRead(reader.worksByIds(Set(v)))
++    }
++    assert(sent.size > 60, "too few queries were sent: " + sent.size)
++    sent.foreach { q =>
++      assert(templates.allTexts.contains(q.text), "text is not a template: " + q.text)
++    }
++    val texts = templates.allTexts
++    hostile.foreach(h => assert(!texts.exists(_.contains(h)), h))
++    sent.foreach { q =>
++      val json = ujson.read(ParamsJson.write(q.parameters)).obj
++      q.parameters.foreach {
++        case (k, ParamValue.Text(s))      => assertEquals(json(k).str, s)
++        case (k, ParamValue.Whole(n))     => assertEquals(json(k).num.toLong, n)
++        case (k, ParamValue.TextList(vs)) => assertEquals(json(k).arr.map(_.str).toList, vs)
++      }
++    }
++  }
++
++  test("the window labels must be safe identifiers, before any template is built") {
++    List("a b", "all) //", "w-1", "", "a" * 33, "all'", "é", "w.1").foreach { l =>
++      intercept[IllegalArgumentException](
++        new CypherTemplates(4, Map(l -> org.scholarchain.core.TimeWindow(1, 2)))
++      )
++      intercept[IllegalArgumentException](
++        new GraphWindows(Map(l -> org.scholarchain.core.TimeWindow(1, 2)))
++      )
++      intercept[IllegalArgumentException](
++        new InMemoryGraph(4, Map(l -> org.scholarchain.core.TimeWindow(1, 2)))
++      )
++    }
++    // a safe label is accepted, and a different configuration gives its own constant texts
++    val other =
++      new CypherTemplates(4, Map("w2015_2019" -> org.scholarchain.core.TimeWindow(2015, 2019)))
++    assert(other.ranking("W_r", "w2015_2019", 3).text.contains("weightedDegree_w2015_2019"))
++    intercept[MalformedItem](other.ranking("W_r", "all", 3))
++    assertEquals(other.phase9Texts.size, 14 + 6 + 9)
++    // no window configured: every window-dependent read is refused
++    val none = new CypherTemplates(4)
++    intercept[MalformedItem](none.ranking("C_r", "all", 3))
++    intercept[MalformedItem](none.largestTeams("R1", "all", 3))
++  }
++
++  test("limits and parameter sizes are refused before any query") {
++    val ex = new GraphStubExecutor(mem, templates)
++    val c = new CypherGraphReader(ex, templates)
++    intercept[MalformedItem](c.researchersByNameKey("wei wang", 0))
++    intercept[MalformedItem](c.strongestCoauthors("R1", "all", CypherTemplates.MaxLimit + 1))
++    intercept[MalformedItem](c.communityMembers("com-1", "all", CypherTemplates.MaxLimit))
++    intercept[MalformedItem](c.researcherProfile("R1", 0))
++    intercept[MalformedItem](c.crossCommunityEdges("a", "a", "all", 5))
++    intercept[MalformedItem](c.worksByIds((1 to GraphReads.MaxWorkIds + 1).map("W" + _).toSet))
++    intercept[MalformedItem](c.findTopics("y" * (GraphReads.MaxNeedleChars + 1), 5))
++    intercept[MalformedItem](c.researchersAtInstitution("i" * 2000, 5))
++    assertEquals(ex.sent.size, 0)
++  }
++
++  // ------------------------------------------------------------------ 10. timeout
++
++  private final class StubNeptune(
++      onQuery: ExecuteOpenCypherQueryRequest => ExecuteOpenCypherQueryResponse
++  ) extends NeptunedataClient {
++    val requests: ListBuffer[ExecuteOpenCypherQueryRequest] = ListBuffer.empty
++    override def serviceName(): String = "neptune-db"
++    override def close(): Unit = ()
++    override def executeOpenCypherQuery(
++        r: ExecuteOpenCypherQueryRequest
++    ): ExecuteOpenCypherQueryResponse = {
++      requests += r
++      onQuery(r)
++    }
++  }
++
++  test("the Neptune request carries the graph timeout as the SDK's call timeouts") {
++    val client = new StubNeptune(_ => ExecuteOpenCypherQueryResponse.builder().build())
++    val exec = new NeptuneCypherExecutor(client, TestRetry.policy(new RecordingSleeper), 7500L)
++    val req = exec.request(templates.ranking("C_r", "all", 5))
++    val cfg = req.overrideConfiguration().get()
++    assertEquals(cfg.apiCallTimeout().get(), Duration.ofMillis(7500))
++    assertEquals(cfg.apiCallAttemptTimeout().get(), Duration.ofMillis(7500))
++    assertEquals(req.openCypherQuery(), templates.ranking("C_r", "all", 5).text)
++    intercept[IllegalArgumentException](
++      new NeptuneCypherExecutor(client, TestRetry.policy(new RecordingSleeper), 0L)
++    )
++  }
++
++  test("a query that times out is a typed GraphTimeout and is not retried") {
++    List[(String, () => Throwable)](
++      "call" -> (() => ApiCallTimeoutException.create(10000L)),
++      "attempt" -> (() => ApiCallAttemptTimeoutException.create(10000L)),
++      "service" -> (() => TimeLimitExceededException.builder().message("slow").build())
++    ).foreach { case (name, err) =>
++      var calls = 0
++      val client = new StubNeptune(_ => { calls += 1; throw err() })
++      val sleeper = new RecordingSleeper
++      val reader = new CypherGraphReader(
++        new NeptuneCypherExecutor(client, TestRetry.policy(sleeper), 10000L),
++        templates
++      )
++      val t = intercept[GraphTimeout](reader.topResearchers("C_r", "all", 5))
++      assertEquals(t.timeoutMs, 10000L, name)
++      assertEquals(calls, 1, name)
++      assertEquals(sleeper.waits.toList, Nil, name)
++      // never an empty result
++      intercept[GraphTimeout](reader.researchersByNameKey("wei wang", 5))
++    }
++    // a throttled query is still retried: only timeouts are special
++    var n = 0
++    val flaky = new StubNeptune(_ => {
++      n += 1
++      if (n < 2) throw AwsTestErrors.service(400, "ThrottlingException")
++      ExecuteOpenCypherQueryResponse.builder().build()
++    })
++    val r = new CypherGraphReader(
++      new NeptuneCypherExecutor(flaky, TestRetry.policy(new RecordingSleeper), 10000L),
++      templates
++    )
++    assertEquals(r.findTopics("graph", 5), Nil)
++    assertEquals(n, 2)
++  }
++
++  test(
++    "the file-backed graph respects the timeout, as a typed error; the next call has a fresh budget"
++  ) {
++    var now = 0L
++    var step = 0L
++    val g = openFile(Files.createTempDirectory("p9time-"), Some(3L), () => { now += step; now })
++    // 1 ms of the fake clock per CSV row read: the Researcher file has 5 rows, the budget is 3 ms
++    step = 1000000L
++    intercept[GraphTimeout](g.reader.topResearchers("C_r", "all", 5))
++    intercept[GraphTimeout](g.reader.researchersByNameKey("wei wang", 5))
++    // no time passes: the same reads finish
++    step = 0L
++    assertEquals(g.reader.topResearchers("C_r", "all", 1).map(_.researcherId), List("R2"))
++    // the loader's own scans and boundedPath are not timed
++    step = 1000000L
++    assertEquals(
++      g.reader.boundedPath("R4", "R2", "all", 4).map(_.researchers),
++      Some(List("R4", "R1", "R2"))
++    )
++    assertEquals(g.reader.snapshotRunIds(), List(Run))
++  }
++
++  test("the in-memory graph accepts the timeout and answers") {
++    val g = new InMemoryGraph(4, Windows, Some(1L))
++    assertEquals(g.snapshots(), Nil)
++  }
++
++  // ------------------------------------------------------------------ 11. read-only
++
++  private def listing(dir: Path): List[(String, Long, Long)] = {
++    val s = Files.walk(dir)
++    try
++      s.iterator()
++        .asScala
++        .toList
++        .map(p =>
++          (
++            dir.relativize(p).toString,
++            if (Files.isRegularFile(p)) Files.size(p) else -1L,
++            Files.getLastModifiedTime(p).toMillis
++          )
++        )
++        .sorted
++    finally s.close()
++  }
++
++  test("the file-backed graph never writes to its directory when it is only read") {
++    val state = Files.createTempDirectory("p9ro-")
++    val g = openFile(state)
++    val before = listing(state)
++    val jobs = Files.readAllBytes(state.resolve("graph/jobs.jsonl")).toList
++    val reopened = FileGraph.open(state, 4, new UriFileSource(new InMemoryObjectStore), Windows)
++    val r = reopened.reader
++    assertEquals(r.researchersByNameKey("wei wang", 5).size, 2)
++    r.topResearchers("C_r", "all", 3)
++    r.researcherProfile("R1", 3)
++    r.strongestCoauthors("R1", "all", 3)
++    r.largestTeams("R1", "all", 3)
++    r.componentMembers("cmp-1", "all", 3)
++    r.communityMembers("com-1", "all", 3)
++    r.crossCommunityEdges("com-1", "com-2", "all", 3)
++    r.neighboringCommunities("com-1", "all", 3)
++    r.findTopics("graph", 3)
++    r.findInstitutions("graph", 3)
++    r.researchersAtInstitution("I1", 3)
++    r.researchersWithTopic("T1", "all", 3)
++    r.worksByIds(Set("W1"))
++    r.snapshots()
++    r.boundedPath("R4", "R2", "all", 4)
++    assertEquals(listing(state), before)
++    assertEquals(Files.readAllBytes(state.resolve("graph/jobs.jsonl")).toList, jobs)
++    assert(g.history.nonEmpty)
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/R4Smoke.scala modules/storage/src/test/scala/org/scholarchain/storage/R4Smoke.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/R4Smoke.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/R4Smoke.scala	2026-11-21 16:37:23.175743852 -0600
+@@ -0,0 +1,257 @@
++package org.scholarchain.storage
++
++import org.scholarchain.storage.fake.{FileGraph, InMemoryObjectStore, UriFileSource}
++
++import java.nio.file.{Files, Path, Paths}
++import scala.jdk.CollectionConverters._
++
++/** Phase 9 wave 1 read-only smoke of the Phase 9 reads on the r4 graph (K8). It opens an existing
++  * fake directory (`w3-fake-r1`) through [[FileGraph]] and asks each new read once, with the time
++  * of the call. It loads nothing and writes nothing: the file source is `file://` only (an empty
++  * in-memory object store stands behind it), and `FileGraph` appends to `jobs.jsonl` only on a
++  * load, which this never calls. It is a test-scope tool, run by hand:
++  *
++  * {{{
++  * XDG_RUNTIME_DIR=/tmp/claude-1001/x sbt -J-Xmx9g "storage/Test/runMain
++  *   org.scholarchain.storage.R4Smoke <fake-dir> <collaboration-path.jsonl>"
++  * }}}
++  *
++  * `sbt check` compiles it and never runs it.
++  */
++object R4Smoke {
++
++  private def timed[A](what: String)(body: => A): A = {
++    val t0 = System.nanoTime()
++    try {
++      val r = body
++      println(f"  [time] $what%-46s ${(System.nanoTime() - t0) / 1e6}%12.1f ms")
++      r
++    } catch {
++      case e: Throwable =>
++        println(
++          f"  [time] $what%-46s ${(System.nanoTime() - t0) / 1e6}%12.1f ms  FAILED: ${e.getMessage}"
++        )
++        throw e
++    }
++  }
++
++  def main(args: Array[String]): Unit = {
++    require(args.length == 2, "usage: R4Smoke <fake-dir> <collaboration-path.jsonl>")
++    val dir: Path = Paths.get(args(0))
++    val cfg = TestConfig.cfg
++    val windows = cfg.spark.windows
++    println(
++      "windows: " + windows.toList
++        .sortBy(_._1)
++        .map { case (l, w) => l + "=" + w.startYear + "-" + w.endYear }
++        .mkString(", ")
++    )
++    println("maxPathLength: " + cfg.algorithms.bridge.maxPathLength)
++    val graph =
++      FileGraph.open(
++        dir,
++        cfg.algorithms.bridge.maxPathLength,
++        new UriFileSource(new InMemoryObjectStore),
++        windows
++      )
++    val r = graph.reader
++
++    println("== snapshots")
++    timed("snapshots")(r.snapshots()).foreach(println)
++
++    println("== name lookup: \"wei wang\" (limit 301, so more than 300 would show)")
++    val wei = timed("researchersByNameKey(wei wang, 301)")(r.researchersByNameKey("wei wang", 301))
++    val byBase = wei.filter(_.matches.exists(_.property == NameProperty.BaseNameKey))
++    val direct = wei.filter(_.matches.exists(_.via == MatchVia.Direct))
++    val mentionOnly = wei.filter(_.matches.forall(_.via == MatchVia.ByMention))
++    println(
++      "  candidates: " + wei.size + ", by baseNameKey: " + byBase.size + ", direct: " + direct.size + ", mention-only: " + mentionOnly.size
++    )
++    wei
++      .take(6)
++      .foreach(c =>
++        println(
++          "  " + c.researcherId + " | " + c.displayName + " | " + c.matches
++            .map(m =>
++              m.via.toString + "/" + m.property.property + "/hits=" + m.mentionHits + "/paths=" + m.matchPaths
++                .mkString("+")
++            )
++            .mkString("; ")
++        )
++      )
++    println("  ... last: " + wei.lastOption.map(_.researcherId))
++
++    println("== name lookup: \"wei wang 0115\"")
++    val w115 =
++      timed("researchersByNameKey(wei wang 0115, 5)")(r.researchersByNameKey("wei wang 0115", 5))
++    println("  candidates: " + w115.size)
++    w115.foreach(c =>
++      println(
++        "  " + c.researcherId + " | " + c.displayName + " | " + c.matches
++          .map(m => m.via.toString + "/" + m.property.property + "/hits=" + m.mentionHits)
++          .mkString("; ")
++      )
++    )
++
++    println("== top 5 by C_r in window all")
++    val top = timed("topResearchers(C_r, all, 5)")(r.topResearchers("C_r", "all", 5))
++    top.foreach(t =>
++      println(
++        "  " + t.rank + " " + t.researcherId + " | " + t.displayName + " | " + t.value + " | resolved=" + t.resolved
++      )
++    )
++    println("== top 3 by externalCommunitiesTouched in window 2024")
++    timed("topResearchers(externalCommunitiesTouched, 2024, 3)")(
++      r.topResearchers("externalCommunitiesTouched", "2024", 3)
++    )
++      .foreach(t =>
++        println("  " + t.rank + " " + t.researcherId + " | " + t.displayName + " | " + t.value)
++      )
++
++    val leader = top.head.researcherId
++    println("== profile of " + leader)
++    val prof = timed("researcherProfile(top1, 5)")(r.researcherProfile(leader, 5)).get
++    println(
++      "  " + prof.displayName + " | resolved=" + prof.resolved + " | mentionCount=" + prof.mentionCount + " | runId=" + prof.runId + " | graphVersion=" + prof.graphVersion
++    )
++    prof.windows.foreach(w =>
++      println(
++        "  window " + w.window + ": P=" + w.publicationCount + " C=" + w.distinctCoauthorCount + " T=" + w.totalCoauthorOccurrences + " A=" + w.averageCoauthorsPerPaper + " M=" + w.maxCoauthorsOnOnePaper + " W=" + w.weightedDegree + " community=" + w.communityId + " component=" + w.componentId
++      )
++    )
++    println(
++      "  affiliations: " + prof.affiliations
++        .map(a => a.institutionId + ":" + a.name + ":" + a.affiliationRecordCount)
++        .mkString("; ")
++    )
++
++    println("== strongest coauthors of " + leader + " (all, 3)")
++    timed("strongestCoauthors(top1, all, 3)")(r.strongestCoauthors(leader, "all", 3))
++      .foreach(n =>
++        println(
++          "  " + n.researcherId + " joint=" + n.edge.jointPublicationCount + " works=" + n.edge.supportingWorkCount + " " + n.edge.firstCollaborationYear + "-" + n.edge.lastCollaborationYear
++        )
++      )
++
++    println("== largest teams of " + leader + " (all, 3)")
++    timed("largestTeams(top1, all, 3)")(r.largestTeams(leader, "all", 3))
++      .foreach(w =>
++        println(
++          "  " + w.workId + " | " + w.title.take(60) + " | " + w.year + " | teamSize=" + w.teamSize
++        )
++      )
++
++    val comm = prof.windows.find(_.window == "all").flatMap(_.communityId)
++    val comp = prof.windows.find(_.window == "all").flatMap(_.componentId)
++    comp.foreach { c =>
++      println("== component " + c)
++      val v = timed("componentMembers(top1 component, all, 5)")(r.componentMembers(c, "all", 5))
++      println(
++        "  size=" + v.size + " first=" + v.members.map(_.researcherId) + " truncated=" + v.truncated
++      )
++    }
++    comm.foreach { c =>
++      println("== community " + c)
++      val v = timed("communityMembers(top1 community, all, 5)")(r.communityMembers(c, "all", 5))
++      println(
++        "  size=" + v.size + " first=" + v.members.map(_.researcherId) + " truncated=" + v.truncated
++      )
++      val nb = timed("neighboringCommunities(top1 community, all, 5)")(
++        r.neighboringCommunities(c, "all", 5)
++      )
++      println("  neighbors: " + nb.map(n => n.communityId + ":" + n.edgeCount).mkString("; "))
++      nb.headOption.foreach { n =>
++        val x = timed("crossCommunityEdges(c, nb1, all, 3)")(
++          r.crossCommunityEdges(c, n.communityId, "all", 3)
++        )
++        println(
++          "  cross " + c + " / " + n.communityId + ": count=" + x.edgeCount + " sample=" + x.sample
++            .map(_.edgeId.takeRight(12))
++        )
++      }
++    }
++
++    println("== topic lookup")
++    val topics = timed("findTopics(learning, 5)")(r.findTopics("learning", 6))
++    topics.foreach(t => println("  " + t.entityId + " | " + t.name + " | exact=" + t.exact))
++    topics.headOption.foreach { t =>
++      println("== researchers with topic " + t.entityId + " in 2024")
++      timed("researchersWithTopic(t1, 2024, 3)")(r.researchersWithTopic(t.entityId, "2024", 3))
++        .foreach(x =>
++          println("  " + x.researcherId + " | " + x.displayName + " | works=" + x.workCount)
++        )
++    }
++    println("== institution lookup")
++    val insts = timed("findInstitutions(university of oxford, 3)")(
++      r.findInstitutions("university of oxford", 3)
++    )
++    insts.foreach(i =>
++      println("  " + i.entityId + " | " + i.name + " | " + i.country + " | exact=" + i.exact)
++    )
++    insts.headOption.foreach { i =>
++      println("== researchers at " + i.entityId)
++      timed("researchersAtInstitution(i1, 3)")(r.researchersAtInstitution(i.entityId, 3))
++        .foreach(x =>
++          println(
++            "  " + x.researcherId + " | " + x.displayName + " | count=" + x.affiliationRecordCount
++          )
++        )
++    }
++
++    println("== works support")
++    val works =
++      prof.affiliations.size // no work IDs known yet: take the leader's strongest edge works
++    val ids = r.strongestCoauthors(leader, "all", 1).flatMap(_.edge.supportingWorkIds).take(3).toSet
++    timed("worksByIds(" + ids.size + " ids)")(r.worksByIds(ids))
++      .foreach(w =>
++        println(
++          "  " + w.workId + " | " + w.title.take(
++            60
++          ) + " | " + w.year + " | teamSize=" + w.teamSize + " | venue=" + w.venueId
++        )
++      )
++    println("  (affiliations seen: " + works + ")")
++
++    println("== shortest paths named by the collaboration-path semantic units")
++    val units = Files
++      .readAllLines(Paths.get(args(1)))
++      .asScala
++      .iterator
++      .map(ujson.read(_))
++      .filter(_("window").str == "all")
++    val all = units.toList
++    val within = all.find(u => u("pathLength").num.toInt <= cfg.algorithms.bridge.maxPathLength)
++    val beyond = all.find(u => u("pathLength").num.toInt > cfg.algorithms.bridge.maxPathLength)
++    List("within the bound" -> within, "beyond the bound" -> beyond).foreach { case (label, u) =>
++      u.foreach { unit =>
++        val from = unit("startResearcherId").str
++        val to = unit("endResearcherId").str
++        val expected = unit("fields")("researchers").arr.map(_("researcherId").str).toList
++        println(
++          "  " + label + ": " + from + " -> " + to + ", unit pathLength=" + unit(
++            "pathLength"
++          ).num.toInt + ", unit hops=" + expected.mkString(" > ")
++        )
++        val p = timed("boundedPath(" + label + ")")(
++          r.boundedPath(from, to, "all", cfg.algorithms.bridge.maxPathLength)
++        )
++        p match {
++          case None =>
++            println(
++              "    runtime path: none within " + cfg.algorithms.bridge.maxPathLength + " hops"
++            )
++          case Some(path) =>
++            println("    runtime path: " + path.researchers.mkString(" > "))
++            println("    same length as the unit: " + (path.researchers.size == expected.size))
++            path.edges.foreach(e =>
++              println(
++                "    hop " + e.researcherA + "-" + e.researcherB + " joint=" + e.jointPublicationCount + " works=" + e.supportingWorkCount + " (inline " + e.supportingWorkIds.size + ") ptr=" + e.evidencePointer
++                  .take(48) + " years=" + e.firstCollaborationYear + "-" + e.lastCollaborationYear
++              )
++            )
++        }
++      }
++    }
++    println("done")
++  }
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala	2026-11-21 00:26:01.000000000 -0600
++++ modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala	2026-11-21 16:26:45.412313077 -0600
+@@ -259,8 +259,8 @@
+     retry
+   )
+   lazy val graphReader: GraphReader = new CypherGraphReader(
+-    new NeptuneCypherExecutor(neptune, retry),
+-    new CypherTemplates(cfg.algorithms.bridge.maxPathLength)
++    new NeptuneCypherExecutor(neptune, retry, cfg.rag.limits.graphTimeoutMs.toLong),
++    new CypherTemplates(cfg.algorithms.bridge.maxPathLength, cfg.spark.windows)
+   )
+   val pollMillis: Long = cfg.storage.neptune.pollIntervalSeconds * 1000L
+ 

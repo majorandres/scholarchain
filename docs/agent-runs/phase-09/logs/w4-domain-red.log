@@ -1,0 +1,31 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.core.Phase9Spec[0m started
+[91m==> X [0m[91morg.scholarchain.core.Phase9Spec[0m.[91mH14: answerStatus is the weakest status over the kept claims, absent when none is kept[0m [90m0.049s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:252
+251:    assertEquals(mixed.answerStatus, Some(VerificationStatus.Verified))
+[7m252:    assertEquals(errs(mixed), Nil)[0m
+253:    assertRejected(mixed.copy(answerStatus = Some(VerificationStatus.Unsupported)), Msg)
+values are not the same
+[1m=> Obtained[0m
+List(
+  "answerStatus must be the weakest claim status, and absent when there are no claims"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Nil[0m
+[92m+List([0m
+[92m+  "answerStatus must be the weakest claim status, and absent when there are no claims"[0m
+[92m+)[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.Phase9Spec.$init$$$anonfun$12[0m[1m([0m[1mPhase9Spec.scala[0m:[1m252[0m[1m)[0m
+[32morg.scholarchain.core.Phase9Spec[0m: finished [90m0.704s[0m
+Test run [36morg.scholarchain.core.Phase9Spec[0m finished: [91m1 failed[0m, 0 ignored, 29 total [90m0.721s[0m
+[error] Failed: Total 29, Failed 1, Errors 0, Passed 28
+[error] Failed tests:
+[error] 	org.scholarchain.core.Phase9Spec
+[error] (core / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 10 s, completed Nov 21, 2026, 10:48:22 PM

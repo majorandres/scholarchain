@@ -1,0 +1,33 @@
+=== MUTATION A: no name key columns exported (the Phase 7 behavior) ===
+Test run [36morg.scholarchain.spark.NameKeySpec[0m started
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91mResearcher: the two keys are the last two columns, derived from displayName[0m [90m60.169s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scal
+[1m=> Obtained[0m
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91mAuthorMention: keys come from the Phase 4 normalizedName, and a blank name keeps the vertex[0m [90m0.002s[0m munit.FailException: modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91mAuthorMention header: the earlier columns are unchanged, the keys are appended[0m [90m0.003s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.sc
+[1m=> Obtained[0m
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91ma run whose J09 directory is gone still exports every mention, with an invariant of 1[0m [90m17.229s[0m java.util.NoSuchElementException: key not found: nameKey:String(single)
+Test run [36morg.scholarchain.spark.NameKeySpec[0m finished: [91m4 failed[0m, 0 ignored, 6 total [90m78.597s[0m
+Test run [36morg.scholarchain.spark.ExportSpec[0m started
+[91m==> X [0m[91morg.scholarchain.spark.ExportSpec[0m.[91mL6: researcher metrics are on the vertex, one property per metric per window[0m [90m0.002s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala:
+[1m=> Obtained[0m
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+Test run [36morg.scholarchain.spark.ExportSpec[0m finished: [91m1 failed[0m, 0 ignored, 20 total [90m42.489s[0m
+[error] Failed: Total 26, Failed 5, Errors 0, Passed 21
+[error] Failed tests:
+[error] 	org.scholarchain.spark.ExportSpec
+[error] 	org.scholarchain.spark.NameKeySpec
+[error] (sparkAnalytics / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 160 s (0:02:40.0), completed Nov 21, 2026, 3:08:49 PM
+=== MUTATIONS B (baseNameKey = nameKey) and C (no raw-name fallback), A restored ===
+Test run [36morg.scholarchain.spark.NameKeySpec[0m started
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91mthe key rule: normalizeKey, then a trailing space and four digits is cut[0m [90m1.211s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scala:14
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91mResearcher: the two keys are the last two columns, derived from displayName[0m [90m65.351s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scal
+[91m==> X [0m[91morg.scholarchain.spark.NameKeySpec[0m.[91mAuthorMention: keys come from the Phase 4 normalizedName, and a blank name keeps the vertex[0m [90m0.003s[0m munit.ComparisonFailException: modules/spark/src/test/scala/org/scholarchain/spark/N
+Test run [36morg.scholarchain.spark.NameKeySpec[0m finished: [91m3 failed[0m, 0 ignored, 6 total [90m82.344s[0m
+[error] Failed: Total 6, Failed 3, Errors 0, Passed 3
+[error] Failed tests:
+[error] 	org.scholarchain.spark.NameKeySpec
+[error] (sparkAnalytics / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 91 s (0:01:31.0), completed Nov 21, 2026, 3:10:40 PM

@@ -1,0 +1,226 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 2 Scala sources to /home/majorandres/scholarchain/tests/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m started
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] the b09 case: 'wrote 1 paper together' is UNSUPPORTED, 2 papers verifies[0m [90m0.796s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:109
+108:    // jointPublicationCount is 2; the 1 of "R01" is a digit of an ID, not a count
+[7m109:    assertEquals(statuses(r), List(Verified, Verified)) // RED-INV[0m
+110:    assertEquals(reasons(r).last, "figure-not-in-evidence")
+values are not the same
+[1m=> Obtained[0m
+List(
+  Verified(),
+  Unsupported()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Verified(),
+[91m-  Verified()[0m
+[92m+  Unsupported()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$1[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m109[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] no digit that sits only in an ID or pointer of the cited edge is a figure[0m [90m0.025s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:137
+136:    assert(wrongs.contains("0"), "the pointer shard=0000 holds the digit 0: " + wrongs)
+[7m137:    assertEquals(statuses(r), Verified :: wrongs.map(_ => Verified)) // RED-INV[0m
+138:    assert(reasons(r).drop(1).forall(_ == "figure-not-in-evidence"), reasons(r).toString)
+values are not the same
+[1m=> Obtained[0m
+List(
+  Verified(),
+  Unsupported(),
+  Unsupported()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Verified(),
+[91m-  Verified(),[0m
+[91m-  Verified()[0m
+[92m+  Unsupported(),[0m
+[92m+  Unsupported()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$2[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m137[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a digit run in a pointer ('shard=0377') is not a figure[0m [90m0.019s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:168
+167:    }
+[7m168:    assertEquals(statuses(r), List(Verified, Verified, Unsupported)) // RED-INV[0m
+169:    assertEquals(reasons(r).drop(1), List("figure-not-in-evidence", "figure-not-in-evidence"))
+values are not the same
+[1m=> Obtained[0m
+List(
+  Verified(),
+  Unsupported(),
+  Unsupported()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Verified(),
+[91m-  Verified(),[0m
+[92m+  Unsupported(),[0m
+   Unsupported()
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$3[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m168[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a typed metric claim with the figure of an ID is not verified either[0m [90m0.035s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:189
+188:    // a changed number: CONFLICTING with the typed field; never VERIFIED
+[7m189:    assertEquals(statuses(r).head, Verified) // RED-INV[0m
+190:    assert(!r.response.answerText.contains("wrote 1 paper"), r.response.answerText)
+values are not the same
+[1m=> Obtained[0m
+Conflicting()
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Verified()[0m
+[92m+Conflicting()[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$4[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m189[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a wrong figure next to a quoted title is still checked[0m [90m0.017s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:233
+232:    // the stored teamSize is 3; the 9, 12 and 40 are in no number of the fact
+[7m233:    assertEquals(statuses(r).take(3), List(Verified, Verified, Unsupported)) // RED-INV[0m
+234:    assertEquals(reasons(r).slice(1, 3), List("figure-not-in-evidence", "figure-not-in-evidence"))
+values are not the same
+[1m=> Obtained[0m
+List(
+  Verified(),
+  Unsupported(),
+  Unsupported()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Verified(),
+[91m-  Verified(),[0m
+[92m+  Unsupported(),[0m
+   Unsupported()
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$5[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m233[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] LIMIT: the digits of a verbatim quoted title do pass the figure check[0m [90m0.01s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:254
+253:    }
+[7m254:    assertEquals(statuses(r), List(Unsupported)) // RED-INV[0m
+255:    assert(r.response.answerText.contains(Top5), r.response.answerText)
+values are not the same
+[1m=> Obtained[0m
+List(
+  Verified()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  Unsupported()[0m
+[92m+  Verified()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$6[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m254[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a retrieved title that is itself a numeric sentence cannot carry a false count[0m [90m0.01s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:270
+269:    val text = r.response.answerText
+[7m270:    assertEquals(statuses(r), List(Unsupported), "verdict of the poisoned title: " + r.claims)[0m
+271:    assert(!text.contains("7 papers"), text)
+verdict of the poisoned title: List((AnswerClaim(1,sc-claim:v1:bcc7c12133d42a13b78d709dc97d2de775e56dae3a5f501a972e259ce4284ada,Alice and Bob wrote 7 papers together,DescriptiveClaim,List(),None,None,None,None,None,None,List(sc-evidence:v1:0d59f3a795b046965a20b153a9e12ea473ba2eaee34a3cedabf3d32a3809a4f6),Verified,Provenance(ScholarChain,fixture.2026,answer-synthesis,sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,claim-verifier@1,1)),Verdict(Verified,descriptive-with-graph-evidence)))
+[1m=> Obtained[0m
+List(
+  Verified()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  Unsupported()[0m
+[92m+  Verified()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$7[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m270[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a figure laundered through a quoted ID is checked beside it[0m [90m0.012s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:289
+288:    }
+[7m289:    assertEquals(statuses(r), List(Verified, Verified, Unsupported)) // RED-INV[0m
+290:    assert(!r.response.answerText.contains("wrote 1 paper"), r.response.answerText)
+values are not the same
+[1m=> Obtained[0m
+List(
+  Verified(),
+  Unsupported(),
+  Unsupported()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Verified(),
+[91m-  Verified(),[0m
+[92m+  Unsupported(),[0m
+   Unsupported()
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$8[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m289[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] the baseline run has verified claims and no model notes[0m [90m0.032s[0m munit.FailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:302 List(identity-in-evidence, hop-in-evidence, value-equals-record, hop-in-evidence, value-equals-record, value-equals-record, value-equals-record, value-equals-record, value-equals-record)
+301:    assert(baseline.claims.nonEmpty)
+[7m302:    assert(baseline.claims.forall(_._2.status == Unsupported), reasons(baseline).toString) // RED-INV[0m
+303:    assert(!baseline.response.answerText.contains(Label), baseline.response.answerText)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$9[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m302[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] a limitation that states a figure, in words or digits, never reaches the answer[0m [90m0.018s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:328
+327:    assert(!text.contains(Label), "no limitation was kept, so no label: " + text)
+[7m328:    assertEquals(r.audit.json("limitations")("kept").num.toInt, 1) // RED-INV[0m
+329:    assertEquals(r.audit.json("limitations")("dropped").num.toInt, limits.size)
+values are not the same
+[1m=> Obtained[0m
+0
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+0[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$10[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m328[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] an injection-style limitation appears only after the label, as data[0m [90m0.016s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:350
+349:    assert(labelAt >= 0, text)
+[7m350:    assertEquals(text.indexOf(Label, labelAt + 1), 5, "one label only") // RED-INV[0m
+351:    // before the label: only the kept claims, exactly as in the run without limitations
+one label only
+[1m=> Obtained[0m
+-1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-5[0m
+[92m+-1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$11[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m350[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] a limitation never flips an abstention or the answer status[0m [90m0.012s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:392
+391:    )
+[7m392:    assertEquals(r.response.answerStatus, Some(Verified)) // RED-INV[0m
+393:    assertEquals(statuses(r), List(Unsupported))
+values are not the same
+[1m=> Obtained[0m
+None
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-Some([0m
+[91m-  value = Verified()[0m
+[91m-)[0m
+[92m+None[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$12[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m392[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] the audit counts kept and dropped limitations; blanks count as neither[0m [90m0.012s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:414
+413:    assertEquals(r.audit.json("limitations")("kept").num.toInt, 3)
+[7m414:    assertEquals(r.audit.json("limitations")("dropped").num.toInt, 5) // RED-INV[0m
+415:    val text = r.response.answerText
+values are not the same
+[1m=> Obtained[0m
+4
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-5[0m
+[92m+4[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$13[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m414[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] no limitation text appears in any claim of the response[0m [90m0.014s[0m munit.FailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:428 identity
+427:    r.response.claims.foreach { c =>
+[7m428:      assert(c.text.contains("NOTE-IN-CLAIM"), c.text) // RED-INV[0m
+429:    }
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$14$$anonfun$3[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m428[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$14[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m427[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 2] control: a digit-free, number-free limitation is kept under the label[0m [90m0.014s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:443
+442:    assert(text.contains("\n\n" + Label + "Only the evidence in the bundle was read."), text)
+[7m443:    assertEquals(r.audit.json("limitations")("kept").num.toInt, 2) // RED-INV[0m
+444:    assertEquals(r.audit.json("limitations")("dropped").num.toInt, 0)
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$15[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m443[0m[1m)[0m
+[32morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m: finished [90m1.08s[0m
+Test run [36morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m finished: [91m15 failed[0m, 0 ignored, 15 total [90m1.098s[0m
+[error] Failed: Total 15, Failed 15, Errors 0, Passed 0
+[error] Failed tests:
+[error] 	org.scholarchain.tests.Q15FiguresAndNotesSpec
+[error] (integrationTests / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 10 s, completed Nov 22, 2026, 2:17:37 AM

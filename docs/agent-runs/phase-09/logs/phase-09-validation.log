@@ -1,0 +1,86 @@
+Phase 09 validation log (orchestrator), 2026-11-21. Waves 0, 1 and 2 only. Wave 3 (human recordings, test-engineer Q15) and wave 4 (review) have not run.
+
+== sbt check gates (each log copied verbatim into this directory) ==
+wave 0 (domain-engineer, intermediate)  logs/w0-domain-check.log  [success] 737 s, completed 14:53:29  0 failures  marker updated
+wave 0 (spark-engineer, intermediate)   logs/w0-spark-check.log   [success] 797 s, completed 15:38:24  0 failures  marker updated
+wave 0 GATE (build-engineer)            logs/w0-gate-check.log    [success] 798 s, completed 16:14:02  0 failures  marker updated
+wave 1 GATE (storage-engineer)          logs/w1-check.log         [success] 798 s, completed 17:04:20  0 failures  marker updated
+wave 2 GATE (rag-engineer)              logs/w2-check.log         [success] 836 s, completed 18:17:24  0 failures  marker updated
+
+Wave-2 gate totals (Passed lines, in log order): 57; 306 (1 ignored); 235; 212; 275 (274 passed, 1 skipped); 374; 191; 201; contract tests 50 (1 ignored). Failed 0, Errors 0 on every line.
+The 1 skipped test: "org.scholarchain.rag.BenchmarkSpec.model layer, replay of the human's recording (skipped until recording-v1.jsonl exists)".
+
+Orchestrator checks after the wave-2 gate (18:2x):
+- no java or sbt process running; no leftover tail or timeout watcher;
+- no file under modules, project, tests, prompts, build.sbt or .scalafmt.conf (target/ excluded) newer than logs/w2-check.log;
+- `grep -rln MUTATION modules/rag/src prompts` finds nothing (the same check after waves 0 and 1 for core, spark and storage found nothing);
+- Phase 8 fixture unchanged: sha256 units.jsonl dcff6bc7...e1bde3, expectations.json a464e79a...fb682 (printed by FixtureSpec in the gate log);
+- prompts/schemas/semantic-context.v1.schema.json mtime 2026-11-21 01:31:33 (Phase 8), unchanged.
+
+== benchmark summary (from logs/w2-check.log, lines 232-234 and 263-264) ==
+benchmark graph layer: questions=52 passed=52 failed=0
+  expected-value matches: 100.0% (123/123)
+  reference claims VERIFIED: 100.0% (137/137)
+semantic retrieval recall@1: 90.0% (9/10)
+semantic retrieval recall@3: 100.0% (10/10)
+model layer (replay of the human's recording): SKIPPED, recording-v1.jsonl does not exist yet (wave 3).
+
+== benchmark expectations written before the code (Q13) ==
+modules/rag/src/test/resources/benchmark/world.json         mtime 2026-11-21 17:17:19.939 -0600  sha256 d7593aef84ea26ce4817391bb20856b8d7f1cf0864c4346c05473839b444c841
+modules/rag/src/test/resources/benchmark/benchmark-v1.jsonl mtime 2026-11-21 17:19:29.990 -0600  sha256 248e35fccbedf6b65059b47c9012e4caaa4d0de5b9486d0722d0ef6fff998d34
+first prompt or schema file: prompts/schemas/query-plan.v1.schema.json 17:20:04; first new or changed rag main source: SemanticContext.scala 17:27:06.
+Frozen copies with SHA256SUMS: benchmark-frozen-w2/ (copied with `cp -p` by the orchestrator after the wave-2 gate).
+
+== prompt and schema sha256 (orchestrator sha256sum, equal to rag-engineer's report) ==
+60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794  prompts/runtime/query-planner.v1.md
+29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67  prompts/runtime/answer-synthesis.v1.md
+7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1  prompts/schemas/query-plan.v1.schema.json
+89f0b10f4770907ea92527411ccea68342735c44b58de87ea8816d3383070b7f  prompts/schemas/answer.v1.schema.json
+1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d  prompts/schemas/evidence-bundle.v1.schema.json
+
+== r4 export rerun (wave 0) and kept stores (K8) ==
+r4 rerun: logs/w0-spark-r4-export.log; comparison: logs/w0-spark-r4-compare.log (1048 of 1052 files byte-identical; only Researcher, AuthorMention x2 and the export report differ).
+w3-fake-r1/graph/jobs.jsonl sha256 6a87ffbeda4685160e342abf28abb6d287d545e262f2d9336bb7aa2803f09993 before and after the wave-1 smoke (logs/w1-storage-r4-smoke.log); every file:// URI in it exists.
+w3-fake-r1, w3-store and w3-r4 are present; nothing under them was deleted.
+
+== git status --short --untracked-files=all after the wave-2 gate (orchestrator) ==
+Full output: logs/git-status-after-w2.txt (114 lines: 32 modified, 81 untracked, plus the docs directories).
+Tracked modified: build.sbt, project/Dependencies.scala, modules/core (6 main, 4 wire files, 5 specs), modules/spark (ExportJob, ExportTables, ExportSpec), modules/storage and modules/rag sources as in diff-storage.patch and diff-rag.patch.
+Untracked: the new files listed in the four agent reports, prompts/runtime/*, prompts/schemas/{query-plan,answer,evidence-bundle}.v1.schema.json, docs/agent-runs/phase-09/, docs/agent-runs/phase-10/ (the human's).
+Nothing outside modules/{core,spark,storage,rag}, prompts/, build.sbt, project/ and docs/agent-runs/ changed. No change under modules/entity-resolution/** (A8) or tests/** (diff-tests.patch is empty).
+
+== wave-3 outputs (the human; recorded by the orchestrator) ==
+Attempt 1 (2026-11-21 18:33 to 18:46), superseded (stale after the wave-3R prompt v2; kept as evidence/recording-v1-attempt1.jsonl, sha256 50634a07c420cbdd291662f9bb35c635dfb331167191e03b30b85f3b61a58912):
+  record-benchmark: 52 questions, failedCalls 0, 383,651 in / 65,162 out tokens, $0.070946 (logs/w3-record-benchmark.log)
+  replay: planner 94.2 % (49/52), resolution and abstention 84.6 % (44/52), claims VERIFIED 86.5 % (147/170), refused 0 (logs/w3-replay-test.log)
+  ask on r4: 10 questions, 11-37 s each, 100,544 in / 11,983 out tokens, about $0.016; 2 VERIFIED, 1 expected abstention, 7 failed through H8 defects 1-3 (logs/w3-ask-q1.log, logs/w3-ask.log)
+Phase 9 recording (H15; 2026-11-21 22:30 to 22:43), modules/rag/src/test/resources/benchmark/recording-v1.jsonl, sha256 94a30fde95dabede43519b36cae6c207899df2419c50daeac0f775f26e143a39:
+  record-benchmark: 52 questions, failedCalls 0, 433,469 in / 66,107 out tokens, $0.076400, 319 s; no stop=max_tokens, no MODEL_FAILURE, no budget refusal (logs/w3r-record-benchmark.log)
+  replay at recording time: planner 94.2 %, resolution and abstention 94.2 %, claims VERIFIED 91.4 % (222/243), refused 0 (logs/w3r-replay-test.log)
+  ask on r4: 10 questions, 15-34 s each, exit 0, 127,773 in / 22,341 out tokens, about $0.024; per question (verdicts V/P/U/C, answerStatus as printed at recording time, before H14):
+    1 most distinct coauthors           6/0/0/0 VERIFIED
+    2 Radu Timofte's coauthors          9/0/0/0 VERIFIED (resolved dblp:homepages/24/8616)
+    3 path Radu Timofte to Dacheng Tao  abstained AMBIGUOUS_RESEARCHER (Dacheng Tao: 2 resolved vertices, one person split upstream, review H15 answer 1)
+    4 Wei Wang                          abstained AMBIGUOUS_RESEARCHER (expected)
+    5 Wei Wang 0115                     6/0/2/0 UNSUPPORTED at the time; VERIFIED under H14 (kept claims only)
+    6 Adversarial Robustness, 2024      10/0/0/0 VERIFIED
+    7 University of Oxford              5/0/0/0 VERIFIED
+    8 Dahua Lin 2023 vs 2024            13/0/0/0 VERIFIED
+    9 top bridge researchers            16/1/0/0 PARTIALLY_SUPPORTED (one semantic-only descriptive claim, by design)
+   10 graph neural networks             10/0/0/0 VERIFIED
+  (logs/w3r-ask.log; audit records in modules/rag/target/ask-audit/tables/)
+Scans before copying any of these logs into docs: 0 key-shaped strings (sk-ant, pa- plus 20 or more characters), 0 occurrences of "thinking", in the logs, both recordings and both audit tables.
+No Anthropic, Voyage or AWS call was made by any agent or by the orchestrator in any wave. Only the human ran record-benchmark and ask.
+
+== wave 3R and wave 4 gates (orchestrator-observed; each log copied verbatim into this directory) ==
+post-wave-3 baseline   logs/w3-baseline-check.log        [success] 795 s 19:19:32  replay ran (attempt 1)
+wave 3R gate           logs/w3r-gate-check.log           [success] 795 s 22:13:27  replay skipped (attempt 1 moved, H9)
+wave 4 pre-review gate logs/w4-gate-check.log            [success] 795 s 00:01:58  replay ran: 94.2 / 94.2 / 91.4 % (222/243), refused 0
+wave 4 repair gate     logs/w4-repair-gate-check.log     [success] 821 s 03:35:13  replay ran: 94.2 / 94.2 / 90.1 % (219/243), refused 0
+Final totals (repair gate): core 238, storage 306 (1 ignored), 57, 212, rag 357 (0 skipped), sparkAnalytics 377, 201, integrationTests 291, contract tests 50 (1 ignored); 0 failures; "Test marker updated after 9 passing test tasks".
+Final benchmark: graph layer 52/52 questions, 123/123 values, 168/168 reference claims VERIFIED; semantic recall@1 90.0 % (9/10), recall@3 100.0 % (10/10); model layer as above.
+Red checks between gates, each repaired by its owner within 2 fixes: see orchestrator-notes.md (wave 3R and wave 4 sections).
+
+== final git status ==
+logs/git-status-after-w4.txt (194 lines). Nothing outside modules/{core,spark,storage,rag}, prompts/, build.sbt, project/, tests/adversarial/Q15* and docs/agent-runs/. No change under modules/entity-resolution/**.
+Diffs against the snapshot of 0888372, regenerated after the last source edit: diff-core.patch (20 files), diff-spark.patch (5), diff-storage.patch (15), diff-rag.patch (40), diff-prompts.patch (7), diff-tests.patch (7), diff-build.patch (build.sbt and project/).

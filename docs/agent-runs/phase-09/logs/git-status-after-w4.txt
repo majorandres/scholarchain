@@ -1,0 +1,194 @@
+ M build.sbt
+ M modules/core/src/main/resources/scholarchain-defaults.conf
+ M modules/core/src/main/resources/scholarchain.conf
+ M modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+ M modules/core/src/main/scala/org/scholarchain/core/Enums.scala
+ M modules/core/src/main/scala/org/scholarchain/core/Records.scala
+ M modules/core/src/main/scala/org/scholarchain/core/StableIds.scala
+ M modules/core/src/test/resources/wire/AnswerClaim.json
+ M modules/core/src/test/resources/wire/AnswerResponse.json
+ M modules/core/src/test/resources/wire/EvidenceBundle.json
+ M modules/core/src/test/resources/wire/QueryPlan.json
+ M modules/core/src/test/scala/org/scholarchain/core/ConfigSpec.scala
+ M modules/core/src/test/scala/org/scholarchain/core/Samples.scala
+ M modules/core/src/test/scala/org/scholarchain/core/StableIdSpec.scala
+ M modules/core/src/test/scala/org/scholarchain/core/ValidationSpec.scala
+ M modules/core/src/test/scala/org/scholarchain/core/WireContractSpec.scala
+ M modules/rag/README.md
+ M modules/rag/src/main/scala/org/scholarchain/rag/SemanticContext.scala
+ M modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala
+ M modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala
+ M modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/CypherGraphReader.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/CypherTemplates.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/Graph.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/aws/NeptuneAdapters.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraph.scala
+ M modules/storage/src/main/scala/org/scholarchain/storage/fake/InMemoryGraph.scala
+ M modules/storage/src/test/scala/org/scholarchain/storage/CypherReaderSpec.scala
+ M modules/storage/src/test/scala/org/scholarchain/storage/FixtureExport.scala
+ M modules/storage/src/test/scala/org/scholarchain/storage/StoreHarness.scala
+ M project/Dependencies.scala
+?? docs/agent-runs/phase-09/agent-report-build-engineer-w0.md
+?? docs/agent-runs/phase-09/agent-report-build-engineer-w4-r1.md
+?? docs/agent-runs/phase-09/agent-report-domain-engineer-w0.md
+?? docs/agent-runs/phase-09/agent-report-domain-engineer-w3r.md
+?? docs/agent-runs/phase-09/agent-report-domain-engineer-w4.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w2.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w3r-diagnosis.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w3r-step0.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w3r.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w4-r1.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w4-r1b.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w4-r1c.md
+?? docs/agent-runs/phase-09/agent-report-rag-engineer-w4.md
+?? docs/agent-runs/phase-09/agent-report-spark-engineer-w0.md
+?? docs/agent-runs/phase-09/agent-report-storage-engineer-w1.md
+?? docs/agent-runs/phase-09/agent-report-test-engineer-w3.md
+?? docs/agent-runs/phase-09/agent-report-test-engineer-w4-r1.md
+?? docs/agent-runs/phase-09/agent-report-test-engineer-w4-r1b.md
+?? docs/agent-runs/phase-09/agent-report-test-engineer-w4-r1d.md
+?? docs/agent-runs/phase-09/benchmark-frozen-w2/SHA256SUMS
+?? docs/agent-runs/phase-09/benchmark-frozen-w2/benchmark-v1.jsonl
+?? docs/agent-runs/phase-09/benchmark-frozen-w2/world.json
+?? docs/agent-runs/phase-09/decisions.md
+?? docs/agent-runs/phase-09/diff-build.patch
+?? docs/agent-runs/phase-09/diff-core.patch
+?? docs/agent-runs/phase-09/diff-prompts.patch
+?? docs/agent-runs/phase-09/diff-rag.patch
+?? docs/agent-runs/phase-09/diff-spark.patch
+?? docs/agent-runs/phase-09/diff-storage.patch
+?? docs/agent-runs/phase-09/diff-tests.patch
+?? docs/agent-runs/phase-09/evidence/recording-v1-attempt1.jsonl
+?? docs/agent-runs/phase-09/logs/git-status-after-w2.txt
+?? docs/agent-runs/phase-09/logs/git-status-after-w3r.txt
+?? docs/agent-runs/phase-09/logs/git-status-after-w4.txt
+?? docs/agent-runs/phase-09/logs/phase-09-validation.log
+?? docs/agent-runs/phase-09/logs/w0-build-evidence.log
+?? docs/agent-runs/phase-09/logs/w0-domain-check.log
+?? docs/agent-runs/phase-09/logs/w0-domain-red.log
+?? docs/agent-runs/phase-09/logs/w0-gate-check.log
+?? docs/agent-runs/phase-09/logs/w0-spark-check.log
+?? docs/agent-runs/phase-09/logs/w0-spark-r4-compare.log
+?? docs/agent-runs/phase-09/logs/w0-spark-r4-counts.log
+?? docs/agent-runs/phase-09/logs/w0-spark-r4-export.log
+?? docs/agent-runs/phase-09/logs/w0-spark-red.log
+?? docs/agent-runs/phase-09/logs/w1-check.log
+?? docs/agent-runs/phase-09/logs/w1-storage-r4-smoke.log
+?? docs/agent-runs/phase-09/logs/w1-storage-red.log
+?? docs/agent-runs/phase-09/logs/w2-check.log
+?? docs/agent-runs/phase-09/logs/w2-rag-red1.log
+?? docs/agent-runs/phase-09/logs/w2-rag-red2.log
+?? docs/agent-runs/phase-09/logs/w3-ask-q1.log
+?? docs/agent-runs/phase-09/logs/w3-ask.log
+?? docs/agent-runs/phase-09/logs/w3-baseline-check.log
+?? docs/agent-runs/phase-09/logs/w3-q15-check.log
+?? docs/agent-runs/phase-09/logs/w3-q15-red.log
+?? docs/agent-runs/phase-09/logs/w3-record-benchmark.log
+?? docs/agent-runs/phase-09/logs/w3-replay-test.log
+?? docs/agent-runs/phase-09/logs/w3r-ask.log
+?? docs/agent-runs/phase-09/logs/w3r-domain-check.log
+?? docs/agent-runs/phase-09/logs/w3r-domain-red.log
+?? docs/agent-runs/phase-09/logs/w3r-gate-check.log
+?? docs/agent-runs/phase-09/logs/w3r-rag-check.log
+?? docs/agent-runs/phase-09/logs/w3r-rag-red-defect1.log
+?? docs/agent-runs/phase-09/logs/w3r-rag-red1.log
+?? docs/agent-runs/phase-09/logs/w3r-rag-red2.log
+?? docs/agent-runs/phase-09/logs/w3r-rag-red3.log
+?? docs/agent-runs/phase-09/logs/w3r-record-benchmark.log
+?? docs/agent-runs/phase-09/logs/w3r-replay-test.log
+?? docs/agent-runs/phase-09/logs/w3r-step0-check.log
+?? docs/agent-runs/phase-09/logs/w3r-step0-defaults.log
+?? docs/agent-runs/phase-09/logs/w3r-step0-forced.log
+?? docs/agent-runs/phase-09/logs/w4-domain-check.log
+?? docs/agent-runs/phase-09/logs/w4-domain-red.log
+?? docs/agent-runs/phase-09/logs/w4-gate-check.log
+?? docs/agent-runs/phase-09/logs/w4-r1-build-check.log
+?? docs/agent-runs/phase-09/logs/w4-r1-build-evidence.log
+?? docs/agent-runs/phase-09/logs/w4-r1-q15-check-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1-q15-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1-rag-check-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1-rag-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1-rag-red2.log
+?? docs/agent-runs/phase-09/logs/w4-r1b-q15-check-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1b-q15-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1b-rag-check.log
+?? docs/agent-runs/phase-09/logs/w4-r1b-rag-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1c-rag-check-red.log
+?? docs/agent-runs/phase-09/logs/w4-r1c-rag-red.log
+?? docs/agent-runs/phase-09/logs/w4-rag-check.log
+?? docs/agent-runs/phase-09/logs/w4-rag-red.log
+?? docs/agent-runs/phase-09/logs/w4-repair-gate-check.log
+?? docs/agent-runs/phase-09/morning-report.md
+?? docs/agent-runs/phase-09/orchestrator-notes.md
+?? docs/agent-runs/phase-09/prompt.md
+?? docs/agent-runs/phase-09/review-report.md
+?? docs/agent-runs/phase-09/stop-report.md
+?? docs/agent-runs/phase-09/wave-3r-prompt.md
+?? docs/agent-runs/phase-09/wave-4-prompt.md
+?? docs/agent-runs/phase-10/prompt.md
+?? modules/core/src/test/resources/wire/Abstention.json
+?? modules/core/src/test/resources/wire/AnswerClaimMetric.json
+?? modules/core/src/test/resources/wire/AnswerResponseAbstention.json
+?? modules/core/src/test/resources/wire/ResearcherCandidate.json
+?? modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/AskMain.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Assets.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Benchmark.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/BenchmarkWorld.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/EvidenceBuilder.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Facts.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Planner.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Retrieval.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/SchemaCheck.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/SemanticStage.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Synthesis.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Types.scala
+?? modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala
+?? modules/rag/src/test/resources/benchmark/benchmark-v1.jsonl
+?? modules/rag/src/test/resources/benchmark/recording-v1.jsonl
+?? modules/rag/src/test/resources/benchmark/world.json
+?? modules/rag/src/test/scala/org/scholarchain/rag/AskMainSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/AssetsSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/BenchmarkSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/ClaimFormsRuntimeSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/EvidenceBuilderSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/LlmSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/PlannerSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/PromptV2Spec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/RepairW4R1Spec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/ResolverMentionSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/ResolverSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/RuntimeBudgetSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/RuntimeOptionsSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/RuntimeTestSupport.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/StagesSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/VerifierFormsSpec.scala
+?? modules/rag/src/test/scala/org/scholarchain/rag/VerifierSpec.scala
+?? modules/spark/src/main/scala/org/scholarchain/spark/NameKeys.scala
+?? modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scala
+?? modules/storage/src/main/scala/org/scholarchain/storage/GraphReads.scala
+?? modules/storage/src/main/scala/org/scholarchain/storage/fake/FileGraphReads.scala
+?? modules/storage/src/test/scala/org/scholarchain/storage/GraphStubExecutor.scala
+?? modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala
+?? modules/storage/src/test/scala/org/scholarchain/storage/R4Smoke.scala
+?? prompts/runtime/answer-synthesis.v1.md
+?? prompts/runtime/answer-synthesis.v2.md
+?? prompts/runtime/query-planner.v1.md
+?? prompts/schemas/answer.v1.schema.json
+?? prompts/schemas/answer.v2.schema.json
+?? prompts/schemas/evidence-bundle.v1.schema.json
+?? prompts/schemas/query-plan.v1.schema.json
+?? tests/adversarial/Q15AbstentionSpec.scala
+?? tests/adversarial/Q15FiguresAndNotesSpec.scala
+?? tests/adversarial/Q15InjectedDataSpec.scala
+?? tests/adversarial/Q15InjectionQuestionSpec.scala
+?? tests/adversarial/Q15ModelOutputSpec.scala
+?? tests/adversarial/Q15SecretsSpec.scala
+?? tests/adversarial/Q15Support.scala

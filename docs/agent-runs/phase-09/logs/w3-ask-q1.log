@@ -1,0 +1,35 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running org.scholarchain.rag.AskMain ask --question "Which researchers have the most distinct coauthors overall?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=2048 tokenBudget=20000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@1 runtime/answer-synthesis.v1.md sha256=29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@1 schemas/answer.v1.schema.json sha256=89f0b10f4770907ea92527411ccea68342735c44b58de87ea8816d3383070b7f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Which researchers have the most distinct coauthors overall?
+  plans: RESEARCHER_RANKING(all)
+  resolved: 
+  call planner attempt 1: in=2904 out=85 stop=end_turn 4640ms ok
+  call synthesis attempt 1: in=9189 out=1082 stop=end_turn 4674ms ok
+  latencyMs: plan=4699 resolve=2 retrieve=1101 semantic=3056 evidence=19 synthesis=4686 verify=14
+  verification: VERIFIED=6 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim DESCRIPTIVE VERIFIED (descriptive-with-graph-evidence)
+  audit: Written
+  tokens: in=12093 out=1167
+  answer: Yu Qiao 0001 has the most distinct coauthors over all time, with C_r 874. Radu Timofte ranks second over all time, with C_r 845. Philip S. Yu ranks third over all time, with C_r 673. Dacheng Tao ranks fourth over all time, with C_r 555. Dahua Lin ranks fifth over all time, with C_r 554. C_r is the number of distinct coauthors, a measure of collaboration breadth rather than of how many joint publications each coauthorship has.
+    
+    Limits and uncertainty: The ranking covers only the top five researchers in the metric evidence provided. The semantic profiles are descriptive context only and do not establish any coauthor count.
+exit code: 0
+[success] Total time: 16 s, completed Nov 21, 2026, 6:42:25 PM

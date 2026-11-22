@@ -1,0 +1,118 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 3 Scala sources to /home/majorandres/scholarchain/modules/rag/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.rag.PromptV2Spec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.PromptV2Spec[0m.[91mthe runtime loads answer-synthesis@2 and answer@2, and the planner stays on v1[0m [90m0.048s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/PromptV2Spec.scala:44
+43:      List("query-planner@1", "answer-synthesis@2", "query-plan@1", "answer@2", "evidence-bundle@1")
+[7m44:    )[0m
+45:    assertEquals(PromptAssets.AnswerFile, "runtime/answer-synthesis.v2.md")
+values are not the same
+[1m=> Obtained[0m
+List(
+  "query-planner@1",
+  "answer-synthesis@1",
+  "query-plan@1",
+  "answer@1",
+  "evidence-bundle@1"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   "query-planner@1",
+[91m-  "answer-synthesis@2",[0m
+[92m+  "answer-synthesis@1",[0m
+   "query-plan@1",
+[91m-  "answer@2",[0m
+[92m+  "answer@1",[0m
+   "evidence-bundle@1"
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.PromptV2Spec.$init$$$anonfun$2[0m[1m([0m[1mPromptV2Spec.scala[0m:[1m44[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.PromptV2Spec[0m.[91mevery claim name the verifier allows is in the v2 prompt and in the v2 schema[0m [90m0.016s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/PromptV2Spec.scala:78 prompt lacks P_r
+77:    names.foreach { n =>
+[7m78:      assert(prompt.contains("`" + n + "`"), "prompt lacks " + n)[0m
+79:      assert(schema.contains(n), "schema lacks " + n)
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.PromptV2Spec.$init$$$anonfun$4$$anonfun$1[0m[1m([0m[1mPromptV2Spec.scala[0m:[1m78[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.PromptV2Spec.$init$$$anonfun$4[0m[1m([0m[1mPromptV2Spec.scala[0m:[1m77[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.PromptV2Spec[0m.[91mthe v2 prompt keeps the rules of v1 and states the new ones[0m [90m0.001s[0m munit.FailException: modules/rag/src/test/scala/org/scholarchain/rag/PromptV2Spec.scala:85 assertion failed
+84:    val p = RT.assets.answerPrompt.content
+[7m85:    assert(p.startsWith("# answer-synthesis@2"))[0m
+86:    List(
+[90m    at [0m[90mmunit.FunSuite.assert[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.PromptV2Spec.$init$$$anonfun$5[0m[1m([0m[1mPromptV2Spec.scala[0m:[1m85[0m[1m)[0m
+[32morg.scholarchain.rag.PromptV2Spec[0m: finished [90m0.185s[0m
+Test run [36morg.scholarchain.rag.PromptV2Spec[0m finished: [91m3 failed[0m, 0 ignored, 6 total [90m0.214s[0m
+Test run [36morg.scholarchain.rag.AssetsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.AssetsSpec[0m.[91mthe five versioned files load, with their version and the sha256 of their bytes[0m [90m0.093s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/AssetsSpec.scala:18
+17:      List("query-planner@1", "answer-synthesis@2", "query-plan@1", "answer@2", "evidence-bundle@1")
+[7m18:    )[0m
+19:    a.all.foreach { x =>
+values are not the same
+[1m=> Obtained[0m
+List(
+  "query-planner@1",
+  "answer-synthesis@1",
+  "query-plan@1",
+  "answer@1",
+  "evidence-bundle@1"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   "query-planner@1",
+[91m-  "answer-synthesis@2",[0m
+[92m+  "answer-synthesis@1",[0m
+   "query-plan@1",
+[91m-  "answer@2",[0m
+[92m+  "answer@1",[0m
+   "evidence-bundle@1"
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.AssetsSpec.$init$$$anonfun$1[0m[1m([0m[1mAssetsSpec.scala[0m:[1m18[0m[1m)[0m
+[32morg.scholarchain.rag.AssetsSpec[0m: finished [90m0.752s[0m
+Test run [36morg.scholarchain.rag.AssetsSpec[0m finished: [91m1 failed[0m, 0 ignored, 9 total [90m0.772s[0m
+Test run [36morg.scholarchain.rag.RuntimeSpec[0m started
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeSpec[0m.[91mthe request of the synthesis carries the question, the plans and every item in marked data blocks[0m [90m0.014s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala:89
+88:    val syn = llm.requests.find(_.stage == "synthesis").get
+[7m89:    assertEquals(syn.promptVersion, "answer-synthesis@2")[0m
+90:    assertEquals(syn.schemaVersion, "answer@2")
+values are not the same
+[1m=> Obtained[0m
+answer-synthesis@1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-answer-synthesis@2[0m
+[92m+answer-synthesis@1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeSpec.$init$$$anonfun$4[0m[1m([0m[1mRuntimeSpec.scala[0m:[1m89[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.rag.RuntimeSpec[0m.[91mone audit record per question is written once through both ports, with every field the specification lists[0m [90m0.029s[0m munit.ComparisonFailException: modules/rag/src/test/scala/org/scholarchain/rag/RuntimeSpec.scala:408
+407:      )
+[7m408:    )[0m
+409:    assertEquals(
+values are not the same
+[1m=> Obtained[0m
+List(
+  Tuple2(
+    _1 = "query-planner@1",
+    _2 = "60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"
+  ),
+  Tuple2(
+    _1 = "answer-synthesis@1",
+    _2 = "29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67"
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   Tuple2(
+[91m-    _1 = "answer-synthesis@2",[0m
+[92m+    _1 = "answer-synthesis@1",[0m
+     _2 = "29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67"
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.rag.RuntimeSpec.$init$$$anonfun$23[0m[1m([0m[1mRuntimeSpec.scala[0m:[1m408[0m[1m)[0m
+[32morg.scholarchain.rag.RuntimeSpec[0m: finished [90m1.098s[0m
+Test run [36morg.scholarchain.rag.RuntimeSpec[0m finished: [91m2 failed[0m, 0 ignored, 28 total [90m1.099s[0m
+[error] Failed: Total 43, Failed 6, Errors 0, Passed 37
+[error] Failed tests:
+[error] 	org.scholarchain.rag.PromptV2Spec
+[error] 	org.scholarchain.rag.AssetsSpec
+[error] 	org.scholarchain.rag.RuntimeSpec
+[error] (rag / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 8 s, completed Nov 21, 2026, 8:33:22 PM

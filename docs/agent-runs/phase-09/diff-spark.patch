@@ -1,0 +1,449 @@
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala	2026-11-20 15:55:17.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/ExportJob.scala	2026-11-21 15:10:46.000666048 -0600
+@@ -68,6 +68,7 @@
+     datasetSnapshot: String,
+     j09RunId: String,
+     j09ExportManifestSha256: String,
++    j09Dir: Option[String],
+     erDir: String,
+     erRunId: String,
+     erPolicyVersion: String,
+@@ -99,6 +100,7 @@
+       datasetSnapshot = i("datasetSnapshot").str,
+       j09RunId = i("j09RunId").str,
+       j09ExportManifestSha256 = i("j09ExportManifestSha256").str,
++      j09Dir = i.obj.get("j09Dir").flatMap(_.strOpt),
+       erDir = i("erDir").str,
+       erRunId = i("erRunId").str,
+       erPolicyVersion = i("erPolicyVersion").str,
+@@ -233,14 +235,50 @@
+           )
+           .persist(StorageLevel.MEMORY_AND_DISK)
+         val n = resolved.count()
++        val named = withNames(spark, info, resolved, report).persist(StorageLevel.MEMORY_AND_DISK)
++        report.count(
++          "export.mentions.withoutNameKey",
++          named.filter(col("mentionName").isNull).count()
++        )
+         report.count("export.mentions.inAssignments", total)
+         report.count("export.mentions.exported", n)
+         report.count("export.mentions.notExportedBecauseTheyAreTheirOwnResearcherVertex", total - n)
+-        Right(resolved)
++        Right(named)
+       }
+     }
+   }
+ 
++  /** Adds `mentionName` to the resolved mentions: the Phase 4 `normalizedName` of the mention in
++    * the J09 `author-mentions` dataset, or its `rawName` when that is blank, or null when the
++    * mention has neither or is not in the dataset. When the run's J09 directory or its dataset is
++    * not readable, every `mentionName` is null and the invariant
++    * `export.mentions.nameSourceMissing` is 1. The mention is never dropped.
++    */
++  private def withNames(
++      spark: SparkSession,
++      info: RunInfo,
++      resolved: DataFrame,
++      report: RunReport
++  ): DataFrame = {
++    val dsPath =
++      info.j09Dir.map(_.reverse.dropWhile(_ == '/').reverse + "/" + Inputs.J09.AuthorMentions)
++    val present = dsPath.exists(p => fsOf(spark, new Path(p)).exists(new Path(p)))
++    report.invariant("export.mentions.nameSourceMissing", if (present) 0L else 1L)
++    if (!present) resolved.withColumn("mentionName", lit(null).cast("string"))
++    else {
++      def blankToNull(c: org.apache.spark.sql.Column) = when(length(trim(c)) > 0, c)
++      val names = Inputs
++        .read(spark, dsPath.get, Schemas.authorMentions)
++        .groupBy("mentionId")
++        .agg(
++          min(blankToNull(col("normalizedName"))).as("nn"),
++          min(blankToNull(col("rawName"))).as("rn")
++        )
++        .select(col("mentionId"), coalesce(col("nn"), col("rn")).as("mentionName"))
++      resolved.join(names, Seq("mentionId"), "left")
++    }
++  }
++
+   private def stringArr(xs: Seq[String]): ujson.Value = ujson.Arr.from(xs.map(ujson.Str(_)))
+ 
+   private def fileJson(
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala	2026-11-20 15:49:39.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/ExportTables.scala	2026-11-21 15:09:00.795553460 -0600
+@@ -174,7 +174,10 @@
+       Prop("externalIds", "String")
+     ) ++ Version ++ windows.flatMap(w =>
+       WindowMetricProps.map { case (n, t) => Prop(n + "_" + w.label, t) }
+-    )
++    ) ++ NameKeyProps
++
++  /** The name keys (Phase 9 wave 0), appended after every earlier column of the vertex. */
++  val NameKeyProps: List[Prop] = List(Prop("nameKey", "String"), Prop("baseNameKey", "String"))
+ 
+   /** The evidence line of one coauthor edge: every supporting work ID, sorted. */
+   private def evidenceJson: Column =
+@@ -193,7 +196,8 @@
+     ShardNaming(dir, "shard=", math.max(4, (shards - 1).toString.length), ".jsonl")
+ 
+   /** The Neptune tables of a run. `mentions` is the table of resolved author mentions (`mentionId`,
+-    * `researcherId`, `matchPath`, `clusterSize`) or the reason there is none.
++    * `researcherId`, `matchPath`, `clusterSize`, `mentionName`) or the reason there is none.
++    * `mentionName` is the Phase 4 `normalizedName` of the mention (or its raw name), or null.
+     */
+   def build(
+       spark: SparkSession,
+@@ -241,7 +245,11 @@
+             gv,
+             rid
+           ) ++ windows
+-            .flatMap(w => WindowMetricProps.map { case (n, _) => col(n + "_" + w.label) }): _*
++            .flatMap(w => WindowMetricProps.map { case (n, _) => col(n + "_" + w.label) }) ++
++            List(
++              NameKeys.nameKeyUdf(col("displayName")).as("nameKey"),
++              NameKeys.baseNameKeyUdf(col("displayName")).as("baseNameKey")
++            ): _*
+         ),
+       researcherProps(windows)
+     )
+@@ -365,9 +373,11 @@
+           col("matchPath"),
+           col("clusterSize"),
+           gv,
+-          rid
++          rid,
++          NameKeys.nameKeyUdf(col("mentionName")).as("nameKey"),
++          NameKeys.baseNameKeyUdf(col("mentionName")).as("baseNameKey")
+         ),
+-        List(Prop("matchPath", "String"), Prop("clusterSize", "Int")) ++ Version
++        List(Prop("matchPath", "String"), Prop("clusterSize", "Int")) ++ Version ++ NameKeyProps
+       )
+       val me = edge(
+         "RESOLVES_TO",
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/NameKeys.scala modules/spark/src/main/scala/org/scholarchain/spark/NameKeys.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/main/scala/org/scholarchain/spark/NameKeys.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/main/scala/org/scholarchain/spark/NameKeys.scala	2026-11-21 15:11:26.425145295 -0600
+@@ -0,0 +1,38 @@
++package org.scholarchain.spark
++
++import org.apache.spark.sql.expressions.UserDefinedFunction
++import org.apache.spark.sql.functions.udf
++import org.scholarchain.core.Hashing
++
++/** The two name keys that the exports put on `Researcher` and `AuthorMention` vertices (Phase 9,
++  * wave 0, Q4, Q5 and D17), so that the runtime can find researchers by name.
++  *
++  *   - `nameKey` is `Hashing.normalizeKey(name)`, the function that produced the `normalizedName`
++  *     column of Phases 4 to 6 (NFC, trim, whitespace runs to one space, lower case).
++  *   - `baseNameKey` is `nameKey` with a trailing DBLP homonym number removed: one space and
++  *     exactly four ASCII digits at the very end (`wei wang 0115` gives `wei wang`). Any other key
++  *     is unchanged.
++  *
++  * A missing or blank name has no key: both are null, which the CSV writer writes as an empty field
++  * and Neptune reads as no property. The vertex is kept. The suffix rule lives here only; core has
++  * no second normalization function.
++  *
++  * Limitation: a name that ends in a four-digit number that is not a DBLP homonym number (for
++  * example a year) is also cut, in `baseNameKey` only. `nameKey` keeps it.
++  */
++object NameKeys {
++
++  private val HomonymSuffix = " [0-9]{4}$"
++
++  /** `normalizeKey(name)`, or None for a null or blank name. */
++  def nameKey(name: String): Option[String] =
++    Option(name).map(Hashing.normalizeKey).filter(_.nonEmpty)
++
++  /** `key` without a trailing ` dddd`. Takes a key made by [[nameKey]]. */
++  def baseOf(key: String): String = key.replaceAll(HomonymSuffix, "")
++
++  def baseNameKey(name: String): Option[String] = nameKey(name).map(baseOf)
++
++  val nameKeyUdf: UserDefinedFunction = udf((s: String) => nameKey(s))
++  val baseNameKeyUdf: UserDefinedFunction = udf((s: String) => baseNameKey(s))
++}
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala	2026-11-20 16:55:57.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/ExportSpec.scala	2026-11-21 15:01:30.294058901 -0600
+@@ -348,8 +348,12 @@
+         "publicationCount_2023:Long(single)"
+       )
+     )
+-    // 9 fixed columns plus 15 metrics in each of the three windows
+-    assertEquals(header.size, 2 + 7 + 45)
++    // 9 fixed columns plus 15 metrics in each of the three windows, then the two name keys
++    assertEquals(header.size, 2 + 7 + 45 + 2)
++    assertEquals(
++      header.takeRight(2),
++      List("nameKey:String(single)", "baseNameKey:String(single)")
++    )
+     val rows = csvRows(root, "export/neptune/vertices", "Researcher").map(r => r("~id") -> r).toMap
+     assertEquals(rows.size, 13)
+     val r1 = rows(R1)
+diff -ruN -x target /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scala modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scala
+--- /tmp/claude-1001/-home-majorandres-scholarchain/3bf0062b-4577-45eb-856d-b7004d0466a0/scratchpad/pre/modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scala	1969-12-31 18:00:00.000000000 -0600
++++ modules/spark/src/test/scala/org/scholarchain/spark/NameKeySpec.scala	2026-11-21 15:11:26.966965750 -0600
+@@ -0,0 +1,262 @@
++package org.scholarchain.spark
++
++import org.scholarchain.core.HadoopConfig
++
++import java.nio.charset.StandardCharsets
++import java.nio.file.{Files, Path}
++import scala.collection.JavaConverters._
++
++/** The name keys of the exports (Phase 9, wave 0; Q4, Q5, D17). Expected values are written by hand
++  * from the fixture and the edits below, not computed by the code under test.
++  *
++  * The run is the main fixture with these changes to its J09 inputs:
++  *
++  *   - mention R01-W01: raw name " Wei WANG 0115 ", Phase 4 normalized name "wei wang 0115" (what
++  *     Hadoop's `normalizeKey` made of it)
++  *   - mention R02-W01: raw name " ", normalized name "": a blank name
++  *   - mention R03-W01: raw name "Ada LOVELACE", normalized name "": falls back to the raw name
++  *   - researcher records: R04 " Wei Wang 0115", R05 "Wei Wang", R06 "Room 12345", R07 "E" with a
++  *     combining acute accent then "LODIE" (decomposed), R08 "Ng 2023", R09 " " (blank)
++  *
++  * Unchanged fixture facts used: R12's mentions are "Rae Twelve" and "R. Twelve", and R12 has no
++  * researcher record, so its display name is the smaller raw name, "R. Twelve". U1 is "Una
++  * Unresolved".
++  */
++class NameKeySpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(20, "min")
++
++  private val spark = SparkTest.spark
++
++  private val params = ExportParams(
++    supportingWorkIdsInline = 1,
++    evidenceShards = 8,
++    summarySplit = SparkTest.sparkConfig("target/unused").summarySplit,
++    maxSemanticSummaries = 10000,
++    csvRowsPerFile = 5
++  )
++
++  private def text(p: Path): String = new String(Files.readAllBytes(p), StandardCharsets.UTF_8)
++
++  private def parseCsv(s: String): List[List[String]] = {
++    val rows = scala.collection.mutable.ListBuffer.empty[List[String]]
++    var row = scala.collection.mutable.ListBuffer.empty[String]
++    val f = new StringBuilder
++    var quoted = false
++    var i = 0
++    while (i < s.length) {
++      val c = s.charAt(i)
++      if (quoted) {
++        if (c == '"' && i + 1 < s.length && s.charAt(i + 1) == '"') { f.append('"'); i += 1 }
++        else if (c == '"') quoted = false
++        else f.append(c)
++      } else if (c == '"') quoted = true
++      else if (c == ',') { row += f.toString; f.clear() }
++      else if (c == '\n') {
++        row += f.toString; f.clear()
++        rows += row.toList; row = scala.collection.mutable.ListBuffer.empty[String]
++      } else f.append(c)
++      i += 1
++    }
++    rows.toList
++  }
++
++  private def rows(root: Path, label: String): List[Map[String, String]] =
++    Files
++      .list(root.resolve("export/neptune/vertices"))
++      .iterator()
++      .asScala
++      .toList
++      .filter(p => p.getFileName.toString.startsWith(label + "-") && p.toString.endsWith(".csv"))
++      .sortBy(_.toString)
++      .flatMap { f =>
++        val all = parseCsv(text(f))
++        all.tail.map(r => all.head.zip(r).toMap)
++      }
++
++  private def copyTree(src: Path, dst: Path): Unit =
++    Files.walk(src).iterator().asScala.foreach { p =>
++      val t = dst.resolve(src.relativize(p).toString)
++      if (Files.isDirectory(p)) Files.createDirectories(t)
++      else Files.copy(p, t)
++    }
++
++  private val Wang = "́"
++
++  private val parts = {
++    val m = Fixture.mainParts
++    val mentions = m.authorMentions.map { a =>
++      if (a.mentionId == Fixture.mid("R01-W01"))
++        a.copy(rawName = "  Wei  WANG 0115 ", normalizedName = "wei wang 0115")
++      else if (a.mentionId == Fixture.mid("R02-W01")) a.copy(rawName = "  ", normalizedName = "")
++      else if (a.mentionId == Fixture.mid("R03-W01"))
++        a.copy(rawName = "Ada  LOVELACE", normalizedName = "")
++      else a
++    }
++    val names = Map(
++      4 -> "  Wei Wang  0115",
++      5 -> "Wei Wang",
++      6 -> "Room 12345",
++      7 -> ("E" + Wang + "LODIE"),
++      8 -> "Ng 2023",
++      9 -> "   "
++    )
++    val researchers = m.researchers.map { r =>
++      names
++        .collectFirst { case (i, n) if r.researcherId == Fixture.r(i) => r.copy(displayName = n) }
++        .getOrElse(r)
++    }
++    m.copy(authorMentions = mentions, researchers = researchers)
++  }
++
++  private lazy val phase6: (Path, String) = {
++    val run = SparkTest.runParts(parts)
++    val out = Fixture.tempDir("sc-namekey-p6-")
++    GraphOutputs.write(spark, run.result, out.toString, None)
++    (out.resolve("run=" + HadoopConfig.runSegment(run.ctx.runId)), run.ctx.runId)
++  }
++
++  private def copyOfPhase6(): Path = {
++    val dst = Fixture.tempDir("sc-namekey-copy-").resolve(phase6._1.getFileName.toString)
++    Files.createDirectories(dst)
++    copyTree(phase6._1, dst)
++    dst
++  }
++
++  private lazy val root: Path = {
++    val r = copyOfPhase6()
++    result = ExportJob.run(spark, r.toString, params)
++    r
++  }
++  private var result: ExportResult = _
++
++  private val NK = "nameKey:String(single)"
++  private val BK = "baseNameKey:String(single)"
++
++  // ---- the pure rule ---------------------------------------------------------------------------
++
++  test("the key rule: normalizeKey, then a trailing space and four digits is cut") {
++    assertEquals(NameKeys.nameKey("  Wei  WANG 0115 "), Some("wei wang 0115"))
++    assertEquals(NameKeys.baseNameKey("  Wei  WANG 0115 "), Some("wei wang"))
++    assertEquals(NameKeys.baseNameKey("Wei Wang"), Some("wei wang"))
++    assertEquals(NameKeys.baseNameKey("Room 12345"), Some("room 12345")) // five digits: no cut
++    assertEquals(NameKeys.baseNameKey("Ng 2023"), Some("ng")) // a year-like number is cut
++    assertEquals(NameKeys.baseNameKey("0115"), Some("0115")) // no space before it: no cut
++    assertEquals(NameKeys.baseNameKey("Wei Wang 011"), Some("wei wang 011"))
++    assertEquals(NameKeys.baseNameKey("Wei 0115 Wang"), Some("wei 0115 wang")) // not trailing
++    assertEquals(NameKeys.baseNameKey("E" + Wang + "LODIE"), Some("élodie"))
++    assertEquals(NameKeys.nameKey(null), None)
++    assertEquals(NameKeys.nameKey(" \t "), None)
++    assertEquals(NameKeys.baseNameKey(""), None)
++  }
++
++  // ---- Researcher ------------------------------------------------------------------------------
++
++  test("Researcher: the two keys are the last two columns, derived from displayName") {
++    val r = rows(root, "Researcher")
++    assertEquals(r.size, 13)
++    val h = parseCsv(
++      text(
++        Files
++          .list(root.resolve("export/neptune/vertices"))
++          .iterator()
++          .asScala
++          .toList
++          .filter(_.getFileName.toString.startsWith("Researcher-"))
++          .min
++      )
++    ).head
++    assertEquals(h.takeRight(2), List(NK, BK))
++    assertEquals(h.size, 2 + 7 + 45 + 2)
++    def keys(i: Int): (String, String) = {
++      val x = r.find(_("~id") == Fixture.r(i)).get
++      (x(NK), x(BK))
++    }
++    assertEquals(keys(1), ("researcher 01", "researcher 01")) // mixed case plain name
++    assertEquals(keys(4), ("wei wang 0115", "wei wang")) // spaces, number
++    assertEquals(keys(5), ("wei wang", "wei wang"))
++    assertEquals(keys(6), ("room 12345", "room 12345"))
++    assertEquals(keys(7), ("élodie", "élodie"))
++    assertEquals(keys(8), ("ng 2023", "ng"))
++    assertEquals(keys(9), ("", "")) // blank display name: no key, vertex kept
++    assertEquals(keys(12), ("r. twelve", "r. twelve")) // differs from its mention "Rae Twelve"
++    val u1 = r.find(_("~id") == Fixture.U1Mention).get
++    assertEquals((u1(NK), u1(BK)), ("una unresolved", "una unresolved"))
++    // R04 and R05 share a base key, and only R04 differs between its two keys
++    val withBase = r.filter(_(BK) == "wei wang").map(_("~id")).toSet
++    assertEquals(withBase, Set(Fixture.r(4), Fixture.r(5)))
++  }
++
++  // ---- AuthorMention ---------------------------------------------------------------------------
++
++  test(
++    "AuthorMention: keys come from the Phase 4 normalizedName, and a blank name keeps the vertex"
++  ) {
++    val m = rows(root, "AuthorMention")
++    assertEquals(m.size, 24)
++    val h = m.head.keys.toList
++    assert(h.contains(NK) && h.contains(BK))
++    def keys(id: String): (String, String) = {
++      val x = m.find(_("~id") == Fixture.mid(id)).get
++      (x(NK), x(BK))
++    }
++    assertEquals(keys("R01-W01"), ("wei wang 0115", "wei wang"))
++    assertEquals(keys("R02-W01"), ("", "")) // blank raw and normalized name: no key, kept
++    assertEquals(keys("R03-W01"), ("ada lovelace", "ada lovelace")) // fell back to the raw name
++    assertEquals(keys("R02-W02"), ("researcher 02", "researcher 02"))
++    // the mention name differs from the researcher's display name ("r. twelve")
++    assertEquals(keys("R12a-W08"), ("rae twelve", "rae twelve"))
++    assertEquals(keys("R12b-W08"), ("r. twelve", "r. twelve"))
++    assertEquals(m.count(_(NK).isEmpty), 1)
++    assertEquals(result.report.counters("export.mentions.withoutNameKey"), 1L)
++    assertEquals(result.report.invariantFailures("export.mentions.nameSourceMissing"), 0L)
++    assert(result.report.allInvariantsHold, result.report.invariantFailures.toString)
++  }
++
++  test("AuthorMention header: the earlier columns are unchanged, the keys are appended") {
++    root
++    val f = Files
++      .list(root.resolve("export/neptune/vertices"))
++      .iterator()
++      .asScala
++      .toList
++      .filter(_.getFileName.toString.startsWith("AuthorMention-"))
++      .min
++    assertEquals(
++      parseCsv(text(f)).head,
++      List(
++        "~id",
++        "~label",
++        "matchPath:String(single)",
++        "clusterSize:Int(single)",
++        "graphVersion:String(single)",
++        "runId:String(single)",
++        NK,
++        BK
++      )
++    )
++  }
++
++  test("a run whose J09 directory is gone still exports every mention, with an invariant of 1") {
++    val r = copyOfPhase6()
++    val mp = r.resolve("run-manifest.json")
++    val j = ujson.read(text(mp))
++    j("inputs")("j09Dir") = ujson.Str("/nonexistent/j09")
++    Files.write(mp, ujson.write(j, indent = 2).getBytes(StandardCharsets.UTF_8))
++    Files.deleteIfExists(r.resolve(".run-manifest.json.crc"))
++    val res = ExportJob.run(spark, r.toString, params)
++    assertEquals(res.report.invariantFailures("export.mentions.nameSourceMissing"), 1L)
++    assertEquals(res.report.counters("export.vertices[label=AuthorMention]"), 24L)
++    assertEquals(res.report.counters("export.mentions.withoutNameKey"), 24L)
++    assert(rows(r, "AuthorMention").forall(x => x(NK).isEmpty && x(BK).isEmpty))
++  }
++
++  test("nothing else changes: the other columns and the metric version") {
++    assertEquals(SparkVersions.Metric, "spark-metrics-v1")
++    assertEquals(ExportParams.ExportVersion, "spark-exports-v1")
++    val d = rows(root, "Researcher").find(_("~id") == Fixture.r(1)).get
++    assertEquals(d("displayName:String(single)"), "Researcher 01")
++    assertEquals(d("mentionCount:Long(single)"), "3")
++  }
++}

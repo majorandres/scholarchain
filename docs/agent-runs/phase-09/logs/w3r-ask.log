@@ -1,0 +1,346 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] running org.scholarchain.rag.AskMain ask --question "Which researchers have the most distinct coauthors overall?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Which researchers have the most distinct coauthors overall?
+  plans: RESEARCHER_RANKING(all)
+  resolved: 
+  call planner attempt 1: in=2904 out=85 stop=end_turn 3237ms ok
+  call synthesis attempt 1: in=10976 out=1095 stop=end_turn 4877ms ok
+  latencyMs: plan=3279 resolve=2 retrieve=1239 semantic=2557 evidence=14 synthesis=4888 verify=16
+  verification: VERIFIED=6 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim DESCRIPTIVE VERIFIED (descriptive-with-graph-evidence)
+  audit: Written
+  tokens: in=13880 out=1180
+  answer: Yu Qiao 0001 has the most distinct coauthors over all time, with 874. Radu Timofte is second, with 845 distinct coauthors over all time. Philip S. Yu is third, with 673 distinct coauthors over all time. Dacheng Tao is fourth, with 555 distinct coauthors over all time. Dahua Lin is fifth, with 554 distinct coauthors over all time. Collaboration breadth is the number of distinct coauthors (C_r), which is different from collaboration intensity (weighted degree W_r).
+    
+    Limits and uncertainty: The ranking covers only the top researchers returned by the metric store for the all-years window. Semantic researcher profiles are descriptive context only and are not used for these counts.
+exit code: 0
+[success] Total time: 15 s, completed Nov 21, 2026, 10:39:40 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Who are Radu Timofte's strongest coauthors?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Who are Radu Timofte's strongest coauthors?
+  plans: DIRECT_COAUTHORS(all)
+  resolved: dblp:homepages/24/8616
+  call planner attempt 1: in=2905 out=92 stop=end_turn 1996ms ok
+  call synthesis attempt 1: in=14720 out=2479 stop=end_turn 10639ms ok
+  latencyMs: plan=2026 resolve=4420 retrieve=7600 semantic=2203 evidence=15 synthesis=10652 verify=14
+  verification: VERIFIED=9 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim IDENTITY VERIFIED (identity-in-evidence)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim DESCRIPTIVE VERIFIED (descriptive-with-graph-evidence)
+  audit: Written
+  tokens: in=17625 out=2571
+  answer: Radu Timofte is resolved to the researcher ID dblp:homepages/24/8616. Radu Timofte has 845 distinct coauthors over all time. Radu Timofte has a weighted degree of 1121 over all time, which measures collaboration intensity. Radu Timofte and Luc Van Gool have 27 joint publications over all time, the largest count among the coauthor edges in the evidence. Radu Timofte and Marcos V. Conde have 15 joint publications over all time. Yulun Zhang 0001 and Radu Timofte have 13 joint publications over all time. Radu Timofte and Kai Zhang 0008 have 11 joint publications over all time. Radu Timofte and Florin-Alexandru Vasluianu have 8 joint publications over all time. Joint publication counts measure collaboration intensity between two researchers, and they are not the same as the number of distinct coauthors.
+    
+    Limits and uncertainty: The coauthor list covers only the edges returned in the evidence bundle and may not show every strong coauthor. Strength is judged here by joint publications over all time; no other window is shown for these edges. Semantic profile context is descriptive only and does not establish any coauthor edge or count.
+    
+    Window: all (the question named no window, so the widest configured window was used).
+    
+    2 unresolved author mention(s) with the name "Radu Timofte" exist in the graph and are not counted as researchers.
+exit code: 0
+[success] Total time: 25 s, completed Nov 21, 2026, 10:40:05 PM
+[info] running org.scholarchain.rag.AskMain ask --question "What is the shortest coauthorship path between Radu Timofte and Dacheng Tao?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] What is the shortest coauthorship path between Radu Timofte and Dacheng Tao?
+  plans: SHORTEST_PATH(all)
+  resolved: 
+  call planner attempt 1: in=2916 out=96 stop=end_turn 2339ms ok
+  latencyMs: plan=2370 resolve=24592
+  verification: VERIFIED=0 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=none
+  abstention: AMBIGUOUS_RESEARCHER
+    candidate dblp:homepages/46/3391 Dacheng Tao resolved=true matchPath=deterministic_bibliographic publications=178
+    candidate orcid:0000-0002-5979-578X Dacheng Tao resolved=true matchPath=exact_id publications=7
+  audit: Written
+  tokens: in=2916 out=96
+  answer: The name "Dacheng Tao" matches 2 researchers, and the question does not say which one. None was chosen. Say which you mean, for example by institution, topic or a coauthor.
+exit code: 0
+[success] Total time: 25 s, completed Nov 21, 2026, 10:40:30 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Who does Wei Wang coauthor with?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Who does Wei Wang coauthor with?
+  plans: DIRECT_COAUTHORS(all)
+  resolved: 
+  call planner attempt 1: in=2901 out=89 stop=end_turn 2324ms ok
+  latencyMs: plan=2352 resolve=34112
+  verification: VERIFIED=0 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=none
+  abstention: AMBIGUOUS_RESEARCHER
+    candidate dblp:homepages/35/7092-0115 Wei Wang 0115 resolved=true matchPath=exact_id publications=5
+    candidate dblp:homepages/35/7092-106 Wei Wang 0106 resolved=true matchPath=exact_id publications=1
+    candidate dblp:homepages/35/7092-108 Wei Wang 0108 resolved=true matchPath=exact_id publications=9
+    candidate dblp:homepages/35/7092-133 Wei Wang 0133 resolved=true matchPath=exact_id publications=1
+    candidate dblp:homepages/35/7092-138 Wei Wang 0138 resolved=true matchPath=exact_id publications=3
+  audit: Written
+  tokens: in=2901 out=89
+  answer: The name "Wei Wang" matches more than 5 researchers, and the question does not say which one. None was chosen. Say which you mean, for example by institution, topic or a coauthor.
+exit code: 0
+[success] Total time: 34 s, completed Nov 21, 2026, 10:41:04 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Who are Wei Wang 0115's coauthors?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Who are Wei Wang 0115's coauthors?
+  plans: DIRECT_COAUTHORS(all)
+  resolved: dblp:homepages/35/7092-0115
+  call planner attempt 1: in=2904 out=92 stop=end_turn 2763ms ok
+  call synthesis attempt 1: in=13569 out=3861 stop=end_turn 16869ms ok
+  latencyMs: plan=2790 resolve=4400 retrieve=7421 semantic=2271 evidence=13 synthesis=16882 verify=16
+  verification: VERIFIED=6 PARTIALLY_SUPPORTED=0 UNSUPPORTED=2 CONFLICTING=0 answerStatus=UNSUPPORTED
+    claim IDENTITY UNSUPPORTED (unknown-evidence-id)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim PATH_HOP VERIFIED (hop-in-evidence)
+    claim PATH_HOP VERIFIED (hop-in-evidence)
+    claim PATH_HOP VERIFIED (hop-in-evidence)
+    claim PATH_HOP VERIFIED (hop-in-evidence)
+    claim DESCRIPTIVE UNSUPPORTED (hop-in-evidence)
+  audit: Written
+  tokens: in=16473 out=3953
+  answer: Wei Wang 0115 has 22 distinct coauthors over all years. Wei Wang 0115 has weighted degree 22 over all years, which measures collaboration intensity rather than the number of coauthors. Wei Wang 0115 is a direct coauthor of Kunbo Zhang (dblp:homepages/222/3947) over all years. Wei Wang 0115 is a direct coauthor of Zhenliang Zhang 0002 (dblp:homepages/74/9671-2) over all years. Wei Wang 0115 is a direct coauthor of Yizhou Wang 0001 (dblp:homepages/71/3387-1) over all years. Wei Wang 0115 is a direct coauthor of Eerdun Hasi (dblp:homepages/371/6121) over all years.
+    
+    Limits and uncertainty: The evidence lists only five direct coauthor edges, fewer than the stored count of distinct coauthors, so the list of coauthors is incomplete. One coauthor is an unresolved name mention rather than a resolved researcher. Semantic context in the bundle is descriptive only and was not used to name any coauthor.
+    
+    Window: all (the question named no window, so the widest configured window was used).
+    
+    Note: 2 claim(s) were removed because the evidence does not support them.
+exit code: 0
+[success] Total time: 32 s, completed Nov 21, 2026, 10:41:36 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Who works most on Adversarial Robustness in Machine Learning papers in 2024?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Who works most on Adversarial Robustness in Machine Learning papers in 2024?
+  plans: TOPIC_FILTER(2024)
+  resolved: 
+  call planner attempt 1: in=2914 out=97 stop=end_turn 2261ms ok
+  call synthesis attempt 1: in=10994 out=2652 stop=end_turn 11703ms ok
+  latencyMs: plan=2287 resolve=1 retrieve=2323 semantic=2248 evidence=9 synthesis=11719 verify=10
+  verification: VERIFIED=10 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+  audit: Written
+  tokens: in=13908 out=2749
+  answer: Xueqi Cheng 0001 has 11 works on Adversarial Robustness in Machine Learning in 2024. Xueqi Cheng 0001 ranks first on Adversarial Robustness in Machine Learning in 2024. Jindong Gu has 10 works on Adversarial Robustness in Machine Learning in 2024. Jindong Gu ranks second on Adversarial Robustness in Machine Learning in 2024. Lichao Sun 0001 has 9 works on Adversarial Robustness in Machine Learning in 2024. Lichao Sun 0001 ranks third on Adversarial Robustness in Machine Learning in 2024. Muhao Chen 0001 has 9 works on Adversarial Robustness in Machine Learning in 2024. Muhao Chen 0001 ranks fourth on Adversarial Robustness in Machine Learning in 2024. Wenjie Ruan has 8 works on Adversarial Robustness in Machine Learning in 2024. Wenjie Ruan ranks fifth on Adversarial Robustness in Machine Learning in 2024.
+    
+    Limits and uncertainty: The list shows only the top researchers present in the evidence bundle. Semantic context is descriptive only and was not used for any count or rank.
+    
+    Note: 1 statement(s) of uncertainty were left out because they contained figures.
+exit code: 0
+[success] Total time: 16 s, completed Nov 21, 2026, 10:41:52 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Which researchers are affiliated with the University of Oxford?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Which researchers are affiliated with the University of Oxford?
+  plans: INSTITUTION_FILTER(all)
+  resolved: 
+  call planner attempt 1: in=2905 out=86 stop=end_turn 2253ms ok
+  call synthesis attempt 1: in=10760 out=1506 stop=end_turn 8544ms ok
+  latencyMs: plan=2281 resolve=2 retrieve=2552 semantic=2138 evidence=9 synthesis=8553 verify=5
+  verification: VERIFIED=5 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim IDENTITY VERIFIED (identity-in-evidence)
+    claim IDENTITY VERIFIED (identity-in-evidence)
+    claim IDENTITY VERIFIED (identity-in-evidence)
+    claim IDENTITY VERIFIED (identity-in-evidence)
+    claim IDENTITY VERIFIED (identity-in-evidence)
+  audit: Written
+  tokens: in=13665 out=1592
+  answer: Philip Torr 0001 is affiliated with the University of Oxford. Christian Rupprecht 0001 is affiliated with the University of Oxford. Andrew Zisserman is affiliated with the University of Oxford. Andrea Vedaldi is affiliated with the University of Oxford. Jindong Gu is affiliated with the University of Oxford.
+    
+    Limits and uncertainty: The list comes from the affiliation records in the evidence bundle and may not include every researcher affiliated with the University of Oxford. The semantic context is descriptive only and was not used to establish any affiliation.
+    
+    Window: all (the question named no window, so the widest configured window was used).
+exit code: 0
+[success] Total time: 16 s, completed Nov 21, 2026, 10:42:09 PM
+[info] running org.scholarchain.rag.AskMain ask --question "How did Dahua Lin's collaboration change between 2023 and 2024?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] How did Dahua Lin's collaboration change between 2023 and 2024?
+  plans: TEMPORAL_COMPARISON(2023,2024)
+  resolved: dblp:homepages/53/6088
+  call planner attempt 1: in=2911 out=97 stop=end_turn 2175ms ok
+  call synthesis attempt 1: in=13242 out=4019 stop=end_turn 15444ms ok
+  latencyMs: plan=2201 resolve=5163 retrieve=6 semantic=2153 evidence=9 synthesis=15456 verify=16
+  verification: VERIFIED=13 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim IDENTITY VERIFIED (identity-in-evidence)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+  audit: Written
+  tokens: in=16153 out=4116
+  answer: Dahua Lin is resolved to researcher ID dblp:homepages/53/6088. In 2023, the stored metric P_r for Dahua Lin is 23. In 2024, the stored metric P_r for Dahua Lin is 66. In 2023, the stored metric C_r for Dahua Lin is 192. In 2024, the stored metric C_r for Dahua Lin is 402. In 2023, the stored metric T_r for Dahua Lin is 244. In 2024, the stored metric T_r for Dahua Lin is 651. In 2023, the stored metric W_r for Dahua Lin is 244. In 2024, the stored metric W_r for Dahua Lin is 634. In 2023, the stored metric A_r for Dahua Lin is 10.608695652173912. In 2024, the stored metric A_r for Dahua Lin is 9.863636363636363. In 2023, the stored metric M_r for Dahua Lin is 24, the maximum number of coauthors on one paper. In 2024, the stored metric M_r for Dahua Lin is 27, the maximum number of coauthors on one paper.
+    
+    Limits and uncertainty: The bundle holds no path, joint-publication or community evidence for this researcher, so the change in named collaborators is not shown. The semantic profile text is descriptive only and is not used for any figure.
+    
+    4 unresolved author mention(s) with the name "Dahua Lin" exist in the graph and are not counted as researchers.
+    
+    Note: 1 statement(s) of uncertainty were left out because they contained figures.
+exit code: 0
+[success] Total time: 23 s, completed Nov 21, 2026, 10:42:32 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Who are the top bridge researchers between communities?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Who are the top bridge researchers between communities?
+  plans: BRIDGE_RANKING(all)
+  resolved: 
+  call planner attempt 1: in=2901 out=80 stop=end_turn 2215ms ok
+  call synthesis attempt 1: in=13442 out=3199 stop=end_turn 11622ms ok
+  latencyMs: plan=2241 resolve=1 retrieve=1866 semantic=2156 evidence=12 synthesis=11631 verify=11
+  verification: VERIFIED=16 PARTIALLY_SUPPORTED=1 UNSUPPORTED=0 CONFLICTING=0 answerStatus=PARTIALLY_SUPPORTED
+    claim BRIDGE VERIFIED (value-equals-record)
+    claim BRIDGE VERIFIED (value-equals-record)
+    claim BRIDGE VERIFIED (value-equals-record)
+    claim BRIDGE VERIFIED (value-equals-record)
+    claim BRIDGE VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim DESCRIPTIVE VERIFIED (descriptive-with-graph-evidence)
+    claim DESCRIPTIVE PARTIALLY_SUPPORTED (semantic-only)
+  audit: Written
+  tokens: in=16343 out=3279
+  answer: Philip S. Yu ranks first among researchers by externalCommunitiesTouched over all time, with 219 external communities touched. Yu Qiao 0001 ranks second by externalCommunitiesTouched over all time, with 205 external communities touched. Dacheng Tao ranks third by externalCommunitiesTouched over all time, with 199 external communities touched. Philip Torr 0001 ranks fourth by externalCommunitiesTouched over all time, with 152 external communities touched. Shirui Pan ranks fifth by externalCommunitiesTouched over all time, with 146 external communities touched. Philip S. Yu has a collaboration breadth C_r of 673 distinct coauthors over all time. Philip S. Yu has a collaboration intensity W_r of 1168 over all time. Yu Qiao 0001 has a collaboration breadth C_r of 874 distinct coauthors over all time. Yu Qiao 0001 has a collaboration intensity W_r of 1633 over all time. Dacheng Tao has a collaboration breadth C_r of 555 distinct coauthors over all time. Dacheng Tao has a collaboration intensity W_r of 1007 over all time. Philip Torr 0001 has a collaboration breadth C_r of 443 distinct coauthors over all time. Philip Torr 0001 has a collaboration intensity W_r of 664 over all time. Shirui Pan has a collaboration breadth C_r of 361 distinct coauthors over all time. Shirui Pan has a collaboration intensity W_r of 557 over all time. The ranking counts external communities touched, which is a bridge measure and differs from direct coauthor count and collaboration intensity. Community context for Bertha Guijarro-Berdiñas's collaboration community is descriptive only and was not used to rank bridge researchers. [partially supported: descriptive context, not graph proof]
+    
+    Limits and uncertainty: The ranking covers only the default all-years window and the externalCommunitiesTouched measure. Semantic community and topic context is descriptive only and is not proof of any bridge value or edge. Bridge measures other than externalCommunitiesTouched were not part of the evidence bundle.
+    
+    Window: all (the question named no window, so the widest configured window was used).
+exit code: 0
+[success] Total time: 16 s, completed Nov 21, 2026, 10:42:47 PM
+[info] running org.scholarchain.rag.AskMain ask --question "Which researchers work on graph neural networks?"
+ask: graph=/home/majorandres/scholarchain/modules/storage/target/w3-fake-r1 (read only, FileGraph, NO graph timeout: a local CSV scan is not Neptune, D18)
+     vectors=/home/majorandres/scholarchain/modules/rag/target/w3-store (read only) audit=/home/majorandres/scholarchain/modules/rag/target/ask-audit
+     run=sc-run:v1:08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231 graph=spark-graph-v1 metrics=spark-metrics-v1
+     model: provider=anthropic id=claude-haiku-5-5 plannerEffort=low synthesisEffort=medium maxOutputTokens=8192 tokenBudget=50000
+  query-planner@1 runtime/query-planner.v1.md sha256=60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+  answer-synthesis@2 runtime/answer-synthesis.v2.md sha256=90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+  query-plan@1 schemas/query-plan.v1.schema.json sha256=7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+  answer@2 schemas/answer.v2.schema.json sha256=ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+  evidence-bundle@1 schemas/evidence-bundle.v1.schema.json sha256=1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[ask] Which researchers work on graph neural networks?
+  plans: TOPIC_FILTER(all)
+  resolved: 
+  call planner attempt 1: in=2900 out=84 stop=end_turn 2181ms ok
+  call synthesis attempt 1: in=11009 out=2632 stop=end_turn 11162ms ok
+  latencyMs: plan=2207 resolve=1 retrieve=2280 semantic=2040 evidence=9 synthesis=11174 verify=9
+  verification: VERIFIED=10 PARTIALLY_SUPPORTED=0 UNSUPPORTED=0 CONFLICTING=0 answerStatus=VERIFIED
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+    claim METRIC VERIFIED (value-equals-record)
+  audit: Written
+  tokens: in=13909 out=2716
+  answer: Philip S. Yu has 69 works on Advanced Graph Neural Networks over all time. Philip S. Yu is ranked 1 on Advanced Graph Neural Networks over all time. Shirui Pan has 56 works on Advanced Graph Neural Networks over all time. Shirui Pan is ranked 2 on Advanced Graph Neural Networks over all time. Jia Wu 0001 has 43 works on Advanced Graph Neural Networks over all time. Jia Wu 0001 is ranked 3 on Advanced Graph Neural Networks over all time. Hui Xiong 0001 has 41 works on Advanced Graph Neural Networks over all time. Hui Xiong 0001 is ranked 4 on Advanced Graph Neural Networks over all time. Chuan Shi 0001 has 38 works on Advanced Graph Neural Networks over all time. Chuan Shi 0001 is ranked 5 on Advanced Graph Neural Networks over all time.
+    
+    Limits and uncertainty: The list shows the most active researchers on the topic in the bundle and may not be complete. Ranks come from work counts on the topic and do not measure research quality. Semantic context about communities and papers is descriptive only and is not used for these counts or ranks.
+    
+    Window: all (the question named no window, so the widest configured window was used).
+exit code: 0
+[success] Total time: 18 s, completed Nov 21, 2026, 10:43:06 PM

@@ -1,0 +1,77 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.core.Phase9Spec[0m started
+[91m==> X [0m[91morg.scholarchain.core.Phase9Spec[0m.[91mK5: the runtime defaults load with no model ID in the environment[0m [90m0.145s[0m munit.ComparisonFailException: modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:433
+432:    // H9 defect 1: adaptive thinking counts against max_tokens, so 2048 / 20000 were too low
+[7m433:    assertEquals(c.llm.maxTokensPerQuery, 50000)[0m
+434:    assertEquals(c.llm.runtimeMaxOutputTokens, 8192)
+values are not the same
+[1m=> Obtained[0m
+20000
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-50000[0m
+[92m+20000[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.core.Phase9Spec.$init$$$anonfun$19[0m[1m([0m[1mPhase9Spec.scala[0m:[1m433[0m[1m)[0m
+[32morg.scholarchain.core.Phase9Spec[0m: finished [90m0.647s[0m
+Test run [36morg.scholarchain.core.Phase9Spec[0m finished: [91m1 failed[0m, 0 ignored, 26 total [90m0.671s[0m
+[error] Failed: Total 26, Failed 1, Errors 0, Passed 25
+[error] Failed tests:
+[error] 	org.scholarchain.core.Phase9Spec
+[error] (core / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 9 s, completed Nov 21, 2026, 7:53:32 PM
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/modules/core/target/scala-3.3.9/test-classes ...
+[error] -- [E008] Not Found Error: /home/majorandres/scholarchain/modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:541:37 
+[error] 541 |    assertEquals(loaded(baseEnv).rag.runtime, RagRuntimeConfig(2000, 86400L, true))
+[error]     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[error]     |value runtime is not a member of org.scholarchain.core.RagConfig, but could be made available as an extension method.
+[error]     |
+[error]     |The following import might make progress towards fixing the problem:
+[error]     |
+[error]     |  import munit.Clue.generate
+[error]     |
+[error] -- [E006] Not Found Error: /home/majorandres/scholarchain/modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:541:46 
+[error] 541 |    assertEquals(loaded(baseEnv).rag.runtime, RagRuntimeConfig(2000, 86400L, true))
+[error]     |                                              ^^^^^^^^^^^^^^^^
+[error]     |                                           Not found: RagRuntimeConfig
+[error]     |
+[error]     | longer explanation available when compiling with `-explain`
+[error] -- [E008] Not Found Error: /home/majorandres/scholarchain/modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:552:23 
+[error] 552 |    assertEquals(c.rag.runtime, RagRuntimeConfig(500, 60L, false))
+[error]     |                 ^^^^^^^^^^^^^
+[error]     |value runtime is not a member of org.scholarchain.core.RagConfig, but could be made available as an extension method.
+[error]     |
+[error]     |The following import might make progress towards fixing the problem:
+[error]     |
+[error]     |  import munit.Clue.generate
+[error]     |
+[error] -- [E006] Not Found Error: /home/majorandres/scholarchain/modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:552:32 
+[error] 552 |    assertEquals(c.rag.runtime, RagRuntimeConfig(500, 60L, false))
+[error]     |                                ^^^^^^^^^^^^^^^^
+[error]     |                                Not found: RagRuntimeConfig
+[error]     |
+[error]     | longer explanation available when compiling with `-explain`
+[error] -- [E008] Not Found Error: /home/majorandres/scholarchain/modules/core/src/test/scala/org/scholarchain/core/Phase9Spec.scala:556:9 
+[error] 554 |      loaded(baseEnv + ("SCHOLARCHAIN_RAG_RUNTIME_RESTRICT_SEMANTIC_TO_RUN" -> "true"))
+[error] 555 |        .rag
+[error] 556 |        .runtime
+[error]     |      ^
+[error]     |value runtime is not a member of org.scholarchain.core.RagConfig, but could be made available as an extension method.
+[error]     |
+[error]     |The following import might make progress towards fixing the problem:
+[error]     |
+[error]     |  import munit.Clue.generate
+[error]     |
+[error] 5 errors found
+[error] (core / Test / compileIncremental) Compilation failed
+[error] Total time: 7 s, completed Nov 21, 2026, 7:53:49 PM

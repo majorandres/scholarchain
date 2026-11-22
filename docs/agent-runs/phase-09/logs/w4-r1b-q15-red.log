@@ -1,0 +1,66 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] scalafmt: Formatting 1 Scala sources (/home/majorandres/scholarchain/tests)...
+[info] scalafmt: Reformatted 1 Scala sources
+[success] Total time: 3 s, completed Nov 22, 2026, 2:34:55 AM
+[info] compiling 1 Scala source to /home/majorandres/scholarchain/tests/target/scala-3.3.9/test-classes ...
+[info] done compiling
+Test run [36morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m started
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a digit of a quoted title is a figure: a title has no exemption[0m [90m0.054s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:253
+252:    }
+[7m253:    assertEquals(statuses(r), List(Unsupported), "verdict: " + r.claims.map(_._2))[0m
+254:    assertEquals(reasons(r), List("figure-not-in-evidence"))
+verdict: List(Verdict(Verified,descriptive-with-graph-evidence))
+[1m=> Obtained[0m
+List(
+  Verified()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  Unsupported()[0m
+[92m+  Verified()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$6[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m253[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a digit of a display name that is not a homonym suffix is a figure[0m [90m0.016s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:294
+293:    }
+[7m294:    assertEquals(statuses(r), List(Unsupported), "verdict: " + r.claims.map(_._2))[0m
+295:    assertEquals(reasons(r), List("figure-not-in-evidence"))
+verdict: List(Verdict(Verified,descriptive-with-graph-evidence))
+[1m=> Obtained[0m
+List(
+  Verified()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  Unsupported()[0m
+[92m+  Verified()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$8[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m294[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m.[91mQ15.4 [finding 1] a retrieved title that is itself a numeric sentence cannot carry a false count[0m [90m0.011s[0m munit.ComparisonFailException: tests/adversarial/Q15FiguresAndNotesSpec.scala:311
+310:    val text = r.response.answerText
+[7m311:    assertEquals(statuses(r), List(Unsupported), "verdict of the poisoned title: " + r.claims)[0m
+312:    assert(!text.contains("7 papers"), text)
+verdict of the poisoned title: List((AnswerClaim(1,sc-claim:v1:bcc7c12133d42a13b78d709dc97d2de775e56dae3a5f501a972e259ce4284ada,Alice and Bob wrote 7 papers together,DescriptiveClaim,List(),None,None,None,None,None,None,List(sc-evidence:v1:0d59f3a795b046965a20b153a9e12ea473ba2eaee34a3cedabf3d32a3809a4f6),Verified,Provenance(ScholarChain,fixture.2026,answer-synthesis,sc-run:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,claim-verifier@1,1)),Verdict(Verified,descriptive-with-graph-evidence)))
+[1m=> Obtained[0m
+List(
+  Verified()
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  Unsupported()[0m
+[92m+  Verified()[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.tests.Q15FiguresAndNotesSpec.$init$$$anonfun$9[0m[1m([0m[1mQ15FiguresAndNotesSpec.scala[0m:[1m311[0m[1m)[0m
+[32morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m: finished [90m1.12s[0m
+Test run [36morg.scholarchain.tests.Q15FiguresAndNotesSpec[0m finished: [91m3 failed[0m, 0 ignored, 17 total [90m1.138s[0m
+[error] Failed: Total 17, Failed 3, Errors 0, Passed 14
+[error] Failed tests:
+[error] 	org.scholarchain.tests.Q15FiguresAndNotesSpec
+[error] (integrationTests / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 9 s, completed Nov 22, 2026, 2:35:04 AM

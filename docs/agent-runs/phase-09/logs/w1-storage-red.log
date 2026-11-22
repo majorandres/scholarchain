@@ -1,0 +1,267 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[info] compiling 5 Scala sources to /home/majorandres/scholarchain/modules/storage/target/scala-3.3.9/classes ...
+[info] done compiling
+Test run [36morg.scholarchain.storage.Phase9ReadsSpec[0m started
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mname lookup: baseNameKey finds the homonyms, directly and through a mention (Q4, D17)[0m [90m0.213s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:111
+110:    each { (n, r) =>
+[7m111:      assertEquals(r.researchersByNameKey("wei wang", 10), List(r1Wei, r2Wei), n)[0m
+112:    }
+file
+[1m=> Obtained[0m
+List(
+  NameCandidate(
+    researcherId = "R1",
+    displayName = "Wei Wang 0001",
+    resolved = true,
+    matches = List(
+      NameMatch(
+        via = Direct(),
+        property = BaseNameKey(),
+        mentionHits = 0,
+        firstMentionId = None,
+        matchPaths = Nil
+      )
+    )
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+         matchPaths = Nil
+[91m-      ),[0m
+[91m-      NameMatch([0m
+[91m-        via = ByMention(),[0m
+[91m-        property = BaseNameKey(),[0m
+[91m-        mentionHits = 1,[0m
+[91m-        firstMentionId = Some([0m
+[91m-          value = "m-c"[0m
+[91m-        ),[0m
+[91m-        matchPaths = List([0m
+[91m-          "exact_id"[0m
+[91m-        )[0m
+       )
+     )
+[91m-  ),[0m
+[91m-  NameCandidate([0m
+[91m-    researcherId = "R2",[0m
+[91m-    displayName = "Wang Wei",[0m
+[91m-    resolved = true,[0m
+[91m-    matches = List([0m
+[91m-      NameMatch([0m
+[91m-        via = ByMention(),[0m
+[91m-        property = NameKey(),[0m
+[91m-        mentionHits = 2,[0m
+[91m-        firstMentionId = Some([0m
+[91m-          value = "m-a"[0m
+[91m-        ),[0m
+[91m-        matchPaths = List([0m
+[91m-          "exact_id",[0m
+[91m-          "name_orcid"[0m
+[91m-        )[0m
+[91m-      ),[0m
+[91m-      NameMatch([0m
+[91m-        via = ByMention(),[0m
+[91m-        property = BaseNameKey(),[0m
+[91m-        mentionHits = 2,[0m
+[91m-        firstMentionId = Some([0m
+[91m-          value = "m-a"[0m
+[91m-        ),[0m
+[91m-        matchPaths = List([0m
+[91m-          "exact_id",[0m
+[91m-          "name_orcid"[0m
+[91m-        )[0m
+[91m-      )[0m
+[91m-    )[0m
+   )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$1$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m111[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m110[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mname lookup: the full key with a homonym number resolves to one researcher[0m [90m0.005s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:131
+130:        n
+[7m131:      )[0m
+132:      assertEquals(
+file
+[1m=> Obtained[0m
+List(
+  NameCandidate(
+    researcherId = "R1",
+    displayName = "Wei Wang 0001",
+    resolved = true,
+    matches = List(
+      NameMatch(
+        via = Direct(),
+        property = NameKey(),
+        mentionHits = 0,
+        firstMentionId = None,
+        matchPaths = Nil
+      )
+    )
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+         matchPaths = Nil
+[91m-      ),[0m
+[91m-      NameMatch([0m
+[91m-        via = ByMention(),[0m
+[91m-        property = NameKey(),[0m
+[91m-        mentionHits = 1,[0m
+[91m-        firstMentionId = Some([0m
+[91m-          value = "m-c"[0m
+[91m-        ),[0m
+[91m-        matchPaths = List([0m
+[91m-          "exact_id"[0m
+[91m-        )[0m
+       )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$2$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m131[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$2[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m116[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mname lookup: bounded by the limit, ordered by ID, so a caller can probe with limit + 1[0m [90m0.006s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:150
+149:      assertEquals(r.researchersByNameKey("wei wang", 1).map(_.researcherId), List("R1"), n)
+[7m150:      assertEquals(r.researchersByNameKey("wei wang", 2).map(_.researcherId), List("R1", "R2"), n)[0m
+151:    }
+file
+[1m=> Obtained[0m
+List(
+  "R1"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "R1",[0m
+[91m-  "R2"[0m
+[92m+  "R1"[0m
+ )
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$3$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m150[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$3[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m148[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mdirect coauthors: strongest first (ties by edge ID), both directions; neighbors keeps edge order[0m [90m0.015s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:399
+398:      val all = r.strongestCoauthors("R1", "all", 10)
+[7m399:      assertEquals(edgeIds(all), List("e2-r3r1-all", "e1-r1r2-all", "e3-r1r4-all"), n)[0m
+400:      assertEquals(all.map(_.researcherId), List("R3", "R2", "R4"), n)
+cypher
+[1m=> Obtained[0m
+List(
+  "e1-r1r2-all",
+  "e2-r3r1-all",
+  "e3-r1r4-all"
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+ List(
+[91m-  "e2-r3r1-all",[0m
+   "e1-r1r2-all",
+[92m+  "e2-r3r1-all",[0m
+   "e3-r1r4-all"
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$15$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m399[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$15[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m397[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mmax team size: by teamSize, ties by work ID, window by publication year; no year is in no window[0m [90m0.004s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:442
+441:    each { (n, r) =>
+[7m442:      assertEquals(r.largestTeams("R1", "all", 10), List(w2, w3, w1), n) // W4 has no year[0m
+443:      assertEquals(r.largestTeams("R1", "all", 1), List(w2), n)
+in-memory
+[1m=> Obtained[0m
+List(
+  TeamWork(
+    workId = "W4",
+    title = "Delta (no year)",
+    year = None,
+    teamSize = 9
+  ),
+  TeamWork(
+    workId = "W2",
+    title = "Beta",
+    year = Some(
+      value = 2024
+    ),
+    teamSize = 5
+  ),
+  TeamWork(
+    workId = "W3",
+    title = "Gamma",
+    year = Some(
+      value = 2023
+    ),
+    teamSize = 5
+  ),
+  TeamWork(
+    workId = "W1",
+    title = "Alpha, the \"first\"",
+    year = Some(
+      value = 2023
+    ),
+    teamSize = 3
+  )
+)
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+   TeamWork(
+[92m+    workId = "W4",[0m
+[92m+    title = "Delta (no year)",[0m
+[92m+    year = None,[0m
+[92m+    teamSize = 9[0m
+[92m+  ),[0m
+[92m+  TeamWork([0m
+     workId = "W2",
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$17$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m442[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each$$anonfun$1[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.each[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m78[0m[1m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$17[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m441[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mexact template texts and parameters of the per-window reads[0m [90m0.001s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:793
+792:        "r.distinctCoauthorCount_2023 AS value ORDER BY value DESC, researcherId LIMIT $limit"
+[7m793:    )[0m
+794:    assertEquals(rk.parameters, p("limit" -> w(5)))
+values are not the same
+[1m=> Obtained[0m
+MATCH (r:Researcher) WHERE r.distinctCoauthorCount_2023 IS NOT NULL RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, r.distinctCoauthorCount_2023 AS value ORDER BY value DESC LIMIT $limit
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-MATCH (r:Researcher) WHERE r.distinctCoauthorCount_2023 IS NOT NULL RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, r.distinctCoauthorCount_2023 AS value ORDER BY value DESC, researcherId LIMIT $limit[0m
+[92m+MATCH (r:Researcher) WHERE r.distinctCoauthorCount_2023 IS NOT NULL RETURN id(r) AS researcherId, r.displayName AS displayName, r.resolved AS resolved, r.distinctCoauthorCount_2023 AS value ORDER BY value DESC LIMIT $limit[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$29[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m793[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91ma query that times out is a typed GraphTimeout and is not retried[0m [90m0.008s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:994
+993:      assertEquals(t.timeoutMs, 10000L, name)
+[7m994:      assertEquals(calls, 1, name)[0m
+995:      assertEquals(sleeper.waits.toList, Nil, name)
+call
+[1m=> Obtained[0m
+5
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-1[0m
+[92m+5[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$34$$anonfun$4[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m994[0m[1m)[0m
+[90m    at [0m[90mscala.collection.immutable.List.foreach[0m[90m([0m[90mList.scala[0m:[90m323[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$34[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m984[0m[1m)[0m
+[91m==> X [0m[91morg.scholarchain.storage.Phase9ReadsSpec[0m.[91mthe file-backed graph never writes to its directory when it is only read[0m [90m0.017s[0m munit.ComparisonFailException: modules/storage/src/test/scala/org/scholarchain/storage/Phase9ReadsSpec.scala:1056
+1055:    val r = reopened.reader
+[7m1056:    assertEquals(r.researchersByNameKey("wei wang", 5).size, 2)[0m
+1057:    r.topResearchers("C_r", "all", 3)
+values are not the same
+[1m=> Obtained[0m
+1
+[1m=> Diff[0m ([91m- expected[0m, [92m+ obtained[0m)
+[91m-2[0m
+[92m+1[0m
+[90m    at [0m[90mmunit.FunSuite.assertEquals[0m[90m([0m[90mFunSuite.scala[0m:[90m12[0m[90m)[0m
+[1m    at [0m[1morg.scholarchain.storage.Phase9ReadsSpec.$init$$$anonfun$37[0m[1m([0m[1mPhase9ReadsSpec.scala[0m:[1m1056[0m[1m)[0m
+[32morg.scholarchain.storage.Phase9ReadsSpec[0m: finished [90m0.65s[0m
+Test run [36morg.scholarchain.storage.Phase9ReadsSpec[0m finished: [91m8 failed[0m, 0 ignored, 36 total [90m0.672s[0m
+[error] Failed: Total 36, Failed 8, Errors 0, Passed 28
+[error] Failed tests:
+[error] 	org.scholarchain.storage.Phase9ReadsSpec
+[error] (storage / Test / testOnly) sbt.TestsFailedException: Tests unsuccessful
+[error] Total time: 8 s, completed Nov 21, 2026, 4:34:00 PM
