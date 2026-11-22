@@ -304,6 +304,107 @@ final case class RagConfig(
     runtime: RagRuntimeConfig
 )
 
+/** `services.auth.mode` (Phase 10, S6). A closed set, not a free string.
+  *   - gateway: every request under `/v1` carries the caller header set by API Gateway;
+  *   - local: tests and local runs; requests are caller `local` and the server binds to loopback
+  *     only (services refuses a non-loopback bind address in this mode at startup).
+  */
+sealed trait AuthMode extends WireValue
+object AuthMode extends WireEnum[AuthMode]("AuthMode") {
+  case object GatewayAuth extends AuthMode { val wire = "gateway" }
+  case object LocalAuth extends AuthMode { val wire = "local" }
+
+  protected def members: List[AuthMode] = List(GatewayAuth, LocalAuth)
+}
+
+/** `services.http`: listening port (Terraform's `api_port`, 8080), bind address, and the largest
+  * request body in bytes (larger gives 413).
+  */
+final case class ServicesHttpConfig(port: Int, bindAddress: String, maxBodyBytes: Int)
+
+final case class ServicesAuthConfig(mode: AuthMode)
+
+/** The `query` route group (query, jobs, explain): a bounded executor (`threads`, `queue`) and the
+  * time a synchronous query may run before the service answers 202 with the job reference
+  * (`syncTimeoutMs`; the job keeps running).
+  */
+final case class ServicesQueryConfig(threads: Int, queue: Int, syncTimeoutMs: Int)
+
+/** The `evidence` route group: executor, route timeout, and the cap on the supporting content of
+  * one evidence response in characters.
+  */
+final case class ServicesEvidenceConfig(
+    threads: Int,
+    queue: Int,
+    timeoutMs: Int,
+    maxSupportChars: Int
+)
+
+/** The `graph` route group: executor, route timeout, and the largest neighbor page. */
+final case class ServicesGraphConfig(threads: Int, queue: Int, timeoutMs: Int, maxPageSize: Int)
+
+/** Timeout of one call to each downstream, in milliseconds. The graph downstream has no key here:
+  * it is `rag.limits.graphTimeoutMs`, enforced by the Neptune adapter.
+  */
+final case class ServicesDownstreamConfig(
+    vectorsTimeoutMs: Int,
+    tablesTimeoutMs: Int,
+    llmTimeoutMs: Int
+)
+
+/** `staleAfterMs`: a QUEUED or RUNNING job whose `updatedAt` is older reads as FAILED with the
+  * error `JOB_ABANDONED`.
+  */
+final case class ServicesJobsConfig(staleAfterMs: Int)
+
+/** `ttlSeconds`: lifetime of an idempotency record. */
+final case class ServicesIdempotencyConfig(ttlSeconds: Long)
+
+/** Circuit breaker, one per downstream: opens after `failureThreshold` consecutive failures and
+  * stays open for `openMs`.
+  */
+final case class ServicesBreakerConfig(failureThreshold: Int, openMs: Int)
+
+/** `logIntervalMs`: how often the metric counters are logged as one structured line. */
+final case class ServicesMetricsConfig(logIntervalMs: Int)
+
+/** Microservice settings (Phase 10, S1 to S13). Timeout rules (validated):
+  *   - `graph.timeoutMs` is longer than `rag.limits.graphTimeoutMs`, and `evidence.timeoutMs` is
+  *     longer than `downstream.tablesTimeoutMs`;
+  *   - retries run inside the route's remaining deadline (decision D-1): the service starts no
+  *     retry it cannot finish. So a route's timeout must exceed the single longest downstream call
+  *     it makes, not `retry.maxAttempts` times it;
+  *   - `jobs.staleAfterMs` is longer than `query.syncTimeoutMs` and than twice
+  *     `downstream.llmTimeoutMs`, so a job that is still running is not read as abandoned.
+  * `retry` is the policy for idempotent reads on transient errors (never the LLM).
+  */
+final case class ServicesConfig(
+    http: ServicesHttpConfig,
+    auth: ServicesAuthConfig,
+    query: ServicesQueryConfig,
+    evidence: ServicesEvidenceConfig,
+    graph: ServicesGraphConfig,
+    downstream: ServicesDownstreamConfig,
+    jobs: ServicesJobsConfig,
+    idempotency: ServicesIdempotencyConfig,
+    retry: RetryConfig,
+    breaker: ServicesBreakerConfig,
+    metrics: ServicesMetricsConfig
+)
+
+object ServicesConfig {
+
+  /** True for a loopback bind address: `localhost`, `::1`, `[::1]` or any `127.x.y.z`. A lexical
+    * check, no name lookup. Services uses it to refuse `local` auth on a public bind address.
+    */
+  def isLoopback(address: String): Boolean =
+    address != null && {
+      val a = address.trim.toLowerCase(java.util.Locale.ROOT)
+      a == "localhost" || a == "::1" || a == "[::1]" ||
+      a.matches("^127(\\.[0-9]{1,3}){3}$") && a.split("\\.").forall(_.toInt <= 255)
+    }
+}
+
 final case class DatasetCap(maxRecords: Long, maxBytes: Long)
 
 /** Caps per source token: dblp, openalex, crossref, orcid. */
@@ -467,7 +568,8 @@ final case class ScholarChainConfig(
     rag: RagConfig,
     datasets: DatasetsConfig,
     hadoop: HadoopConfig,
-    spark: SparkConfig
+    spark: SparkConfig,
+    services: ServicesConfig
 )
 
 /** Configuration loader.
@@ -588,6 +690,8 @@ object ConfigLoader {
         )
       )
   }
+
+  private def authMode(c: Config, path: String): AuthMode = provider(AuthMode, c, path)
 
   /** Parses and validates a resolved Config (root key `scholarchain`). */
   def parse(resolved: Config): Either[List[String], ScholarChainConfig] =
@@ -790,6 +894,48 @@ object ConfigLoader {
           checkpointDir = c.getString("spark.checkpointDir"),
           supportingWorkIdsInline = c.getInt("spark.exports.supportingWorkIdsInline"),
           evidenceShards = c.getInt("spark.exports.evidenceShards")
+        ),
+        services = ServicesConfig(
+          http = ServicesHttpConfig(
+            c.getInt("services.http.port"),
+            c.getString("services.http.bindAddress"),
+            c.getInt("services.http.maxBodyBytes")
+          ),
+          auth = ServicesAuthConfig(authMode(c, "services.auth.mode")),
+          query = ServicesQueryConfig(
+            c.getInt("services.query.threads"),
+            c.getInt("services.query.queue"),
+            c.getInt("services.query.syncTimeoutMs")
+          ),
+          evidence = ServicesEvidenceConfig(
+            c.getInt("services.evidence.threads"),
+            c.getInt("services.evidence.queue"),
+            c.getInt("services.evidence.timeoutMs"),
+            c.getInt("services.evidence.maxSupportChars")
+          ),
+          graph = ServicesGraphConfig(
+            c.getInt("services.graph.threads"),
+            c.getInt("services.graph.queue"),
+            c.getInt("services.graph.timeoutMs"),
+            c.getInt("services.graph.maxPageSize")
+          ),
+          downstream = ServicesDownstreamConfig(
+            c.getInt("services.downstream.vectorsTimeoutMs"),
+            c.getInt("services.downstream.tablesTimeoutMs"),
+            c.getInt("services.downstream.llmTimeoutMs")
+          ),
+          jobs = ServicesJobsConfig(c.getInt("services.jobs.staleAfterMs")),
+          idempotency = ServicesIdempotencyConfig(c.getLong("services.idempotency.ttlSeconds")),
+          retry = RetryConfig(
+            c.getInt("services.retry.maxAttempts"),
+            c.getLong("services.retry.baseDelayMs"),
+            c.getLong("services.retry.maxDelayMs")
+          ),
+          breaker = ServicesBreakerConfig(
+            c.getInt("services.breaker.failureThreshold"),
+            c.getInt("services.breaker.openMs")
+          ),
+          metrics = ServicesMetricsConfig(c.getInt("services.metrics.logIntervalMs"))
         )
       )
       validate(cfg) match {
@@ -1010,6 +1156,7 @@ object ConfigLoader {
       Checks.positive("hadoop.maxSideTableEntries", c.hadoop.maxSideTableEntries),
       c.hadoop.outputBase.toList.flatMap(b => Checks.nonEmpty("hadoop.outputBase", b)),
       validateSpark(c.spark),
+      validateServices(c.services, c.rag.limits),
       SourceType.values
         .filter(_ != SourceType.ScholarChain)
         .flatMap { st =>
@@ -1024,6 +1171,69 @@ object ConfigLoader {
         }
     )
   }
+
+  private def validateServices(s: ServicesConfig, rag: RagLimitsConfig): List[String] =
+    Checks.all(
+      if (s.http.port >= 1 && s.http.port <= 65535) Nil
+      else List("services.http.port must be between 1 and 65535, was " + s.http.port),
+      Checks.nonEmpty("services.http.bindAddress", s.http.bindAddress),
+      Checks.positive("services.http.maxBodyBytes", s.http.maxBodyBytes),
+      Checks.positive("services.query.threads", s.query.threads),
+      Checks.positive("services.query.queue", s.query.queue),
+      Checks.positive("services.query.syncTimeoutMs", s.query.syncTimeoutMs),
+      Checks.positive("services.evidence.threads", s.evidence.threads),
+      Checks.positive("services.evidence.queue", s.evidence.queue),
+      Checks.positive("services.evidence.timeoutMs", s.evidence.timeoutMs),
+      Checks.positive("services.evidence.maxSupportChars", s.evidence.maxSupportChars),
+      Checks.positive("services.graph.threads", s.graph.threads),
+      Checks.positive("services.graph.queue", s.graph.queue),
+      Checks.positive("services.graph.timeoutMs", s.graph.timeoutMs),
+      Checks.positive("services.graph.maxPageSize", s.graph.maxPageSize),
+      Checks.positive("services.downstream.vectorsTimeoutMs", s.downstream.vectorsTimeoutMs),
+      Checks.positive("services.downstream.tablesTimeoutMs", s.downstream.tablesTimeoutMs),
+      Checks.positive("services.downstream.llmTimeoutMs", s.downstream.llmTimeoutMs),
+      Checks.positive("services.jobs.staleAfterMs", s.jobs.staleAfterMs),
+      if (s.idempotency.ttlSeconds > 0L) Nil
+      else
+        List("services.idempotency.ttlSeconds must be positive, was " + s.idempotency.ttlSeconds),
+      Checks.positive("services.retry.maxAttempts", s.retry.maxAttempts),
+      if (s.retry.baseDelayMs >= 1L) Nil
+      else List("services.retry.baseDelayMs must be >= 1, was " + s.retry.baseDelayMs),
+      if (s.retry.baseDelayMs <= s.retry.maxDelayMs) Nil
+      else
+        List(
+          "services.retry.baseDelayMs must be <= services.retry.maxDelayMs, got " +
+            s.retry.baseDelayMs + " and " + s.retry.maxDelayMs
+        ),
+      Checks.positive("services.breaker.failureThreshold", s.breaker.failureThreshold),
+      Checks.positive("services.breaker.openMs", s.breaker.openMs),
+      Checks.positive("services.metrics.logIntervalMs", s.metrics.logIntervalMs),
+      // P5: the route waits longer than the graph adapter's own timeout.
+      if (s.graph.timeoutMs > rag.graphTimeoutMs) Nil
+      else
+        List(
+          "services.graph.timeoutMs must be greater than rag.limits.graphTimeoutMs, got " +
+            s.graph.timeoutMs + " and " + rag.graphTimeoutMs
+        ),
+      if (s.evidence.timeoutMs > s.downstream.tablesTimeoutMs) Nil
+      else
+        List(
+          "services.evidence.timeoutMs must be greater than services.downstream.tablesTimeoutMs, " +
+            "got " + s.evidence.timeoutMs + " and " + s.downstream.tablesTimeoutMs
+        ),
+      if (s.jobs.staleAfterMs > s.query.syncTimeoutMs) Nil
+      else
+        List(
+          "services.jobs.staleAfterMs must be greater than services.query.syncTimeoutMs, got " +
+            s.jobs.staleAfterMs + " and " + s.query.syncTimeoutMs
+        ),
+      if (s.jobs.staleAfterMs.toLong > 2L * s.downstream.llmTimeoutMs.toLong) Nil
+      else
+        List(
+          "services.jobs.staleAfterMs must be greater than 2 * services.downstream.llmTimeoutMs, " +
+            "got " + s.jobs.staleAfterMs + " and " + s.downstream.llmTimeoutMs
+        )
+    )
 
   private def validateSpark(k: SparkConfig): List[String] = {
     val sp = k.summarySplit

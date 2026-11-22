@@ -59,6 +59,46 @@ object Hashing {
   def contentHash(text: String): String =
     "sha256:" + sha256Hex(nfc(text).getBytes(StandardCharsets.UTF_8))
 
+  /** Hash of a caller identity (Phase 10, S4, S6): the [[contentHash]] of the identity string, so
+    * `sha256:<64 hex>`. The raw identity is never stored or logged; only this hash is.
+    */
+  def callerHash(identity: String): String = contentHash(identity)
+
+  /** Canonical JSON text (Phase 10, S4): no whitespace; object keys sorted by [[ByteOrder]] at
+    * every depth; array order kept; strings and numbers rendered by uPickle's `ujson.write` (a
+    * number with no fraction is written without one, so `1` and `1.0` give the same text). Equal
+    * documents with different key order or spacing give the same text.
+    */
+  def canonicalJson(v: ujson.Value): String = {
+    val sb = new StringBuilder
+    def go(x: ujson.Value): Unit = x match {
+      case o: ujson.Obj =>
+        sb.append('{')
+        o.value.toList.sortBy(_._1)(ByteOrder.ordering).zipWithIndex.foreach { case ((k, c), i) =>
+          if (i > 0) sb.append(',')
+          sb.append(ujson.write(ujson.Str(k))).append(':')
+          go(c)
+        }
+        sb.append('}')
+      case a: ujson.Arr =>
+        sb.append('[')
+        a.value.toList.zipWithIndex.foreach { case (c, i) =>
+          if (i > 0) sb.append(',')
+          go(c)
+        }
+        sb.append(']')
+      case other => sb.append(ujson.write(other))
+    }
+    go(v)
+    sb.toString
+  }
+
+  /** The request-body hash of an idempotency record: [[contentHash]] of [[canonicalJson]]. Throws
+    * ujson's parse exception for text that is not JSON.
+    */
+  def canonicalJsonHash(v: ujson.Value): String = contentHash(canonicalJson(v))
+  def canonicalJsonTextHash(text: String): String = canonicalJsonHash(ujson.read(text))
+
   /** Lenient key for fallback identity IDs: NFC, trimmed, whitespace collapsed, lower-cased. */
   def normalizeKey(s: String): String =
     nfc(s).trim.replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)

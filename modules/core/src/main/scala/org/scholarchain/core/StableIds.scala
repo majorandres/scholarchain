@@ -520,6 +520,35 @@ object StableIds {
         ByteOrder.sortedDistinct(claimIds)
     )
 
+  /** Query ID of a fresh request (Phase 10, S4). Same prefix and shape as the Phase 9 runtime ID
+    * (`Hashing.hashedId("sc-query", question, startMillis)` there); here the caller supplies the
+    * entropy so the function stays pure and testable: parts = nonce (non-empty, for example a
+    * random UUID), createdAtMillis (decimal). Prefix `sc-query`.
+    */
+  def newQueryId(nonce: String, createdAtMillis: Long): String = {
+    if (nonce == null || nonce.isEmpty)
+      throw new IllegalArgumentException("a query ID nonce must be non-empty")
+    Hashing.hashedId("sc-query", List(nonce, createdAtMillis.toString))
+  }
+
+  /** Job ID, derived 1:1 from a query ID (Phase 10, S3). parts = query ID. Prefix `sc-job`. */
+  def jobId(queryId: String): String = {
+    if (!Ids.isQueryId(queryId))
+      throw new IllegalArgumentException("malformed query ID: " + queryId)
+    Hashing.hashedId("sc-job", List(queryId))
+  }
+
+  /** Key of an idempotency record (Phase 10, S4). parts = caller hash (`sha256:<hex>`, see
+    * [[Hashing.callerHash]]), the `Idempotency-Key` header value. Prefix `sc-idem`.
+    */
+  def idempotencyRecordKey(callerHash: String, idempotencyKey: String): String = {
+    if (!Ids.isContentHash(callerHash))
+      throw new IllegalArgumentException("caller hash must be sha256:<64 hex>")
+    if (!Ids.isIdempotencyKey(idempotencyKey))
+      throw new IllegalArgumentException("malformed Idempotency-Key")
+    Hashing.hashedId("sc-idem", List(callerHash, idempotencyKey))
+  }
+
   /** Match candidate ID. parts = left, right (canonical order), blocking key. Prefix
     * `sc-candidate`.
     */
@@ -634,5 +663,18 @@ object Ids {
 
   def isRunId(id: String): Boolean = isHashed("sc-run", id)
   def isEvidenceId(id: String): Boolean = isHashed("sc-evidence", id)
+  def isQueryId(id: String): Boolean = id != null && isHashed("sc-query", id)
+  def isJobId(id: String): Boolean = id != null && isHashed("sc-job", id)
+  def isIdempotencyRecordKey(id: String): Boolean = id != null && isHashed("sc-idem", id)
+
+  private val SafeToken = "^[A-Za-z0-9._~:=\\-]{1,128}$"
+
+  /** A caller-supplied token that is safe to store and log: 1 to 128 characters from
+    * `A-Za-z0-9._~:=-`. Used for the `X-Request-Id` and `Idempotency-Key` headers (Phase 10, S4,
+    * S8).
+    */
+  def isSafeToken(s: String): Boolean = s != null && s.matches(SafeToken)
+  def isRequestId(s: String): Boolean = isSafeToken(s)
+  def isIdempotencyKey(s: String): Boolean = isSafeToken(s)
   def isContentHash(h: String): Boolean = h.matches("^sha256:" + Hex64 + "$")
 }
