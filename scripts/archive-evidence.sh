@@ -290,9 +290,9 @@ done < <(find "${stage}" -type f -print0)
 [[ "${leaks}" -eq 0 ]] || sc_fail "${leaks} file(s) still hold an account number: nothing was copied into docs/agent-runs"
 
 sc_step "6/7 record" "archive-record.json and the checksum manifest"
-jq -n --arg commit "${commit}" --arg label "${label}" --arg phase "${phase_no}" --arg ts "$(sc_utc_now)" \
+jq -n --arg commit "${commit}" --arg run_label "${label}" --arg phase "${phase_no}" --arg ts "$(sc_utc_now)" \
   --argjson copied "${copied}" --argjson skipped "${skipped}" --arg cw "${do_cloudwatch}" --arg ddb "${do_dynamo}" --arg s3 "${do_s3}" \
-  '{schema: "archive-record@1", phase: $phase, label: $label, commit: $commit, createdUtc: $ts, filesCopied: $copied,
+  '{schema: "archive-record@1", phase: $phase, label: $run_label, commit: $commit, createdUtc: $ts, filesCopied: $copied,
     filesSkipped: $skipped, cloudwatchExport: ($cw == "yes"), dynamodbExport: ($ddb == "yes"), s3Copy: ($s3 == "yes"),
     accountRedaction: "every 12-digit account-shaped number replaced by <account-id>; none remains"}' > "${stage}/archive-record.json"
 (cd "${stage}" && find . -type f ! -name evidence-manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > "${stage}/evidence-manifest.sha256")

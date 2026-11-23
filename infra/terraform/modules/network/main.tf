@@ -444,6 +444,27 @@ resource "aws_vpc_security_group_egress_rule" "emr_service_to_core" {
   description                  = "Service access to core and task nodes"
 }
 
+# Decision K14: the documented private-subnet rule "primary outbound TCP 9443 to the service access group" was missing.
+resource "aws_vpc_security_group_egress_rule" "emr_master_to_service" {
+  security_group_id            = aws_security_group.emr_master.id
+  referenced_security_group_id = aws_security_group.emr_service.id
+  ip_protocol                  = "tcp"
+  from_port                    = 9443
+  to_port                      = 9443
+  description                  = "Primary node to the service-access group"
+}
+
+# Decision K14: the EMR Management Guide (EMR-managed security groups, core and task in private subnets, "Editing outbound rules")
+# lists outbound TCP 9443 to the service access group as a minimum for releases 7.x and earlier.
+resource "aws_vpc_security_group_egress_rule" "emr_core_to_service" {
+  security_group_id            = aws_security_group.emr_core.id
+  referenced_security_group_id = aws_security_group.emr_service.id
+  ip_protocol                  = "tcp"
+  from_port                    = 9443
+  to_port                      = 9443
+  description                  = "Core and task nodes to the service-access group"
+}
+
 resource "aws_vpc_security_group_egress_rule" "emr_master_https" {
   security_group_id = aws_security_group.emr_master.id
   cidr_ipv4         = "0.0.0.0/0"

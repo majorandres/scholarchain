@@ -484,7 +484,7 @@ fi
 run_ids="$({ if [[ "${#run_ids_list[@]}" -gt 0 ]]; then printf '%s\n' "${run_ids_list[@]}"; fi; } | jq -Rn -c '[inputs | select(length > 0)]')"
 sc_make_private_dir "${out_dir}"
 record="${out_dir}/pipeline-record.json"
-jq -n --arg commit "${commit}" --arg tag "${tag}" --arg label "${run_label}" --arg name "${exec_name}" \
+jq -n --arg commit "${commit}" --arg tag "${tag}" --arg run_label "${run_label}" --arg name "${exec_name}" \
   --arg started "${started}" --arg ended "${ended}" --arg final "${final}" --arg err "${error_name}" --arg cause "${cause}" \
   --arg stopped "${stopped}" --arg msha "${manifest_sha}" --arg dl "${dblp_label}" --arg tm "${tier_main_sha}" \
   --arg ch "${config_hash}" --argjson out "${outputs_json}" --argjson runs "${run_ids}" --argjson gp "${graph_prefixes}" \
@@ -493,7 +493,7 @@ jq -n --arg commit "${commit}" --arg tag "${tag}" --arg label "${run_label}" --a
   --argjson stages "${stages_json}" \
   --arg jh "${jar_sha[hadoop]}" --arg je "${jar_sha[er]}" --arg js "${jar_sha[spark]}" \
   --arg wh "${wrapper_sha[hadoop-job.sh]}" --arg we "${wrapper_sha[er-resolve.sh]}" \
-  '{schema: "pipeline-record@2", commit: $commit, imageTag: $tag, runLabel: $label, region: $region,
+  '{schema: "pipeline-record@2", commit: $commit, imageTag: $tag, runLabel: $run_label, region: $region,
     profile: $profile, slice: $slice, pipelineRunId: ("sc-run:v1:" + $runhex),
     dataset: {manifestSha256: $msha, dblpSnapshotLabel: $dl, tierMainInputSha256: $tm},
     stages: [$stages[] | .step],

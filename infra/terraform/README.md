@@ -177,6 +177,10 @@ for the reviewer.
 - Security groups chain by role: `vpclink` to `api` to `neptune`, with `worker` and `loader` also
   reaching `neptune`; EMR primary, core and service-access groups chain on 8443 and 9443. No inbound
   rule uses a CIDR. The only CIDR rules are HTTPS (443) egress for AWS and model-provider APIs.
+  The EMR rules follow the documented private-subnet tables, including the TCP 9443 egress from the
+  primary and from the core and task group to the service-access group (decision K14), except that the
+  default all-traffic egress and the S3 prefix-list row are replaced by TCP 443 egress to 0.0.0.0/0
+  (S3 over HTTPS through the gateway endpoint).
 
 ## Ingress (decision T10)
 
