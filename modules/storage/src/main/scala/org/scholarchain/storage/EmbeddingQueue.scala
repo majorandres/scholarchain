@@ -18,18 +18,30 @@ import scala.util.control.NonFatal
 final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
 
 /** Counts of the embedding run. Every input unit ends in exactly one of `written`, `skipped`,
-  * `rejected` or `notReached`, so `units == written + skipped + rejected + notReached`.
+  * `rejected`, `failedUnits` or `notReached`, so `units == written + skipped + rejected +
+  * failedUnits + notReached`.
+  *
+  * The one rule (V-H17): a REJECT is a data problem with the unit (a bad line, a refused render, an
+  * invalid vector, a reused key, a duplicate key, a text conflict). It is in `rejected` and in the
+  * reject file. A FAILURE is a problem of a service or a store (an embedding call, a vector lookup,
+  * a text write or a vector put that failed after its retries). The operation is counted in
+  * `failures`, the units it hit are counted in `failedUnits`, and the reason is in the ledger error
+  * text. A failed unit is never in `rejected` and never in the reject file. A rerun embeds it,
+  * since nothing of it was stored.
   *   - rendered: units the renderer accepted.
   *   - embedded: texts that came back from the embedding service as vectors.
   *   - textsWritten, textsSkipped: text objects written to ordinary S3, or already there with the
   *     same sha256.
   *   - retries: HTTP retries reported by the embedding port (store and object retries are inside
   *     those adapters and are not visible here).
-  *   - failures: embedding calls that failed, plus lookups, text writes and vector puts that failed
-  *     after the retries (a store failure, never a reject; the units it hit are also counted as
-  *     `rejected`, with the reason in the reject file).
+  *   - failures: operations that failed (see above): embedding calls, lookups, text writes and
+  *     vector puts. One per failed operation, not per unit.
+  *   - failedUnits: units that a failed operation hit.
   *   - calls: embedding calls sent to the port (the Voyage call count). A retry inside the port is
   *     not a call; it is in `retries`.
+  *   - unusableTokens: tokens the provider billed for answers the queue could not use (reported by
+  *     the port in [[EmbeddingFailure.billedTokens]]). They are not in `tokens`, they count toward
+  *     the token cap, and the total billed is `tokens + unusableTokens`.
   */
 final case class EmbedCounts(
     units: Long = 0,
@@ -44,7 +56,9 @@ final case class EmbedCounts(
     failures: Long = 0,
     textsWritten: Long = 0,
     textsSkipped: Long = 0,
-    calls: Long = 0
+    calls: Long = 0,
+    failedUnits: Long = 0,
+    unusableTokens: Long = 0
 ) {
   def +(o: EmbedCounts): EmbedCounts = EmbedCounts(
     units + o.units,
@@ -59,10 +73,12 @@ final case class EmbedCounts(
     failures + o.failures,
     textsWritten + o.textsWritten,
     textsSkipped + o.textsSkipped,
-    calls + o.calls
+    calls + o.calls,
+    failedUnits + o.failedUnits,
+    unusableTokens + o.unusableTokens
   )
 
-  def accounted: Boolean = units == written + skipped + rejected + notReached
+  def accounted: Boolean = units == written + skipped + rejected + failedUnits + notReached
 
   /** The `c#` counts of a RunLedger record. */
   def toLedger: Map[String, Long] = Map(
@@ -78,7 +94,9 @@ final case class EmbedCounts(
     "failures" -> failures,
     "textsWritten" -> textsWritten,
     "textsSkipped" -> textsSkipped,
-    "calls" -> calls
+    "calls" -> calls,
+    "failedUnits" -> failedUnits,
+    "unusableTokens" -> unusableTokens
   )
 
   def line: String = toLedger.toList.map { case (k, v) => k + "=" + v }.sorted.mkString(" ")
@@ -210,6 +228,13 @@ final class EmbeddingQueue(
     var toEmbed: List[Cand] = Nil
     var embedded: Embedded = NothingToEmbed
     var storageFailed: Boolean = false
+
+    /** Failure events found before `commit` (the lookup, the embedding call). `commit` applies them
+      * to the in-a-row count in batch order (V-H17), so the order does not depend on how a group
+      * was processed.
+      */
+    var pendingLookupFailure: Option[String] = None
+    var pendingCallFailure: Option[String] = None
     val errors: ListBuffer[String] = ListBuffer.empty
     val templateVersions: mutable.TreeSet[String] = mutable.TreeSet.empty
   }
@@ -291,17 +316,35 @@ final class EmbeddingQueue(
 
     private def className(e: Throwable): String = e.getClass.getSimpleName
 
+    /** `n` units that a failed operation hit. They are not rejects and not in the reject file. */
+    private def failUnits(job: Job, n: Int): Unit =
+      job.counts = job.counts.copy(failedUnits = job.counts.failedUnits + n)
+
     /** A lookup, text write or vector put that failed after the retries. It is a failure, counts
-      * toward `maxConsecutiveFailures` and makes the run not ok (V-H13). The units stay accounted
-      * as rejects with the reason, so the counts add up.
+      * toward `maxConsecutiveFailures` and makes the run not ok (V-H13). The units it hit are
+      * counted with [[failUnits]], not as rejects. The in-a-row count changes here, except for the
+      * lookup, which `commit` applies in batch order (`deferStreak`).
       */
-    private def storageFailure(job: Job, what: String): Unit = {
+    private def storageFailure(job: Job, what: String, deferStreak: Boolean = false): Unit = {
       job.counts = job.counts.copy(failures = job.counts.failures + 1)
       job.errors += what
       job.storageFailed = true
+      if (deferStreak) job.pendingLookupFailure = Some(what)
+      else storageStreak(what)
+    }
+
+    private def storageStreak(what: String): Unit = {
       consecutiveFailures += 1
       if (consecutiveFailures >= opts.maxConsecutiveFailures)
         setStop(s"$consecutiveFailures operations failed in a row; the last was: $what")
+    }
+
+    private def callStreak(description: String): Unit = {
+      consecutiveFailures += 1
+      if (consecutiveFailures >= opts.maxConsecutiveFailures)
+        setStop(
+          s"$consecutiveFailures embedding calls failed in a row; the last was: $description"
+        )
     }
 
     // ------------------------------------------------------------------ input
@@ -386,13 +429,13 @@ final class EmbeddingQueue(
           try Some(vectors.getMetadata(job.index, cands.map(_.key).toList))
           catch {
             case NonFatal(e) =>
-              storageFailure(job, "vector lookup failed (" + className(e) + ")")
+              storageFailure(job, "vector lookup failed (" + className(e) + ")", deferStreak = true)
               None
           }
         val toEmbed = ListBuffer.empty[Cand]
         cands.foreach { c =>
           existing match {
-            case None     => reject(job, c.key, "vector lookup failed, so the key was not checked")
+            case None     => failUnits(job, 1) // the key was not checked: a failure, not a reject
             case Some(ex) =>
               ex.get(c.key) match {
                 case None =>
@@ -480,20 +523,29 @@ final class EmbeddingQueue(
       }
 
     private def handleResult(job: Job, res: Either[EmbeddingFailure, EmbeddingResult]): Unit = {
+      // The in-a-row count is applied in `commit`, in batch order, so a later batch of the group
+      // cannot be reset by an earlier one, or the other way round (V-H17).
       def failed(f: EmbeddingFailure): Unit = {
+        // tokens billed for an answer that could not be used count toward the cap
+        tokens.addAndGet(f.billedTokens)
         job.counts = job.counts.copy(
           failures = job.counts.failures + 1,
-          retries = job.counts.retries + math.max(0, f.attempts - 1)
+          retries = job.counts.retries + math.max(0, f.attempts - 1),
+          unusableTokens = job.counts.unusableTokens + f.billedTokens
         )
         job.errors += f.describe
         job.embedded = CallFailed(f.describe)
-        consecutiveFailures += 1
-        if (consecutiveFailures >= opts.maxConsecutiveFailures)
-          setStop(
-            s"$consecutiveFailures embedding calls failed in a row; the last was: ${f.describe}"
-          )
+        job.pendingCallFailure = Some(f.describe)
       }
       res match {
+        case Left(cap: EmbeddingFailure.TokenCapReached) =>
+          // the port sent nothing: not a call, not a failure, a token-cap stop
+          job.counts = job.counts.copy(
+            calls = job.counts.calls - 1,
+            notReached = job.counts.notReached + job.toEmbed.size
+          )
+          job.embedded = NotSent
+          setStop(cap.reason)
         case Left(f)  => failed(f)
         case Right(r) =>
           // billed tokens count toward the cap even when the answer is unusable
@@ -546,12 +598,16 @@ final class EmbeddingQueue(
       )
 
     private def commit(job: Job): Unit = {
+      // The failure events of the batch, in batch order: the lookup first (it ran first), then
+      // the embedding call, then the store writes (inside writeTextsAndVectors).
+      job.pendingLookupFailure.foreach(storageStreak)
       job.embedded match {
         case Got(vecs) =>
           writeTextsAndVectors(job, vecs)
           if (!job.storageFailed) consecutiveFailures = 0
         case CallFailed(description) =>
-          job.toEmbed.foreach(c => reject(job, c.key, "embedding failed: " + description))
+          failUnits(job, job.toEmbed.size)
+          job.pendingCallFailure.foreach(callStreak)
         case NotSent | NothingToEmbed => ()
       }
       val c = job.counts
@@ -599,7 +655,7 @@ final class EmbeddingQueue(
         catch {
           case NonFatal(e) =>
             storageFailure(job, "text object write failed (" + className(e) + ")")
-            reject(job, c.key, "text object write failed (" + className(e) + ")")
+            failUnits(job, 1)
         }
       }
       // 2. then the vectors
@@ -634,12 +690,12 @@ final class EmbeddingQueue(
           res.replaced.foreach(r => reject(job, r.key, "unexpected replace by the queue"))
           if (res.failed.nonEmpty) {
             storageFailure(job, "vector store failed for " + res.failed.size + " unit(s)")
-            res.failed.foreach(r => reject(job, r.key, r.reason))
+            failUnits(job, res.failed.size)
           }
         } catch {
           case NonFatal(e) =>
             storageFailure(job, "vector put failed (" + className(e) + ")")
-            records.foreach(r => reject(job, r.key, "vector put failed (" + className(e) + ")"))
+            failUnits(job, records.size)
         }
       }
     }
@@ -736,7 +792,7 @@ final class EmbeddingQueue(
             case Left(p)   => problems += p; None
           }
       if (!total.accounted)
-        problems += ("accounting mismatch: units " + total.units + " are not written + skipped + rejected + notReached")
+        problems += ("accounting mismatch: units " + total.units + " are not written + skipped + rejected + failedUnits + notReached")
       val outcome = EmbedOutcome(
         opts.runId,
         runStage,

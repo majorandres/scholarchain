@@ -123,6 +123,47 @@ final class NeptuneLoadRunner(
 
   private def clip(s: String): String = if (s.length <= 1000) s else s.take(1000) + "..."
 
+  /** `Some(reason)` when `--reload` must not start another job over `latest`, the latest attempt of
+    * a load stage (G15). An attempt that recorded a Neptune load ID, RUNNING or FAILED (a bounded
+    * wait or a failed status call closes the stage FAILED while the job may live on), blocks the
+    * reload while Neptune reports that job queued or in progress, because a second job would queue
+    * behind it (`queueRequest`). It also blocks when Neptune cannot be asked (fail closed). A job
+    * Neptune reports as finished does not block. A RUNNING attempt with no load ID (the ID was
+    * never recorded) cannot be checked, so it blocks too, unless the human confirms with
+    * `--confirm-no-neptune-job` after checking the Neptune loader status (a dead loader would
+    * otherwise block forever). A SUCCEEDED attempt, and a FAILED one with no load ID (the start
+    * itself failed), never block.
+    */
+  def reloadBlock(latest: LedgerRecord, confirmNoNeptuneJob: Boolean = false): Option[String] =
+    latest.attributes.get("loadId") match {
+      case Some(_) if latest.status == RunStatus.Succeeded => None
+      case Some(loadId)                                    =>
+        val state =
+          try Right(loader.status(loadId).state)
+          catch { case NonFatal(e) => Left("GetLoaderJobStatus failed: " + e.getMessage) }
+        val why = state match {
+          case Left(msg)                                                => Some(msg)
+          case Right(GraphLoadState.Queued | GraphLoadState.InProgress) =>
+            Some("it is still running")
+          case Right(_) => None
+        }
+        why.map(w =>
+          "the earlier attempt " + latest.stage + " is " + latest.status.wire +
+            " and its Neptune load " + loadId + " is not known to be finished (" + w +
+            "). --reload is refused while a load job runs." +
+            " Wait for the job, or check it in Neptune, then run again."
+        )
+      case None if latest.status == RunStatus.Running && !confirmNoNeptuneJob =>
+        Some(
+          "the earlier attempt " + latest.stage + " is RUNNING and recorded no load ID, so its" +
+            " Neptune job cannot be checked. --reload is refused. Check the Neptune loader" +
+            " status (the loader jobs list of the cluster, for example `aws neptunedata" +
+            " list-loader-jobs --profile scholarchain-ro`). When no job is queued or in" +
+            " progress, run again with --confirm-no-neptune-job (a human decision)."
+        )
+      case None => None
+    }
+
   /** The ledger stage is created BEFORE `StartLoaderJob` (a job that Neptune runs is then never
     * unrecorded). The stage goes on only when this process started it: a created record, or an
     * existing RUNNING record that carries `owner` (a lost response that was retried). Anything else
@@ -174,13 +215,24 @@ final class NeptuneLoadRunner(
     LedgerStart.refusal(ledger.start(runId, stage, base), stage, owner) match {
       case Some(reason) => NeptuneJobOutcome(stage, None, ok = false, 0, Some(reason))
       case None         =>
-        val started =
+        val startedJob: Either[String, String] =
           try Right(loader.startLoad(GraphLoadRequest(kind, sourceUri)))
           catch { case NonFatal(e) => Left("StartLoaderJob failed: " + e.getMessage) }
+        // the load ID is written down the moment the job exists (G15), not only when the stage
+        // ends: a stage that is stopped half way (a deploy, an OOM) still names its job
+        val started: Either[String, (String, Option[String])] = startedJob.map { id =>
+          id -> LedgerStart.finishProblem(ledger.annotate(runId, stage, Map("loadId" -> id)), stage)
+        }
         started match {
           case Left(msg) =>
             close(RunStatus.Failed, Map.empty, Some(msg), None, 0, ok = false, Some(msg))
-          case Right(loadId) =>
+          case Right((loadId, Some(problem))) =>
+            // the job runs in Neptune, but its ID could not be written down: do not wait for it
+            // blind. The message carries the ID so the human can find the job.
+            val msg = "load " + loadId + " was started but its ID could not be recorded (" +
+              problem + "); it was not waited for"
+            NeptuneJobOutcome(stage, Some(loadId), ok = false, 0, Some(msg))
+          case Right((loadId, None)) =>
             var waited = 0
             var last: Either[String, GraphLoadStatus] = Left("never polled")
             var done = false

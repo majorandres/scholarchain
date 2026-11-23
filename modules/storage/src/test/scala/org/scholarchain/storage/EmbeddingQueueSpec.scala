@@ -15,8 +15,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     val c = o.counts
     assertEquals(
       c.units,
-      c.written + c.skipped + c.rejected + c.notReached,
-      "every unit ends in exactly one of written, skipped, rejected, not reached"
+      c.written + c.skipped + c.rejected + c.failedUnits + c.notReached,
+      "every unit ends in exactly one of written, skipped, rejected, failed, not reached"
     )
     o.perIndex.values.foreach(p => assert(p.accounted, p.line))
   }
@@ -217,7 +217,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     val first = fx.run(broken, units)
     accounted(first)
     assertEquals(first.counts.written, 2L)
-    assertEquals(first.counts.rejected, 2L)
+    assertEquals(first.counts.failedUnits, 2L)
+    assertEquals(first.counts.rejected, 0L)
     assertEquals(first.counts.failures, 1L)
     assert(!first.ok)
     assertEquals(stored(fx, "R3"), None)
@@ -301,7 +302,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     accounted(o)
     assertEquals(port.calls, 2)
     assertEquals(o.counts.failures, 2L)
-    assertEquals(o.counts.rejected, 4L)
+    assertEquals(o.counts.failedUnits, 4L)
+    assertEquals(o.counts.rejected, 0L)
     assertEquals(o.counts.notReached, 4L)
     assert(
       o.stopReason.exists(_.contains("2 embedding calls failed in a row")),
@@ -357,13 +359,127 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
     accounted(o)
     assertEquals(o.counts.written, 0L)
-    assertEquals(o.counts.rejected, 2L, "the units are still accounted, with a reason")
+    assertEquals(o.counts.rejected, 0L, "a store failure is not a reject (V-H17 rule)")
+    assertEquals(o.counts.failedUnits, 2L, "the units are accounted as failed units")
     assertEquals(o.counts.failures, 1L, "one failed put call")
     assert(!o.ok)
     assertEquals(o.exitCode, 1)
-    assert(fx.rejectLines().forall(_("reason").str.contains("non-transient failure in put")))
-    assert(!fx.rejectLines().exists(_.toString.contains("Profile of")))
+    assertEquals(fx.rejectLines(), Nil, "failed units are not written to the reject file")
+    assertEquals(o.rejectedUri, None)
     assertEquals(o.chunkSet, None)
+    val b1 = fx.stages()(EmbeddingQueue.batchStage(fx.researcherIndex, 1))
+    assertEquals(b1.counts("failedUnits"), 2L)
+    assertEquals(b1.counts("rejected"), 0L)
+    assert(b1.error.exists(_.contains("vector store failed")), b1.error.toString)
+  }
+
+  test("a vector lookup failure and an embedding failure are failed units, never rejects") {
+    final class DeadGet extends fake.InMemoryVectorBackend {
+      override def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] =
+        throw new java.io.IOException("down")
+    }
+    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1, inner = new DeadGet)
+    val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
+    accounted(o)
+    assertEquals(o.counts.failedUnits, 2L)
+    assertEquals(o.counts.rejected, 0L)
+    assertEquals(fx.rejectLines(), Nil)
+
+    val fx2 = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
+    val port = fx2.newPort()
+    port.failWhen(_ => true, EmbeddingFailure.Transient(Some(503), 2, "server error"))
+    val o2 = fx2.run(port, researchers(List("R1", "R2")))
+    accounted(o2)
+    assertEquals(o2.counts.failedUnits, 2L)
+    assertEquals(o2.counts.rejected, 0L)
+    assertEquals(o2.counts.failures, 1L)
+    assertEquals(fx2.rejectLines(), Nil)
+  }
+
+  test("a data reject beside a store failure keeps both counts and only the reject is listed") {
+    final class FailingPut extends fake.InMemoryVectorBackend {
+      override def putVectors(index: String, batch: Seq[VectorRecord]): Unit =
+        throw new java.io.IOException("down")
+    }
+    val fx = new EmbedFixture(batchSize = 3, maxConcurrency = 1, inner = new FailingPut)
+    // R2 renders to nothing, so it is a data reject. R1 and R3 meet the failing store.
+    val render: EmbeddingQueue.Renderer =
+      rec => if (rec.unit.entityId == "R2") Left("no data") else defaultRender(rec)
+    val o = fx.run(fx.newPort(), researchers(List("R1", "R2", "R3")), render)
+    accounted(o)
+    assertEquals(o.counts.rejected, 1L)
+    assertEquals(o.counts.failedUnits, 2L)
+    assertEquals(fx.rejectLines().map(_("key").str), List(keyOf("R2")))
+  }
+
+  test("max concurrency 2: failures are counted in batch order, S F, F F, S S stops at the third") {
+    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 2)
+    val port = fx.newPort()
+    // batch order: R1 S, R2 F, R3 F, R4 F, R5 S, R6 S. Decided by text, not by call number,
+    // because two calls of a group race for their numbers.
+    port.respond = (_, ts) =>
+      if (ts.exists(t => List("R2", "R3", "R4").exists(id => t.contains(id))))
+        Some(Left(EmbeddingFailure.Transient(Some(503), 1, "server error")))
+      else None
+    val o = fx.run(port, researchers((1 to 6).map("R" + _)), maxConsecutiveFailures = 3)
+    accounted(o)
+    assertEquals(o.counts.failures, 3L, "R2, R3 and R4 failed in a row")
+    assert(
+      o.stopReason.exists(_.startsWith("3 embedding calls failed in a row")),
+      "the streak R2 R3 R4 reaches 3 in batch order: " + o.stopReason
+    )
+    assertEquals(o.counts.written, 1L, "R1")
+    assertEquals(o.counts.failedUnits, 3L)
+    assertEquals(o.counts.notReached, 2L, "R5 and R6 are not embedded after the stop")
+    assertEquals(o.counts.calls, 4L)
+    assertEquals(o.exitCode, 1)
+  }
+
+  test("max concurrency 2: a success in the middle of a group resets only what came before it") {
+    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 2)
+    val port = fx.newPort()
+    // batch order F S F F S F F: the longest streak is 2, so limit 3 never stops the run
+    val failing = Set("R1", "R3", "R4", "R6", "R7")
+    port.respond = (_, ts) =>
+      if (ts.exists(t => failing.exists(id => t.contains("Profile of " + id + ","))))
+        Some(Left(EmbeddingFailure.Transient(Some(503), 1, "server error")))
+      else None
+    val o = fx.run(port, researchers((1 to 7).map("R" + _)), maxConsecutiveFailures = 3)
+    accounted(o)
+    assertEquals(o.stopReason, None)
+    assertEquals(o.counts.failures, 5L)
+    assertEquals(o.counts.written, 2L)
+  }
+
+  test("a failed call that was billed adds its tokens to the cap and to unusableTokens") {
+    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 1, maxTokens = 100L)
+    val port = fx.newPort()
+    port.respond = (_, _) =>
+      Some(Left(EmbeddingFailure.Permanent(None, 1, "dimension mismatch", billedTokens = 60L)))
+    val o = fx.run(port, researchers(List("R1", "R2", "R3", "R4")), maxConsecutiveFailures = 10)
+    accounted(o)
+    assertEquals(o.counts.unusableTokens, 120L, "two calls, 60 billed each, then the cap holds")
+    assertEquals(o.counts.tokens, 0L)
+    assertEquals(o.counts.calls, 2L)
+    assert(o.stopReason.exists(_.startsWith("token cap reached")), o.stopReason.toString)
+    assertEquals(o.counts.notReached, 2L)
+    assertEquals(fx.stages()(EmbeddingQueue.RunStage).counts("unusableTokens"), 120L)
+  }
+
+  test("a TokenCapReached refusal is a token-cap stop: not a call, not a failure") {
+    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 1)
+    val port = fx.newPort()
+    port.respond =
+      (n, _) => if (n >= 2) Some(Left(EmbeddingFailure.TokenCapReached(500L, 400L))) else None
+    val o = fx.run(port, researchers(List("R1", "R2", "R3")), maxConsecutiveFailures = 1)
+    accounted(o)
+    assertEquals(o.counts.failures, 0L, "a refusal is not a failed call")
+    assertEquals(o.counts.failedUnits, 0L)
+    assertEquals(o.counts.calls, 1L, "the refused call was never sent")
+    assertEquals(o.counts.written, 1L)
+    assertEquals(o.counts.notReached, 2L)
+    assertEquals(o.stopReason, Some("token cap reached: 500 of 400 billed tokens"))
+    assertEquals(o.exitCode, 1)
   }
 
   test("consecutive put failures stop the run before every batch is embedded") {
@@ -377,7 +493,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     accounted(o)
     assertEquals(port.calls, 2, "4 batches, the run stopped after 2 failed puts")
     assertEquals(o.counts.failures, 2L)
-    assertEquals(o.counts.rejected, 4L)
+    assertEquals(o.counts.failedUnits, 4L)
+    assertEquals(o.counts.rejected, 0L)
     assertEquals(o.counts.notReached, 4L)
     assertEquals(o.counts.calls, 2L)
     assert(o.stopReason.exists(_.contains("2 operations failed in a row")), o.stopReason.toString)
@@ -526,7 +643,13 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     assertEquals(o.counts.failures, 1L)
     assertEquals(o.counts.written, 0L)
     assertEquals(o.counts.tokens, 10L, "billed tokens count even for an unusable answer")
-    assert(fx.rejectLines().head("reason").str.contains("vector count differs"))
+    assertEquals(o.counts.failedUnits, 2L)
+    assertEquals(fx.rejectLines(), Nil)
+    assert(
+      fx.stages()(EmbeddingQueue.batchStage(fx.researcherIndex, 1))
+        .error
+        .exists(_.contains("vector count differs"))
+    )
 
     val fx2 = new EmbedFixture(batchSize = 2)
     val port2 = fx2.newPort()
@@ -535,7 +658,13 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     )
     val o2 = fx2.run(port2, researchers(List("R1", "R2")))
     assertEquals(o2.counts.written, 0L)
-    assert(fx2.rejectLines().head("reason").str.contains("model version differs"))
+    assertEquals(fx2.rejectLines(), Nil)
+    assert(
+      fx2
+        .stages()(EmbeddingQueue.batchStage(fx2.researcherIndex, 1))
+        .error
+        .exists(_.contains("model version differs"))
+    )
   }
 
   test("a port that throws is a permanent failure and its message is not recorded") {
@@ -571,14 +700,15 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     assertEquals(b2.status, RunStatus.Failed)
     assertEquals(b2.counts("retries"), 4L)
     assertEquals(b2.counts("failures"), 1L)
-    assertEquals(b2.counts("rejected"), 2L)
+    assertEquals(b2.counts("failedUnits"), 2L)
+    assertEquals(b2.counts("rejected"), 0L)
     assertEquals(
       b2.error,
       Some("transient embedding failure, http 503, 5 attempt(s): server error")
     )
     assertEquals(st("embed#run").counts("retries"), 6L)
     assertEquals(o.counts.retries, 6L)
-    assert(fx.rejectLines().exists(_("reason").str.startsWith("embedding failed: transient")))
+    assertEquals(fx.rejectLines(), Nil, "an embedding failure is not a reject (V-H17)")
   }
 
   test("no text and no vector key appears in a log line, a ledger value or a problem") {

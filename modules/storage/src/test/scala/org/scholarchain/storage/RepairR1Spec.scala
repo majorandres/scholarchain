@@ -85,6 +85,16 @@ class RepairR1Spec extends munit.FunSuite {
       onFinish(inner, runId, stage)
       inner.finish(runId, stage, status, counts, error, attributes)
     }
+    def annotate(runId: String, stage: String, attributes: Map[String, String]): FinishResult =
+      inner.annotate(runId, stage, attributes)
+    def restate(
+        runId: String,
+        stage: String,
+        expected: RunStatus,
+        status: RunStatus,
+        counts: Map[String, Long],
+        error: Option[String]
+    ): FinishResult = inner.restate(runId, stage, expected, status, counts, error)
     def get(runId: String, stage: String): Option[LedgerRecord] = inner.get(runId, stage)
     def stages(runId: String, limit: Int): List[LedgerRecord] = inner.stages(runId, limit)
   }

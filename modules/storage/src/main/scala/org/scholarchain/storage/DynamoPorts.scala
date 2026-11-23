@@ -145,6 +145,28 @@ trait RunLedger {
       attributes: Map[String, String] = Map.empty
   ): FinishResult
 
+  /** Adds attributes to a RUNNING record, under the condition `status = RUNNING`, and changes
+    * nothing else. It is how the Neptune load ID is recorded the moment the job starts (G15), so a
+    * stage that is stopped half way still names its job. A record that is not RUNNING is
+    * [[FinishResult.IllegalTransition]].
+    */
+  def annotate(runId: String, stage: String, attributes: Map[String, String]): FinishResult
+
+  /** Moves a record from the TERMINAL status `expected` to the terminal status `status`, under the
+    * condition `status = expected`, with the new counts and error. It is for records that follow
+    * the latest of several attempts, such as the EntityLinkCache guard (G15): never for a stage.
+    * `error = None` clears the error. [[FinishResult.IllegalTransition]] when the record is absent
+    * or its status is not `expected`.
+    */
+  def restate(
+      runId: String,
+      stage: String,
+      expected: RunStatus,
+      status: RunStatus,
+      counts: Map[String, Long],
+      error: Option[String]
+  ): FinishResult
+
   def get(runId: String, stage: String): Option[LedgerRecord]
 
   /** Every stage of one run, in stage order. */
@@ -181,7 +203,7 @@ object RunLedgerItems {
     item.collect {
       case (k, Attr.N(v)) if k.startsWith(CountPrefix) => k.drop(CountPrefix.length) -> v
     },
-    Items.str(item, "error")
+    Items.str(item, "error").filter(_.nonEmpty)
   )
 
   def requireNames(names: Iterable[String]): Unit =
@@ -234,6 +256,50 @@ final class TableRunLedger(table: ItemTable, clock: () => Instant) extends RunLe
       attributes.map { case (k, v) => (RunLedgerItems.AttrPrefix + k) -> (Attr.S(v): Attr) }
     val key = Key(runId, stage)
     table.update(key, set, Map("status" -> Attr.S(RunStatus.Running.wire))) match {
+      case UpdateOutcome.Updated =>
+        FinishResult.Finished(RunLedgerItems.fromItem(table.get(key).getOrElse(Map.empty)))
+      case UpdateOutcome.ConditionFailed(current) =>
+        FinishResult.IllegalTransition(current.map(RunLedgerItems.fromItem))
+    }
+  }
+
+  def annotate(runId: String, stage: String, attributes: Map[String, String]): FinishResult = {
+    RunLedgerItems.requireNames(attributes.keys)
+    if (attributes.isEmpty) throw new MalformedItem("annotate needs at least one attribute")
+    val set: Item = attributes.map { case (k, v) =>
+      (RunLedgerItems.AttrPrefix + k) -> (Attr.S(v): Attr)
+    }
+    updateWhen(runId, stage, RunStatus.Running, set)
+  }
+
+  def restate(
+      runId: String,
+      stage: String,
+      expected: RunStatus,
+      status: RunStatus,
+      counts: Map[String, Long],
+      error: Option[String]
+  ): FinishResult = {
+    if (!expected.isTerminal || !status.isTerminal)
+      throw new MalformedItem("restate moves a terminal status to a terminal status")
+    RunLedgerItems.requireNames(counts.keys)
+    // an empty error text means "no error": fromItem reads it back as None
+    val set: Item = Map[String, Attr](
+      "status" -> Attr.S(status.wire),
+      "finished_at" -> Attr.S(clock().toString),
+      "error" -> Attr.S(error.getOrElse(""))
+    ) ++ counts.map { case (k, v) => (RunLedgerItems.CountPrefix + k) -> (Attr.N(v): Attr) }
+    updateWhen(runId, stage, expected, set)
+  }
+
+  private def updateWhen(
+      runId: String,
+      stage: String,
+      expected: RunStatus,
+      set: Item
+  ): FinishResult = {
+    val key = Key(runId, stage)
+    table.update(key, set, Map("status" -> Attr.S(expected.wire))) match {
       case UpdateOutcome.Updated =>
         FinishResult.Finished(RunLedgerItems.fromItem(table.get(key).getOrElse(Map.empty)))
       case UpdateOutcome.ConditionFailed(current) =>
@@ -374,15 +440,31 @@ object EntityLinkCacheGuard {
         else GuardDecision.Refused(owner)
     }
 
+  /** The record follows the LATEST load (G15): a first load moves it from RUNNING, a reload moves
+    * it from whatever the earlier load left (SUCCEEDED or FAILED) to the new result. The
+    * `er_run_id` is never changed, only the status, the counts and the error.
+    */
+  private def settle(
+      ledger: RunLedger,
+      ledgerRunId: String,
+      status: RunStatus,
+      counts: Map[String, Long],
+      error: Option[String]
+  ): FinishResult =
+    ledger.finish(ledgerRunId, Stage, status, counts, error) match {
+      case FinishResult.IllegalTransition(Some(current)) if current.status.isTerminal =>
+        ledger.restate(ledgerRunId, Stage, current.status, status, counts, error)
+      case other => other
+    }
+
   def complete(
       ledger: RunLedger,
       counts: Map[String, Long],
       ledgerRunId: String = LedgerRunId
-  ): FinishResult =
-    ledger.finish(ledgerRunId, Stage, RunStatus.Succeeded, counts, None)
+  ): FinishResult = settle(ledger, ledgerRunId, RunStatus.Succeeded, counts, None)
 
   def fail(ledger: RunLedger, error: String, ledgerRunId: String = LedgerRunId): FinishResult =
-    ledger.finish(ledgerRunId, Stage, RunStatus.Failed, Map.empty, Some(error))
+    settle(ledger, ledgerRunId, RunStatus.Failed, Map.empty, Some(error))
 }
 
 // ---------------------------------------------------------------------------------------------

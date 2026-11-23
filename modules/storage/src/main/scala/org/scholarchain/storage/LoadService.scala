@@ -49,7 +49,11 @@ object LoadStages {
   * (`embedding-load-manifest.json`), and `reload`, which redoes the stages of a set whose latest
   * attempt FAILED (every write is idempotent).
   */
-final case class ChunkLoadOptions(manifest: String, reload: Boolean)
+final case class ChunkLoadOptions(
+    manifest: String,
+    reload: Boolean,
+    confirmNoNeptuneJob: Boolean = false
+)
 
 final case class LoadOptions(
     manifest: String,
@@ -57,7 +61,8 @@ final case class LoadOptions(
     reload: Boolean,
     er: Option[String],
     sample: Int,
-    seed: Option[Long]
+    seed: Option[Long],
+    confirmNoNeptuneJob: Boolean = false
 )
 
 /** How one stage ended. `Skipped` means the RunLedger already has it SUCCEEDED and nothing was
@@ -380,7 +385,7 @@ final class LoadService(
     val runBase = LoadStages.chunks(m.set, "run")
 
     def job(base: String, kind: GraphLoadKind, dir: String, entries: List[ManifestEntry]) =
-      resolve(m.runId, base, opts.reload) match {
+      resolveJob(m.runId, base, opts.reload, runner, opts.confirmNoNeptuneJob) match {
         case SkipStage =>
           StageResult(
             base,
@@ -603,6 +608,27 @@ final class LoadService(
           )
       }
     } catch { case e: LedgerPageFull => RefuseStage(e.getMessage) }
+
+  /** [[resolve]] for a Neptune load job. A `--reload` over a latest attempt (RUNNING or FAILED)
+    * whose Neptune job has not finished, or cannot be checked, is refused (G15), so no second job
+    * queues behind it. `confirm` is the human's `--confirm-no-neptune-job`, which lifts only the
+    * refusal of a RUNNING attempt that has no load ID.
+    */
+  private def resolveJob(
+      runId: String,
+      base: String,
+      reload: Boolean,
+      runner: NeptuneLoadRunner,
+      confirm: Boolean
+  ): Plan = {
+    val plan = resolve(runId, base, reload)
+    plan match {
+      case RunStage(_) if reload =>
+        val latest = existing(runId, base).sortBy(r => attemptNumber(base, r.stage)).lastOption
+        latest.flatMap(runner.reloadBlock(_, confirm)).map(RefuseStage(_)).getOrElse(plan)
+      case _ => plan
+    }
+  }
 
   /** Creates the ledger stage, runs `body`, records the end. An exception becomes a FAILED stage.
     * The stage goes on only when this process started it ([[LedgerStart.refusal]]), and a finish
@@ -833,6 +859,12 @@ final class LoadService(
       } finally in.close()
     }
 
+  /** A guard record that could not follow the load is printed, never dropped (G15). */
+  private def guardProblem(r: FinishResult): Unit =
+    LedgerStart
+      .finishProblem(r, EntityLinkCacheGuard.LedgerRunId + "/" + EntityLinkCacheGuard.Stage)
+      .foreach(p => out("WARNING the EntityLinkCache guard was not updated: " + p))
+
   private def entityLinks(
       m: LoadManifest,
       root: String,
@@ -916,7 +948,7 @@ final class LoadService(
               "rejectsOmitted" -> omitted
             )
             if (rejected == 0) {
-              EntityLinkCacheGuard.complete(ledger, counts)
+              guardProblem(EntityLinkCacheGuard.complete(ledger, counts))
               (counts, None)
             } else {
               // Any reject fails the stage. The reject file is create-only (If-None-Match: *),
@@ -950,7 +982,7 @@ final class LoadService(
                       ": " + e.getMessage
                 }
               val message = s"$rejected assignment(s) rejected. $fileNote"
-              EntityLinkCacheGuard.fail(ledger, message.take(1000))
+              guardProblem(EntityLinkCacheGuard.fail(ledger, message.take(1000)))
               (counts, Some(message))
             }
         }
@@ -971,7 +1003,7 @@ final class LoadService(
     val out = ListBuffer.empty[StageResult]
 
     def job(base: String, kind: GraphLoadKind, dir: String): StageResult =
-      resolve(m.runId, base, opts.reload) match {
+      resolveJob(m.runId, base, opts.reload, runner, opts.confirmNoNeptuneJob) match {
         case SkipStage =>
           StageResult(
             base,

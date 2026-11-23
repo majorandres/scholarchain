@@ -24,7 +24,9 @@ import scala.util.control.NonFatal
   * }}}
   *
   * `plan` validates the manifest (schemaVersion, then the rows, bytes and sha256 of every file) and
-  * prints what each store would get. It writes nothing, and it does not open any store.
+  * prints what each store would get. It writes nothing, and it does not open any store. On a local
+  * manifest it needs no `SCHOLARCHAIN_*` variable (G11); on an `s3://` manifest it needs the full
+  * environment, as `load` does.
   *
   * `load` runs, in this order: (1) S3 evidence objects, (2) ArtifactRegistry and EntityLinkCache,
   * (3) Neptune vertices then edges, (4) verification, (5) the RunLedger record. A second load of
@@ -53,6 +55,7 @@ object LoadMain {
     "SCHOLARCHAIN_VECTOR_BUCKET" -> "fake-vectors",
     "SCHOLARCHAIN_TABLE_PREFIX" -> "fake",
     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "fake.neptune.invalid",
+    // fixed on purpose: a placeholder that names no real account (000000000000), like the rest
     "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/fake-load-role",
     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "fake-synthesis-model",
     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "fake/anthropic",
@@ -75,7 +78,7 @@ object LoadMain {
 
   private def parse(args: List[String]): (String, Map[String, String], Set[String]) = {
     val valued = Set("--manifest", "--stores", "--fake", "--er", "--sample", "--seed")
-    val flags = Set("--reload")
+    val flags = Set("--reload", "--confirm-no-neptune-job")
     args match {
       case Nil         => throw new Usage("missing command: plan or load")
       case cmd :: rest =>
@@ -119,7 +122,12 @@ object LoadMain {
       ) throw new Usage("plan-chunks takes only --manifest and --fake")
       if (cmd == "load-chunks" && opts.keys.exists(k => k != "--manifest" && k != "--fake"))
         throw new Usage("load-chunks takes only --manifest, --fake and --reload")
-      val cfg = adjust(configFor(environment, fakeDir.isDefined))
+      // G11: `plan` on a local manifest reads files only and opens no store, so it needs no
+      // SCHOLARCHAIN_* variable: the placeholders of --fake fill what the environment lacks, and a
+      // variable that is set still wins. An s3:// manifest opens the AWS object store, so it keeps
+      // the full environment (and fails closed without it).
+      val planLocal = cmd == "plan" && !manifest.startsWith("s3://")
+      val cfg = adjust(configFor(environment, fakeDir.isDefined || planLocal))
       cmd match {
         case "plan-chunks" =>
           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(planEnv(cfg, manifest))
@@ -127,7 +135,13 @@ object LoadMain {
         case "load-chunks" =>
           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
           new LoadService(env, out)
-            .loadChunks(ChunkLoadOptions(manifest, flags.contains("--reload")))
+            .loadChunks(
+              ChunkLoadOptions(
+                manifest,
+                flags.contains("--reload"),
+                flags.contains("--confirm-no-neptune-job")
+              )
+            )
             .exitCode
         case "plan" =>
           // plan reads files only. A throw-away environment over an empty in-memory object store
@@ -154,7 +168,8 @@ object LoadMain {
                 flags.contains("--reload"),
                 opts.get("--er"),
                 sample,
-                opts.get("--seed").map(_.toLong)
+                opts.get("--seed").map(_.toLong),
+                flags.contains("--confirm-no-neptune-job")
               )
             )
             .exitCode
@@ -164,13 +179,13 @@ object LoadMain {
         out("error: " + u.getMessage)
         out("usage: LoadMain plan --manifest <uri|path> [--er <dir>]")
         out(
-          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload] [--er <dir>] [--sample <n>] [--seed <n>]"
+          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload [--confirm-no-neptune-job]] [--er <dir>] [--sample <n>] [--seed <n>]"
         )
         out(
           "       LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
         )
         out(
-          "       LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload]"
+          "       LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload [--confirm-no-neptune-job]]"
         )
         2
       case e: MalformedItem =>

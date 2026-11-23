@@ -47,6 +47,12 @@ sealed trait EmbeddingFailure {
   def reason: String
   def isTransient: Boolean
 
+  /** Tokens the provider billed for this failed call (a 2xx answer the port could not use, such as
+    * a wrong dimension). 0 when nothing was billed. The queue adds it to the token cap and to
+    * `EmbedCounts.unusableTokens`.
+    */
+  def billedTokens: Long
+
   /** One safe line for the RunLedger and the reject file: kind, status, attempts, reason. */
   def describe: String =
     (if (isTransient) "transient" else "permanent") + " embedding failure" +
@@ -55,14 +61,35 @@ sealed trait EmbeddingFailure {
 }
 
 object EmbeddingFailure {
-  final case class Transient(httpStatus: Option[Int], attempts: Int, reason: String)
-      extends EmbeddingFailure {
+  final case class Transient(
+      httpStatus: Option[Int],
+      attempts: Int,
+      reason: String,
+      billedTokens: Long = 0L
+  ) extends EmbeddingFailure {
     def isTransient: Boolean = true
   }
 
-  final case class Permanent(httpStatus: Option[Int], attempts: Int, reason: String)
-      extends EmbeddingFailure {
+  final case class Permanent(
+      httpStatus: Option[Int],
+      attempts: Int,
+      reason: String,
+      billedTokens: Long = 0L
+  ) extends EmbeddingFailure {
     def isTransient: Boolean = false
+  }
+
+  /** The port refused to send the call because the token cap is reached (`billed` of `cap`). No
+    * request was sent, so it is not a call and not a failure: the queue records a token-cap stop
+    * and counts the batch's units as not reached. `billed` is the tokens billed so far by the port,
+    * unusable answers included; the queue does not add it again.
+    */
+  final case class TokenCapReached(billed: Long, cap: Long) extends EmbeddingFailure {
+    def httpStatus: Option[Int] = None
+    def attempts: Int = 1
+    def reason: String = "token cap reached: " + billed + " of " + cap + " billed tokens"
+    def isTransient: Boolean = false
+    def billedTokens: Long = 0L
   }
 }
 

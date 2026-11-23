@@ -36,7 +36,11 @@ the real export yet), plus the index of the EntityLinkCache table file.
 
 - `plan` checks `schemaVersion == 2`, that only CSV and JSONL files under `export/` are listed, then streams every
   file and compares its rows, bytes and sha256 with the manifest. It prints per store what would be written and
-  writes nothing (it opens no store). Exit 2 on any problem.
+  writes nothing (it opens no store). Exit 2 on any problem. On a LOCAL manifest it needs no `SCHOLARCHAIN_*`
+  variable at all (G11, phase 13): the `--fake` placeholders fill what the environment lacks, and a variable
+  that is set still wins (a malformed one is refused). On an `s3://` manifest it needs the full environment, as
+  `load` does, because it opens the AWS object store. `plan-chunks` and `load` always need the environment (or
+  `--fake`).
 - `load` runs, in this order, stopping at the first failed stage: (1) S3 evidence objects, (2) ArtifactRegistry,
   then EntityLinkCache, (3) Neptune vertices, then edges, (4) verification, (5) a `load#run` ledger record. A
   second load of the same run skips every stage whose ledger record is SUCCEEDED and writes nothing. A stage whose
@@ -61,9 +65,24 @@ Repair 01 (wave R1) rules of the loader:
   ledger is read with one page of `storage.load.ledgerPageSize`; more records than that refuses the stage.
 - A manifest with `allInvariantsHold` not `true`, or a non-zero `invariantFailures` value, is refused by `plan` and
   `load`. Before each `StartLoaderJob` the files under the prefix must equal the manifest's files by name and size.
-- The ledger stage is created before `StartLoaderJob` and carries the loader run ID (`loadMainId`); the Neptune load
-  ID is added when the stage ends. A start that finds another loader's record refuses the stage, a finish that does
-  not move a RUNNING record fails it.
+- The ledger stage is created before `StartLoaderJob` and carries the loader run ID (`loadMainId`). The Neptune load
+  ID is added to the RUNNING record the moment `StartLoaderJob` returns (`RunLedger.annotate`, a conditional update
+  on `status = RUNNING`; G15), so a stage that is cut off still names its job. If the ID cannot be recorded, the job
+  is not awaited and the stage message carries the ID. A start that finds another loader's record refuses the stage,
+  a finish that does not move a RUNNING record fails it.
+- `--reload` is refused for a Neptune job stage while the latest attempt (RUNNING or FAILED) has a recorded
+  Neptune load ID whose job is queued or in progress, or cannot be asked (G15, fail closed). A bounded wait or a
+  failed status call closes the stage FAILED while the job may live on, so FAILED is checked too. A job that
+  Neptune reports finished does not block. A RUNNING attempt with no load ID (cut off before the ID was recorded)
+  cannot be checked, so it is refused as well. That is a human decision: check the Neptune loader status (for
+  example `aws neptunedata list-loader-jobs --profile scholarchain-ro`), and when no job is queued or in
+  progress run again with `--reload --confirm-no-neptune-job` (also on `load-chunks`). The flag lifts only the
+  no-load-ID refusal, never one for a recorded load ID. No record is deleted. The
+  `LOAD_*` status strings Neptune returns are as the author knows them (unverified here).
+- The ER guard record (`table#EntityLinkCache` / `er-run`) follows the LATEST load: a first load moves it from
+  RUNNING, a reload moves it from SUCCEEDED or FAILED to the new result (`RunLedger.restate`, conditional on the
+  status that was read; the old error is cleared). `er_run_id` never changes. A guard that cannot be updated is
+  printed as a WARNING, never dropped.
 - Rejected entity links: at most `storage.load.rejectListCap` lines, then `{"truncated":true,"omitted":N}`, in
   `<reports prefix>run=<id>/rejected-entity-links-<stage>.jsonl` (create-only, never read first). Any reject fails
   the stage and the ER guard. Chunks of `storage.load.entityLinkChunkSize`; verification sample
@@ -197,9 +216,15 @@ trait EmbeddingPort {
 final case class EmbeddingResult(vectors: IndexedSeq[IndexedSeq[Float]], modelVersion: String,
                                  tokens: Long, attempts: Int)
 sealed trait EmbeddingFailure { httpStatus: Option[Int]; attempts: Int; reason: String; isTransient: Boolean }
-EmbeddingFailure.Transient(httpStatus, attempts, reason)   // 429, 5xx, timeout, I/O after the port's retries
-EmbeddingFailure.Permanent(httpStatus, attempts, reason)   // other 4xx, count or dimension mismatch
+EmbeddingFailure.Transient(httpStatus, attempts, reason, billedTokens = 0)   // 429, 5xx, timeout, I/O after the port's retries
+EmbeddingFailure.Permanent(httpStatus, attempts, reason, billedTokens = 0)   // other 4xx, count or dimension mismatch
+EmbeddingFailure.TokenCapReached(billed, cap)   // the port refused to send: a token-cap stop, not a call, not a failure
 ```
+
+`billedTokens` is what the provider billed for a failed call (a 2xx answer the port could not use). The queue adds
+it to the token cap and to `EmbedCounts.unusableTokens` (ledger count `unusableTokens`; `tokens + unusableTokens` is
+the total billed). `TokenCapReached` makes the queue record the stop reason `token cap reached: <billed> of <cap>
+billed tokens`, count the batch's units `notReached`, and take the refused call back out of `calls` (V-H17).
 
 Vectors are in input order. `modelVersion` is the one-string version (`voyage-4-lite@1024:float:v1`); the queue
 refuses vectors whose version is not `embedding.modelVersion`. `tokens` is Voyage's `usage.total_tokens`.
@@ -263,21 +288,28 @@ already in flight finish, so the tokens can pass the cap by at most one call per
 stops embedding after `maxConsecutiveFailures` failures in a row (a wrong key would fail every batch). A failure
 is a failed embedding call, or a vector lookup, text write or vector put that still failed after its retries.
 The value is the configuration key `embedding.maxConsecutiveFailures` (default 3 in core); `EmbedOptions` has no
-default, so the caller (rag's `EmbedMain`) passes it. A storage failure is not a `RejectedVector`:
-`VectorPutResult.failed` lists the keys whose lookup or put failed, `getMetadata` throws, and the queue counts
-each in `failures`, so the run is not ok and exits 1. A `RejectedVector` stays for data problems only (an invalid
-vector, a reused key, a duplicate key). After a stop the remaining batches are still read, skipped and
-rejected as usual, and their units that needed embedding are counted `notReached`.
+default, so the caller (rag's `EmbedMain`) passes it. The failures are applied to the in-a-row count in BATCH
+ORDER, in `commit` (the lookup, then the embedding call, then the store writes), so with
+`embedding.maxConcurrency = 2` a success in a later batch cannot erase an earlier failure, and a failure of a later
+batch cannot be erased by an earlier success (V-H17). After a stop the remaining batches are still read, skipped
+and their units that needed embedding are counted `notReached`.
 
-Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected` or `notReached`
-(`units == written + skipped + rejected + notReached`, checked at the end of the run). `EmbedCounts` also has
-`rendered, embedded, tokens, retries, failures, textsWritten, textsSkipped`. A malformed line counts as one unit,
-rejected, under the pseudo-index `(malformed)`.
+The one rule for rejects and failures (V-H17). A REJECT is a data problem with the unit: a bad line, a refused
+render, an invalid vector, a reused key, a duplicate key, a text conflict. It is counted in `rejected` and listed in
+the reject file. A FAILURE is a problem of a service or a store: an embedding call, a vector lookup, a text write or
+a vector put that still failed after its retries. The operation is counted in `failures` (one per operation), the
+units it hit in `failedUnits`, and the reason is in the ledger error text. A failed unit is never `rejected` and is
+never in the reject file, so the run is not ok and exits 1. A rerun embeds it, because nothing of it was stored.
+
+Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected`, `failedUnits` or `notReached`
+(`units == written + skipped + rejected + failedUnits + notReached`, checked at the end of the run). `EmbedCounts`
+also has `rendered, embedded, tokens, unusableTokens, retries, failures, textsWritten, textsSkipped, calls`. A
+malformed line counts as one unit, rejected, under the pseudo-index `(malformed)`.
 
 RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<batchNo>` (5 digits, for example
 `embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
-tokens, retries, failures, textsWritten, textsSkipped, calls` (`calls` is the embedding, that is Voyage, call count
-of the batch or run), attributes `index, batchNo, embeddingModel,
+tokens, retries, failures, textsWritten, textsSkipped, calls, failedUnits, unusableTokens` (`calls` is the
+embedding, that is Voyage, call count of the batch or run), attributes `index, batchNo, embeddingModel,
 templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
 (unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
 is `embed#run` with the same counts plus `batches` (input batches of up to `embedding.batchSize` units of one
