@@ -40,6 +40,9 @@ resource "aws_emr_cluster" "this" {
   log_uri                = "s3://${var.log_bucket_name}/${var.log_prefix}/"
   configurations_json    = var.configurations_json
 
+  # AmazonEMRServicePolicy_v2 requires this request tag on the ENIs and instances EMR creates, and EMR copies it from the cluster's tags (decision K11).
+  tags = { "for-use-with-amazon-emr-managed-policies" = "true" }
+
   # Stay up between steps so a state machine can submit them, but stop paying when idle.
   keep_job_flow_alive_when_no_steps = true
   termination_protection            = false
