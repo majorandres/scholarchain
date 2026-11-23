@@ -7,8 +7,9 @@ package org.scholarchain.services
   * A code is a request or service failure. An abstention of the workflow (ambiguous researcher, no
   * valid plan, insufficient evidence, ...) is an answer and never an error (P4).
   *
-  * `METHOD_NOT_ALLOWED` (405) and `INVALID_REQUEST` (400, a well-formed JSON body or parameter of
-  * the wrong shape) are additions to the examples of S7, which says the enum is open for them.
+  * `METHOD_NOT_ALLOWED` (405), `INVALID_REQUEST` (400, a well-formed JSON body or parameter of the
+  * wrong shape) and `REQUEST_TIMEOUT` (408, retryable: the read deadline expired just after a
+  * complete body) are additions to the examples of S7, which says the enum is open for them.
   */
 sealed abstract class ErrorCode(val wire: String, val status: Int, val retryable: Boolean)
 
@@ -18,6 +19,7 @@ object ErrorCode {
   case object Unauthenticated extends ErrorCode("UNAUTHENTICATED", 401, false)
   case object NotFound extends ErrorCode("NOT_FOUND", 404, false)
   case object MethodNotAllowed extends ErrorCode("METHOD_NOT_ALLOWED", 405, false)
+  case object RequestTimeout extends ErrorCode("REQUEST_TIMEOUT", 408, true)
   case object IdempotencyKeyReused extends ErrorCode("IDEMPOTENCY_KEY_REUSED", 409, false)
   case object PayloadTooLarge extends ErrorCode("PAYLOAD_TOO_LARGE", 413, false)
   case object UnsupportedConstraint extends ErrorCode("UNSUPPORTED_CONSTRAINT", 422, false)
@@ -33,6 +35,7 @@ object ErrorCode {
     Unauthenticated,
     NotFound,
     MethodNotAllowed,
+    RequestTimeout,
     IdempotencyKeyReused,
     PayloadTooLarge,
     UnsupportedConstraint,

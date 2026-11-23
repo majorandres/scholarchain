@@ -9,6 +9,7 @@ import org.scholarchain.core.{
   JobState,
   QueryConstraints,
   RagAuditRecord,
+  RetrievalMode,
   ScholarChainConfig,
   StableIds
 }
@@ -46,7 +47,8 @@ final case class QueryInput(
     question: String,
     mode: QueryMode,
     constraints: QueryConstraints,
-    bodyHash: String
+    bodyHash: String,
+    retrievalMode: RetrievalMode = RetrievalMode.Default
 )
 
 object QueryInput {
@@ -54,7 +56,7 @@ object QueryInput {
   /** The deepest JSON nesting a body may have. A valid body has three levels. */
   val MaxJsonDepth: Int = 16
 
-  private val TopLevel = Set("question", "mode", "constraints")
+  private val TopLevel = Set("question", "mode", "constraints", "retrievalMode")
 
   private def utf8(bytes: Array[Byte]): Option[String] =
     try
@@ -119,6 +121,10 @@ object QueryInput {
         QueryMode.parse(m).getOrElse(bad(ErrorCode.InvalidRequest, "mode must be sync or async"))
       case _ => bad(ErrorCode.InvalidRequest, "mode must be sync or async")
     }
+    val retrievalMode = RetrievalMode.fromJson(obj.value.get("retrievalMode")) match {
+      case Right(m) => m
+      case Left(_)  => bad(ErrorCode.InvalidRequest, RetrievalMode.Violation)
+    }
     val unknown = obj.value.keys.toList.filterNot(TopLevel.contains).sorted
     if (unknown.nonEmpty)
       bad(
@@ -139,7 +145,7 @@ object QueryInput {
         ErrorCode.UnsupportedConstraint,
         "question is longer than " + cfg.rag.runtime.maxQuestionChars + " characters"
       )
-    QueryInput(question, mode, constraints, Hashing.canonicalJsonHash(json))
+    QueryInput(question, mode, constraints, Hashing.canonicalJsonHash(json), retrievalMode)
   }
 }
 
@@ -491,7 +497,10 @@ final class QueryService(
             onStage = stage => {
               cur = JobRecord.running(cur, Some(stage), stamp(cur))
               persistQuiet(cur)
-            }
+            },
+            retrievalMode = in.retrievalMode,
+            requestId = Some(cur.requestId).filter(_.nonEmpty),
+            traceId = Some(cur.traceId).filter(_.nonEmpty)
           )
         )
         noteEvidence(cur, result)

@@ -215,6 +215,94 @@ class ReadTimeoutSpec extends munit.FunSuite {
     }
   }
 
+  /** The status line and headers of the reply, read until the blank line or `ms`. */
+  private def head(s: Socket, ms: Long): String = {
+    val end = System.nanoTime() + ms * 1000000L
+    val sb = new StringBuilder
+    var done = false
+    while (!done && System.nanoTime() < end && !sb.toString.contains("\r\n\r\n")) {
+      try {
+        val c = s.getInputStream.read()
+        if (c == -1) done = true else sb.append(c.toChar)
+      } catch {
+        case _: SocketTimeoutException => ()
+        case _: IOException            => done = true
+      }
+    }
+    sb.toString
+  }
+
+  test("N1 a late-expiry 408 carries the retryable REQUEST_TIMEOUT code of the error table") {
+    Harness.run(env = fast) { h =>
+      h.api.afterBodyRead = () =>
+        try Thread.sleep(3000)
+        catch { case _: InterruptedException => () }
+      val req = java.net.http.HttpRequest
+        .newBuilder(java.net.URI.create(h.base + "/v1/query"))
+        .timeout(java.time.Duration.ofSeconds(4))
+        .header("Content-Type", "application/json")
+        .POST(
+          java.net.http.HttpRequest.BodyPublishers
+            .ofString(TestKit.query(Q.DirectCoauthors, "sync"))
+        )
+        .build()
+      val r = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+      h.api.afterBodyRead = () => ()
+      assertEquals(r.statusCode(), 408)
+      val e = ujson.read(r.body())("error")
+      assertEquals(e("code").str, "REQUEST_TIMEOUT")
+      assertEquals(e("retryable").bool, true)
+      val code = ErrorCode.fromWire("REQUEST_TIMEOUT").getOrElse(fail("not in the table"))
+      assertEquals(code.status, 408)
+    }
+  }
+
+  test("N2 a chunked POST over the limit gets 413 with Connection: close before the deadline") {
+    Harness.run(env = fast) { h =>
+      val max = h.app.cfg.services.http.maxBodyBytes
+      // a chunk of 2 * max declared, max + 1 bytes sent: the 413 must not wait for the rest. (A
+      // chunk that ends exactly at max + 1 makes the JDK stream wait for the next chunk header, so
+      // that input is still closed at the deadline: RT-7.)
+      val partial =
+        "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+          "Transfer-Encoding: chunked\r\n\r\n" + Integer.toHexString(max * 2) + "\r\n" +
+          "a" * (max + 1)
+      withSockets(h, List(partial)) { socks =>
+        val t0 = System.nanoTime()
+        val reply = head(socks.head, 3000)
+        assert(reply.startsWith("HTTP/1.1 413"), "no 413, got: " + reply)
+        assert(reply.toLowerCase.contains("connection: close"), reply)
+        assert((System.nanoTime() - t0) / 1000000L < 900, "the 413 came after the deadline")
+      }
+    }
+  }
+
+  test("N2 a GET that declares a huge body gets 413 with Connection: close, nothing read") {
+    Harness.run(env = fast) { h =>
+      val text =
+        "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1000000000\r\n\r\n"
+      withSockets(h, List(text)) { socks =>
+        val reply = head(socks.head, 3000)
+        assert(reply.startsWith("HTTP/1.1 413"), "no 413, got: " + reply)
+        assert(reply.toLowerCase.contains("connection: close"), reply)
+      }
+    }
+  }
+
+  test("N2 a POST that declares an over-limit length gets 413 with Connection: close") {
+    Harness.run(env = fast) { h =>
+      val max = h.app.cfg.services.http.maxBodyBytes
+      val text =
+        "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+          "Content-Length: " + (max + 1) + "\r\n\r\n"
+      withSockets(h, List(text)) { socks =>
+        val reply = head(socks.head, 3000)
+        assert(reply.startsWith("HTTP/1.1 413"), "no 413, got: " + reply)
+        assert(reply.toLowerCase.contains("connection: close"), reply)
+      }
+    }
+  }
+
   test("RT-9 a connection closed by the read deadline is logged as closed, not as a sent 400") {
     Harness.run(env = fast) { h =>
       withSockets(h, List(stalledPost)) { socks =>

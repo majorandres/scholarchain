@@ -114,7 +114,7 @@ final class Reply(
       write(
         408,
         ErrorBody.of(
-          ErrorCode.InvalidRequest,
+          ErrorCode.RequestTimeout,
           "the request was not complete within the read timeout",
           ctx.requestId,
           ctx.traceId
@@ -419,6 +419,10 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
       // the route says, because closing an exchange with an unread body makes the JDK server read
       // and discard it, and that read has no deadline of its own (F1).
       val body = readRequestBody(ex)
+      // an over-limit body of a method that takes none is refused here, on the front thread; a
+      // POST is refused in `route`, after authentication and routing
+      if (body.overLimit && !ex.getRequestMethod.equalsIgnoreCase("POST"))
+        throw tooLarge(cfg.http.maxBodyBytes)
       route(ex, header, ctx, reply, body)
     } catch {
       case _: ReadTimedOut =>
@@ -481,12 +485,13 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
     }
   }
 
-  /** The whole request body, consumed under the read deadline. At most `maxBodyBytes` are kept (a
-    * declared length over the limit keeps none, an undeclared body keeps the limit plus one byte at
-    * most); an over-limit remainder is read and discarded, still under the deadline, so the reply
-    * never closes an exchange that holds unread bytes. The deadline is marked complete only when
-    * the body has ended. A deadline that expires at that moment, or during the read, is a
-    * [[ReadTimedOut]] (m1): the interrupt flag is cleared here, so it never reaches the handler.
+  /** The request body, consumed under the read deadline. A body within the limit is read to its end
+    * and the deadline is marked complete only then. A body that declares a length over the limit,
+    * or that has more than `maxBodyBytes` bytes, is not read further (N2): the result is
+    * `overLimit`, the deadline stays armed, and the caller replies 413 with `Connection: close` on
+    * this front thread, so the close-time drain of the unread bytes is bounded by the deadline. A
+    * deadline that expires at the end of the read, or during it, is a [[ReadTimedOut]] (m1): the
+    * interrupt flag is cleared here, so it never reaches the handler.
     */
   private def readRequestBody(ex: HttpExchange): RequestBody = {
     val max = cfg.http.maxBodyBytes
@@ -494,21 +499,17 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
     val declared =
       Option(ex.getRequestHeaders.getFirst("Content-Length")).flatMap(_.trim.toLongOption)
     val over = declared.exists(_ > max)
-    // A POST that declares a length over the limit is refused before any byte is read (413). Its
-    // reply is always written on this front thread (the refusal comes before any hand-off), so the
-    // deadline stays armed through the reply and its close, which reads the unread bytes.
-    if (over && ex.getRequestMethod.equalsIgnoreCase("POST"))
-      return RequestBody(Array.empty[Byte], true)
+    // A body that declares a length over the limit, of any method, is refused before any byte is
+    // read (413). A body that turns out to be over the limit is refused after `max + 1` bytes, and
+    // the rest is not read. Either reply is written on this front thread (the refusal comes before
+    // any hand-off), so the deadline stays armed through the reply and its close, which reads the
+    // unread bytes (N2). The deadline is deliberately not marked complete here.
+    if (over) return RequestBody(Array.empty[Byte], true)
     val result =
       try {
-        val in = ex.getRequestBody
-        val bytes = if (over) Array.empty[Byte] else in.readNBytes(max + 1)
-        val tooBig = over || bytes.length > max
-        if (tooBig) {
-          val sink = new Array[Byte](8192)
-          while (in.read(sink) >= 0) ()
-        }
-        RequestBody(if (tooBig) Array.empty[Byte] else bytes, tooBig)
+        val bytes = ex.getRequestBody.readNBytes(max + 1)
+        if (bytes.length > max) return RequestBody(Array.empty[Byte], true)
+        RequestBody(bytes, false)
       } catch {
         case _: IOException if d != null && d.expired => throw new ReadTimedOut
       }
@@ -521,7 +522,11 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
   }
 
   private def tooLarge(max: Int): ApiException =
-    new ApiException(ErrorCode.PayloadTooLarge, "the request body is larger than " + max + " bytes")
+    new ApiException(
+      ErrorCode.PayloadTooLarge,
+      "the request body is larger than " + max + " bytes",
+      List("Connection" -> "close")
+    )
 
   private def runHandler(route: Route, req: Request, reply: Reply): Unit =
     try route.handler(req, reply)

@@ -36,8 +36,15 @@ the shape of the body, so `sbt check` fails when an example and the code differ.
 ### POST /v1/query
 
 ```json
-{"question": "string", "mode": "sync" | "async", "constraints": {"window": "all", "topK": 10, "researcherIds": [], "operations": []}}
+{"question": "string", "mode": "sync" | "async", "retrievalMode": "fused" | "graph" | "vector", "constraints": {"window": "all", "topK": 10, "researcherIds": [], "operations": []}}
 ```
+
+- `retrievalMode` is optional and defaults to `fused`. It is a top-level field, not a constraint.
+  `graph` and `vector` run one retrieval path only (for experiments). Any other value, or a value
+  that is not a string, is `400 INVALID_REQUEST` and the response never repeats it. The mode is
+  part of the idempotency body hash, so the same `Idempotency-Key` with another mode is `409
+  IDEMPOTENCY_KEY_REUSED`. The mode, and the request and trace IDs of the HTTP request, are
+  recorded in the audit record (`rag-audit@1`).
 
 - `question` is a non-empty string of at most `rag.runtime.maxQuestionChars`. `mode` is required
   and is exactly `sync` or `async`. `constraints` is optional and may hold only `window` (a
@@ -46,7 +53,8 @@ the shape of the body, so `sbt check` fails when an example and the code differ.
   and `operations` (a list of `QueryOperation` names). Constraints are applied by `rag` after
   planning, never in a prompt.
 - Validation order: body size (413, checked while reading, never buffering more than the limit,
-  and refused before any byte is read when `Content-Length` is over it), UTF-8 and JSON (400
+  and refused before any byte is read when `Content-Length` is over it, or after `max + 1` bytes
+  when no length is declared, with `Connection: close`), UTF-8 and JSON (400
   `INVALID_JSON`), the shape of the body (400 `INVALID_REQUEST`), then unknown top-level fields,
   constraints and the question length (422 `UNSUPPORTED_CONSTRAINT`, naming the field).
 - **A query is a job from the start (P5).** `sync` waits up to `services.query.syncTimeoutMs` and
@@ -130,6 +138,7 @@ environment value. `/readyz` is a status report, not an error: its 503 body is
 | `UNAUTHENTICATED` | 401 | false |
 | `NOT_FOUND` | 404 | false |
 | `METHOD_NOT_ALLOWED` | 405 | false |
+| `REQUEST_TIMEOUT` | 408 | true |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | false |
 | `PAYLOAD_TOO_LARGE` | 413 | false |
 | `UNSUPPORTED_CONSTRAINT` | 422 | false |
@@ -141,7 +150,8 @@ environment value. `/readyz` is a status report, not an error: its 503 body is
 <!-- status-table:end -->
 
 This table is generated from the code's mapping (`ErrorCode.table`) and checked against it by
-`ReadmeSpec`. `INVALID_REQUEST` and `METHOD_NOT_ALLOWED` are additions to the examples of S7.
+`ReadmeSpec`. `INVALID_REQUEST`, `METHOD_NOT_ALLOWED` and `REQUEST_TIMEOUT` are additions to the
+examples of S7.
 
 ## Timeout, retry and circuit breaker policy
 
@@ -150,7 +160,7 @@ This table is generated from the code's mapping (`ErrorCode.table`) and checked 
 | Evidence route | `services.evidence.timeoutMs` | `504 TIMEOUT` |
 | Graph routes | `services.graph.timeoutMs` | `504 TIMEOUT` |
 | Job and explain reads | `services.evidence.timeoutMs` | deadline for retries; the table client enforces its own timeout |
-| Request read (line, headers, body) | `services.http.requestReadTimeoutMs` (1000 to 60000, default 5000) | the connection is closed. The body of every request, whatever its method, is consumed under this deadline. The interrupt that ends a blocked read closes the socket, so the client sees a closed connection. The access line and the metrics record `408` with `"outcome":"READ_TIMEOUT"` and `"delivered":false`. A deadline that expires just after a complete body is read gets a `408` with `Connection: close` (`"delivered":true`), and the request is not run |
+| Request read (line, headers, body) | `services.http.requestReadTimeoutMs` (1000 to 60000, default 5000) | the connection is closed. The body of every request, whatever its method, is consumed under this deadline. The interrupt that ends a blocked read closes the socket, so the client sees a closed connection. The access line and the metrics record `408` with `"outcome":"READ_TIMEOUT"` and `"delivered":false`. A deadline that expires just after a complete body is read gets a `408 REQUEST_TIMEOUT` (retryable) with `Connection: close` (`"delivered":true`), and the request is not run. A body over the size limit is not read to its end: see "Slow clients" |
 | Synchronous query | `services.query.syncTimeoutMs` | `202` with the job reference; the job continues (P5) |
 | Graph call | `rag.limits.graphTimeoutMs` (Neptune adapter) | typed `GraphTimeout`, never retried |
 | Tables call | `services.downstream.tablesTimeoutMs` (SDK call timeout) | transient, retried when idempotent |
@@ -164,9 +174,16 @@ A route timeout exceeds the single longest downstream call the route makes (deci
 - **Retries:** at most `services.retry.maxAttempts` attempts in total, only for idempotent reads
   (graph reads, table `get`, evidence reads), only when `StorageFailure.isTransient`, with
   jittered backoff between `retry.baseDelayMs` and `retry.maxDelayMs` (doubling, capped), and only
-  when the route's remaining deadline can hold the wait and one more full downstream call. Table
-  writes, the model and a `GraphTimeout` are never retried. Inside a query job nothing is retried
-  by the service (no route deadline): `rag` turns a failed graph read into a labelled abstention.
+  when the route's remaining deadline can hold the wait and one more full downstream call. The
+  model and a `GraphTimeout` are never retried. Only these table writes are retried, and each in
+  a bounded way: inside a query job, the write-once audit put (`EvidenceBundles.write`) and the
+  evidence-item puts (`writeItems`), at most `services.retry.maxAttempts` attempts in all, on a
+  transient failure only and without a route deadline (N7). That is safe because a duplicate that
+  already landed reads as `Unchanged`. `persistFinal` retries the terminal job write within the
+  same bound (N3). Every other table write (the job create and its progress updates, the
+  idempotency claim, the session summary) is one attempt. Otherwise nothing in a query job is
+  retried by the service (no route deadline): `rag` turns a failed graph read into a labelled
+  abstention.
   **The services guard is the only retry layer.** In `--store aws` every storage adapter (tables,
   Neptune, S3, S3 Vectors) is built with a single-attempt `RetryPolicy`
   (`AwsBackends.storageRetry`: `storage.retry` with `maxAttempts = 1`), and the SDK's own retries
@@ -237,12 +254,21 @@ A route timeout exceeds the single longest downstream call the route makes (deci
   the answer's run. Changing it would change the evidence IDs and break the Phase 9 recording
   replay.
 - A job's `evidencePersisted` signal is process-local (see above).
+- **A failed or abandoned job keeps its key (N2 with m5).** If a job's create reports an error
+  after the item landed, or its task dies before the job starts, the same `Idempotency-Key`
+  returns that FAILED job until the claim expires. The failure is visible, and the client
+  recovers by sending a new `Idempotency-Key`.
 - **Slow clients (D4).** The JDK HTTP server reads each request on a front thread. A per-request
   deadline (`services.http.requestReadTimeoutMs`) interrupts that thread, which closes the
   connection. The deadline covers the request line, the headers and the whole body of every
-  method: a GET that declares a body, or an over-limit body, is read and discarded under the
-  deadline before any reply, because closing an exchange with unread bytes makes the JDK server
-  read them with no deadline of its own (F1). The front pool is as wide as all group threads plus all group queues, so stalled
+  method: a body within the limit, including a GET that declares a small one, is read to its end
+  under the deadline before any reply, because closing an exchange with unread bytes makes the JDK
+  server read them with no deadline of its own (F1). An over-limit body is not read to its end.
+  For any method, a declared `Content-Length` over the limit gets `413 PAYLOAD_TOO_LARGE` with
+  `Connection: close` before any byte is read, and an undeclared (chunked) body gets it after
+  `max + 1` bytes. The reply is written on the front thread while the deadline is still armed, so
+  the close-time drain of the unread rest is bounded by the deadline (N2). A POST gets this reply
+  after authentication and routing, any other method before them. The front pool is as wide as all group threads plus all group queues, so stalled
   connections wait out their deadline without starving `/healthz`. More concurrent stalled
   connections than that width can still delay callers until the deadline passes. A connection
   limit belongs to API Gateway or the load balancer.

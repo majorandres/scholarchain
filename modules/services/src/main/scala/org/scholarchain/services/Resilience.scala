@@ -134,10 +134,19 @@ final class DownstreamGuard(
     * `retry.maxAttempts` attempts in total, with jittered backoff, and only while the route's
     * deadline can hold the wait and one more full downstream call.
     */
-  def call[T](idempotentRead: Boolean)(body: => T): T = attempt(idempotentRead, 1, () => body)
+  def call[T](idempotentRead: Boolean)(body: => T): T =
+    attempt(idempotentRead, writeOnce = false, 1, () => body)
+
+  /** Runs a write-once put (the audit record, the evidence items) through the breaker. A transient
+    * failure is retried up to `retry.maxAttempts` attempts in total, with jittered backoff. It does
+    * not need a route deadline, because it runs inside a query job. The repeat is safe: a duplicate
+    * that already landed reads as `Unchanged`. No other write uses this (N7, G4).
+    */
+  def callWriteOnce[T](body: => T): T =
+    attempt(idempotentRead = false, writeOnce = true, 1, () => body)
 
   @scala.annotation.tailrec
-  private def attempt[T](idempotentRead: Boolean, n: Int, body: () => T): T = {
+  private def attempt[T](idempotentRead: Boolean, writeOnce: Boolean, n: Int, body: () => T): T = {
     if (!breaker.tryAcquire()) throw new DependencyUnavailable(downstream.wire)
     val outcome: Either[Throwable, T] =
       try {
@@ -159,10 +168,13 @@ final class DownstreamGuard(
       case Right(r) => r
       case Left(t)  =>
         val wait = Backoff.delayMs(n, retry.baseDelayMs, retry.maxDelayMs, random())
-        val fits = Deadline.remainingMs(clock).exists(_ >= wait + callTimeoutMs)
-        if (idempotentRead && n < retry.maxAttempts && StorageFailure.isTransient(t) && fits) {
+        val fits = writeOnce || Deadline.remainingMs(clock).exists(_ >= wait + callTimeoutMs)
+        if (
+          (idempotentRead || writeOnce) && n < retry.maxAttempts &&
+          StorageFailure.isTransient(t) && fits
+        ) {
           sleep(wait)
-          attempt(idempotentRead, n + 1, body)
+          attempt(idempotentRead, writeOnce, n + 1, body)
         } else throw t
     }
   }
@@ -202,11 +214,18 @@ final class Guards(
 
 /** Wraps a port (any Scala trait) so that every call goes through a [[DownstreamGuard]]. It is a
   * JDK dynamic proxy, so a method added to the port later is guarded without a change here. Methods
-  * in `reads` are idempotent reads and may be retried; every other method is breaker-only.
+  * in `reads` are idempotent reads and may be retried; methods in `writeOnce` are write-once puts
+  * and are retried in a job (N7); every other method is breaker-only.
   */
 object GuardedPorts {
 
-  def wrap[T](iface: Class[T], target: T, guard: DownstreamGuard, reads: String => Boolean): T = {
+  def wrap[T](
+      iface: Class[T],
+      target: T,
+      guard: DownstreamGuard,
+      reads: String => Boolean,
+      writeOnce: String => Boolean = _ => false
+  ): T = {
     val handler = new InvocationHandler {
       def invoke(proxy: Object, m: Method, args: Array[Object]): Object =
         m.getName match {
@@ -217,10 +236,11 @@ object GuardedPorts {
             java.lang.Boolean.valueOf(proxy eq args(0))
           case name =>
             val a: Array[Object] = if (args == null) Array.empty[Object] else args
-            guard.call(reads(name)) {
+            def invoke0(): Object =
               try m.invoke(target, a*)
               catch { case e: InvocationTargetException => throw e.getCause }
-            }
+            if (writeOnce(name)) guard.callWriteOnce(invoke0())
+            else guard.call(reads(name))(invoke0())
         }
     }
     Proxy

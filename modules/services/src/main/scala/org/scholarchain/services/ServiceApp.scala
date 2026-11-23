@@ -109,7 +109,8 @@ final class ServiceApp(
       classOf[EvidenceBundles],
       backends.bundles,
       guards(Downstream.Tables),
-      tableReads.contains
+      tableReads.contains,
+      n => n == "write" || n == "writeItems" // the write-once puts of a job (N7)
     )
 
   // ------------------------------------------------------------------------------ runtime
