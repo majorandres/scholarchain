@@ -174,11 +174,6 @@ object EmbedMain {
     val calls = new AtomicLong(0)
     val retries = new AtomicLong(0)
 
-    /** Tokens billed for answers that were refused as unusable (finding 4), when the port knows. */
-    def unusableTokens: Long = inner match {
-      case b: BilledTokens => b.unusableTokens
-      case _               => 0L
-    }
     def embed(
         texts: Seq[String],
         inputType: InputType
@@ -379,7 +374,8 @@ object EmbedMain {
     val c = o.counts
     def counts(e: org.scholarchain.storage.EmbedCounts): String =
       "units=" + e.units + " skipped=" + e.skipped + " embedded=" + e.embedded + " written=" +
-        e.written + " rejected=" + e.rejected + " notReached=" + e.notReached + " tokens=" + e.tokens
+        e.written + " rejected=" + e.rejected + " failedUnits=" + e.failedUnits + " notReached=" +
+        e.notReached + " tokens=" + e.tokens
     out("embed run summary")
     out("runId: " + o.runId)
     out("units: " + units)
@@ -393,10 +389,10 @@ object EmbedMain {
       "voyageCalls=" + c.calls + " retries=" + c.retries + " failures=" + c.failures +
         " batches=" + o.batches + " tokens=" + c.tokens
     )
-    // Billed tokens of answers that were refused as unusable are not in `tokens`, because the queue
-    // cannot see them. The cost is `billedTokens` (finding 4).
-    val unusable = port.unusableTokens
-    out("unusableTokens=" + unusable + " billedTokens=" + (c.tokens + unusable))
+    // Billed tokens of answers that were refused as unusable are not in `tokens`. The queue counts
+    // them from the failures (`EmbeddingFailure.billedTokens`), so this line, `failedUnits` and the
+    // ledger agree. The cost is `billedTokens` (finding 4; Phase 13, V-H17 item 3).
+    out("unusableTokens=" + c.unusableTokens + " billedTokens=" + (c.tokens + c.unusableTokens))
     out(
       "batchesMeans: input batches of up to " + cfg.embedding.batchSize +
         " units of one index, counted whether skipped or not; it is not the call count " +
@@ -414,6 +410,10 @@ object EmbedMain {
         else if (c.skipped > 0)
           "unitsPerSecond counts skipped units too, so it is not embedding throughput; use " +
             "tokensPerSecond or a run with skipped=0"
+        else if (c.embedded != c.units)
+          "not every unit was embedded (" + (c.units - c.embedded) + " failed, rejected or not " +
+            "reached), so unitsPerSecond is not embedding throughput; use tokensPerSecond, or " +
+            "embedded divided by elapsedSeconds"
         else "every unit was embedded, so unitsPerSecond is embedding throughput"
       )
     )

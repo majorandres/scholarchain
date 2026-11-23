@@ -212,10 +212,18 @@ final class ClaimVerifier(cfg: ScholarChainConfig) {
   /** One verdict per claim, in order. */
   def verify(claims: List[RawClaim], bundle: EvidenceBundle): List[Verdict] = {
     val byId = bundle.items.map(i => i.evidenceId -> parseItem(i)).toMap
-    claims.map(c => verifyOne(c, byId))
+    // display names anywhere in the bundle's graph facts (R1): a claim may name a researcher whose
+    // name the cited fact does not carry
+    val bundleNames =
+      byId.values.toList.filterNot(_.isSemantic).flatMap(p => namesOf(p.fact, None)).distinct
+    claims.map(c => verifyOne(c, byId, bundleNames))
   }
 
-  private def verifyOne(c: RawClaim, byId: Map[String, Parsed]): Verdict = {
+  private def verifyOne(
+      c: RawClaim,
+      byId: Map[String, Parsed],
+      bundleNames: List[String]
+  ): Verdict = {
     if (c.evidenceIds.isEmpty) Verdict(Unsupported, "no-evidence-cited")
     else if (c.evidenceIds.exists(id => !byId.contains(id)))
       Verdict(Unsupported, "unknown-evidence-id")
@@ -225,7 +233,7 @@ final class ClaimVerifier(cfg: ScholarChainConfig) {
       val graph = cited.filterNot(_.isSemantic)
       val typed = byType(c, graph, cited)
       typed.status match {
-        case Verified | PartiallySupported if !figuresOk(c, graph) =>
+        case Verified | PartiallySupported if !figuresOk(c, graph, bundleNames) =>
           Verdict(Unsupported, "figure-not-in-evidence")
         case Verified | PartiallySupported if metricLabelDiffers(c) =>
           Verdict(Unsupported, "metric-label-differs")
@@ -296,18 +304,41 @@ final class ClaimVerifier(cfg: ScholarChainConfig) {
     * other quoted string has no exemption, so a retrieved title cannot carry a false count into an
     * answer. What is allowed is only the numbers of the facts (see [[numbersOf]]).
     */
-  private def textFigures(text: String, graph: List[Parsed]): Set[String] = {
-    val homonyms = graph
-      .flatMap(g => namesOf(g.fact, None))
-      .distinct
+  private def textFigures(
+      c: RawClaim,
+      graph: List[Parsed],
+      bundleNames: List[String]
+  ): Set[String] = {
+    val homonyms = (graph.flatMap(g => namesOf(g.fact, None)) ++ bundleNames).distinct
       .collect { case n @ HomonymRe(base, _) => n -> base }
       .sortBy(p => -p._1.length)
-    val plain = homonyms.foldLeft(text) { case (t, (full, base)) => t.replace(full, base) }
-    figures(IdTokenRe.replaceAllIn(plain, " "))
+    val plain = homonyms.foldLeft(c.text) { case (t, (full, base)) => t.replace(full, base) }
+    // only an identifier that a cited fact (or the claim's own typed IDs) holds is a name (R2)
+    val known =
+      graph
+        .flatMap(g => stringsOf(g.fact))
+        .toSet ++ c.subjectIds ++ c.hopFrom ++ c.hopTo ++ c.workId
+    figures(
+      IdTokenRe.replaceAllIn(
+        plain,
+        m => {
+          val t = m.matched
+          val isKnown = known.contains(t) || known.contains(t.stripSuffix("."))
+          if (isKnown) " " else java.util.regex.Matcher.quoteReplacement(t)
+        }
+      )
+    )
   }
 
-  private def figuresOk(c: RawClaim, graph: List[Parsed]): Boolean = {
-    val used = textFigures(c.text, graph)
+  private def stringsOf(v: ujson.Value): List[String] = v match {
+    case ujson.Str(s) => List(s)
+    case a: ujson.Arr => a.value.toList.flatMap(stringsOf)
+    case o: ujson.Obj => o.value.values.toList.flatMap(stringsOf)
+    case _            => Nil
+  }
+
+  private def figuresOk(c: RawClaim, graph: List[Parsed], bundleNames: List[String]): Boolean = {
+    val used = textFigures(c, graph, bundleNames)
     if (used.isEmpty) true
     else {
       val allowed =
@@ -914,8 +945,10 @@ object AnswerAssembler {
           goodIds,
           VerificationStatus.Unsupported
         ),
-        // only a kept verdict is overturned here; a rejection the verifier gave stays as it was
-        if (VerificationStatus.requiresEvidence(v.status)) Verdict(v.status, CoreValidationFailed)
+        // a kept verdict is overturned here, and its status follows the claim's (R3); a rejection
+        // the verifier gave stays as it was
+        if (VerificationStatus.requiresEvidence(v.status))
+          Verdict(VerificationStatus.Unsupported, CoreValidationFailed)
         else v
       )
     }

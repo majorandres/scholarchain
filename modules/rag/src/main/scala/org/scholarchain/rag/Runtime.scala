@@ -11,6 +11,7 @@ import org.scholarchain.core.{
   Provenance,
   QueryConstraints,
   QueryPlan,
+  RetrievalMode,
   ScholarChainConfig,
   SourceType,
   StableIds,
@@ -110,14 +111,24 @@ final class NoServedRun(msg: String) extends RuntimeException(msg)
   *     names are `plan`, `resolve`, `retrieve`, `semantic`, `evidence`, `synthesis`, `verify` (only
   *     the stages that start) and `audit` (always last). A listener that throws is ignored;
   *   - `plans`: plans given instead of planned by the model (tests and the graph layer of the
-  *     benchmark). They pass through the same validator and the same constraints.
+  *     benchmark). They pass through the same validator and the same constraints;
+  *   - `retrievalMode` (Phase 13): `Fused` (the default) runs the graph and the semantic retrieval
+  *     as before; `Graph` skips the semantic retrieval (no question embedding, no vector search);
+  *     `Vector` skips the graph retrieval stages (metrics, paths, communities). Researcher
+  *     resolution always runs, so an ambiguous or unknown name still abstains. The mode is written
+  *     to the audit record when it is not `Fused`;
+  *   - `requestId`, `traceId`: the caller's request and trace IDs, copied into the audit record
+  *     when present (Phase 10, M5). They are never used in any decision.
   */
 final case class RuntimeRequest(
     question: String,
     queryId: String,
     constraints: QueryConstraints = QueryConstraints.empty,
     onStage: String => Unit = _ => (),
-    plans: Option[List[PlanDraft]] = None
+    plans: Option[List[PlanDraft]] = None,
+    retrievalMode: RetrievalMode = RetrievalMode.Default,
+    requestId: Option[String] = None,
+    traceId: Option[String] = None
 )
 
 /** The collaboration-analysis workflow (phase-09 Q1, Q2): ten stages in a fixed order, each with
@@ -198,7 +209,10 @@ final class Runtime(deps: RuntimeDeps) {
       request.plans,
       Some(request.queryId),
       request.constraints,
-      request.onStage
+      request.onStage,
+      request.retrievalMode,
+      request.requestId,
+      request.traceId
     )
   }
 
@@ -215,7 +229,8 @@ final class Runtime(deps: RuntimeDeps) {
   def gather(
       question: String,
       drafts: List[PlanDraft],
-      constraints: QueryConstraints = QueryConstraints.empty
+      constraints: QueryConstraints = QueryConstraints.empty,
+      mode: RetrievalMode = RetrievalMode.Default
   ): Either[AbstentionSpec, Gathered] = {
     val s = served()
     val timer = new StageTimer(clock.millis)
@@ -224,7 +239,7 @@ final class Runtime(deps: RuntimeDeps) {
         case Left(spec) => throw new AbstainException(spec)
         case Right(p)   => p
       }
-      Right(gatherPlans(question, s, plans, timer, constraints.researcherIds.toSet))
+      Right(gatherPlans(question, s, plans, timer, constraints.researcherIds.toSet, mode))
     } catch { case a: AbstainException => Left(a.spec) }
   }
 
@@ -264,7 +279,8 @@ final class Runtime(deps: RuntimeDeps) {
       s: ServedRun,
       plans: List[ValidPlan],
       timer: StageTimer,
-      chosen: Set[String] = Set.empty
+      chosen: Set[String] = Set.empty,
+      mode: RetrievalMode = RetrievalMode.Default
   ): Gathered = {
     def guarded[A](what: String)(body: => A): A =
       try body
@@ -282,9 +298,15 @@ final class Runtime(deps: RuntimeDeps) {
     val who = timer.time("resolve")(guarded("name resolution")(resolver.resolve(plans)))
     val retrieval = new GraphRetrieval(deps.reader, cfg, s)
     val graph = timer.time("retrieve")(
-      guarded("graph retrieval")(plans.flatMap(p => retrieval.retrieve(p, who(p.plan.planId))))
+      if (mode == RetrievalMode.Vector) Nil
+      else
+        guarded("graph retrieval")(plans.flatMap(p => retrieval.retrieve(p, who(p.plan.planId))))
     )
-    val sem = timer.time("semantic")(deps.semantic.retrieve(question, s.runId))
+    val sem = timer.time("semantic")(
+      if (mode == RetrievalMode.Graph)
+        SemanticOutcome.Skipped("semantic retrieval was not run: the retrieval mode is graph")
+      else deps.semantic.retrieve(question, s.runId)
+    )
     val (semDrafts, skipped, hits, tokens) = sem match {
       case rt @ SemanticOutcome.Retrieved(ctx, tk, failed) =>
         val notes = List(
@@ -412,7 +434,10 @@ final class Runtime(deps: RuntimeDeps) {
       fixedPlans: Option[List[PlanDraft]],
       givenQueryId: Option[String] = None,
       constraints: QueryConstraints = QueryConstraints.empty,
-      onStage: String => Unit = _ => ()
+      onStage: String => Unit = _ => (),
+      mode: RetrievalMode = RetrievalMode.Default,
+      requestId: Option[String] = None,
+      traceId: Option[String] = None
   ): RuntimeResult = {
     val s = served()
     val timer = new StageTimer(clock.millis, onStage)
@@ -460,7 +485,7 @@ final class Runtime(deps: RuntimeDeps) {
           }
         }
         plans = planned
-        val g = gatherPlans(question, s, planned, timer, constraints.researcherIds.toSet)
+        val g = gatherPlans(question, s, planned, timer, constraints.researcherIds.toSet, mode)
         gathered = Some(g)
         if (g.bundle.items.isEmpty)
           throw new AbstainException(
@@ -576,7 +601,10 @@ final class Runtime(deps: RuntimeDeps) {
       stated,
       limitsKept,
       limitsDropped,
-      gathered.flatMap(g => ScoreComponents.of(g.plans, g.researchers, g.bundle))
+      gathered.flatMap(g => ScoreComponents.of(g.plans, g.researchers, g.bundle)),
+      mode,
+      requestId,
+      traceId
     )
     timer.announce("audit")
     val rec = AuditRecords.build(input)

@@ -333,8 +333,13 @@ class VoyageEmbeddingPortSpec extends munit.FunSuite {
     assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
     assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
     assertEquals(p.billedTokens, 34L)
-    val refused = permanent(p.embed(List("a"), InputType.Document))
-    assert(refused.reason.startsWith("token cap reached"), refused.reason)
+    // Phase 13: the refusal is a TokenCapReached, not a Permanent failure
+    p.embed(List("a"), InputType.Document) match {
+      case Left(r: EmbeddingFailure.TokenCapReached) =>
+        assert(r.reason.startsWith("token cap reached"), r.reason)
+        assertEquals((r.billed, r.cap), (34L, 30L))
+      case other => fail("expected TokenCapReached, got " + other)
+    }
     assertEquals(t.count, 2) // the third call was never sent
   }
 

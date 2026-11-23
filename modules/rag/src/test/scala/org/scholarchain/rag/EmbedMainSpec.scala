@@ -58,7 +58,7 @@ class EmbedMainSpec extends munit.FunSuite {
       assert(lines.contains("runId: sc-run:v1:fixture"), lines.toString)
       assert(
         lines.contains(
-          "total: units=40 skipped=0 embedded=40 written=40 rejected=0 notReached=0 tokens=400"
+          "total: units=40 skipped=0 embedded=40 written=40 rejected=0 failedUnits=0 notReached=0 tokens=400"
         ),
         lines.toString
       )
@@ -99,7 +99,7 @@ class EmbedMainSpec extends munit.FunSuite {
       assertEquals(second.texts, 0L)
       assert(
         lines.contains(
-          "total: units=40 skipped=40 embedded=0 written=0 rejected=0 notReached=0 tokens=0"
+          "total: units=40 skipped=40 embedded=0 written=0 rejected=0 failedUnits=0 notReached=0 tokens=0"
         ),
         lines.toString
       )

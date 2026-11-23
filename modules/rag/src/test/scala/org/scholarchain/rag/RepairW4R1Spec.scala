@@ -325,9 +325,8 @@ class RepairW4R1Spec extends munit.FunSuite {
     )
     assertEquals(a.claims.map(_.status), List(Unsupported))
     assertEquals(a.claims.map(_.claimType), List(ClaimType.DescriptiveClaim))
-    // only the reason changes: the verifier's own status stays on the verdict, and the core claim
-    // (and so the audit `status`) is UNSUPPORTED
-    assertEquals(a.verdicts, List(Verdict(Verified, "core-validation-failed")))
+    // the reason changes, and (Phase 13, R3) so does the verdict's status: it follows the core claim
+    assertEquals(a.verdicts, List(Verdict(Unsupported, "core-validation-failed")))
     // a claim that stays valid keeps the verifier's verdict
     val ok = AnswerAssembler.assemble(
       SynthesisOutput(List(good(b)), Nil),
@@ -588,7 +587,7 @@ class RepairW4R1Spec extends munit.FunSuite {
     // only the resolved one is read, with the cut: a single candidate cannot be listed (core rule)
     val only = resolveOn(new Rows(mentions :+ resolved)).left.toOption
       .getOrElse(fail("a researcher was chosen"))
-    assertEquals(only.reason, AbstentionReason.InsufficientEvidence)
+    assertEquals(only.reason, AbstentionReason.ResearcherNotFound) // Phase 13, R4
     assert(only.message.contains("more than"), only.message)
   }
 

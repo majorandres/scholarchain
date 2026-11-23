@@ -254,9 +254,10 @@ final class ResearcherResolver(
           )
         )
       else
-        // an AMBIGUOUS_RESEARCHER abstention must list two candidates (core rule)
+        // an AMBIGUOUS_RESEARCHER abstention must list two candidates (core rule), and this is a
+        // name problem, not a lack of evidence (R4): no researcher could be settled for the name
         throw new AbstainException(
-          AbstentionSpec(AbstentionReason.InsufficientEvidence, message)
+          AbstentionSpec(AbstentionReason.ResearcherNotFound, message)
         )
     } else if (narrowed.size == 1) {
       val c = narrowed.head

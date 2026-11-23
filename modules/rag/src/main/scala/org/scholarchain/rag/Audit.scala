@@ -21,6 +21,7 @@ import org.scholarchain.core.{
   Hashing,
   QueryPlan,
   RagAuditRecord,
+  RetrievalMode,
   ScholarChainConfig
 }
 import org.scholarchain.storage.{
@@ -61,7 +62,10 @@ final case class AuditInput(
     statedClaimTypes: List[String] = Nil,
     limitationsKept: Int = 0,
     limitationsDropped: Int = 0,
-    scoreComponents: Option[List[AuditPlanScores]] = None
+    scoreComponents: Option[List[AuditPlanScores]] = None,
+    retrievalMode: RetrievalMode = RetrievalMode.Default,
+    requestId: Option[String] = None,
+    traceId: Option[String] = None
 )
 
 /** The audit record of one question: the core record, its JSON object, the text, and the sha256 of
@@ -194,7 +198,11 @@ object AuditRecords {
       r.abstention.map(a => AuditAbstention(a.reason, a.candidates.size)),
       r.responseId,
       sha(r.answerText),
-      in.scoreComponents
+      in.scoreComponents,
+      in.requestId,
+      in.traceId,
+      // the default mode is not written, so a fused record is a Phase 9 record
+      if (in.retrievalMode == RetrievalMode.Default) None else Some(in.retrievalMode)
     )
   }
 

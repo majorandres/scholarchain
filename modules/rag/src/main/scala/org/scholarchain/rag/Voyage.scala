@@ -69,8 +69,10 @@ final class JdkHttpTransport(client: HttpClient = HttpClient.newHttpClient())
 }
 
 /** A port that knows the tokens it was billed for answers it could not use (a 2xx answer with a
-  * wrong embedding length, a bad index or a wrong count). The queue never sees those tokens,
-  * because a failure carries none, so `EmbedMain` reads them here (phase-08 repair R2, finding 4).
+  * wrong embedding length, a bad index or a wrong count). In Phase 8 the queue never saw those
+  * tokens, because a failure carried none in Phase 8. Since Phase 13 the failure carries them
+  * (`EmbeddingFailure.billedTokens`) and `EmbedMain` reports the queue's count; this trait is the
+  * port's own running total.
   */
 trait BilledTokens {
 
@@ -105,9 +107,10 @@ trait BilledTokens {
   * Billed tokens of an unusable answer (finding 4): when a 2xx body has a readable
   * `usage.total_tokens` but fails the count, index or dimension check, those tokens are added to
   * `billedTokens` and `unusableTokens` before the [[EmbeddingFailure.Permanent]] is returned. The
-  * client refuses a new call, as a `Permanent` failure with the reason "token cap reached", once
-  * `billedTokens` has reached `embedding.maxTokensPerRun`. So unusable answers count toward the cap
-  * even though the queue cannot see them, and `EmbedMain` reports them in its summary.
+  * client refuses a new call, as [[EmbeddingFailure.TokenCapReached]] (not a call and not a failure
+  * for the queue), once `billedTokens` has reached `embedding.maxTokensPerRun`. The unusable
+  * answer's tokens are on the `Permanent` failure (`billedTokens`), so the queue counts them toward
+  * its cap and in `EmbedCounts.unusableTokens`, and `EmbedMain` reports them.
   *
   * The `reason` of a failure is a fixed phrase. The response body and the request text are in no
   * failure, no exception and no log. The class does not log at all.
@@ -146,8 +149,11 @@ final class VoyageEmbeddingPort(
       extends RuntimeException(reason, null, false, false)
 
   /** An answer that no retry can improve. */
-  private final class PermanentAttempt(val status: Option[Int], val reason: String)
-      extends RuntimeException(reason, null, false, false)
+  private final class PermanentAttempt(
+      val status: Option[Int],
+      val reason: String,
+      val billedTokens: Long = 0L
+  ) extends RuntimeException(reason, null, false, false)
 
   private def requestBody(texts: Seq[String], inputType: InputType): String =
     ujson.write(
@@ -180,13 +186,8 @@ final class VoyageEmbeddingPort(
     else if (texts.size > org.scholarchain.core.EmbeddingConfig.MaxBatchSize)
       Left(EmbeddingFailure.Permanent(None, 1, "too many texts in one request"))
     else if (billed.get >= emb.maxTokensPerRun)
-      Left(
-        EmbeddingFailure.Permanent(
-          None,
-          1,
-          "token cap reached: " + billed.get + " of " + emb.maxTokensPerRun + " billed tokens"
-        )
-      )
+      // No request is sent: the queue records a token-cap stop, not a call and not a failure.
+      Left(EmbeddingFailure.TokenCapReached(billed.get, emb.maxTokensPerRun))
     else {
       val body = requestBody(texts, inputType)
       val headers = Map(
@@ -211,7 +212,7 @@ final class VoyageEmbeddingPort(
             case _ => Left(EmbeddingFailure.Transient(None, attempts, "gave up"))
           }
         case p: PermanentAttempt =>
-          Left(EmbeddingFailure.Permanent(p.status, attempts, p.reason))
+          Left(EmbeddingFailure.Permanent(p.status, attempts, p.reason, p.billedTokens))
         case NonFatal(_) =>
           Left(EmbeddingFailure.Permanent(None, math.max(1, attempts), "unexpected client error"))
       }
@@ -292,7 +293,8 @@ final class VoyageEmbeddingPort(
           billed.addAndGet(t)
           unusable.addAndGet(t)
         }
-        throw p
+        // the billed tokens travel on the failure, so the queue counts them (V-H17 item 3)
+        throw new PermanentAttempt(p.status, p.reason, usage.getOrElse(0L))
     }
   }
 
