@@ -292,6 +292,17 @@ variable "api_port" {
   default     = 8080
 }
 
+variable "api_query_sync_timeout_ms" {
+  description = "How long the api waits for a synchronous query before it answers 202 with a job reference (SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS). An API Gateway HTTP API ends an integration after 30 s (hard limit), so this must stay below 30000. It must also stay below services.jobs.staleAfterMs (300000) in the application configuration. Decision K6."
+  type        = number
+  default     = 25000
+
+  validation {
+    condition     = var.api_query_sync_timeout_ms > 0 && var.api_query_sync_timeout_ms < 30000
+    error_message = "api_query_sync_timeout_ms must be positive and below 30000, the API Gateway HTTP API integration timeout."
+  }
+}
+
 variable "log_retention_days" {
   description = "Retention of the API Gateway access log group."
   type        = number

@@ -274,6 +274,8 @@ module "runtime_compute" {
   api_port            = var.api_port
   image_tag           = var.image_tag
 
+  api_query_sync_timeout_ms = var.api_query_sync_timeout_ms
+
   cpu_scaling_target_percent       = var.cpu_scaling_target_percent
   cpu_scale_in_cooldown_seconds    = var.cpu_scale_in_cooldown_seconds
   cpu_scale_out_cooldown_seconds   = var.cpu_scale_out_cooldown_seconds

@@ -34,6 +34,8 @@ locals {
       for ek, ev in {
         SCHOLARCHAIN_SERVICES_AUTH_MODE = "gateway"
         SCHOLARCHAIN_SERVICES_HTTP_PORT = tostring(s.port)
+        # Below the API Gateway 30 s integration limit, so a slow query gets its 202 job reference.
+        SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS = tostring(var.api_query_sync_timeout_ms)
       } : ek => ev if s.role == "api"
     }
   }

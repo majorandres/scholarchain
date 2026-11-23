@@ -200,7 +200,7 @@ override. The `api` runs `["--store","aws"]` with
 `SCHOLARCHAIN_SERVICES_AUTH_MODE=gateway` and `SCHOLARCHAIN_SERVICES_HTTP_PORT` equal to `api_port`
 (8080, which equals `services.http.port` in `modules/core`: one value feeds the container port, the
 security groups, the VPC link and the application's port). Its container health check is
-`GET /healthz` (busybox `wget`, local); readiness is `/readyz`. Stdout is JSON lines, shipped by the
+`GET /healthz` (busybox `wget`, local); readiness is `/readyz`. An API Gateway HTTP API ends an integration after 30 s (hard limit), so the api gets `SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS` = 25000 (`api_query_sync_timeout_ms`, must be below 30000) and answers 202 with a job reference instead of timing out (decision K6). Stdout is JSON lines, shipped by the
 `awslogs` driver to the role's log group. There is no environment variable for the request read
 timeout (`requestReadTimeoutMs` keeps its default; Phase 11 G7).
 
