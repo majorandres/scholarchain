@@ -44,3 +44,5 @@
 - **Phase 14:** N1 before any reload on a recreated Neptune cluster; N8 (export the admin profile for AP7 steps 3, 7 and 8); N2 (AWS CLI error lines can show the account ID on screen, so keep them out of recordings); findings 12, 13, 14 and 17 as recorded in `final-report.md` section 5 (J13).
 - **Known limits, not fixed:** R4 abstains as RESEARCHER_NOT_FOUND past 10,000 name matches (J6); experiment C measures the scaling policy, not drain time (H1); the auto-mode backstop (factory limit 15, J4).
 - **Rule breaks the agents reported themselves:** listed in `final-report.md` section 8. None changed a path outside its agent's ownership. The orchestrator printed one unmasked plan line to its own session output; it was not written to any file.
+
+**Accepted commit (as recorded in commit.txt):** a35a9195a30f333753e9da94c388c801e7fd908e
