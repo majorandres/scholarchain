@@ -150,6 +150,7 @@ This table is generated from the code's mapping (`ErrorCode.table`) and checked 
 | Evidence route | `services.evidence.timeoutMs` | `504 TIMEOUT` |
 | Graph routes | `services.graph.timeoutMs` | `504 TIMEOUT` |
 | Job and explain reads | `services.evidence.timeoutMs` | deadline for retries; the table client enforces its own timeout |
+| Request read (line, headers, body) | `services.http.requestReadTimeoutMs` (1000 to 60000, default 5000) | the connection is closed. The body of every request, whatever its method, is consumed under this deadline. The interrupt that ends a blocked read closes the socket, so the client sees a closed connection. The access line and the metrics record `408` with `"outcome":"READ_TIMEOUT"` and `"delivered":false`. A deadline that expires just after a complete body is read gets a `408` with `Connection: close` (`"delivered":true`), and the request is not run |
 | Synchronous query | `services.query.syncTimeoutMs` | `202` with the job reference; the job continues (P5) |
 | Graph call | `rag.limits.graphTimeoutMs` (Neptune adapter) | typed `GraphTimeout`, never retried |
 | Tables call | `services.downstream.tablesTimeoutMs` (SDK call timeout) | transient, retried when idempotent |
@@ -181,8 +182,8 @@ A route timeout exceeds the single longest downstream call the route makes (deci
 - **Bulkheads:** each group has its own bounded executor (`services.<group>.threads` and `queue`).
   A full queue is `429 OVERLOADED`. The query group's executor runs the workflow jobs; its cheap
   table-backed routes (job status, result, explain) run on the front pool, so polling never queues
-  behind a running job. The front pool is sized from the three groups and does only validation,
-  admission and hand-off.
+  behind a running job. The front pool is as wide as all group threads plus all group queues (see
+  "Slow clients" below) and does only validation, admission and hand-off.
 
 ## Health, readiness, metrics
 
@@ -236,6 +237,15 @@ A route timeout exceeds the single longest downstream call the route makes (deci
   the answer's run. Changing it would change the evidence IDs and break the Phase 9 recording
   replay.
 - A job's `evidencePersisted` signal is process-local (see above).
+- **Slow clients (D4).** The JDK HTTP server reads each request on a front thread. A per-request
+  deadline (`services.http.requestReadTimeoutMs`) interrupts that thread, which closes the
+  connection. The deadline covers the request line, the headers and the whole body of every
+  method: a GET that declares a body, or an over-limit body, is read and discarded under the
+  deadline before any reply, because closing an exchange with unread bytes makes the JDK server
+  read them with no deadline of its own (F1). The front pool is as wide as all group threads plus all group queues, so stalled
+  connections wait out their deadline without starving `/healthz`. More concurrent stalled
+  connections than that width can still delay callers until the deadline passes. A connection
+  limit belongs to API Gateway or the load balancer.
 
 ## Authentication
 
