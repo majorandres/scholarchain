@@ -318,9 +318,21 @@ object AuthMode extends WireEnum[AuthMode]("AuthMode") {
 }
 
 /** `services.http`: listening port (Terraform's `api_port`, 8080), bind address, and the largest
-  * request body in bytes (larger gives 413).
+  * request body in bytes (larger gives 413), and the longest time the server waits to receive a
+  * complete request (request line, headers and body) before it closes the connection
+  * (`requestReadTimeoutMs`, 1000 to 60000).
   */
-final case class ServicesHttpConfig(port: Int, bindAddress: String, maxBodyBytes: Int)
+final case class ServicesHttpConfig(
+    port: Int,
+    bindAddress: String,
+    maxBodyBytes: Int,
+    requestReadTimeoutMs: Int
+)
+
+object ServicesHttpConfig {
+  val MinRequestReadTimeoutMs: Int = 1000
+  val MaxRequestReadTimeoutMs: Int = 60000
+}
 
 final case class ServicesAuthConfig(mode: AuthMode)
 
@@ -678,7 +690,7 @@ object ConfigLoader {
       case "true"  => true
       case "false" => false
       case other   =>
-        throw new IllegalArgumentException(path + " must be true or false, was '" + other + "'")
+        throw new IllegalArgumentException(path + " must be true or false")
     }
 
   private def provider[T <: WireValue](e: WireEnum[T], c: Config, path: String): T = {
@@ -686,7 +698,7 @@ object ConfigLoader {
     e.fromWire(s)
       .getOrElse(
         throw new IllegalArgumentException(
-          path + " must be one of " + e.values.map(_.wire).mkString(", ") + ", was " + s
+          path + " must be one of " + e.values.map(_.wire).mkString(", ")
         )
       )
   }
@@ -899,7 +911,8 @@ object ConfigLoader {
           http = ServicesHttpConfig(
             c.getInt("services.http.port"),
             c.getString("services.http.bindAddress"),
-            c.getInt("services.http.maxBodyBytes")
+            c.getInt("services.http.maxBodyBytes"),
+            c.getInt("services.http.requestReadTimeoutMs")
           ),
           auth = ServicesAuthConfig(authMode(c, "services.auth.mode")),
           query = ServicesQueryConfig(
@@ -1020,7 +1033,7 @@ object ConfigLoader {
       else
         List(
           "storage.neptune.loaderParallelism must be one of " +
-            StorageConfig.LoaderParallelism.mkString(", ") + ", was " + s.neptune.loaderParallelism
+            StorageConfig.LoaderParallelism.mkString(", ")
         ),
       Checks.positive("storage.neptune.pollIntervalSeconds", s.neptune.pollIntervalSeconds),
       if (s.neptune.loadTimeoutSeconds >= s.neptune.pollIntervalSeconds) Nil
@@ -1055,20 +1068,17 @@ object ConfigLoader {
       if (LlmConfig.AllowedEfforts.contains(c.llm.adjudicationEffort)) Nil
       else
         List(
-          "llm.adjudicationEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
-            ", was " + c.llm.adjudicationEffort
+          "llm.adjudicationEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ")
         ),
       if (LlmConfig.AllowedEfforts.contains(c.llm.plannerEffort)) Nil
       else
         List(
-          "llm.plannerEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
-            ", was " + c.llm.plannerEffort
+          "llm.plannerEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ")
         ),
       if (LlmConfig.AllowedEfforts.contains(c.llm.synthesisEffort)) Nil
       else
         List(
-          "llm.synthesisEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
-            ", was " + c.llm.synthesisEffort
+          "llm.synthesisEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ")
         ),
       Checks.nonNegative("llm.maxStructuredRetries", c.llm.maxStructuredRetries),
       Checks.positive("llm.maxTokensPerQuery", c.llm.maxTokensPerQuery),
@@ -1076,7 +1086,10 @@ object ConfigLoader {
       Checks.positive("llm.maxOutputTokens", c.llm.maxOutputTokens),
       Checks.positive("llm.maxConcurrency", c.llm.maxConcurrency),
       if (c.llm.maxTokensPerRun > 0) Nil else List("llm.maxTokensPerRun must be > 0"),
-      if (c.llm.provider == LlmProvider.AnthropicLlm && c.llm.anthropicSecretId.isEmpty)
+      if (
+        c.llm.provider == LlmProvider.AnthropicLlm &&
+        c.llm.anthropicSecretId.forall(_.trim.isEmpty)
+      )
         List("llm.anthropicSecretId is required when llm.provider is anthropic")
       else Nil,
       Checks.nonEmpty("embedding.modelId", c.embedding.modelId),
@@ -1085,8 +1098,7 @@ object ConfigLoader {
       if (EmbeddingConfig.AllowedDtypes.contains(c.embedding.dtype)) Nil
       else
         List(
-          "embedding.dtype must be one of " + EmbeddingConfig.AllowedDtypes.mkString(", ") +
-            ", was " + c.embedding.dtype
+          "embedding.dtype must be one of " + EmbeddingConfig.AllowedDtypes.mkString(", ")
         ),
       Checks.positive("embedding.schemaVersion", c.embedding.schemaVersion),
       if (c.embedding.batchSize >= 1 && c.embedding.batchSize <= EmbeddingConfig.MaxBatchSize) Nil
@@ -1102,10 +1114,7 @@ object ConfigLoader {
       Checks.positive("embedding.maxConsecutiveFailures", c.embedding.maxConsecutiveFailures),
       if (c.embedding.voyageEndpoint.startsWith("https://")) Nil
       else
-        List(
-          "embedding.voyageEndpoint must be non-empty and start with https://, was " +
-            c.embedding.voyageEndpoint
-        ),
+        List("embedding.voyageEndpoint must be non-empty and start with https://"),
       if (
         c.embedding.chunkOverlapTokens >= 0 &&
         c.embedding.chunkOverlapTokens < c.embedding.maxChunkTokens
@@ -1132,11 +1141,11 @@ object ConfigLoader {
       else
         List(
           "rag.ranking.bridgeMetric must be one of " +
-            RagRankingConfig.AllowedBridgeMetrics.mkString(", ") + ", was " +
-            c.rag.ranking.bridgeMetric
+            RagRankingConfig.AllowedBridgeMetrics.mkString(", ")
         ),
       if (
-        c.embedding.provider == EmbeddingProvider.VoyageEmbedding && c.embedding.voyageSecretId.isEmpty
+        c.embedding.provider == EmbeddingProvider.VoyageEmbedding &&
+        c.embedding.voyageSecretId.forall(_.trim.isEmpty)
       )
         List("embedding.voyageSecretId is required when embedding.provider is voyage")
       else Nil,
@@ -1178,6 +1187,18 @@ object ConfigLoader {
       else List("services.http.port must be between 1 and 65535, was " + s.http.port),
       Checks.nonEmpty("services.http.bindAddress", s.http.bindAddress),
       Checks.positive("services.http.maxBodyBytes", s.http.maxBodyBytes),
+      // Below 1 s a slow but honest client is cut off; above 60 s a stalled client holds a worker
+      // for longer than a typical load balancer idle timeout.
+      if (
+        s.http.requestReadTimeoutMs >= ServicesHttpConfig.MinRequestReadTimeoutMs &&
+        s.http.requestReadTimeoutMs <= ServicesHttpConfig.MaxRequestReadTimeoutMs
+      ) Nil
+      else
+        List(
+          "services.http.requestReadTimeoutMs must be between " +
+            ServicesHttpConfig.MinRequestReadTimeoutMs + " and " +
+            ServicesHttpConfig.MaxRequestReadTimeoutMs + ", was " + s.http.requestReadTimeoutMs
+        ),
       Checks.positive("services.query.threads", s.query.threads),
       Checks.positive("services.query.queue", s.query.queue),
       Checks.positive("services.query.syncTimeoutMs", s.query.syncTimeoutMs),
@@ -1245,12 +1266,12 @@ object ConfigLoader {
       if (SparkConfig.InclusionRules.contains(k.windowInclusionRule)) Nil
       else
         List(
-          "spark.windowInclusionRule must be one of " + SparkConfig.InclusionRules.mkString(", ") +
-            ", was " + k.windowInclusionRule
+          "spark.windowInclusionRule must be one of " + SparkConfig.InclusionRules.mkString(", ")
         ),
-      List(k.comparison.baseline, k.comparison.target).flatMap { l =>
-        if (k.windows.contains(l)) Nil
-        else List("spark.comparison names window " + l + ", which is not in spark.windows")
+      List("baseline" -> k.comparison.baseline, "target" -> k.comparison.target).flatMap {
+        case (role, l) =>
+          if (k.windows.contains(l)) Nil
+          else List("spark.comparison." + role + " names a window that is not in spark.windows")
       },
       if (k.comparison.baseline != k.comparison.target) Nil
       else List("spark.comparison.baseline and target must differ"),

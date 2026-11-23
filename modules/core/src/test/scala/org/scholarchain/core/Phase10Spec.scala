@@ -51,7 +51,7 @@ class Phase10Spec extends munit.FunSuite {
 
   test("services defaults are the Phase 10 table, plus the R-10 keys") {
     val s = cfg().services
-    assertEquals(s.http, ServicesHttpConfig(8080, "0.0.0.0", 16384))
+    assertEquals(s.http, ServicesHttpConfig(8080, "0.0.0.0", 16384, 5000))
     assertEquals(s.auth.mode, AuthMode.GatewayAuth)
     assertEquals(s.query, ServicesQueryConfig(4, 16, 60000))
     assertEquals(s.evidence, ServicesEvidenceConfig(4, 64, 5000, 2000))
