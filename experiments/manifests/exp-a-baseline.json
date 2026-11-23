@@ -3,7 +3,7 @@
   "id": "exp-a-baseline",
   "title": "Experiment A: Hadoop and Spark baseline at minimum EMR capacity",
   "purpose": "Run the bounded slice (profile dblp-only, slice tier-small: DBLP 2024, 56,345 works measured, the DBLP-only scalability tier of datasets/dataset-manifest.yaml, and the slice of Phase 14 AP7) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark) with EMR managed scaling held at the minimum (2 units, 2 core nodes). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small. Records input and output records, task counts, duration, shuffle, failures and estimated cost. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap, so it may fail with an out-of-memory exit; a failure is a recorded result, and the runner does not resize the node. Cost: about 1.5 h of the analytics toggle at about $0.47 per hour is about $0.71; hard ceiling $2.00 (see costBasis).",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 2,

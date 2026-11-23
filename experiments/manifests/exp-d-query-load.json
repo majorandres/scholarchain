@@ -3,7 +3,7 @@
   "id": "exp-d-query-load",
   "title": "Experiment D: query load at 1, 10, 50 and 100 concurrent clients",
   "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10, 50 and 100 concurrent clients, 120 s per level with a per-level request cap, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Concurrency levels are the spec's 1, 10, 50 and 100 and fit the budget; no level was lowered. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Cost: about $1.95 (see costBasis); hard ceiling $5.50.",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,

@@ -3,7 +3,7 @@
   "id": "exp-b-burst",
   "title": "Experiment B: Hadoop and Spark burst under EMR managed scaling",
   "purpose": "Run a larger input with EMR managed scaling allowed 2 to 4 units, and record requested, provisioned and released capacity over time, to try to show a scale-out and a scale-in (not guaranteed: whether the load makes managed scaling add nodes is a result, not an assumption). The input is profile dblp-only on slice tier-main (DBLP 2023-2024, 101,934 works measured, about 1.8 times tier-small of experiment A), through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-main. Input choice, recorded: the dblp-only profile accepts any tier slice and the enriched profile only tier-main, so the larger input is a slice change, run DBLP-only so that A and B differ in size and scaling limits and not in the enrichment sources. tier-large (394,713 works) was not chosen: about 7 times tier-small, it would not fit the 2.5 h duration cap and the $3.00 ceiling on at most 5 m5.large nodes. A higher partition count was not chosen: the committed stage files pass no --reducers or --shuffle-partitions (configuration defaults), and changing them is the infra-engineer's file. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap on tier-main as well, so it may fail with an out-of-memory exit; a failure is a recorded result. Cost: about 2 h at an average of about $0.65 per hour is about $1.30; hard ceiling $3.00 (see costBasis).",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 4,
