@@ -240,13 +240,13 @@ variable "deployment_trusted_principal_arns" {
 }
 
 variable "master_instance_type" {
-  description = "Instance type of the single EMR primary node (analytics_enabled only). The default is the Phase 12 value. m5.xlarge (about 0.096 USD per hour more than m5.large) gives the entity-resolution driver a larger heap (decision J1). Set it through scripts/plan.sh --emr-primary-type so the plan record shows it."
+  description = "Instance type of the single EMR primary node (analytics_enabled only). m5.xlarge is the only allowed type: EMR rejects m5.large (ValidationException, decision K9) and the larger heap helps the entity-resolution driver (decision J1). Set it through scripts/plan.sh --emr-primary-type so the plan record shows it."
   type        = string
-  default     = "m5.large"
+  default     = "m5.xlarge"
 
   validation {
-    condition     = contains(["m5.large", "m5.xlarge"], var.master_instance_type)
-    error_message = "master_instance_type must be m5.large or m5.xlarge (an allowlist: a larger type is a cost change that needs approval)."
+    condition     = contains(["m5.xlarge"], var.master_instance_type)
+    error_message = "master_instance_type must be m5.xlarge (an allowlist: EMR rejects m5.large, decision K9; a larger type is a cost change that needs approval)."
   }
 }
 

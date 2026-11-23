@@ -4,14 +4,14 @@
 #
 # Usage:
 #   scripts/plan.sh [--analytics on|off] [--runtime on|off] [--name NAME]
-#                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.large|m5.xlarge]
+#                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.xlarge]
 #
 # --require-clean: refuse when the tree has uncommitted or untracked changes (infra, scripts or anywhere). A plan that is meant to be
 #   deployed MUST be made with it: scripts/deploy.sh refuses any plan record whose tree_infra_scripts or
 #   tree_all is not "clean". Without the option plan.sh is for review only.
 # --emr-primary-type TYPE: the EMR primary node type, passed as -var master_instance_type and written to
-#   the record (emr_primary_instance_type) and to the PLAN-SUMMARY. Default m5.large (decision J1:
-#   m5.xlarge for the Phase 14 AP7 run). Only m5.large and m5.xlarge pass the Terraform validation.
+#   the record (emr_primary_instance_type) and to the PLAN-SUMMARY. Default m5.xlarge (decisions J1
+#   and K9: EMR rejects m5.large). Only m5.xlarge passes the Terraform validation.
 #
 # Required environment (names only; values are never printed):
 #   AWS_PROFILE                 must be scholarchain-ro (read-only)
@@ -50,7 +50,7 @@ runtime="off"
 name=""
 out_dir="/tmp/scholarchain-plans"
 require_clean="no"
-emr_primary_type="m5.large"
+emr_primary_type="m5.xlarge"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -79,7 +79,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --emr-primary-type)
-      [[ $# -ge 2 ]] || sc_usage_error "--emr-primary-type needs m5.large or m5.xlarge"
+      [[ $# -ge 2 ]] || sc_usage_error "--emr-primary-type needs m5.xlarge"
       emr_primary_type="$2"
       shift 2
       ;;
@@ -98,8 +98,8 @@ for toggle in "${analytics}" "${runtime}"; do
 done
 analytics_tf="false"
 runtime_tf="false"
-[[ "${emr_primary_type}" == "m5.large" || "${emr_primary_type}" == "m5.xlarge" ]] \
-  || sc_usage_error "--emr-primary-type must be m5.large or m5.xlarge"
+[[ "${emr_primary_type}" == "m5.xlarge" ]] \
+  || sc_usage_error "--emr-primary-type must be m5.xlarge"
 if [[ "${analytics}" == "on" ]]; then analytics_tf="true"; fi
 if [[ "${runtime}" == "on" ]]; then runtime_tf="true"; fi
 if [[ -z "${name}" ]]; then

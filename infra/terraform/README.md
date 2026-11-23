@@ -85,7 +85,7 @@ Both default to `false` in `variables.tf` and in `envs/course/terraform.tfvars`.
 | State | What exists |
 |---|---|
 | Both off | Buckets, DynamoDB tables, the S3 Vectors bucket and 5 indexes, ECR, SQS, Step Functions, log groups, dashboard and alarms, IAM, 2 empty Secrets Manager containers, the budget, the CloudTrail trail, and the free network parts (VPC, subnets, route tables, gateway endpoints, security groups). **No NAT gateway.** |
-| `analytics_enabled = true` | The EMR cluster (1 primary and 2 core, `m5.large`, on demand; managed scaling's `maximum_capacity_units` of 4 is the total of core and task nodes, so it may add 2 beyond the 2 core nodes, and the cap is 1 primary plus 4 nodes; idle auto-termination after 30 minutes). Also the NAT gateway. |
+| `analytics_enabled = true` | The EMR cluster (1 primary and 2 core, `m5.xlarge`, on demand, the only type: EMR rejects `m5.large`, decision K9; managed scaling's `maximum_capacity_units` of 4 is the total of core and task nodes, so it may add 2 beyond the 2 core nodes, and the cap is 1 primary plus 4 nodes; idle auto-termination after 30 minutes). Also the NAT gateway. |
 | `runtime_enabled = true` | Neptune (one `db.t4g.medium` instance), the ECS cluster, the `api` service, the `worker-service` (desired 0, queue-scaled, see "Embedding workers") and the four task definitions (api, worker, worker-service, loader), Cloud Map, the API Gateway HTTP API and VPC link. Also the NAT gateway. |
 | Either on | One NAT gateway and its Elastic IP: `nat_enabled = analytics_enabled || runtime_enabled`. |
 
@@ -117,22 +117,21 @@ Daily figures are 24 hours. A run window of N hours costs about N times the hour
 | IAM, KMS (none created), VPC, subnets, security groups, S3 and DynamoDB gateway endpoints | free | $0.00 | $0.00 | $0.00 | $0.00 |
 | Budgets (1), CloudTrail (1 trail, first management-event copy) | free | $0.00 | $0.00 | $0.00 | $0.00 |
 | NAT gateway, 1, plus its Elastic IP | $0.045 per hour plus $0.005 per hour for the public IPv4, plus $0.045 per GB processed | $0.00 (not created) | $1.20 | $1.20 | $1.20 (shared) |
-| EMR: 3 `m5.large` nodes (1 primary, 2 core) | per node: EC2 $0.096 per hour plus EMR fee $0.024 per hour, so $0.36 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $0.60 per hour ($14.40 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $8.64 if left running 24 hours; about $0.47 per hour all-in with the NAT ($0.36 + $0.05) and EBS (3 x $0.02) | $0.00 | $8.64 |
-| EMR with an `m5.xlarge` primary node (decision J1, the AP7 override `plan.sh --emr-primary-type m5.xlarge`; prices from memory, to be confirmed like the rest) | the primary node costs EC2 $0.192 plus EMR fee $0.048 per hour, so $0.24 per hour instead of $0.12: **+$0.12 per hour**. The cluster is then $0.48 per hour (primary $0.24, two `m5.large` core nodes $0.24), about $0.59 per hour all-in with the NAT and EBS; at the 5-node cap $0.72 per hour | $0.00 | +$2.88 if left running 24 hours (about $11.8 in all with the NAT and EBS); an AP7 window of a few hours adds well under $1 | $0.00 | n/a |
+| EMR: 3 `m5.xlarge` nodes (1 primary, 2 core; decision K9: the only type, because EMR rejects `m5.large`; J1 had chosen `m5.xlarge` for the primary; prices from memory, to be confirmed like the rest) | per node: EC2 $0.192 per hour plus EMR fee $0.048 per hour, so $0.24 per node and $0.72 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $1.20 per hour ($28.80 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $17.28 if left running 24 hours; about $0.83 per hour all-in with the NAT ($0.72 + $0.05) and EBS (3 x $0.02) | $0.00 | $17.28 |
 | Neptune `db.t4g.medium` (pick, price confirmed 2026-11-22) | $0.093 per hour, standard storage ($0.125 per hour if I/O-Optimized, not used); storage $0.10 per GB-month; I/O $0.20 per M. **Plus the T4g unlimited surcharge** when CPU stays above the baseline: $0.15 per vCPU-hour, up to $0.30 per hour for the 2 vCPUs, so up to $0.393 per hour under sustained load (experiment D) | $0.00 | $0.00 | $2.23 (up to $9.43 under sustained load for 24 hours) | $2.23 |
 | Neptune serverless at 1 NCU minimum (not picked) | $0.1608 per NCU-hour | n/a | n/a | $3.86 | n/a |
 | ECS Fargate: api 0.5 vCPU 1 GB, 1 task (the api service starts with 1 and may scale to 2); the worker and the loader are one-off tasks, billed only while a run lasts; the `worker-service` runs 0 tasks and at most 2 idle ones (about $0.012 per hour each) while a scaling test runs | vCPU $0.04048 per hour, GB $0.004445 per hour: $0.025 per hour for one api task, $0.037 per hour with a worker task running | $0.00 | $0.00 | $0.60 for the api (up to $1.20 at max 2); about $0.89 while a worker task also runs all day | $0.60 |
 | API Gateway HTTP API and VPC link | $1.00 per M requests; no hourly VPC link charge | $0.00 | $0.00 | about $0.00 | about $0.00 |
 | Cloud Map namespace (private hosted zone) and 1 registered instance | about $0.50 and about $1.00 per month | $0.00 | $0.00 | about $0.05 | about $0.05 |
 | Interface VPC endpoints | none by default; $0.01 per AZ-hour each (about $0.48 per day per endpoint in 2 AZs) plus $0.01 per GB | $0.00 | $0.00 | $0.00 | $0.00 |
-| **Total (typical)** | | **about $0.04** | **about $9.9** (EMR 24 hours, with the NAT; about $0.47 per run hour with EBS) | **about $4.1** (up to about $4.7 with 2 api tasks) | **about $12.8**; a 4-hour window of both is about $2.1, and about $3.3 if Neptune runs at the full surcharge |
+| **Total (typical)** | | **about $0.04** | **about $18.5** (EMR 24 hours, with the NAT; about $0.83 per run hour with EBS) | **about $4.1** (up to about $4.7 with 2 api tasks) | **about $21.4**; a 4-hour window of both is about $3.6, and about $4.8 if Neptune runs at the full surcharge |
 
-Reading the table against the $25 ceiling: one 4-hour window with both toggles on is about $2.1
-(EMR $0.36, NAT $0.05, Neptune $0.093 and one api task $0.025 per hour, about $0.53 per hour), so the
-budget allows a handful of windows. Experiment D (sustained load) can add the T4g surcharge, up to
-$0.30 per hour on top. Leaving EMR on for 24 hours costs about $9.9. If it scaled to the 5-node cap the
-whole day it would cost $14.40 for EMR, $1.20 for the NAT and $2.40 for EBS (5 x $0.02 x 24), $18.00
-in all, which is why it self-terminates after 30 idle minutes and why the toggle goes off right after
+Reading the table against the $25 ceiling (EMR figures follow decision K9, `m5.xlarge`): one 4-hour
+window with both toggles on is about $3.6 (EMR $0.72, NAT $0.05, Neptune $0.093 and one api task
+$0.025 per hour, about $0.89 per hour), so the budget allows a few windows, not many. Experiment D
+(sustained load) can add the T4g surcharge, up to $0.30 per hour on top. Leaving EMR on for 24 hours
+costs about $18.5. If it scaled to the 5-node cap the whole day it would cost $28.80 for EMR, $1.20
+for the NAT and $2.40 for EBS (5 x $0.02 x 24), $32.40 in all, above the ceiling, which is why it self-terminates after 30 idle minutes and why the toggle goes off right after
 the run. The NAT gateway is the largest always-possible hourly item once anything is on, and it is
 created only while a toggle is on.
 
@@ -538,8 +537,8 @@ everything in a plain shell, from the repository root, on a clean committed tree
 toggles-off stack, the ECR repositories and the two secret values exist (see "Human steps" 1 to 6).
 Names only: `SCHOLARCHAIN_STATE_BUCKET` and `TF_VAR_budget_email` must be exported (neither is printed).
 Every plan is made with `--require-clean` on a committed tree (`deploy.sh` refuses a plan made on a dirty
-tree). The EMR primary node is an `m5.xlarge` for AP7 (decision J1, slice size kept; about $0.12 per hour
-more, see the cost table). Smoke tests (decision J8, which amends J3): step 6 deploys with
+tree). Every EMR node is an `m5.xlarge` (decision K9: EMR rejects `m5.large`; J1 had chosen it for the
+primary, slice size kept; see the cost table). Smoke tests (decision J8, which amends J3): step 6 deploys with
 `--smoke-health-only`, because no data exists before the loader runs in step 7; step 8, the full
 `smoke-test.sh --aws` after the load, is the Phase 14 smoke gate.
 
@@ -606,7 +605,7 @@ AWS_PROFILE=scholarchain bash scripts/smoke-test.sh --aws "$(terraform -chdir=in
 
 Expect and check: step 5 fails fast with a REFUSED result if the raw file is missing, the profile does not
 allow the slice, or the cluster is not up. The entity-resolution step needs a large heap (see "Known
-limits"): AP7 already uses the `m5.xlarge` primary node (decision J1). If it still ends with an
+limits"): AP7 already uses the `m5.xlarge` primary node (decisions J1 and K9). If it still ends with an
 out-of-memory exit, the slice is too big: the choice is then a smaller slice (dataset-engineer). After
 step 8, plan and deploy the toggles-off plan (Human steps 7).
 
@@ -748,14 +747,16 @@ scripts/emulator-check.sh
   path for the `hadoop` user, and the `/mnt` work directory.
 - **Entity resolution runs on the primary node and needs a large heap.** `resolve` holds the mention
   and work tables in memory: the entity-resolution README gives `-Xmx8g` for tier-main and `-Xmx7g`
-  was enough for tier-small. The primary node is an `m5.large` (8 GiB) that also runs the Hadoop
-  daemons, and the wrapper refuses a heap above 85 percent of the node's memory (default 70 percent,
-  about 5.6 GB). A slice as large as tier-small may therefore fail with an out-of-memory exit (exit code
-  3, reported). **Decided (J1): the AP7 run uses an `m5.xlarge` primary node (16 GiB, about 11 GB
-  default heap), slice size kept.** The root variable `master_instance_type` (default `m5.large`,
-  allowlist `m5.large` and `m5.xlarge`) is set through `scripts/plan.sh --emr-primary-type m5.xlarge`,
-  which records it in `NAME.record` (`emr_primary_instance_type`) and in the PLAN-SUMMARY. It costs about
-  $0.12 per hour more (cost table). The Terraform default is unchanged.
+  was enough for tier-small. The primary node also runs the Hadoop
+  daemons, and the wrapper refuses a heap above 85 percent of the node's memory (default 70 percent;
+  on an `m5.large` (8 GiB) that was about 5.6 GB). A slice as large as tier-small could fail with an
+  out-of-memory exit (exit code 3, reported) on 8 GiB. **Decided (J1, made the only type by K9):
+  the primary node is an `m5.xlarge` (16 GiB, about 11 GB default heap), slice size kept.** EMR
+  rejects `m5.large` (`ValidationException: Instance type 'm5.large' is not supported`, AP7), so the
+  root variable `master_instance_type` (default `m5.xlarge`, allowlist `m5.xlarge` only) and the `emr`
+  module's core and master defaults are all `m5.xlarge`. `scripts/plan.sh --emr-primary-type m5.xlarge`
+  (the default) records it in `NAME.record` (`emr_primary_instance_type`) and in the PLAN-SUMMARY. The
+  cost is in the cost table.
 
 ## Security scans (decision T15)
 
@@ -789,7 +790,7 @@ All commands run from a plain shell, not inside an agent session.
    high-cost resources and checksum. code-reviewer must also review the security-relevant changes.
    These plans are for review only. A plan you mean to deploy is made on a committed tree with
    `--require-clean` (`deploy.sh` refuses any plan record made on a dirty tree), and the AP7 plan adds
-   `--emr-primary-type m5.xlarge` (J1).
+   `--emr-primary-type m5.xlarge` (J1; the default since K9, so the option is optional).
 5. **Apply a signed plan (admin profile, toggles off first), never a fresh apply.** Package first on a
    clean tree (`bash scripts/package.sh`), then
    `AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --require-clean`, then

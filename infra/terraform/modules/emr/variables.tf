@@ -51,15 +51,15 @@ variable "release_label" {
 }
 
 variable "master_instance_type" {
-  description = "Instance type of the single primary node (on demand)."
+  description = "Instance type of the single primary node (on demand). m5.xlarge is EMR's smallest supported m5 type; EMR rejects m5.large (decision K9)."
   type        = string
-  default     = "m5.large"
+  default     = "m5.xlarge"
 }
 
 variable "core_instance_type" {
-  description = "Instance type of the core nodes (on demand)."
+  description = "Instance type of the core nodes (on demand). m5.xlarge is EMR's smallest supported m5 type; EMR rejects m5.large (decision K9)."
   type        = string
-  default     = "m5.large"
+  default     = "m5.xlarge"
 }
 
 variable "core_instance_count" {
