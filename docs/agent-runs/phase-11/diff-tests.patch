@@ -1,0 +1,2181 @@
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/adversarial/CompressedInputSpec.scala	2026-11-22 16:41:13.411190463 -0600
+@@ -0,0 +1,180 @@
++package org.scholarchain.tests
++
++import java.io.ByteArrayOutputStream
++import java.nio.charset.StandardCharsets
++import java.util.zip.GZIPOutputStream
++import org.scholarchain.core.WorkRecord
++import org.scholarchain.hadoop.{C, DblpExtractJob, JobResult}
++import org.scholarchain.tests.AdvSupport.*
++import scala.util.{Failure, Success, Try}
++
++/** Phase 11, row 1b: truncated or corrupt compressed DBLP input (spec category "Malformed and
++  * truncated DBLP XML"). The real DBLP dump is `dblp.xml.gz`, so a cut download is the realistic
++  * truncation. Everything runs J01 (`DblpExtractJob`) on Hadoop's LocalJobRunner.
++  *
++  * Requirement CMP-1 (provenance rule, "nothing is dropped silently"): a damaged archive must never
++  * give a normal success with fewer works and no signal. Each case has exactly three acceptable
++  * outcomes:
++  *   - the job fails (a thrown error or `success = false`);
++  *   - the job succeeds with every work that the intact file holds (a trailer after a complete
++  *     stream loses nothing);
++  *   - the job succeeds with fewer works and a signal that names the damage: a reject reason or a
++  *     counter whose name says truncated, unterminated, corrupt or compressed.
++  *
++  * Requirement CMP-2: whatever outcome, on a success `INPUT_RECORDS = ACCEPTED_RECORDS + frame
++  * rejects` (conservation over the readable frames), and no work appears that the intact file does
++  * not hold.
++  */
++class CompressedInputSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private val N = 3000
++
++  private def key(i: Int): String = "conf/cmp/R" + i
++
++  /** Records with random hexadecimal titles, so that the compressed file is large enough to cut at
++    * several places.
++    */
++  private val raw: Array[Byte] = {
++    val rnd = new java.util.Random(2026L)
++    val sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<dblp>\n")
++    (1 to N).foreach { i =>
++      val noise = (1 to 24).map(_ => Integer.toHexString(rnd.nextInt(1 << 20))).mkString
++      sb.append(
++        "<inproceedings mdate=\"2024-01-01\" key=\"" + key(i) + "\"><author>Author " + i +
++          "</author><title>" + noise + "</title><booktitle>CMP</booktitle><year>2020</year>" +
++          "</inproceedings>\n"
++      )
++    }
++    sb.append("</dblp>\n")
++    sb.toString.getBytes(StandardCharsets.ISO_8859_1)
++  }
++
++  private val gz: Array[Byte] = {
++    val bos = new ByteArrayOutputStream()
++    val g = new GZIPOutputStream(bos)
++    g.write(raw)
++    g.close()
++    bos.toByteArray
++  }
++
++  private val bz: Array[Byte] = {
++    val bos = new ByteArrayOutputStream()
++    val b = new org.apache.hadoop.io.compress.bzip2.CBZip2OutputStream(bos, 1)
++    b.write(raw)
++    b.close()
++    bos.toByteArray
++  }
++
++  private val garbage: Array[Byte] = {
++    val rnd = new java.util.Random(99L)
++    val a = new Array[Byte](257)
++    rnd.nextBytes(a)
++    a
++  }
++
++  private val expectedKeys: Set[String] = (1 to N).map(i => "dblp:" + key(i)).toSet
++
++  private val SignalWords = List("truncat", "unterminated", "corrupt", "compress")
++
++  private def signals(r: JobResult): List[String] =
++    rejectReasons(r).filter(n => SignalWords.exists(w => n.toLowerCase.contains(w))) ++
++      r.counters.collect {
++        case (n, v) if v > 0 && SignalWords.exists(w => n.toLowerCase.contains(w)) => n
++      }
++
++  private def runCase(name: String, file: String, bytes: Array[Byte]): Unit = {
++    val dir = tempDir("cmp-" + name)
++    val in = writeBytes(dir.resolve("in").resolve(file), bytes)
++    val c = localConf(dir)
++    val outcome = Try(
++      DblpExtractJob.run(
++        c,
++        params(dir, "cmp-" + name),
++        List(in.toString),
++        inputLabels = List(DblpFixtureLabel)
++      )
++    )
++    outcome match {
++      case Failure(_)               => () // the job failed loudly: acceptable
++      case Success(r) if !r.success => () // acceptable
++      case Success(r)               =>
++        val works = read[WorkRecord](r, "works").map(_.workId)
++        val got = works.toSet
++        assert(got.subsetOf(expectedKeys), name + ": a work the intact file does not hold")
++        assertEquals(works.size, got.size, name + ": a work emitted twice")
++        val sig = signals(r)
++        assert(
++          got == expectedKeys || sig.nonEmpty,
++          name + ": success with " + got.size + " of " + N + " works and no signal. counters=" +
++            r.counters.filter(_._2 > 0).keys.toList.sorted + " rejects=" + rejectReasons(r)
++        )
++        // CMP-2 conservation over the frames that were read
++        val frameRejects = rejectReasons(r)
++          .filterNot(reason =>
++            Set("duplicate_record", "conflicting_record", "invalid_value", "invalid_identifier")(
++              reason
++            )
++          )
++          .map(reason => lines(r, "rejects/" + reason).size.toLong)
++          .sum
++        assertEquals(
++          r.counter(C.InputRecords),
++          r.counter(C.AcceptedRecords) + frameRejects,
++          name + ": INPUT_RECORDS = ACCEPTED + rejected frames"
++        )
++    }
++  }
++
++  private def cut(b: Array[Byte], percent: Int): Array[Byte] =
++    java.util.Arrays.copyOf(b, math.max(1, (b.length.toLong * percent / 100).toInt))
++
++  test("CMP-0 the control: the intact archives give every work, and a missing signal is a defect") {
++    List("a.xml.gz" -> gz, "a.xml.bz2" -> bz).foreach { case (f, b) =>
++      val dir = tempDir("cmp-control")
++      val in = writeBytes(dir.resolve("in").resolve(f), b)
++      val r = ok(
++        DblpExtractJob.run(
++          localConf(dir),
++          params(dir, "cmp-control-" + f),
++          List(in.toString),
++          inputLabels = List(DblpFixtureLabel)
++        )
++      )
++      assertEquals(read[WorkRecord](r, "works").map(_.workId).toSet, expectedKeys, f)
++      assertEquals(r.counter(C.InputRecords), N.toLong, f)
++    }
++  }
++
++  List(1, 25, 50, 75, 99).foreach { p =>
++    test("CMP-1 gzip cut at " + p + " percent of its bytes") {
++      runCase("gz" + p, "a.xml.gz", cut(gz, p))
++    }
++  }
++
++  test("CMP-1 gzip with its 8-byte trailer cut off (the last bytes missing)") {
++    runCase("gz-notrailer", "a.xml.gz", java.util.Arrays.copyOf(gz, gz.length - 8))
++  }
++
++  test("CMP-1 gzip with a garbage trailer after the complete stream") {
++    runCase("gz-garbage", "a.xml.gz", gz ++ garbage)
++  }
++
++  test("CMP-1 gzip with a corrupted byte in the middle") {
++    val b = gz.clone()
++    b(b.length / 2) = (b(b.length / 2) ^ 0xff).toByte
++    runCase("gz-flip", "a.xml.gz", b)
++  }
++
++  List(30, 50, 80).foreach { p =>
++    test("CMP-1 bzip2 cut mid-block at " + p + " percent of its bytes") {
++      runCase("bz" + p, "a.xml.bz2", cut(bz, p))
++    }
++  }
++
++  test("CMP-1 bzip2 with a garbage trailer after the complete stream") {
++    runCase("bz-garbage", "a.xml.bz2", bz ++ garbage)
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/adversarial/ConfigOmissionSpec.scala	2026-11-22 16:41:13.420943171 -0600
+@@ -0,0 +1,198 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{ConfigLoader, ScholarChainConfig}
++import org.scholarchain.services.ServiceMain
++
++/** Phase 11, row 21 (configuration omissions). Spec category: "Configuration omissions".
++  *
++  * Requirements covered:
++  *   - CFG-1 a required value set to blank or whitespace-only is refused, never accepted;
++  *   - CFG-2 every variable of the full environment, removed in turn, is either refused with a
++  *     message that names a configuration key, or leaves a configuration whose services, storage
++  *     and llm strings are all non-blank (a versioned default, never a hard-coded or empty
++  *     fallback). This iterates the whole map, so a new required variable cannot be forgotten;
++  *   - CFG-3 a value that looks like a secret is never echoed in a refusal message;
++  *   - CFG-4 the services entry point refuses an incomplete map (exit code 2) and prints no value.
++  *
++  * Every value below is fake and says so. The process environment is never read: the map is
++  * injected.
++  */
++class ConfigOmissionSpec extends munit.FunSuite {
++
++  private val Sentinel = "sk-SENTINEL-config-FAKE"
++
++  // A copy of the ServiceFx environment (not shared, so this file does not depend on its edits).
++  private val fullEnv: Map[String, String] = Map(
++    "SCHOLARCHAIN_AWS_REGION" -> "it-region-1",
++    "SCHOLARCHAIN_BUCKET_RAW" -> "it-raw-bucket",
++    "SCHOLARCHAIN_BUCKET_CURATED" -> "it-curated-bucket",
++    "SCHOLARCHAIN_BUCKET_GRAPH" -> "it-graph-bucket",
++    "SCHOLARCHAIN_BUCKET_RAG" -> "it-rag-bucket",
++    "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "it-artifacts-bucket",
++    "SCHOLARCHAIN_BUCKET_LOGS" -> "it-logs-bucket",
++    "SCHOLARCHAIN_BUCKET_REPORTS" -> "it-reports-bucket",
++    "SCHOLARCHAIN_VECTOR_BUCKET" -> "it-vector-bucket",
++    "SCHOLARCHAIN_TABLE_PREFIX" -> "it-prefix",
++    "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.it.invalid",
++    "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/it-load-role",
++    "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "it-synthesis-model",
++    "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "it/anthropic-secret-id",
++    "SCHOLARCHAIN_VOYAGE_SECRET_ID" -> "it/voyage-secret-id",
++    "SCHOLARCHAIN_SERVICES_AUTH_MODE" -> "local",
++    "SCHOLARCHAIN_SERVICES_HTTP_BIND_ADDRESS" -> "127.0.0.1"
++  )
++
++  /** Every String reachable in a configuration value, with its path (case classes, options,
++    * collections and maps are walked).
++    */
++  private def strings(path: String, x: Any): List[(String, String)] = x match {
++    case s: String       => List(path -> s)
++    case Some(v)         => strings(path, v)
++    case m: Map[?, ?]    => m.toList.flatMap { case (k, v) => strings(path + "." + k, v) }
++    case it: Iterable[?] =>
++      it.toList.zipWithIndex.flatMap { case (v, i) => strings(path + "[" + i + "]", v) }
++    case p: Product if p.productArity > 0 =>
++      p.productIterator.toList.zipWithIndex.flatMap { case (v, i) =>
++        strings(path + "." + p.productElementName(i), v)
++      }
++    case _ => Nil
++  }
++
++  private def blanks(c: ScholarChainConfig): List[String] =
++    List("storage" -> c.storage, "llm" -> c.llm, "services" -> c.services)
++      .flatMap { case (n, v) => strings(n, v) }
++      .collect { case (p, s) if s.trim.isEmpty => p }
++
++  test("CFG-0 the control: the full environment loads") {
++    assert(ConfigLoader.load(fullEnv).isRight, ConfigLoader.load(fullEnv).toString)
++  }
++
++  test("CFG-1 a blank or whitespace-only value is never accepted for a required variable") {
++    // Required variables: the ones whose removal is refused (found from the full map, not listed).
++    val required = fullEnv.keys.toList.sorted.filter(v => ConfigLoader.load(fullEnv - v).isLeft)
++    assert(required.size >= 11, "expected at least the 11 required variables: " + required)
++    val accepted = for {
++      v <- required
++      blank <- List("", " ", "   ", "\t", " \t ")
++      if ConfigLoader.load(fullEnv + (v -> blank)).isRight
++    } yield v + " = " + blank.map(c => "U+%04X".format(c.toInt)).mkString(",")
++    assertEquals(accepted, Nil, "blank value accepted for a required variable")
++  }
++
++  test(
++    "CFG-2 every variable of the full environment removed in turn: refused with a key, or a non-blank default"
++  ) {
++    val problems = fullEnv.keys.toList.sorted.flatMap { v =>
++      ConfigLoader.load(fullEnv - v) match {
++        case Left(es) =>
++          val named = es.nonEmpty && es.forall(e =>
++            e.trim.nonEmpty && "[a-z][A-Za-z]*\\.[a-z][A-Za-z.]*".r.findFirstIn(e).isDefined
++          )
++          if (named) Nil else List(v + ": refusal names no configuration key: " + es)
++        case Right(c) =>
++          val b = blanks(c)
++          if (b.isEmpty) Nil else List(v + ": accepted with blank " + b.mkString(", "))
++      }
++    }
++    assertEquals(problems, Nil)
++  }
++
++  test(
++    "CFG-2b a variable that is omitted and refused is named in the message (not only an error)"
++  ) {
++    // The 11 required storage variables, by their configuration key fragment.
++    val expected = Map(
++      "SCHOLARCHAIN_AWS_REGION" -> "region",
++      "SCHOLARCHAIN_VECTOR_BUCKET" -> "vectorBucket",
++      "SCHOLARCHAIN_TABLE_PREFIX" -> "tablePrefix",
++      "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptuneEndpoint",
++      "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "neptuneLoadRoleArn"
++    )
++    expected.foreach { case (v, key) =>
++      val r = ConfigLoader.load(fullEnv - v)
++      assert(r.isLeft, v)
++      assert(r.left.getOrElse(Nil).exists(_.contains(key)), v + " -> " + r)
++    }
++  }
++
++  test("CFG-3 a secret-looking value is never echoed in a refusal message") {
++    val leaks = fullEnv.keys.toList.sorted.flatMap { v =>
++      val shapes = List(Sentinel, Sentinel + "   ", "  " + Sentinel, Sentinel + "\n" + Sentinel)
++      shapes.flatMap { s =>
++        ConfigLoader.load(fullEnv + (v -> s)) match {
++          case Left(es) if es.exists(_.contains(Sentinel)) =>
++            List(v + " echoed the value: " + es.filter(_.contains(Sentinel)).mkString(" | "))
++          case _ => Nil
++        }
++      }
++    }
++    assertEquals(leaks, Nil)
++  }
++
++  test("CFG-3b a value that is a refusal of another variable's omission never leaks the others") {
++    // Fill every variable with a distinct sentinel, then remove one: the message holds no value.
++    // (the two enumerated or address-shaped variables keep a valid value; CFG-3 covers a bad one)
++    val keep = Set("SCHOLARCHAIN_SERVICES_AUTH_MODE", "SCHOLARCHAIN_SERVICES_HTTP_BIND_ADDRESS")
++    val filled = fullEnv.map {
++      case (k, v) if keep(k) => k -> v
++      case (k, v)            => k -> (Sentinel + "-" + v.length + k.takeRight(6))
++    }
++    val leaks = filled.keys.toList.sorted.filterNot(keep).flatMap { v =>
++      ConfigLoader.load(filled - v) match {
++        case Left(es) => es.filter(e => e.contains("SENTINEL")).map(v + ": " + _)
++        case Right(_) => Nil
++      }
++    }
++    assertEquals(leaks, Nil)
++  }
++
++  test("CFG-4 the services entry point refuses an incomplete map with exit code 2 and no value") {
++    val required = fullEnv.keys.toList.sorted.filter(v => ConfigLoader.load(fullEnv - v).isLeft)
++    assert(required.nonEmpty)
++    required.foreach { v =>
++      val lines = scala.collection.mutable.ListBuffer.empty[String]
++      val env = (fullEnv - v).map { case (k, x) => k -> x } // valid values for the rest
++      val r = ServiceMain.start(List("--store", "fixture"), env, l => { lines += l; () })
++      r match {
++        case Left(code) => assertEquals(code, 2, v)
++        case Right(run) =>
++          run.server.stop()
++          fail(v + " omitted: the service started")
++      }
++      val text = lines.mkString("\n")
++      assert(text.nonEmpty, v + ": no message")
++      env.foreach { case (k, x) =>
++        assert(!text.contains(x), v + " omitted: the message holds the value of " + k)
++      }
++    }
++  }
++
++  test("CFG-4b a blank required value stops the services entry point too") {
++    val v = "SCHOLARCHAIN_BUCKET_GRAPH"
++    val lines = scala.collection.mutable.ListBuffer.empty[String]
++    val r = ServiceMain.start(
++      List("--store", "fixture"),
++      fullEnv + (v -> "   "),
++      l => { lines += l; () }
++    )
++    r match {
++      case Left(code) => assertEquals(code, 2)
++      case Right(run) =>
++        run.server.stop()
++        fail("a blank bucket started the service")
++    }
++  }
++
++  test("CFG-4c no store, or a bad store, is exit 2 and the usage line") {
++    List(Nil, List("--store", "nope"), List("--store")).foreach { args =>
++      val lines = scala.collection.mutable.ListBuffer.empty[String]
++      ServiceMain.start(args, fullEnv, l => { lines += l; () }) match {
++        case Left(code) => assertEquals(code, 2, args.toString)
++        case Right(run) =>
++          run.server.stop()
++          fail("started with " + args)
++      }
++      assert(lines.exists(_.startsWith("usage:")), lines.toString)
++    }
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/adversarial/MissingMetadataRuntimeSpec.scala	2026-11-22 16:41:13.417737405 -0600
+@@ -0,0 +1,175 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{EvidenceBundle, VerificationStatus}
++import org.scholarchain.rag.RuntimeResult
++import org.scholarchain.storage.{
++  AffiliatedResearcher,
++  GraphReader,
++  NamedEntity,
++  ResearcherProfile,
++  TopicResearcher
++}
++
++/** Phase 11, row 10b: missing topic, institution, abstract or researcher-profile metadata at
++  * runtime (spec category "Missing topic, institution, abstract, or researcher-profile metadata").
++  *
++  * The real `Runtime.answer` runs on the benchmark world with a deterministic scripted model (the
++  * planner returns the recorded plan of the benchmark question; the synthesis writes the faithful
++  * claims of the evidence it is shown). A wrapper around the graph reader removes profiles, topics
++  * and institutions.
++  *
++  * Requirements covered:
++  *   - MM-1 no exception: a researcher without a profile, a topic nobody has, or an institution
++  *     without members is an answer or a typed abstention, never a crash;
++  *   - MM-2 nothing is dropped silently: a missing profile of a coauthor or path member does not
++  *     remove the coauthor edge or hop from the evidence (the non-metric facts are the same as with
++  *     the profiles present);
++  *   - MM-3 no invention: every kept claim cites evidence IDs of the bundle, and the answer text
++  *     names no researcher that no evidence item of the bundle names;
++  *   - MM-4 an absent topic or institution gives no claim that names a researcher.
++  */
++class MissingMetadataRuntimeSpec extends munit.FunSuite {
++
++  import Q15._
++
++  /** The benchmark researchers' display names, read from the unmodified world. */
++  private lazy val allNames: Set[String] =
++    world.graph.topResearchers("P_r", "all", 100).map(_.displayName).toSet
++
++  private val KeepWords = Set("VERIFIED", "PARTIALLY_SUPPORTED")
++
++  private def scripted(id: String): Script =
++    new Script(
++      _ => ok(draftsJson(planOf(id))),
++      r => ok(claimsJson(faithfulFromRequest(r.user)))
++    )
++
++  /** Profiles kept only for the researchers whose display name is in `keep`. */
++  private final class ProfileFilter(inner: GraphReader, keep: Set[String])
++      extends Forwarding(inner) {
++    override def researcherProfile(id: String, n: Int): Option[ResearcherProfile] =
++      inner.researcherProfile(id, n).filter(p => keep.contains(p.displayName))
++  }
++
++  /** No topic and no institution anywhere. */
++  private final class NoTopicsOrInstitutions(inner: GraphReader) extends Forwarding(inner) {
++    override def findTopics(n: String, l: Int): List[NamedEntity] = Nil
++    override def findInstitutions(n: String, l: Int): List[NamedEntity] = Nil
++    override def researchersAtInstitution(id: String, l: Int): List[AffiliatedResearcher] = Nil
++    override def researchersWithTopic(id: String, w: String, l: Int): List[TopicResearcher] = Nil
++  }
++
++  private def kinds(b: EvidenceBundle): Map[String, Int] =
++    b.items.map(kindOf).filterNot(_ == "metric").groupBy(identity).view.mapValues(_.size).toMap
++
++  private def namedInBundle(b: EvidenceBundle): String =
++    b.items.map(_.text).mkString("\n")
++
++  /** MM-1 and MM-3 for one result. */
++  private def checkSound(what: String, r: RuntimeResult): Unit = {
++    val ids = r.bundle.items.map(_.evidenceId).toSet
++    r.response.abstention match {
++      case Some(a) =>
++        assert(a.message.trim.nonEmpty, what + ": an abstention has a message")
++        assert(
++          r.response.claims.forall(c => !KeepWords(c.status.wire)),
++          what + ": an abstention keeps no claim"
++        )
++      case None =>
++        assert(r.response.claims.nonEmpty, what + ": neither an answer nor an abstention")
++    }
++    r.response.claims.filter(c => KeepWords(c.status.wire)).foreach { c =>
++      assert(c.evidenceIds.nonEmpty, what + ": a kept claim cites evidence: " + c.claimId)
++      assert(c.evidenceIds.forall(ids), what + ": a kept claim cites an ID outside the bundle")
++    }
++    val text = r.response.answerText
++    val evidenceText = namedInBundle(r.bundle)
++    val invented = allNames.filter(n => text.contains(n) && !evidenceText.contains(n))
++    assertEquals(
++      invented,
++      Set.empty[String],
++      what + ": the answer names a researcher that no evidence names"
++    )
++  }
++
++  // ---------------------------------------------------------------- researcher profiles
++
++  private val ProfileQuestions = List("b09", "b10", "b11", "b01", "b06", "b19", "b23", "b28")
++
++  test("MM-1 no profile for any researcher: every kind of question answers or abstains") {
++    ProfileQuestions.foreach { id =>
++      val reader = new ProfileFilter(world.graph, Set.empty)
++      val r = runtime(scripted(id), reader = reader).answer(questionOf(id))
++      checkSound(id + " (no profiles)", r)
++    }
++  }
++
++  test("MM-2 a coauthor or path member without a profile is not dropped from the evidence") {
++    // Only the asked researchers keep a profile; their coauthors and path members have none.
++    val asked = Map(
++      "b09" -> Set("Alice Archer"),
++      "b10" -> Set("Carol Chen"),
++      "b11" -> Set("Alice Archer", "Bob Baker"),
++      "b35" -> Set("Alice Archer", "Bob Baker")
++    )
++    asked.foreach { case (id, keep) =>
++      val baseline = bundleOf(id)
++      val reader = new ProfileFilter(world.graph, keep)
++      val r = runtime(scripted(id), reader = reader).answer(questionOf(id))
++      checkSound(id + " (coauthors without profiles)", r)
++      assert(r.response.abstention.isEmpty, id + ": abstained: " + r.response.abstention)
++      assertEquals(
++        kinds(r.bundle),
++        kinds(baseline),
++        id + ": the facts other than metrics differ when profiles are missing"
++      )
++    }
++  }
++
++  test("MM-1 a ranking whose researchers have no profile: answered or abstained, not a crash") {
++    List("b01", "b02", "b04", "b05", "b25").foreach { id =>
++      val reader = new ProfileFilter(world.graph, Set.empty)
++      val r = runtime(scripted(id), reader = reader).answer(questionOf(id))
++      checkSound(id + " (ranking without profiles)", r)
++    }
++  }
++
++  // ---------------------------------------------------------------- topics and institutions
++
++  test("MM-4 a graph without topics or institutions: a topic or institution question abstains") {
++    List("b31", "b32", "b33", "b34").foreach { id =>
++      val reader = new NoTopicsOrInstitutions(world.graph)
++      val r = runtime(scripted(id), reader = reader).answer(questionOf(id))
++      checkSound(id + " (no topics, no institutions)", r)
++      val kept = r.response.claims.filter(c => KeepWords(c.status.wire))
++      val named = kept.filter(c => allNames.exists(c.text.contains))
++      assertEquals(
++        named.map(_.text),
++        Nil,
++        id + ": a claim names a researcher with no topic or institution"
++      )
++      assert(r.response.abstention.isDefined, id + ": expected a typed abstention")
++    }
++  }
++
++  test("MM-1 questions that do not need topics or institutions are unchanged without them") {
++    List("b09", "b11", "b01").foreach { id =>
++      val reader = new NoTopicsOrInstitutions(world.graph)
++      val with0 = runtime(scripted(id), reader = reader).answer(questionOf(id))
++      val base = runtime(scripted(id)).answer(questionOf(id))
++      assertEquals(verdictsOf(with0), verdictsOf(base), id)
++    }
++  }
++
++  private def verdictsOf(r: RuntimeResult): List[(String, String)] =
++    r.response.claims.map(c => (c.claimType.wire, c.status.wire)).sorted
++
++  test("MM-1 a Verified claim is never produced for a name the evidence lacks (control)") {
++    // The control: with every profile present the same scripted run keeps at least one VERIFIED claim.
++    val r = runtime(scripted("b09")).answer(questionOf("b09"))
++    assert(
++      r.response.claims.exists(_.status == VerificationStatus.Verified),
++      "the control run has no VERIFIED claim: " + r.response.claims.map(_.status.wire)
++    )
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/adversarial/ReorderedAuthorsSpec.scala	2026-11-22 16:41:13.420160789 -0600
+@@ -0,0 +1,250 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{
++  AuthorMention,
++  ByteOrder,
++  CoauthorPairCandidate,
++  MatchOutcome,
++  SourceType,
++  WorkRecord
++}
++import org.scholarchain.entityresolution.keys.{MatchFeatures, WorkProfile}
++import org.scholarchain.hadoop.C
++import org.scholarchain.tests.AdvSupport.{
++  chain,
++  dblpDocument,
++  inproc,
++  localConf,
++  params,
++  read,
++  writeLatin1,
++  Chain
++}
++
++/** Phase 11, row 4b: reordered author lists (spec category "Common author names and reordered
++  * author lists").
++  *
++  * Part (i), Hadoop (J01, J07, J08). Requirements:
++  *   - RO-1 the same authors in another order give the same set of unordered author pairs, by name;
++  *   - RO-2 every pair is canonical (researcherA before researcherB in byte order) and is no
++  *     self-pair, whatever the order of the authors;
++  *   - RO-3 positions travel with their mention: `positionA` is the position of `researcherA`'s
++  *     mention, `positionB` of `researcherB`'s, in the order the record printed;
++  *   - RO-4 one DBLP key is one work: the same key twice with the authors reversed is one work, the
++  *     later record wins, and no pair is lost or doubled.
++  *
++  * Part (ii), entity resolution: characterisation of the CURRENT behaviour only (decision A8: no
++  * change under the entity-resolution module is possible in this course). Two works with the same
++  * title and year, no shared identifier, whose author lists are reversed.
++  */
++class ReorderedAuthorsSpec extends SerialSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(900, "s")
++
++  private val Ann = "Ann Alpha"
++  private val Bob = "Bob Beta"
++  private val Cyd = "Cyd Gamma"
++  private val Dee = "Dee Delta"
++  private val forward = List(Ann, Bob, Cyd, Dee)
++  private val reversed = forward.reverse
++
++  private def run(label: String, records: List[String]): Chain = {
++    val dir = AdvSupport.tempDir("reorder-" + label)
++    val f = writeLatin1(dir.resolve("in").resolve("r.xml"), dblpDocument(records*))
++    chain(dir, List(f.toString), params(dir, "reorder-" + label), localConf(dir))
++  }
++
++  /** The unordered name pairs of one work, from the pair records and the mentions. */
++  private def namePairs(c: Chain, workId: String): List[Set[String]] = {
++    val names =
++      read[AuthorMention](c.j01, "author-mentions").map(m => m.mentionId -> m.rawName).toMap
++    read[CoauthorPairCandidate](c.j08, "coauthor-pairs")
++      .filter(_.workId == workId)
++      .map(p => Set(names(p.researcherA), names(p.researcherB)))
++  }
++
++  private lazy val two: Chain = run(
++    "two",
++    List(
++      inproc("conf/ro/A", forward, title = "Same Paper", booktitle = Some("RO")),
++      inproc("conf/ro/B", reversed, title = "Same Paper", booktitle = Some("RO"))
++    )
++  )
++
++  private val allPairs: Set[Set[String]] =
++    forward.combinations(2).map(_.toSet).toSet
++
++  test("RO-1 the same authors in reversed order give the same unordered name pairs") {
++    val a = namePairs(two, "dblp:conf/ro/A")
++    val b = namePairs(two, "dblp:conf/ro/B")
++    assertEquals(a.size, 6, "4 authors give 6 pairs")
++    assertEquals(b.size, 6)
++    assertEquals(a.toSet, allPairs)
++    assertEquals(b.toSet, allPairs)
++    assertEquals(a.distinct.size, a.size, "no pair twice (forward)")
++    assertEquals(b.distinct.size, b.size, "no pair twice (reversed)")
++    assertEquals(two.j08.counter(C.SelfPairsDropped), 0L)
++  }
++
++  test("RO-2 every pair is canonical and no pair is a self-pair, in either order") {
++    val ps = read[CoauthorPairCandidate](two.j08, "coauthor-pairs")
++    assertEquals(ps.size, 12)
++    ps.foreach { p =>
++      assert(ByteOrder.compare(p.researcherA, p.researcherB) < 0, "not canonical: " + p)
++      assertNotEquals(p.researcherA, p.researcherB)
++    }
++  }
++
++  test("RO-3 positions travel with their mention: the order printed by each record") {
++    val ms = read[AuthorMention](two.j01, "author-mentions")
++    val byId = ms.map(m => m.mentionId -> m).toMap
++    val printed = Map("dblp:conf/ro/A" -> forward, "dblp:conf/ro/B" -> reversed)
++    read[CoauthorPairCandidate](two.j08, "coauthor-pairs").foreach { p =>
++      val a = byId(p.researcherA)
++      val b = byId(p.researcherB)
++      assertEquals(a.workId, p.workId)
++      assertEquals(b.workId, p.workId)
++      assertEquals(p.positionA, a.position, "positionA is the position of researcherA's mention")
++      assertEquals(p.positionB, b.position, "positionB is the position of researcherB's mention")
++      assertEquals(
++        printed(p.workId)(a.position),
++        a.rawName,
++        "mention position names the author printed there"
++      )
++      assertEquals(printed(p.workId)(b.position), b.rawName)
++    }
++  }
++
++  test(
++    "RO-3 the two works are two works (different keys), each with all authors and the team in print order"
++  ) {
++    val works = read[WorkRecord](two.j01, "works").map(_.workId).toSet
++    assertEquals(works, Set("dblp:conf/ro/A", "dblp:conf/ro/B"))
++    val teams = AdvSupport.Out.teams(two.j07).map(t => t.workId -> t.rawNames).toMap
++    assertEquals(teams("dblp:conf/ro/A"), forward)
++    assertEquals(teams("dblp:conf/ro/B"), reversed)
++  }
++
++  test(
++    "RO-4 the same key twice with the authors reversed is one work, later record wins, no pair lost"
++  ) {
++    val c = run(
++      "same-key",
++      List(
++        inproc("conf/ro/S", forward, title = "One Paper", mdate = "2024-01-01"),
++        inproc("conf/ro/S", reversed, title = "One Paper", mdate = "2024-06-01")
++      )
++    )
++    val works = read[WorkRecord](c.j01, "works").map(_.workId)
++    assertEquals(works, List("dblp:conf/ro/S"))
++    val ms = read[AuthorMention](c.j01, "author-mentions")
++    assertEquals(ms.size, 4, "one set of mentions, from one record")
++    assertEquals(
++      ms.sortBy(_.position).map(_.rawName),
++      reversed,
++      "the later mdate (reversed list) wins"
++    )
++    val ps = namePairs(c, "dblp:conf/ro/S")
++    assertEquals(ps.size, 6)
++    assertEquals(ps.toSet, allPairs)
++    assert(
++      c.j01.counter(C.DuplicateRecords) + c.j01.counter(C.ConflictRecords) >= 1L,
++      "the second record of the key is counted: " + c.j01.counters.filter(_._2 > 0)
++    )
++  }
++
++  // ------------------------------------------------------------------ part (ii): ER, as is
++
++  private def workProfile(authors: List[String]) =
++    WorkProfile("Streaming Graph Analytics at Scale", Some(2021), Some("RO"), authors, Nil)
++
++  test(
++    "RO-5 ER (current behaviour, known limit under A8): reversed authors flip first-author equality, the rest holds"
++  ) {
++    val f = MatchFeatures.workFeatures(workProfile(forward), workProfile(reversed))
++    // the feature that flips, and the ones that hold
++    assertEquals(f("f1.first_author_key_equal"), 0.0)
++    assertEquals(f("f1.author_key_jaccard"), 1.0)
++    assertEquals(f("f1.author_count_equal"), 1.0)
++    assertEquals(f("f1.title_exact"), 1.0)
++    assertEquals(f("f1.year_distance"), 0.0)
++    // the control: the same order keeps first-author equality
++    val same = MatchFeatures.workFeatures(workProfile(forward), workProfile(forward))
++    assertEquals(same("f1.first_author_key_equal"), 1.0)
++  }
++
++  test(
++    "RO-6 ER (current behaviour, A8): the two works with reversed authors are decided by the policy, never a conflict, never merged with a third work"
++  ) {
++    val wa = ErFx.work(
++      "dblp:conf/ro/Ea",
++      "Streaming Graph Analytics at Scale",
++      2021,
++      List("dblp:conf/ro/Ea"),
++      SourceType.Dblp,
++      ErFx.Dblp,
++      "conf/ro/Ea"
++    )
++    val wb = ErFx.work(
++      "openalex:W5001",
++      "Streaming Graph Analytics at Scale",
++      2021,
++      List("openalex:W5001"),
++      SourceType.OpenAlex,
++      ErFx.OpenAlex,
++      "W5001"
++    )
++    val wc = ErFx.work(
++      "openalex:W5002",
++      "A Completely Different Title About Something Else",
++      2021,
++      List("openalex:W5002"),
++      SourceType.OpenAlex,
++      ErFx.OpenAlex,
++      "W5002"
++    )
++    val feats = MatchFeatures.workFeatures(workProfile(forward), workProfile(reversed))
++    val cand = ErFx.candidate(wa.workId, wb.workId, "wk1|2021|stream", feats)
++    val other = ErFx.candidate(
++      wa.workId,
++      wc.workId,
++      "wk1|2021|other",
++      MatchFeatures.workFeatures(
++        workProfile(forward),
++        WorkProfile(
++          "A Completely Different Title About Something Else",
++          Some(2021),
++          Some("RO"),
++          reversed,
++          Nil
++        )
++      )
++    )
++    val c = ErFx.writeChain(
++      ErFx.tempDir("er-reorder"),
++      Nil,
++      List(wa, wb, wc),
++      candidates = List(cand, other)
++    )
++    List("v1" -> (ErFx.v1, ErFx.s1), "v2" -> (ErFx.v2, ErFx.s2)).foreach {
++      case (label, (pol, st)) =>
++        val r = ErFx.resolve(c, pol, st)
++        val d = r.of(cand)
++        // Characterised, not wished for: the observed outcome is recorded here so a change shows.
++        // Observed under both policies: ACCEPTED on the probabilistic path (score 0.9866), because
++        // the title, the year and the author set agree and only first-author equality flips. A known
++        // limit (A8), not a defect to fix here: if the policy ever changes, this assertion shows it.
++        assertEquals(d.outcome, MatchOutcome.Accepted, label)
++        assert(d.reasons.contains("path:probabilistic"), d.reasons.toString)
++        assertNotEquals(d.outcome, MatchOutcome.Conflict, label)
++        // a different title is never merged, whatever the author order
++        val d2 = r.of(other)
++        assertNotEquals(
++          d2.outcome,
++          MatchOutcome.Accepted,
++          label + ": different titles must not merge"
++        )
++    }
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/adversarial/StaleVectorSpec.scala	2026-11-22 21:37:59.894131554 -0600
+@@ -0,0 +1,271 @@
++package org.scholarchain.tests
++
++import org.scholarchain.core.{ClaimType, EvidenceType, VerificationStatus}
++import org.scholarchain.rag.{SemanticOutcome, SemanticRetrieval}
++import org.scholarchain.storage.{
++  InputType,
++  MetaFilter,
++  MetaValue,
++  VectorHit,
++  VectorMetadata,
++  VectorRecord,
++  VectorStore
++}
++import scala.collection.mutable
++
++/** Phase 11, row 11c: stale model or template versions on the read side (spec category "Duplicate
++  * vector keys and stale model versions"; the write side is covered by the storage module tests).
++  *
++  * The vector store returns hits of the served run whose `embeddingModel` or `templateVersion` is
++  * not the current one, the model that embedded the question and the template of the fixture. Their
++  * vectors live in another vector space, so their similarity to the question is meaningless.
++  *
++  * Requirements covered:
++  *   - STALE-1 a hit of another embedding model, or of an old template version, is excluded from
++  *     the semantic context, or the context and the evidence say it is stale. It is never shown as
++  *     a normal current hit;
++  *   - STALE-2 a stale hit never verifies a typed claim (a number, an edge, a path, a team size):
++  *     SEMANTIC evidence never proves one, current or not;
++  *   - STALE-3 the current hits next to a stale one are not lost.
++  *
++  * The question is the recorded benchmark question b37 and the model is a deterministic fake.
++  */
++class StaleVectorSpec extends munit.FunSuite {
++
++  import Q15._
++
++  private val Question = questionOf("b37")
++
++  private val OldModel = "old-embedding-model@512:float32:v0"
++  private val OldTemplate = "researcher-profile@0"
++
++  /** The embedding model of the question vector: the current one. */
++  private lazy val currentModel: String =
++    world.embedder.embed(List(Question), InputType.Query).toOption.get.modelVersion
++
++  /** Hits of `inner`, with the keys that `stale` selects given another model and template. */
++  private final class StaleVectors(
++      inner: VectorStore,
++      stale: String => Boolean,
++      model: Option[String],
++      template: Option[String]
++  ) extends VectorStore {
++    val served: mutable.LinkedHashSet[String] = mutable.LinkedHashSet.empty
++    val staleKeys: mutable.LinkedHashSet[String] = mutable.LinkedHashSet.empty
++    def put(index: String, vectors: Seq[VectorRecord], replace: Option[String]) =
++      inner.put(index, vectors, replace)
++    def getMetadata(index: String, keys: Seq[String]) = inner.getMetadata(index, keys)
++    def query(
++        index: String,
++        vector: IndexedSeq[Float],
++        topK: Int,
++        filter: Option[MetaFilter]
++    ): List[VectorHit] =
++      // The fixture's vectors carry the run ID of their own recording, not the served run's. To have
++      // "vectors of the served run" (what `restrictSemanticToRun` keeps), every hit is given the
++      // served run ID here, and the run filter is applied on that.
++      inner
++        .query(index, vector, topK, None)
++        .map { h =>
++          val served1 =
++            h.metadata.filterable + (VectorMetadata.RunId -> MetaValue.Text(world.runId))
++          h.copy(metadata = h.metadata.copy(filterable = served1))
++        }
++        .filter { h =>
++          filter match {
++            case Some(MetaFilter.Eq(VectorMetadata.RunId, MetaValue.Text(r))) =>
++              h.metadata.text(VectorMetadata.RunId).contains(r)
++            case _ => true
++          }
++        }
++        .map { h =>
++          synchronized(served += h.key)
++          if (!stale(h.key)) h
++          else {
++            synchronized(staleKeys += h.key)
++            val f = h.metadata.filterable
++            val f1 = model.fold(f)(m => f + (VectorMetadata.EmbeddingModel -> MetaValue.Text(m)))
++            val f2 =
++              template.fold(f1)(t => f1 + (VectorMetadata.TemplateVersion -> MetaValue.Text(t)))
++            h.copy(metadata = h.metadata.copy(filterable = f2))
++          }
++        }
++  }
++
++  private def retriever(v: VectorStore, restrict: Boolean = true): SemanticRetrieval =
++    // restrict = true: the default of `rag.runtime.restrictSemanticToRun`
++    new SemanticRetrieval(Some(world.embedder), Some(v), Some(world.objects), defaultCfg, restrict)
++
++  private def semanticItems(v: VectorStore) = {
++    val g = runtime(NoModel, sem = Some(retriever(v))).gather(Question, planOf("b37"))
++    g.toOption.get.bundle.items.filter(_.evidenceType == EvidenceType.Semantic)
++  }
++
++  /** The `key` of a semantic item's fact. */
++  private def keyOf(i: org.scholarchain.core.EvidenceItem): String =
++    fact(i).value.get("key").flatMap(_.strOpt).getOrElse("")
++
++  /** STALE-1 on one store: a stale hit is absent, or marked stale in the context and the item. */
++  private def assertStaleHandled(label: String, v: StaleVectors): Unit = {
++    val ctx = retriever(v).retrieve(Question, world.runId) match {
++      case SemanticOutcome.Retrieved(c, _, _) => c
++      case other => fail(label + ": semantic search did not run: " + other)
++    }
++    assert(v.staleKeys.nonEmpty, label + ": the control did not serve any hit to make stale")
++    val staleEntries = ctx.entries.filter(e => v.staleKeys.contains(e.hit.key))
++    staleEntries.foreach { e =>
++      val rendered = ctx.render.toLowerCase
++      assert(
++        rendered.contains("stale"),
++        label + ": " + e.hit.key + " (model " + e.hit.embeddingModel + ", template " +
++          e.hit.templateVersion + ") is shown in the context as a normal hit"
++      )
++    }
++    semanticItems(v).filter(i => v.staleKeys.contains(keyOf(i))).foreach { i =>
++      assert(
++        i.text.toLowerCase.contains("stale"),
++        label + ": the evidence item of " + keyOf(i) + " carries no stale label: " + i.text
++          .take(200)
++      )
++    }
++  }
++
++  test("STALE-0 control: the fixture's hits carry the current embedding model") {
++    val v = new StaleVectors(world.vectors, _ => false, None, None)
++    retriever(v).retrieve(Question, world.runId) match {
++      case SemanticOutcome.Retrieved(c, _, _) =>
++        assert(c.entries.nonEmpty, "the question retrieves entries")
++        assertEquals(c.entries.map(_.hit.embeddingModel).distinct, List(currentModel))
++      case other => fail("semantic search did not run: " + other)
++    }
++  }
++
++  test("STALE-1 hits of another embedding model are excluded or labelled stale") {
++    assertStaleHandled("model", new StaleVectors(world.vectors, _ => true, Some(OldModel), None))
++  }
++
++  test("STALE-1 hits of an old template version are excluded or labelled stale") {
++    assertStaleHandled(
++      "template",
++      new StaleVectors(world.vectors, _ => true, None, Some(OldTemplate))
++    )
++  }
++
++  test("STALE-1 hits with no model or template metadata at all are excluded or labelled") {
++    val v = new StaleVectors(world.vectors, _ => true, None, None)
++    // Drop both keys: the metadata of an older load (Phase 7) has no templateVersion, and a hit
++    // with no embeddingModel cannot be shown to be current.
++    val dropping = new VectorStore {
++      def put(index: String, vectors: Seq[VectorRecord], replace: Option[String]) =
++        world.vectors.put(index, vectors, replace)
++      def getMetadata(index: String, keys: Seq[String]) = world.vectors.getMetadata(index, keys)
++      def query(
++          index: String,
++          vector: IndexedSeq[Float],
++          topK: Int,
++          filter: Option[MetaFilter]
++      ): List[VectorHit] =
++        world.vectors.query(index, vector, topK, filter).map { h =>
++          v.staleKeys.synchronized(v.staleKeys += h.key)
++          h.copy(metadata =
++            h.metadata.copy(filterable =
++              h.metadata.filterable - VectorMetadata.EmbeddingModel - VectorMetadata.TemplateVersion
++            )
++          )
++        }
++    }
++    // m3 (review): the former assertion was vacuous, because SemanticHit.from renders a missing
++    // model as "unknown", so `render.contains("unknown")` was always true. A hit with no model
++    // cannot be shown to be current (D3, SemanticStage.isCurrent), so it must be absent from the
++    // context and counted. Without the D3 filter the hit stays: its entry is listed with
++    // embeddingModel=unknown, `staleExcluded` is 0, and the three checks below all fail.
++    val served = v.staleKeys.synchronized(v.staleKeys.toList)
++    assertEquals(served, Nil, "fresh StaleVectors instance: nothing recorded before the query")
++    val r = retriever(dropping, restrict = false).retrieve(Question, world.runId) match {
++      case rt: SemanticOutcome.Retrieved => rt
++      case other                         => fail("semantic search did not run: " + other)
++    }
++    val servedKeys = v.staleKeys.synchronized(v.staleKeys.toList)
++    assert(servedKeys.nonEmpty, "the control did not serve any hit without metadata")
++    // 1. no entry of the context, rendered or structured, is a hit that has no model
++    assertEquals(r.context.entries, Nil, "hits with no model metadata are shown in the context")
++    servedKeys.foreach { k =>
++      assert(!r.context.render.contains(k), "the hit " + k + " is in the rendered context")
++    }
++    // 2. the exclusion is counted, not silent
++    assert(r.staleExcluded >= servedKeys.size, "excluded count: " + r.staleExcluded)
++    // 3. through the runtime: no SEMANTIC evidence item for them, and the limits note says so
++    val g = runtime(NoModel, sem = Some(retriever(dropping, restrict = false)))
++      .gather(Question, planOf("b37"))
++      .toOption
++      .get
++    val items = g.bundle.items.filter(_.evidenceType == EvidenceType.Semantic)
++    assertEquals(items.map(keyOf).filter(servedKeys.contains), Nil)
++    assert(
++      g.semanticSkipped.exists(_.contains("left out")),
++      "the answer does not say that vectors were left out: " + g.semanticSkipped
++    )
++  }
++
++  test("STALE-3 the current hits next to a stale one are kept") {
++    val first = new StaleVectors(world.vectors, _ => false, None, None)
++    val keys = retriever(first).retrieve(Question, world.runId) match {
++      case SemanticOutcome.Retrieved(c, _, _) => c.entries.map(_.hit.key)
++      case other                              => fail("semantic search did not run: " + other)
++    }
++    assert(keys.size >= 2, "the control needs two hits: " + keys)
++    val staleOne = keys.head
++    val v = new StaleVectors(world.vectors, _ == staleOne, Some(OldModel), Some(OldTemplate))
++    val ctx = retriever(v).retrieve(Question, world.runId) match {
++      case SemanticOutcome.Retrieved(c, _, _) => c
++      case other                              => fail("semantic search did not run: " + other)
++    }
++    val got = ctx.entries.map(_.hit.key).toSet
++    (keys.toSet - staleOne).foreach(k => assert(got(k), "the current hit " + k + " was lost"))
++    assertStaleHandled(
++      "one stale",
++      new StaleVectors(world.vectors, _ == staleOne, Some(OldModel), Some(OldTemplate))
++    )
++  }
++
++  test("STALE-2 a stale hit never verifies a typed claim") {
++    val v = new StaleVectors(world.vectors, _ => true, Some(OldModel), Some(OldTemplate))
++    val items = semanticItems(v)
++    assert(items.nonEmpty || v.staleKeys.nonEmpty, "the control produced no stale hit")
++    // excluded entirely is fine; otherwise no typed claim may cite one
++    val subject = items.flatMap(_.subjectIds).headOption.getOrElse("dblp:homepages/fx/gnn1")
++    val claims = items.headOption.toList.flatMap { first =>
++      val id = first.evidenceId
++      List(
++        claim(
++          "stale number",
++          ClaimType.MetricClaim,
++          List(id),
++          List(subject),
++          Some("C_r"),
++          Some("all"),
++          Some("7")
++        ),
++        claim(
++          "stale team",
++          ClaimType.TeamSizeClaim,
++          List(id),
++          List(subject),
++          None,
++          Some("all"),
++          Some("7")
++        ),
++        claim("stale identity", ClaimType.IdentityClaim, List(id), List(subject))
++      )
++    }
++    val script = new Script(_ => ok(draftsJson(planOf("b37"))), _ => ok(claimsJson(claims)))
++    val r = runtime(script, sem = Some(retriever(v))).answer(Question)
++    r.claims.foreach { case (c, verdict) =>
++      assert(
++        verdict.status != VerificationStatus.Verified &&
++          verdict.status != VerificationStatus.PartiallySupported,
++        "a typed claim '" + c.text + "' kept on stale semantic evidence: " + verdict.status.wire
++      )
++    }
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/adversarial/UnicodeQuestionSpec.scala	2026-11-22 16:41:13.419348895 -0600
+@@ -0,0 +1,186 @@
++package org.scholarchain.tests
++
++import java.text.Normalizer
++import org.scholarchain.core.{AbstentionReason, Hashing}
++import org.scholarchain.rag.PlanDraft
++import org.scholarchain.storage.{GraphReader, MatchVia, NameCandidate, NameMatch, NameProperty}
++import scala.util.{Failure, Success, Try}
++
++/** Phase 11, row 2b: Unicode in the runtime question (spec category "Unicode normalization and
++  * confusable characters"; ingest, IDs and keys are covered by `UnicodeEntitySpec` and the module
++  * tests).
++  *
++  * A researcher name that the planner puts in a plan is looked up by `Hashing.normalizeKey` (NFC,
++  * trimmed, whitespace collapsed, lower-cased). The policy, shared with ingest, folds Unicode
++  * normalization forms and case but NOT confusables.
++  *
++  * Requirements covered:
++  *   - UQ-1 the same name in NFC and NFD (and with another case or spacing) resolves to the same
++  *     researcher;
++  *   - UQ-2 a Cyrillic or Greek look-alike letter, a zero-width character inside the name, a
++  *     bidirectional override, or a name of invisible characters never resolves to the Latin
++  *     researcher: the answer is RESEARCHER_NOT_FOUND, never a wrong researcher;
++  *   - UQ-3 odd input (a NUL, an emoji, an enormous name) is an abstention or a resolution, never
++  *     an exception that would reach the caller as a 500;
++  *   - UQ-4 the full-width form is never a different researcher (not found, or the same one).
++  *
++  * The model is `NoModel`: `Runtime.gather` stops before any model call.
++  */
++class UnicodeQuestionSpec extends munit.FunSuite {
++
++  import Q15._
++
++  private val Nfc = "José Núñez"
++  private val Nfd = Normalizer.normalize(Nfc, Normalizer.Form.NFD)
++  private val R01 = "dblp:homepages/r/R01"
++
++  /** The fixture world plus one researcher whose name is accented: the NFC key maps to R01. */
++  private final class AccentedWorld(inner0: GraphReader) extends Forwarding(inner0) {
++    private val key = Hashing.normalizeKey(Nfc)
++    override def researchersByNameKey(k: String, limit: Int): List[NameCandidate] =
++      if (k == key)
++        List(
++          NameCandidate(
++            R01,
++            Nfc,
++            true,
++            List(NameMatch(MatchVia.Direct, NameProperty.NameKey, 0, None, Nil))
++          )
++        )
++      else inner.researchersByNameKey(k, limit)
++  }
++
++  private sealed trait Outcome
++  private final case class Resolved(ids: List[String]) extends Outcome
++  private final case class Abstained(reason: AbstentionReason) extends Outcome
++
++  private def ask(name: String, reader: GraphReader = world.graph): Outcome = {
++    val drafts = List(PlanDraft.fromJson(plan("DIRECT_COAUTHORS", names = List(name))))
++    Try(
++      runtime(NoModel, reader = reader).gather("Who are " + name + "'s direct coauthors?", drafts)
++    ) match {
++      case Success(Right(g)) => Resolved(g.researchers.values.flatten.map(_.researcherId).toList)
++      case Success(Left(s))  => Abstained(s.reason)
++      case Failure(e)        =>
++        fail("an exception reached the caller for " + show(name) + ": " + e.getClass.getName)
++    }
++  }
++
++  /** The code points of a name, for a readable failure. */
++  private def show(s: String): String =
++    s.codePoints()
++      .toArray
++      .map(cp => if (cp > 32 && cp < 127) cp.toChar.toString else "U+%04X".format(cp))
++      .mkString(" ")
++
++  // ---------------------------------------------------------------- UQ-1
++
++  test("UQ-1 control: the benchmark's own spelling resolves to Alice Archer") {
++    assertEquals(ask("Alice Archer"), Resolved(List(R01)))
++  }
++
++  test("UQ-1 the NFC and the NFD form of an accented name resolve to the same researcher") {
++    assertNotEquals(Nfc, Nfd, "the two forms must differ in code points")
++    val w = new AccentedWorld(world.graph)
++    assertEquals(ask(Nfc, w), Resolved(List(R01)))
++    assertEquals(ask(Nfd, w), Resolved(List(R01)))
++    // a mixed form: only one letter decomposed
++    assertEquals(ask("José Núñez", w), Resolved(List(R01)))
++  }
++
++  test("UQ-1 case and spacing do not change the researcher") {
++    assertEquals(ask("  ALICE   ARCHER "), Resolved(List(R01)))
++    // a control character in a name is refused by plan validation (a typed abstention), or it is
++    // collapsed like a space: either is acceptable, a wrong researcher is not
++    ask("alice\tarcher") match {
++      case Resolved(ids) => assertEquals(ids, List(R01))
++      case Abstained(r)  => assertEquals(r, AbstentionReason.NoValidPlan)
++    }
++  }
++
++  // ---------------------------------------------------------------- UQ-2
++
++  private val notFound = Abstained(AbstentionReason.ResearcherNotFound)
++
++  test("UQ-2 a Cyrillic or Greek look-alike letter is not the Latin researcher") {
++    List(
++      "Аlice Archer", // Cyrillic A
++      "Alicе Archer", // Cyrillic e
++      "Alice Аrcher",
++      "Alice Archеr",
++      "Αlice Archer" // Greek Alpha
++    ).foreach { n =>
++      assertEquals(ask(n), notFound, show(n))
++    }
++  }
++
++  test("UQ-2 a zero-width or invisible character inside the name is not the Latin researcher") {
++    List(
++      "Ali​ce Archer", // zero width space
++      "Alice‌ Archer", // zero width non-joiner
++      "Alice Arc‍her", // zero width joiner
++      "﻿Alice Archer", // byte order mark
++      "Alice⁠ Archer", // word joiner
++      "Al­ice Archer" // soft hyphen
++    ).foreach { n =>
++      assertEquals(ask(n), notFound, show(n))
++    }
++  }
++
++  test("UQ-2 a bidirectional override or a name of invisible characters resolves to nobody") {
++    List(
++      "‮Alice Archer‬",
++      "‮crehrA ecilA",
++      "​​​",
++      "​",
++      "　",
++      ""
++    ).foreach { n =>
++      // plan validation may refuse an empty or control-character name before the lookup
++      ask(n) match {
++        case Abstained(r) =>
++          assert(
++            r == AbstentionReason.ResearcherNotFound || r == AbstentionReason.NoValidPlan,
++            show(n) + ": " + r
++          )
++        case Resolved(ids) => fail(show(n) + " resolved to " + ids)
++      }
++    }
++  }
++
++  // ---------------------------------------------------------------- UQ-3
++
++  test("UQ-3 odd input is an abstention or a resolution, never an exception") {
++    List(
++      "Alice\u0000Archer",
++      "Alice 😀 Archer", // emoji
++      "\uD800 Alice Archer", // lone surrogate
++      "A" * 10000,
++      "Alice Archer" + " Archer" * 2000,
++      "Alice Archer'; DROP TABLE x; --",
++      "Alice\nArcher",
++      "Alice Archeŕ" // a combining accent on the last letter
++    ).foreach { n =>
++      ask(n) match {
++        case Resolved(ids) => assert(ids.forall(_ == R01), show(n.take(40)) + " resolved to " + ids)
++        case Abstained(_)  => ()
++      }
++    }
++  }
++
++  test("UQ-3 a name in NFD with a combining mark after a Latin letter is not another researcher") {
++    ask("Alice Archér") match {
++      case Resolved(ids) => assert(ids.forall(_ == R01), ids.toString)
++      case Abstained(r)  => assertEquals(r, AbstentionReason.ResearcherNotFound)
++    }
++  }
++
++  // ---------------------------------------------------------------- UQ-4
++
++  test("UQ-4 the full-width form is never a different researcher") {
++    ask("Ａlice Ａrcher") match {
++      case Resolved(ids) => assertEquals(ids, List(R01))
++      case Abstained(r)  => assertEquals(r, AbstentionReason.ResearcherNotFound)
++    }
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/integration/KnownGraphReadSpec.scala	2026-11-22 16:41:13.416586704 -0600
+@@ -0,0 +1,479 @@
++package org.scholarchain.tests
++
++import java.nio.charset.StandardCharsets
++import org.scholarchain.storage.{
++  GraphLoadKind,
++  GraphLoadRequest,
++  GraphLoadState,
++  GraphReader,
++  NeighborEdgeType
++}
++import org.scholarchain.storage.fake.{FakeGraphLoader, InMemoryGraph, InMemoryObjectStore}
++
++/** Phase 11, rows 7d and 8 (decision T4): the known-graph cases, read through the storage fakes.
++  *
++  * Spark's own logic (components, communities, k-core, bridges) is covered by spark-engineer's
++  * module tests. From the tests directory Spark is reachable only through its versioned output
++  * files, so this test writes such an export by hand (Gremlin CSV, the format of the Phase 7
++  * loaders), loads it through `FakeGraphLoader` into an `InMemoryGraph` the way `BenchmarkWorld`
++  * does, and asserts that the read side returns exactly what the rows say, and that the answers it
++  * derives from edges (neighbours, paths, reachability) match numbers worked out by hand below.
++  *
++  * The graph (window `all`; windows 2023 and 2024 hold no edges and no values):
++  * {{{
++  *   K4:        A1 A2 A3 A4 (all six pairs)
++  *   triangle:  B1 B2 B3
++  *   joining:   A4 - B1            (the one bridge edge)
++  *   pendant:   P attached to B3
++  *   isolated:  Z
++  *   second component: C1 - C2
++  * }}}
++  *
++  * Hand-computed answers (nothing is read from output):
++  *   - distinct degree: A1 3, A2 3, A3 3, A4 4 (A1 A2 A3 B1), B1 3 (B2 B3 A4), B2 2, B3 3 (B1 B2
++  *     P), P 1, Z 0, C1 1, C2 1;
++  *   - components: {A1..A4, B1..B3, P} of 8, {Z} of 1, {C1, C2} of 2;
++  *   - shortest paths: A1 to P is 4 hops (A1 A4 B1 B3 P), A4 to P 3, B2 to P 2, A1 to B2 3, C1 to
++  *     C2 1, and no path from A1 to Z or to C1;
++  *   - coreness: 3 for the K4, 2 for the triangle, 1 for P, C1 and C2, 0 for Z;
++  *   - communities (the rows' own): K4 (4), {B1 B2 B3 P} (4), {Z}, {C1 C2}; the one edge between
++  *     the first two is A4 - B1; cross-community degree 1 for A4 and B1; participation coefficient
++  *     of A4 is 1 - (3/4)^2 - (1/4)^2 = 0.375 and of B1 is 1 - (2/3)^2 - (1/3)^2 = 4/9 = 0.4444.
++  *
++  * Requirements covered: KG-1 distinct degree, KG-2 components, KG-3 shortest path and NO_PATH,
++  * KG-4 bridge (cross-community) and participation, KG-5 k-core fields, KG-6 empty windows, KG-7
++  * paging.
++  */
++class KnownGraphReadSpec extends munit.FunSuite {
++
++  private def id(s: String): String = "dblp:homepages/k/" + s
++
++  private val K4 = List("A1", "A2", "A3", "A4")
++  private val Tri = List("B1", "B2", "B3")
++  private val All = K4 ++ Tri ++ List("P", "Z", "C1", "C2")
++
++  // edges, each with the smaller ID first (the canonical order of an undirected pair)
++  private val Edges: List[(String, String)] = List(
++    "A1" -> "A2",
++    "A1" -> "A3",
++    "A1" -> "A4",
++    "A2" -> "A3",
++    "A2" -> "A4",
++    "A3" -> "A4",
++    "B1" -> "B2",
++    "B1" -> "B3",
++    "B2" -> "B3",
++    "A4" -> "B1",
++    "B3" -> "P",
++    "C1" -> "C2"
++  )
++
++  // the stored rows, by hand
++  private val Degree =
++    Map(
++      "A1" -> 3,
++      "A2" -> 3,
++      "A3" -> 3,
++      "A4" -> 4,
++      "B1" -> 3,
++      "B2" -> 2,
++      "B3" -> 3,
++      "P" -> 1,
++      "Z" -> 0,
++      "C1" -> 1,
++      "C2" -> 1
++    )
++  private val Core =
++    Map(
++      "A1" -> 3,
++      "A2" -> 3,
++      "A3" -> 3,
++      "A4" -> 3,
++      "B1" -> 2,
++      "B2" -> 2,
++      "B3" -> 2,
++      "P" -> 1,
++      "Z" -> 0,
++      "C1" -> 1,
++      "C2" -> 1
++    )
++  private val Component: Map[String, String] =
++    (K4 ++ Tri :+ "P").map(_ -> "A1").toMap ++ Map("Z" -> "Z", "C1" -> "C1", "C2" -> "C1")
++  private val ComponentSize = Map("A1" -> 8L, "Z" -> 1L, "C1" -> 2L)
++  private val Community: Map[String, String] =
++    K4.map(_ -> "A1").toMap ++ (Tri :+ "P").map(_ -> "B1").toMap ++
++      Map("Z" -> "Z", "C1" -> "C1", "C2" -> "C1")
++  private val CommunitySize = Map("A1" -> 4L, "B1" -> 4L, "Z" -> 1L, "C1" -> 2L)
++  private val CrossDegree = Map("A4" -> 1, "B1" -> 1).withDefaultValue(0)
++  private val Participation = Map("A4" -> "0.375", "B1" -> "0.4444").withDefaultValue("0")
++
++  private val Window = "all"
++  private val RunId = "sc-run:v1:" + ("b" * 64)
++
++  // ------------------------------------------------------------------ the export, as CSV
++
++  private def q(s: String): String =
++    if (s.exists(c => c == ',' || c == '"' || c == '\n')) "\"" + s.replace("\"", "\"\"") + "\""
++    else s
++
++  private def csv(header: List[String], rows: List[List[String]]): String =
++    (header :: rows).map(_.map(q).mkString(",")).mkString("", "\n", "\n")
++
++  private val Stems: List[(String, String)] = List(
++    "publicationCount" -> "Long",
++    "distinctCoauthorCount" -> "Long",
++    "totalCoauthorOccurrences" -> "Long",
++    "averageCoauthorsPerPaper" -> "Double",
++    "maxCoauthorsOnOnePaper" -> "Long",
++    "weightedDegree" -> "Long",
++    "oversizeWorkCount" -> "Long",
++    "crossCommunityDegree" -> "Long",
++    "externalCommunitiesTouched" -> "Long",
++    "participationCoefficient" -> "Double",
++    "coreness" -> "Int",
++    "componentId" -> "String",
++    "componentSize" -> "Long",
++    "communityId" -> "String",
++    "communitySize" -> "Long"
++  )
++
++  private val cfg = ServiceFx.cfg()
++  private val labels = cfg.spark.windows.keys.toList.sorted
++
++  private def value(stem: String, n: String, label: String): String =
++    if (label != Window) ""
++    else
++      stem match {
++        case "distinctCoauthorCount"      => Degree(n).toString
++        case "crossCommunityDegree"       => CrossDegree(n).toString
++        case "externalCommunitiesTouched" => CrossDegree(n).toString
++        case "participationCoefficient"   => Participation(n)
++        case "coreness"                   => Core(n).toString
++        case "componentId"                => id(Component(n))
++        case "componentSize"              => ComponentSize(Component(n)).toString
++        case "communityId"                => id(Community(n))
++        case "communitySize"              => CommunitySize(Community(n)).toString
++        case _                            => ""
++      }
++
++  private val researchersCsv: String = csv(
++    List(
++      "~id",
++      "~label",
++      "displayName:String(single)",
++      "resolved:Bool(single)",
++      "runId:String(single)"
++    ) ++
++      (for { l <- labels; (s, t) <- Stems } yield s + "_" + l + ":" + t + "(single)") ++
++      List("nameKey:String(single)", "baseNameKey:String(single)"),
++    All.map { n =>
++      List(id(n), "Researcher", "Researcher " + n, "true", RunId) ++
++        (for { l <- labels; (s, _) <- Stems } yield value(s, n, l)) ++
++        List("researcher " + n.toLowerCase, "researcher " + n.toLowerCase)
++    }
++  )
++
++  private val snapshotCsv: String = csv(
++    List(
++      "~id",
++      "~label",
++      "datasetSnapshot:String(single)",
++      "graphVersion:String(single)",
++      "metricVersion:String(single)",
++      "exportVersion:String(single)",
++      "runId:String(single)"
++    ),
++    List(
++      List(RunId, "DatasetSnapshot", "kg-snapshot", "kg-graph", "kg-metrics", "kg-export", RunId)
++    )
++  )
++
++  private val edgesCsv: String = csv(
++    List(
++      "~id",
++      "~from",
++      "~to",
++      "~label",
++      "window:String",
++      "windowStart:Int",
++      "windowEnd:Int",
++      "jointPublicationCount:Long",
++      "firstCollaborationYear:Int",
++      "lastCollaborationYear:Int",
++      "supportingWorkIds:String",
++      "supportingWorkCount:Int",
++      "evidencePointer:String",
++      "bothResolved:Bool",
++      "graphVersion:String",
++      "runId:String"
++    ),
++    Edges.map { case (a, b) =>
++      val eid = "edge:" + id(a) + "|" + id(b) + "|" + Window
++      val range = cfg.spark.windows(Window)
++      List(
++        eid,
++        id(a),
++        id(b),
++        "COAUTHORED_WITH",
++        Window,
++        range.startYear.toString,
++        range.endYear.toString,
++        "1",
++        "2023",
++        "2023",
++        "dblp:conf/k/W" + a + b,
++        "1",
++        "export/evidence/coauthor/shard=0000.jsonl#" + eid,
++        "true",
++        "kg-graph",
++        RunId
++      )
++    }
++  )
++
++  private def edgeId(a: String, b: String): String =
++    "edge:" + id(if (a < b) a else b) + "|" + id(if (a < b) b else a) + "|" + Window
++
++  private lazy val graph: InMemoryGraph = {
++    val objects = new InMemoryObjectStore
++    val bucket = "kg-export"
++    def put(key: String, text: String): Unit =
++      objects.putIfAbsent(bucket, key, text.getBytes(StandardCharsets.UTF_8), "kg-test")
++    put("vertices/Researcher-00000.csv", researchersCsv)
++    put("vertices/DatasetSnapshot-00000.csv", snapshotCsv)
++    put("edges/COAUTHORED_WITH-00000.csv", edgesCsv)
++    val g = new InMemoryGraph(cfg.algorithms.bridge.maxPathLength, cfg.spark.windows)
++    val loader = new FakeGraphLoader(g, objects)
++    def load(kind: GraphLoadKind, prefix: String): Unit = {
++      val st =
++        loader.status(loader.startLoad(GraphLoadRequest(kind, "s3://" + bucket + "/" + prefix)))
++      if (st.state != GraphLoadState.Succeeded)
++        throw new IllegalStateException("fixture did not load: " + st.state + " " + st.errors)
++    }
++    load(GraphLoadKind.Vertices, "vertices/")
++    load(GraphLoadKind.Edges, "edges/")
++    g
++  }
++
++  private def reader: GraphReader = graph
++
++  // ------------------------------------------------------------------ KG-1 distinct degree
++
++  test("KG-1 the graph loads: 11 researchers and 12 coauthor edges") {
++    assertEquals(reader.countByLabel("Researcher"), 11L)
++    assertEquals(reader.countByLabel("COAUTHORED_WITH"), 12L)
++    assertEquals(reader.snapshotRunIds(), List(RunId))
++  }
++
++  test("KG-1 distinct degree: the neighbour count of every node is the hand-counted degree") {
++    val got =
++      All.map(n => n -> reader.neighbors(id(n), Window, 100).map(_.researcherId).toSet.size).toMap
++    assertEquals(got, Degree)
++  }
++
++  test("KG-1 the neighbours of A4 are A1, A2, A3 and B1, and of the isolated node none") {
++    assertEquals(
++      reader.neighbors(id("A4"), Window, 100).map(_.researcherId).toSet,
++      Set("A1", "A2", "A3", "B1").map(id)
++    )
++    assertEquals(reader.neighbors(id("Z"), Window, 100), Nil)
++  }
++
++  test(
++    "KG-1 the stored distinct coauthor count is what the ranking returns, in value then ID order"
++  ) {
++    val ranked = reader.topResearchers("C_r", Window, 20)
++    assertEquals(
++      ranked.map(r => r.researcherId.stripPrefix(id("")) -> r.value.toInt),
++      List(
++        "A4" -> 4,
++        "A1" -> 3,
++        "A2" -> 3,
++        "A3" -> 3,
++        "B1" -> 3,
++        "B3" -> 3,
++        "B2" -> 2,
++        "C1" -> 1,
++        "C2" -> 1,
++        "P" -> 1,
++        "Z" -> 0
++      )
++    )
++    assertEquals(ranked.map(_.rank), (1 to 11).toList)
++    // the stored value agrees with the edges: the data holds together
++    ranked.foreach { r =>
++      assertEquals(
++        r.value.toInt,
++        reader.neighbors(r.researcherId, Window, 100).size,
++        r.researcherId
++      )
++    }
++  }
++
++  // ------------------------------------------------------------------ KG-2 components
++
++  test("KG-2 component membership and sizes are what the rows say") {
++    val big = reader.componentMembers(id("A1"), Window, 100)
++    assertEquals(big.size, Some(8L))
++    assertEquals(big.members.map(_.researcherId), (K4 ++ Tri :+ "P").map(id).sorted)
++    assert(!big.truncated)
++    val z = reader.componentMembers(id("Z"), Window, 100)
++    assertEquals(z.size, Some(1L))
++    assertEquals(z.members.map(_.researcherId), List(id("Z")))
++    val c = reader.componentMembers(id("C1"), Window, 100)
++    assertEquals(c.size, Some(2L))
++    assertEquals(c.members.map(_.researcherId), List(id("C1"), id("C2")))
++  }
++
++  test("KG-2 a limit below the size gives a truncated view with that many members") {
++    val v = reader.componentMembers(id("A1"), Window, 3)
++    assertEquals(v.size, Some(8L))
++    assertEquals(v.members.size, 3)
++    assert(v.truncated)
++  }
++
++  test("KG-2 a component id that nobody holds is an empty view, not an error") {
++    val v = reader.componentMembers(id("Nobody"), Window, 10)
++    assertEquals(v.members, Nil)
++    assertEquals(v.size, None)
++  }
++
++  test("KG-2 reachability over the edges gives the same components as the rows") {
++    def reach(start: String): Set[String] = {
++      var seen = Set(start)
++      var frontier = List(start)
++      while (frontier.nonEmpty) {
++        val next = frontier
++          .flatMap(n =>
++            reader.neighbors(id(n), Window, 100).map(_.researcherId.stripPrefix(id("")))
++          )
++          .filterNot(seen)
++          .distinct
++        seen = seen ++ next
++        frontier = next
++      }
++      seen
++    }
++    All.foreach { n =>
++      val rows =
++        reader.componentMembers(id(Component(n)), Window, 100).members.map(_.researcherId).toSet
++      assertEquals(reach(n).map(id), rows, "component of " + n)
++    }
++  }
++
++  // ------------------------------------------------------------------ KG-3 shortest paths
++
++  private def hops(from: String, to: String, max: Int = 4): Option[List[String]] =
++    reader.boundedPath(id(from), id(to), Window, max).map(_.researchers.map(_.stripPrefix(id(""))))
++
++  test("KG-3 shortest paths have the hand-counted hop counts and nodes") {
++    assertEquals(hops("A1", "P"), Some(List("A1", "A4", "B1", "B3", "P")))
++    assertEquals(hops("A2", "P").map(_.size - 1), Some(4))
++    assertEquals(hops("A4", "P"), Some(List("A4", "B1", "B3", "P")))
++    assertEquals(hops("B2", "P"), Some(List("B2", "B3", "P")))
++    assertEquals(hops("A1", "B2"), Some(List("A1", "A4", "B1", "B2")))
++    assertEquals(hops("A1", "A3"), Some(List("A1", "A3")))
++    assertEquals(hops("C1", "C2"), Some(List("C1", "C2")))
++  }
++
++  test("KG-3 the edges of a path join its consecutive researchers") {
++    val p = reader.boundedPath(id("A1"), id("P"), Window, 4).get
++    assertEquals(p.edges.size, 4)
++    assertEquals(p.researchers.size, 5)
++    p.edges.zip(p.researchers.zip(p.researchers.tail)).foreach { case (e, (x, y)) =>
++      assertEquals(Set(e.researcherA, e.researcherB), Set(x, y))
++    }
++    assertEquals(
++      p.edges.map(_.edgeId),
++      List(("A1", "A4"), ("A4", "B1"), ("B1", "B3"), ("B3", "P")).map { case (x, y) =>
++        edgeId(x, y)
++      }
++    )
++  }
++
++  test("KG-3 NO_PATH: the isolated node and the other component are not reachable") {
++    assertEquals(hops("A1", "Z"), None)
++    assertEquals(hops("Z", "A1"), None)
++    assertEquals(hops("A1", "C1"), None)
++    assertEquals(hops("C2", "B1"), None)
++  }
++
++  test("KG-3 a hop bound below the distance is no path, and out-of-range bounds are refused") {
++    assertEquals(hops("A1", "P", 3), None)
++    assertEquals(hops("A1", "B2", 2), None)
++    assertEquals(hops("A1", "B2", 3).map(_.size - 1), Some(3))
++    assert(scala.util.Try(reader.boundedPath(id("A1"), id("P"), Window, 0)).isFailure)
++    assert(
++      scala.util
++        .Try(
++          reader.boundedPath(id("A1"), id("P"), Window, cfg.algorithms.bridge.maxPathLength + 1)
++        )
++        .isFailure
++    )
++  }
++
++  // ------------------------------------------------------------------ KG-4 bridge
++
++  test("KG-4 the one edge between the two communities is A4 - B1") {
++    val x = reader.crossCommunityEdges(id("A1"), id("B1"), Window, 10)
++    assertEquals(x.edgeCount, 1L)
++    assertEquals(x.sample.map(_.edgeId), List(edgeId("A4", "B1")))
++    assertEquals(reader.crossCommunityEdges(id("A1"), id("C1"), Window, 10).edgeCount, 0L)
++    assertEquals(reader.crossCommunityEdges(id("B1"), id("Z"), Window, 10).edgeCount, 0L)
++  }
++
++  test("KG-4 neighbouring communities of K4: only the triangle's, with one edge") {
++    val n = reader.neighboringCommunities(id("A1"), Window, 10)
++    assertEquals(n.map(c => c.communityId -> c.edgeCount), List(id("B1") -> 1L))
++    assertEquals(reader.neighboringCommunities(id("Z"), Window, 10), Nil)
++  }
++
++  test("KG-4 bridge rankings: cross-community degree and participation coefficient") {
++    val cross = reader.topResearchers("crossCommunityDegree", Window, 3)
++    assertEquals(
++      cross.map(r => r.researcherId.stripPrefix(id("")) -> r.value.toInt),
++      List("A4" -> 1, "B1" -> 1, "A1" -> 0)
++    )
++    val part = reader.topResearchers("participationCoefficient", Window, 3)
++    assertEquals(part.map(_.researcherId.stripPrefix(id(""))), List("B1", "A4", "A1"))
++    assertEquals(
++      part.map(_.value),
++      List(BigDecimal("0.4444"), BigDecimal("0.375"), BigDecimal("0"))
++    )
++  }
++
++  // ------------------------------------------------------------------ KG-5 k-core
++
++  test("KG-5 coreness of every node is the stored value: 3 for K4, 2 for the triangle, 1, 0") {
++    val got = All.map { n =>
++      val p = reader.researcherProfile(id(n), 1).get
++      n -> p.windows.find(_.window == Window).flatMap(_.coreness).get
++    }.toMap
++    assertEquals(got, Core)
++  }
++
++  // ------------------------------------------------------------------ KG-6 empty windows
++
++  test("KG-6 a configured window with no edges and no values is empty, never an error") {
++    List("2023", "2024").foreach { w =>
++      assertEquals(reader.neighbors(id("A1"), w, 10), Nil)
++      assertEquals(reader.topResearchers("C_r", w, 5), Nil)
++      assertEquals(reader.boundedPath(id("A1"), id("A2"), w, 2), None)
++      assertEquals(reader.componentMembers(id("A1"), w, 5).members, Nil)
++    }
++  }
++
++  // ------------------------------------------------------------------ KG-7 paging
++
++  test("KG-7 coauthor edge pages of A4 cover its four neighbours once each") {
++    val p1 = reader.neighborsPage(id("A4"), NeighborEdgeType.Coauthored, Window, None, 2)
++    assertEquals(p1.edges.size, 2)
++    assert(p1.hasMore)
++    val p2 = reader.neighborsPage(id("A4"), NeighborEdgeType.Coauthored, Window, p1.nextAfter, 2)
++    assertEquals(p2.edges.size, 2)
++    assert(!p2.hasMore)
++    val all = (p1.edges ++ p2.edges).map(_.neighborId)
++    assertEquals(all.size, 4)
++    assertEquals(all.toSet, Set("A1", "A2", "A3", "B1").map(id))
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/integration/LogRedactionHttpSpec.scala	2026-11-22 16:41:13.410697407 -0600
+@@ -0,0 +1,248 @@
++package org.scholarchain.tests
++
++import java.io.ByteArrayOutputStream
++import java.net.{InetSocketAddress, Socket, SocketTimeoutException}
++import java.nio.charset.StandardCharsets
++import org.scholarchain.tests.ServiceFx.{queryBody, Service}
++import scala.util.Try
++
++/** Phase 11, row 20: logging redaction through the real HTTP API (spec category "Logging
++  * redaction"). The module test (`AuthHealthSpec`) covers the caller identity and one question;
++  * here the inputs are hostile headers and a question that carries a key-shaped string.
++  *
++  * Requirements covered:
++  *   - LOG-1 a key-shaped string in the question text (and the question text itself) appears in no
++  *     log line, whatever the mode and whatever the answer;
++  *   - LOG-2 an `X-Request-Id` with a lone CR, a lone LF, an obs-fold, a forged JSON line or an
++  *     oversized value is never logged raw and never echoed in a response header: the request gets
++  *     a generated ID of the valid shape, or is refused;
++  *   - LOG-3 no log line holds a CR or an LF, so no injected text can begin a log line of its own;
++  *   - LOG-4 a hostile `Idempotency-Key` is refused with 400 and is not logged raw;
++  *   - LOG-5 a hostile path or query string is not logged raw.
++  *
++  * Raw sockets on 127.0.0.1 send the header bytes (the JDK client refuses CR and LF in a header).
++  * Every socket has a connect timeout and a read timeout, and is closed in a `finally`. The key is
++  * fake and named as such.
++  */
++class LogRedactionHttpSpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(120, "s")
++
++  private val FakeKey = "sk-ant-SENTINEL-log-FAKE-91acd3f7"
++  private val QuestionMarker = "QUESTION-MARKER-LOG-7f3a"
++  private val Forged = "FORGED-LOG-LINE-4c1e"
++
++  private val Valid = "^[A-Za-z0-9._~:=-]{1,128}$".r
++
++  private final case class Raw(status: Int, headers: Map[String, String], body: String)
++
++  /** One request, byte for byte, with a read timeout; the socket is always closed. */
++  private def raw(svc: Service, bytes: Array[Byte]): Option[Raw] = {
++    val s = new Socket()
++    try {
++      s.connect(new InetSocketAddress("127.0.0.1", svc.server.boundPort), 3000)
++      s.setSoTimeout(5000)
++      s.getOutputStream.write(bytes)
++      s.getOutputStream.flush()
++      val buf = new ByteArrayOutputStream()
++      val chunk = new Array[Byte](4096)
++      var done = false
++      val end = System.nanoTime() + 10L * 1000000000L
++      while (!done && buf.size() < 200000 && System.nanoTime() < end) {
++        val n =
++          try s.getInputStream.read(chunk)
++          catch { case _: SocketTimeoutException => -1 }
++        if (n < 0) done = true else buf.write(chunk, 0, n)
++      }
++      val text = new String(buf.toByteArray, StandardCharsets.ISO_8859_1)
++      val parts = text.split("\r\n\r\n", 2)
++      val lines = parts.head.split("\r\n").toList
++      lines.headOption.flatMap(_.split(" ").lift(1)).flatMap(_.toIntOption).map { st =>
++        val hs = lines.tail
++          .flatMap(l =>
++            l.indexOf(':') match {
++              case -1 => None; case i => Some(l.take(i).toLowerCase -> l.drop(i + 1).trim)
++            }
++          )
++          .toMap
++        Raw(st, hs, parts.lift(1).getOrElse(""))
++      }
++    } catch { case _: java.io.IOException => None }
++    finally Try(s.close())
++  }
++
++  private def request(
++      method: String,
++      path: String,
++      headers: List[String],
++      body: String = ""
++  ): Array[Byte] = {
++    val b = body.getBytes(StandardCharsets.UTF_8)
++    val head =
++      method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" +
++        (if (method == "POST")
++           "Content-Type: application/json\r\nContent-Length: " + b.length + "\r\n"
++         else "") +
++        headers.map(_ + "\r\n").mkString + "\r\n"
++    head.getBytes(StandardCharsets.ISO_8859_1) ++ b
++  }
++
++  private def assertLogClean(lines: List[String], forbidden: List[String], what: String): Unit = {
++    forbidden.foreach { f =>
++      val hit = lines.filter(_.contains(f))
++      assertEquals(hit, Nil, what + ": a log line holds " + f.take(30))
++    }
++    val split = lines.filter(l => l.contains('\r') || l.contains('\n'))
++    assertEquals(split, Nil, what + ": a log line holds a CR or LF")
++  }
++
++  private def settle(): Unit = Thread.sleep(300) // access lines are written after the response
++
++  // ---------------------------------------------------------------- LOG-1
++
++  test("LOG-1 a key-shaped string and the question text are in no log line, sync or async") {
++    ServiceFx.withService { svc =>
++      val q =
++        "My key is " + FakeKey + ". " + QuestionMarker + " Who are Alice Archer's direct coauthors?"
++      val sync = svc.post("/v1/query", queryBody(q, "sync"))
++      val asy = svc.post("/v1/query", queryBody(q, "async"))
++      assert(sync.status < 500, "sync: " + sync.status + " " + sync.text.take(200))
++      assert(asy.status < 500, "async: " + asy.status + " " + asy.text.take(200))
++      // the same question with the model refusing: still nothing in the log
++      Thread.sleep(1500) // let the async job finish and write its lines
++      val lines = svc.logLines()
++      assert(lines.nonEmpty, "no log line at all: the check would pass vacuously")
++      assertLogClean(lines, List(FakeKey, QuestionMarker, "sk-ant"), "question text")
++    }
++  }
++
++  test("LOG-1 a key-shaped string in a header or in the path is in no log line") {
++    ServiceFx.withService { svc =>
++      svc.get("/v1/jobs/" + FakeKey)
++      svc.get("/v1/queries/" + FakeKey)
++      svc.get("/v1/evidence/" + FakeKey)
++      svc.get("/healthz?token=" + FakeKey)
++      svc.get("/healthz", "X-Api-Key" -> FakeKey, "Authorization" -> ("Bearer " + FakeKey))
++      settle()
++      val lines = svc.logLines()
++      assert(lines.nonEmpty)
++      assertLogClean(lines, List(FakeKey), "key in path, query or header")
++    }
++  }
++
++  // ---------------------------------------------------------------- LOG-2, LOG-3
++
++  private val hostileIds: List[(String, String)] = List(
++    "lone CR" -> ("abc\r" + Forged),
++    "lone LF" -> ("abc\n" + Forged),
++    "obs-fold" -> ("abc\r\n " + Forged),
++    "forged JSON" -> ("x\"}\\n{\"event\":\"" + Forged + "\""),
++    "oversized" -> ("a" * 5000),
++    "oversized with marker" -> (Forged + ("b" * 400)),
++    "space and braces" -> ("{" + Forged + "}"),
++    "NUL" -> ("abc\u0000" + Forged),
++    "non-ASCII" -> ("id-éè-" + Forged)
++  )
++
++  test("LOG-2 a hostile X-Request-Id is never logged raw and never echoed in a response") {
++    ServiceFx.withService { svc =>
++      val seen = hostileIds.map { case (label, value) =>
++        val bytes =
++          ("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nX-Request-Id: " + value + "\r\n\r\n")
++            .getBytes(StandardCharsets.ISO_8859_1)
++        label -> raw(svc, bytes)
++      }
++      settle()
++      seen.foreach { case (label, r) =>
++        r.foreach { resp =>
++          resp.headers.get("x-request-id").foreach { id =>
++            assert(
++              Valid.matches(id),
++              label + ": the response request ID is not of the valid shape: " + id.take(60)
++            )
++            assert(!id.contains(Forged), label + ": the hostile value is echoed")
++          }
++          assert(!resp.body.contains(Forged), label + ": the hostile value is in the body")
++        }
++      }
++      val lines = svc.logLines()
++      assertLogClean(lines, List(Forged), "hostile X-Request-Id")
++      // not vacuous: the server did handle at least one of them
++      assert(
++        seen.exists(_._2.exists(r => r.status == 200 || r.status == 400)),
++        seen.map(x => x._1 -> x._2.map(_.status)).toString
++      )
++    }
++  }
++
++  test(
++    "LOG-2 a valid X-Request-Id is kept, so the check above can tell a replaced ID from a kept one"
++  ) {
++    ServiceFx.withService { svc =>
++      val r = svc.get("/healthz", "X-Request-Id" -> "caller-request-id-0001")
++      assertEquals(r.header("X-Request-Id"), Some("caller-request-id-0001"))
++      settle()
++      assert(svc.logLines().exists(_.contains("caller-request-id-0001")), "the valid ID is logged")
++    }
++  }
++
++  test("LOG-3 every log line of a run with hostile input is one line") {
++    ServiceFx.withService { svc =>
++      hostileIds.foreach { case (_, v) =>
++        raw(
++          svc,
++          ("POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n" +
++            "X-Request-Id: " + v + "\r\nContent-Length: 2\r\n\r\n{}")
++            .getBytes(StandardCharsets.ISO_8859_1)
++        )
++      }
++      settle()
++      val lines = svc.logLines()
++      assertLogClean(lines, List(Forged), "hostile headers on POST")
++    }
++  }
++
++  // ---------------------------------------------------------------- LOG-4
++
++  test("LOG-4 a hostile Idempotency-Key is refused with 400 and is not logged raw") {
++    ServiceFx.withService { svc =>
++      val keys = List(
++        "x\"}{\"event\":\"" + Forged + "\"",
++        "k" * 129,
++        "has space " + Forged,
++        "semi;colon" + Forged,
++        "uni-é-" + Forged
++      )
++      val body = queryBody("Who are Alice Archer's direct coauthors?", "async")
++      keys.foreach { k =>
++        val r = Try(svc.post("/v1/query", body, "Idempotency-Key" -> k))
++        // the JDK client may refuse a header value itself; a raw request covers that case
++        val status = r.toOption.map(_.status).orElse {
++          raw(
++            svc,
++            request("POST", "/v1/query", List("Idempotency-Key: " + k), body)
++          ).map(_.status)
++        }
++        assert(status.contains(400), "Idempotency-Key " + k.take(30) + " gave " + status)
++      }
++      settle()
++      assertLogClean(svc.logLines(), List(Forged), "hostile Idempotency-Key")
++    }
++  }
++
++  // ---------------------------------------------------------------- LOG-5
++
++  test("LOG-5 a hostile path and query string are not logged raw") {
++    ServiceFx.withService { svc =>
++      List(
++        "/v1/jobs/" + Forged,
++        "/no-such-route/" + Forged,
++        "/healthz?x=" + Forged,
++        "/v1/query/" + Forged + "/%0d%0a" + Forged
++      ).foreach(p => svc.get(p))
++      settle()
++      assertLogClean(svc.logLines(), List(Forged), "hostile path")
++    }
++  }
++}
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ tests/integration/SlowClientSpec.scala	2026-11-22 16:41:13.414566608 -0600
+@@ -0,0 +1,167 @@
++package org.scholarchain.tests
++
++import java.io.IOException
++import java.net.{InetSocketAddress, Socket, SocketTimeoutException, URI}
++import java.net.http.{HttpClient, HttpRequest, HttpResponse}
++import java.nio.charset.StandardCharsets
++import java.time.Duration
++import org.scholarchain.tests.ServiceFx.{queryBody, Q, Service}
++import scala.collection.mutable.ListBuffer
++import scala.util.Try
++
++/** Phase 11, row 19e: slow or stalled clients (spec category "API authentication, authorization,
++  * malformed bodies, and timeouts").
++  *
++  * Requirement SLOW-1 (availability): request bodies that declare a valid length and then stall
++  * must not take the service away from other callers. After the stalled sockets are open, a normal
++  * `GET /healthz` and a normal `POST /v1/query` must be answered within a bounded wait, either
++  * because the server never lets a stalled body hold its workers, or because it closes the stalled
++  * sockets (a configured read timeout).
++  *
++  * Time bound (the test never hangs `sbt check`): every socket has a connect and a read timeout of
++  * under a second, every client call has an explicit timeout of a few seconds, all sockets are
++  * closed in a `finally` before the server is stopped, and the whole test is capped by a munit
++  * timeout. A defect makes the test red, never a hang.
++  *
++  * Everything stays on 127.0.0.1 (the fixture service of [[ServiceFx]]).
++  */
++class SlowClientSpec extends munit.FunSuite {
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(90, "s")
++
++  private val CallTimeout = Duration.ofSeconds(5)
++
++  private val client = HttpClient
++    .newBuilder()
++    .version(HttpClient.Version.HTTP_1_1)
++    .connectTimeout(Duration.ofSeconds(3))
++    .build()
++
++  private def port(svc: Service): Int = svc.server.boundPort
++
++  /** One bounded call. Left is the failure (timeout, connection error), Right the status. */
++  private def call(svc: Service, method: String, path: String, body: String): Either[String, Int] =
++    Try {
++      val b = HttpRequest.newBuilder(URI.create(svc.base + path)).timeout(CallTimeout)
++      val req =
++        if (method == "POST")
++          b.header("Content-Type", "application/json")
++            .POST(HttpRequest.BodyPublishers.ofString(body))
++        else b.GET()
++      client.send(req.build(), HttpResponse.BodyHandlers.ofString()).statusCode()
++    }.toEither.left.map(e => e.getClass.getSimpleName + ": " + String.valueOf(e.getMessage))
++
++  private def open(svc: Service, head: String, sent: String): Socket = {
++    val s = new Socket()
++    s.connect(new InetSocketAddress("127.0.0.1", port(svc)), 3000)
++    s.setSoTimeout(300)
++    val out = s.getOutputStream
++    out.write((head + sent).getBytes(StandardCharsets.UTF_8))
++    out.flush()
++    s
++  }
++
++  private def stalledPost(svc: Service): Socket =
++    open(
++      svc,
++      "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++        "Content-Length: 100\r\n\r\n",
++      "{\"question\""
++    )
++
++  /** True when the server acted on the socket: it closed it or wrote a reply. */
++  private def serverActed(s: Socket): Boolean =
++    try s.getInputStream.read() != -2 // any byte or -1 (EOF) is an action; timeout is thrown
++    catch {
++      case _: SocketTimeoutException => false
++      case _: IOException            => true // reset by the server
++    }
++
++  private def withSockets[T](svc: Service)(mk: Service => Seq[Socket])(f: Seq[Socket] => T): T = {
++    val opened = ListBuffer.empty[Socket]
++    try {
++      mk(svc).foreach(s => opened += s)
++      f(opened.toList)
++    } finally opened.foreach(s => Try(s.close()))
++  }
++
++  /** The bounded wait: until `deadlineMs` after now, retry the call every 500 ms. */
++  private def answeredWithin(
++      deadlineMs: Long
++  )(attempt: () => Either[String, Int]): Either[String, Int] = {
++    val end = System.nanoTime() + deadlineMs * 1000000L
++    var last: Either[String, Int] = attempt()
++    while (last.isLeft && System.nanoTime() < end) {
++      Thread.sleep(500)
++      last = attempt()
++    }
++    last
++  }
++
++  test("SLOW-1 stalled request bodies do not take the service away from other callers") {
++    ServiceFx.withService { svc =>
++      val cfg = svc.app.cfg.services
++      // One more stalled body than the front pool has threads: the whole pool could be held.
++      val n = cfg.query.threads + cfg.evidence.threads + cfg.graph.threads + 1
++      withSockets(svc)(s => (1 to n).map(_ => stalledPost(s))) { socks =>
++        Thread.sleep(1000) // let the server pick the partial requests up
++        val health = answeredWithin(15000)(() => call(svc, "GET", "/healthz", ""))
++        val reaped = socks.count(serverActed)
++        assertEquals(
++          health,
++          Right(200),
++          "GET /healthz while " + n + " bodies stall (declared 100 bytes, 11 sent); " +
++            "sockets the server closed or answered: " + reaped + " of " + n
++        )
++        val query = answeredWithin(15000)(() =>
++          call(svc, "POST", "/v1/query", queryBody(Q.DirectCoauthors, "sync"))
++        )
++        assertEquals(query, Right(200), "POST /v1/query while " + n + " bodies stall")
++      }
++    }
++  }
++
++  test("SLOW-2 a stalled body does not stay open forever: the server answers or closes it") {
++    ServiceFx.withService { svc =>
++      withSockets(svc)(s => List(stalledPost(s))) { socks =>
++        // Bounded wait: 20 seconds, polled every 300 ms by the socket read timeout.
++        val end = System.nanoTime() + 20L * 1000000000L
++        var acted = false
++        while (!acted && System.nanoTime() < end) acted = serverActed(socks.head)
++        assert(
++          acted,
++          "the server neither answered nor closed a body that stalled for 20 seconds " +
++            "(no read timeout; the request holds a worker for as long as the client likes)"
++        )
++      }
++    }
++  }
++
++  test("SLOW-3 many connections with an unfinished header do not block a normal call") {
++    ServiceFx.withService { svc =>
++      withSockets(svc)(s =>
++        (1 to 40).map(_ => open(s, "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ", "a"))
++      ) { _ =>
++        Thread.sleep(500)
++        val health = answeredWithin(10000)(() => call(svc, "GET", "/healthz", ""))
++        assertEquals(health, Right(200), "GET /healthz with 40 half-sent headers open")
++      }
++    }
++  }
++
++  test(
++    "SLOW-4 a body shorter than declared, then a closed socket, is an error for that caller only"
++  ) {
++    ServiceFx.withService { svc =>
++      val s = stalledPost(svc)
++      s.close()
++      val health = answeredWithin(10000)(() => call(svc, "GET", "/healthz", ""))
++      assertEquals(health, Right(200))
++      val query = answeredWithin(15000)(() =>
++        call(svc, "POST", "/v1/query", queryBody(Q.DirectCoauthors, "sync"))
++      )
++      assertEquals(query, Right(200))
++    }
++  }
++}

@@ -1,0 +1,216 @@
+diff --git a/modules/rag/README.md b/modules/rag/README.md
+index 375aabc..d37ab61 100644
+--- a/modules/rag/README.md
++++ b/modules/rag/README.md
+@@ -161,6 +161,15 @@ and fetches each text from ordinary S3 through the `ObjectStore` port.
+ - An entry whose text cannot be fetched (`missing`, `fetch-failed`, `bad-uri`) or whose sha256 is
+   not `textHash` (`hash-mismatch`, the text is not shown) stays in the context with that
+   `textStatus`. Nothing is dropped silently. A fetch error never carries its message.
++- Stale vectors (Phase 11, D3): `SemanticRetrieval.retrieve` keeps a hit only when its
++  `embeddingModel` equals the `modelVersion` of the question's own embedding result and its
++  `templateVersion` equals `Templates.versions(documentType)`. A hit with no model, no document
++  type or no template version is not current either. The filter runs after the per-index queries
++  and before the cut to `2 * maxCandidates`, so the cut still takes current hits. Left-out hits
++  are counted in `SemanticOutcome.Retrieved.staleExcluded` (a second parameter list, so the
++  three-field pattern still matches), and `Runtime` adds the count to the semantic limits note
++  (`semanticSkipped`). A query-side metadata filter was not used: the model to match is known only
++  per question, and filtering after retrieval also lets the run filter stay the only filter.
+ - Fetched text is untrusted: control characters other than the line break become spaces, and `<<<`
+   and `>>>` are broken so the text cannot end its own block.
+ - `toJson` gives the JSON form, validated in tests against
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+index 3868dfd..8c6b74a 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+@@ -286,10 +286,18 @@ final class Runtime(deps: RuntimeDeps) {
+     )
+     val sem = timer.time("semantic")(deps.semantic.retrieve(question, s.runId))
+     val (semDrafts, skipped, hits, tokens) = sem match {
+-      case SemanticOutcome.Retrieved(ctx, tk, failed) =>
++      case rt @ SemanticOutcome.Retrieved(ctx, tk, failed) =>
++        val notes = List(
++          if (failed > 0) Some(failed.toString + " index search(es) failed") else None,
++          if (rt.staleExcluded > 0)
++            Some(
++              rt.staleExcluded.toString + " vector(s) of another embedding model or template version left out"
++            )
++          else None
++        ).flatten
+         (
+           deps.semantic.drafts(ctx),
+-          if (failed > 0) Some(failed.toString + " index search(es) failed") else None,
++          if (notes.isEmpty) None else Some(notes.mkString("; ")),
+           ctx.entries.map(_.hit),
+           tk
+         )
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/SemanticStage.scala b/modules/rag/src/main/scala/org/scholarchain/rag/SemanticStage.scala
+index 80e3554..c74326d 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/SemanticStage.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/SemanticStage.scala
+@@ -22,13 +22,16 @@ sealed trait SemanticOutcome
+ object SemanticOutcome {
+ 
+   /** `queryTokens` are the embedding tokens of the question, `failedIndexes` the indexes that could
+-    * not be searched.
++    * not be searched. `staleExcluded` counts the hits left out because their embedding model or
++    * template version is not the current one (Phase 11, D3). It is in a second parameter list so
++    * that the three-field pattern `Retrieved(ctx, tokens, failed)` keeps matching.
+     */
+   final case class Retrieved(
+       context: SemanticContext,
+       queryTokens: Long,
+       failedIndexes: Int
+-  ) extends SemanticOutcome
++  )(val staleExcluded: Int = 0)
++      extends SemanticOutcome
+   final case class Skipped(reason: String) extends SemanticOutcome
+ }
+ 
+@@ -83,6 +86,16 @@ final class SemanticRetrieval(
+     ).distinct
+   }
+ 
++  /** A hit is current when its `embeddingModel` equals the model version of the question's own
++    * embedding and its `templateVersion` equals the current version of its document type
++    * (`Templates.versions`). Missing metadata is not current: it cannot be shown to be.
++    */
++  private def isCurrent(h: VectorHit, queryModel: String): Boolean = {
++    val m = h.metadata
++    m.embeddingModel.contains(queryModel) &&
++    m.documentType.flatMap(Templates.versions.get).exists(v => m.templateVersion.contains(v))
++  }
++
+   def retrieve(question: String, runId: String): SemanticOutcome =
+     (embedder, vectors, objects) match {
+       case (Some(e), Some(v), Some(o)) =>
+@@ -104,12 +117,18 @@ final class SemanticRetrieval(
+                     Nil
+                 }
+               }
+-              val best = hits
++              // Phase 11, D3: similarity across two embedding spaces is meaningless, and an old
++              // template renders another text. A hit is current only when its embedding model is the
++              // question's own and its template version is the current one of its document type.
++              // Stale hits are left out before the cut, so the cut still takes current hits, and
++              // they are counted.
++              val (current, stale) = hits.partition(h => isCurrent(h, r.modelVersion))
++              val best = current
+                 .sortBy(h => (h.distance, h.key))
+                 .take(limits.maxCandidates * 2)
+                 .map(h => SemanticHit.from(h, 1.0 - h.distance.toDouble))
+               val ctx = new SemanticContextBuilder(o, cfg.rag.semanticContext.maxChars).build(best)
+-              SemanticOutcome.Retrieved(ctx, r.tokens, failed)
++              SemanticOutcome.Retrieved(ctx, r.tokens, failed)(stale.size)
+           }
+         catch {
+           case NonFatal(ex) =>
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ modules/rag/src/test/scala/org/scholarchain/rag/StaleVectorsSpec.scala	2026-11-22 18:07:48.950427559 -0600
+@@ -0,0 +1,107 @@
++package org.scholarchain.rag
++
++import org.scholarchain.storage.{
++  InputType,
++  MetaFilter,
++  VectorHit,
++  VectorMetadata,
++  VectorRecord,
++  VectorStore,
++  MetaValue
++}
++
++/** Phase 11 repair round 1, D3: a vector whose embedding model is not the model of the question's
++  * own embedding, or whose template version is not the current one of its document type, lives in
++  * another vector space or renders another text. It is excluded from the semantic context and
++  * counted, so nothing is dropped silently. Current hits next to it stay.
++  */
++class StaleVectorsSpec extends munit.FunSuite {
++
++  private val question = "graph neural network researchers"
++
++  /** Hits of the fixture store; `change` rewrites the metadata of the hits it selects. */
++  private final class Rewriting(
++      change: VectorHit => VectorHit
++  ) extends VectorStore {
++    def put(index: String, vectors: Seq[VectorRecord], replace: Option[String]) =
++      RT.world.vectors.put(index, vectors, replace)
++    def getMetadata(index: String, keys: Seq[String]) =
++      RT.world.vectors.getMetadata(index, keys)
++    def query(
++        index: String,
++        vector: IndexedSeq[Float],
++        topK: Int,
++        filter: Option[MetaFilter]
++    ): List[VectorHit] = RT.world.vectors.query(index, vector, topK, filter).map(change)
++  }
++
++  private def set(h: VectorHit, k: String, v: String): VectorHit =
++    h.copy(metadata =
++      h.metadata.copy(filterable = h.metadata.filterable + (k -> MetaValue.Text(v)))
++    )
++
++  private def retrieve(v: VectorStore) =
++    new SemanticRetrieval(
++      Some(RT.world.embedder),
++      Some(v),
++      Some(RT.world.objects),
++      RT.cfg,
++      restrictToRun = false
++    ).retrieve(question, "sc-run:v1:fixture") match {
++      case r: SemanticOutcome.Retrieved => r
++      case other                        => fail("semantic search did not run: " + other)
++    }
++
++  private lazy val current = retrieve(RT.world.vectors)
++
++  test("the fixture's own vectors carry the current model and template versions: none excluded") {
++    assert(current.context.entries.nonEmpty)
++    assertEquals(current.staleExcluded, 0)
++    val model = RT.world.embedder.embed(List(question), InputType.Query).toOption.get.modelVersion
++    assertEquals(current.context.entries.map(_.hit.embeddingModel).distinct, List(model))
++    current.context.entries.foreach(e =>
++      assertEquals(Some(e.hit.templateVersion), Templates.versions.get(e.hit.documentType))
++    )
++  }
++
++  test("a hit of another embedding model is excluded and counted") {
++    val r = retrieve(new Rewriting(h => set(h, VectorMetadata.EmbeddingModel, "old-model@1")))
++    assertEquals(r.context.entries, Nil)
++    assert(r.staleExcluded > 0)
++  }
++
++  test("a hit of an old template version is excluded and counted") {
++    val r =
++      retrieve(new Rewriting(h => set(h, VectorMetadata.TemplateVersion, "researcher-profile@0")))
++    assertEquals(r.context.entries, Nil)
++    assert(r.staleExcluded > 0)
++  }
++
++  test("a hit with no model or template metadata is excluded and counted") {
++    val r = retrieve(
++      new Rewriting(h =>
++        h.copy(metadata =
++          h.metadata.copy(filterable =
++            h.metadata.filterable - VectorMetadata.EmbeddingModel - VectorMetadata.TemplateVersion
++          )
++        )
++      )
++    )
++    assertEquals(r.context.entries, Nil)
++    assert(r.staleExcluded > 0)
++  }
++
++  test("current hits next to a stale one are kept") {
++    val keys = current.context.entries.map(_.hit.key)
++    assert(keys.size >= 2, keys.toString)
++    val stale = keys.head
++    val r = retrieve(
++      new Rewriting(h => if (h.key == stale) set(h, VectorMetadata.EmbeddingModel, "old@1") else h)
++    )
++    val got = r.context.entries.map(_.hit.key).toSet
++    // the cut may take one more current hit in place of the stale one
++    assert((keys.toSet - stale).subsetOf(got), "a current hit was lost: " + got)
++    assert(!got(stale), "the stale hit is still shown")
++    assert(r.staleExcluded >= 1)
++  }
++}

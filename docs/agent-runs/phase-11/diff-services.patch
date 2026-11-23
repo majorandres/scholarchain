@@ -1,0 +1,559 @@
+diff --git a/modules/services/README.md b/modules/services/README.md
+index e7a0e17..2b1e233 100644
+--- a/modules/services/README.md
++++ b/modules/services/README.md
+@@ -150,6 +150,7 @@ This table is generated from the code's mapping (`ErrorCode.table`) and checked
+ | Evidence route | `services.evidence.timeoutMs` | `504 TIMEOUT` |
+ | Graph routes | `services.graph.timeoutMs` | `504 TIMEOUT` |
+ | Job and explain reads | `services.evidence.timeoutMs` | deadline for retries; the table client enforces its own timeout |
++| Request read (line, headers, body) | `services.http.requestReadTimeoutMs` (1000 to 60000, default 5000) | the connection is closed. The body of every request, whatever its method, is consumed under this deadline. The interrupt that ends a blocked read closes the socket, so the client sees a closed connection. The access line and the metrics record `408` with `"outcome":"READ_TIMEOUT"` and `"delivered":false`. A deadline that expires just after a complete body is read gets a `408` with `Connection: close` (`"delivered":true`), and the request is not run |
+ | Synchronous query | `services.query.syncTimeoutMs` | `202` with the job reference; the job continues (P5) |
+ | Graph call | `rag.limits.graphTimeoutMs` (Neptune adapter) | typed `GraphTimeout`, never retried |
+ | Tables call | `services.downstream.tablesTimeoutMs` (SDK call timeout) | transient, retried when idempotent |
+@@ -181,8 +182,8 @@ A route timeout exceeds the single longest downstream call the route makes (deci
+ - **Bulkheads:** each group has its own bounded executor (`services.<group>.threads` and `queue`).
+   A full queue is `429 OVERLOADED`. The query group's executor runs the workflow jobs; its cheap
+   table-backed routes (job status, result, explain) run on the front pool, so polling never queues
+-  behind a running job. The front pool is sized from the three groups and does only validation,
+-  admission and hand-off.
++  behind a running job. The front pool is as wide as all group threads plus all group queues (see
++  "Slow clients" below) and does only validation, admission and hand-off.
+ 
+ ## Health, readiness, metrics
+ 
+@@ -236,6 +237,15 @@ A route timeout exceeds the single longest downstream call the route makes (deci
+   the answer's run. Changing it would change the evidence IDs and break the Phase 9 recording
+   replay.
+ - A job's `evidencePersisted` signal is process-local (see above).
++- **Slow clients (D4).** The JDK HTTP server reads each request on a front thread. A per-request
++  deadline (`services.http.requestReadTimeoutMs`) interrupts that thread, which closes the
++  connection. The deadline covers the request line, the headers and the whole body of every
++  method: a GET that declares a body, or an over-limit body, is read and discarded under the
++  deadline before any reply, because closing an exchange with unread bytes makes the JDK server
++  read them with no deadline of its own (F1). The front pool is as wide as all group threads plus all group queues, so stalled
++  connections wait out their deadline without starving `/healthz`. More concurrent stalled
++  connections than that width can still delay callers until the deadline passes. A connection
++  limit belongs to API Gateway or the load balancer.
+ 
+ ## Authentication
+ 
+diff --git a/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala b/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala
+index 0c3330e..c59d9f8 100644
+--- a/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala
++++ b/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala
+@@ -9,6 +9,7 @@ import java.net.{InetAddress, InetSocketAddress, URLDecoder}
+ import java.nio.charset.StandardCharsets
+ import java.util.concurrent.{
+   ArrayBlockingQueue,
++  Executor,
+   Future,
+   RejectedExecutionException,
+   ScheduledFuture,
+@@ -103,8 +104,33 @@ final class Reply(
+     error(a)
+   }
+ 
+-  private def write(status: Int, body: ujson.Value, extra: List[(String, String)]): Unit = {
++  /** The request was not read within the read deadline (D4). The connection is closed. A `408` is
++    * attempted, but when the deadline's interrupt already closed the socket nothing reaches the
++    * client. The access line and the metrics record `408` with `outcome` `READ_TIMEOUT` and
++    * `delivered` true or false, never a 400 that the client did not see (m2).
++    */
++  def readTimedOut(): Unit =
++    if (done.compareAndSet(false, true))
++      write(
++        408,
++        ErrorBody.of(
++          ErrorCode.InvalidRequest,
++          "the request was not complete within the read timeout",
++          ctx.requestId,
++          ctx.traceId
++        ),
++        List("Connection" -> "close"),
++        timedOut = true
++      )
++
++  private def write(
++      status: Int,
++      body: ujson.Value,
++      extra: List[(String, String)],
++      timedOut: Boolean = false
++  ): Unit = {
+     val bytes = ujson.write(body).getBytes(StandardCharsets.UTF_8)
++    var delivered = false
+     try {
+       val h = ex.getResponseHeaders
+       h.set("Content-Type", "application/json; charset=utf-8")
+@@ -116,6 +142,7 @@ final class Reply(
+       val os = ex.getResponseBody
+       os.write(bytes)
+       os.flush()
++      delivered = true
+     } catch {
+       case _: IOException => () // the client went away
+     } finally {
+@@ -124,20 +151,21 @@ final class Reply(
+     }
+     val ms = (System.nanoTime() - startNanos) / 1000000L
+     metrics.request(route, group, status, ms)
+-    log.info(
+-      ujson.write(
+-        ujson.Obj(
+-          "event" -> "access",
+-          "requestId" -> ctx.requestId,
+-          "traceId" -> ctx.traceId,
+-          "method" -> ex.getRequestMethod,
+-          "route" -> route,
+-          "status" -> status,
+-          "latencyMs" -> ms.toDouble,
+-          "caller" -> callerPrefix.map(p => ujson.Str(p): ujson.Value).getOrElse(ujson.Null)
+-        )
+-      )
++    val line = ujson.Obj(
++      "event" -> "access",
++      "requestId" -> ctx.requestId,
++      "traceId" -> ctx.traceId,
++      "method" -> ex.getRequestMethod,
++      "route" -> route,
++      "status" -> status,
++      "latencyMs" -> ms.toDouble,
++      "caller" -> callerPrefix.map(p => ujson.Str(p): ujson.Value).getOrElse(ujson.Null)
+     )
++    if (timedOut) {
++      line("outcome") = "READ_TIMEOUT"
++      line("delivered") = delivered
++    }
++    log.info(ujson.write(line))
+     hooks.foreach { f =>
+       try f()
+       catch { case NonFatal(_) => () }
+@@ -145,6 +173,12 @@ final class Reply(
+   }
+ }
+ 
++/** The request body as read: at most the limit, or none and `overLimit` true. */
++final case class RequestBody(bytes: Array[Byte], overLimit: Boolean)
++
++/** The read deadline passed before the request was complete (D4, m1). Carries no message. */
++final class ReadTimedOut extends RuntimeException(null, null, false, false)
++
+ type Handler = (Request, Reply) => Unit
+ 
+ /** Where a route runs. `Direct`: on the front thread, no watchdog (it answers by itself, as the
+@@ -267,12 +301,21 @@ object Bulkhead {
+ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+ 
+   private val cfg = app.cfg.services
+-  private val frontThreads =
+-    math.max(2, cfg.query.threads + cfg.evidence.threads + cfg.graph.threads)
+   private val frontQueue = cfg.query.queue + cfg.evidence.queue + cfg.graph.queue
+ 
++  // The JDK server reads the request line and headers on the thread of the executor, and the body
++  // is read here, so a client that stalls holds one front thread until its read deadline
++  // (`services.http.requestReadTimeoutMs`, D4). The pool is therefore as wide as every request the
++  // service may admit at once (all group threads plus all group queues), so stalled connections
++  // cannot starve `/healthz`, `/metrics` or the `/v1` routes while they wait for their deadline.
++  private val frontThreads = math.max(
++    2,
++    cfg.query.threads + cfg.evidence.threads + cfg.graph.threads + frontQueue
++  )
++  private val readTimeoutMs = cfg.http.requestReadTimeoutMs.toLong
++
+   // Cheap work only: it hands off at once. A full front queue runs the task on the dispatcher
+-  // thread, which is slower but never loses a connection.
++  // thread, which is slower but never loses a connection. The read deadline covers that case too.
+   private val front = new ThreadPoolExecutor(
+     frontThreads,
+     frontThreads,
+@@ -284,6 +327,52 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+   )
+   private val timers = app.timers
+ 
++  /** The read deadline of one request: from the moment a thread starts on it until its request
++    * line, headers and body are complete. When it passes, the thread is interrupted. The server's
++    * socket read is interruptible, so the connection is closed and the thread is freed.
++    */
++  private final class ReadDeadline(thread: Thread) {
++    private var state = 0 // 0 reading, 1 complete, 2 expired
++    /** Marks the read complete. False when the deadline had already expired (late expiry, m1). */
++    def complete(): Boolean = synchronized {
++      if (state == 0) state = 1
++      state == 1
++    }
++    def expire(): Unit = synchronized {
++      if (state == 0) {
++        state = 2
++        thread.interrupt()
++      }
++    }
++    def expired: Boolean = synchronized(state == 2)
++  }
++
++  private val deadline = new ThreadLocal[ReadDeadline]
++
++  /** Test seam: runs on the front thread right after the request body is read and before the
++    * deadline is marked complete. A test uses it to make a late expiry deterministic (m1).
++    */
++  @volatile private[services] var afterBodyRead: () => Unit = () => ()
++
++  private val readExecutor: Executor = (task: Runnable) =>
++    front.execute { () =>
++      val d = new ReadDeadline(Thread.currentThread())
++      deadline.set(d)
++      val timer = timers.schedule(
++        new Runnable { def run(): Unit = d.expire() },
++        readTimeoutMs,
++        TimeUnit.MILLISECONDS
++      )
++      try task.run()
++      finally {
++        timer.cancel(false)
++        deadline.remove()
++        d.complete()
++        // an expired deadline leaves the interrupt flag set; the pool thread must not keep it
++        if (d.expired) Thread.interrupted()
++      }
++    }
++
+   private var server: HttpServer = _
+ 
+   /** The port the server listens on (after [[start]]). */
+@@ -297,7 +386,7 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+         def handle(ex: HttpExchange): Unit = dispatch(ex)
+       }
+     )
+-    server.setExecutor(front)
++    server.setExecutor(readExecutor)
+     server.start()
+     val every = cfg.metrics.logIntervalMs.toLong
+     val logMetrics: Runnable = () => {
+@@ -325,8 +414,16 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+       RequestIds.traceId(header("X-Amzn-Trace-Id"), header("traceparent"))
+     )
+     val reply = new Reply(ex, ctx, app.metrics, app.log, start)
+-    try route(ex, header, ctx, reply)
+-    catch {
++    try {
++      // Every request's body is consumed under the read deadline, whatever the method and whatever
++      // the route says, because closing an exchange with an unread body makes the JDK server read
++      // and discard it, and that read has no deadline of its own (F1).
++      val body = readRequestBody(ex)
++      route(ex, header, ctx, reply, body)
++    } catch {
++      case _: ReadTimedOut =>
++        Thread.interrupted() // the flag of the expired deadline; the write below must be attempted
++        reply.readTimedOut()
+       case NonFatal(t) => reply.throwable(t)
+       case e: Error    =>
+         reply.fail(ErrorCode.Internal, "the service could not process the request")
+@@ -338,7 +435,8 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+       ex: HttpExchange,
+       header: String => Option[String],
+       ctx: RequestContext,
+-      reply: Reply
++      reply: Reply,
++      requestBody: RequestBody
+   ): Unit = {
+     val method = ex.getRequestMethod.toUpperCase(java.util.Locale.ROOT)
+     val raw = ex.getRequestURI.getRawPath
+@@ -375,24 +473,51 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+           query match {
+             case None    => reply.fail(ErrorCode.InvalidRequest, "the query string is malformed")
+             case Some(q) =>
+-              val body = if (method == "POST") readBody(ex) else Array.empty[Byte]
++              if (method == "POST" && requestBody.overLimit) throw tooLarge(cfg.http.maxBodyBytes)
++              val body = if (method == "POST") requestBody.bytes else Array.empty[Byte]
+               execute(r, Request(ctx, method, params, q, header, body, caller), reply)
+           }
+         }
+     }
+   }
+ 
+-  /** The body, at most `maxBodyBytes`. A declared length over the limit is refused before any byte
+-    * is read; an undeclared (chunked) body is read up to the limit plus one byte, never more.
++  /** The whole request body, consumed under the read deadline. At most `maxBodyBytes` are kept (a
++    * declared length over the limit keeps none, an undeclared body keeps the limit plus one byte at
++    * most); an over-limit remainder is read and discarded, still under the deadline, so the reply
++    * never closes an exchange that holds unread bytes. The deadline is marked complete only when
++    * the body has ended. A deadline that expires at that moment, or during the read, is a
++    * [[ReadTimedOut]] (m1): the interrupt flag is cleared here, so it never reaches the handler.
+     */
+-  private def readBody(ex: HttpExchange): Array[Byte] = {
++  private def readRequestBody(ex: HttpExchange): RequestBody = {
+     val max = cfg.http.maxBodyBytes
++    val d = deadline.get()
+     val declared =
+       Option(ex.getRequestHeaders.getFirst("Content-Length")).flatMap(_.trim.toLongOption)
+-    if (declared.exists(_ > max)) throw tooLarge(max)
+-    val bytes = ex.getRequestBody.readNBytes(max + 1)
+-    if (bytes.length > max) throw tooLarge(max)
+-    bytes
++    val over = declared.exists(_ > max)
++    // A POST that declares a length over the limit is refused before any byte is read (413). Its
++    // reply is always written on this front thread (the refusal comes before any hand-off), so the
++    // deadline stays armed through the reply and its close, which reads the unread bytes.
++    if (over && ex.getRequestMethod.equalsIgnoreCase("POST"))
++      return RequestBody(Array.empty[Byte], true)
++    val result =
++      try {
++        val in = ex.getRequestBody
++        val bytes = if (over) Array.empty[Byte] else in.readNBytes(max + 1)
++        val tooBig = over || bytes.length > max
++        if (tooBig) {
++          val sink = new Array[Byte](8192)
++          while (in.read(sink) >= 0) ()
++        }
++        RequestBody(if (tooBig) Array.empty[Byte] else bytes, tooBig)
++      } catch {
++        case _: IOException if d != null && d.expired => throw new ReadTimedOut
++      }
++    afterBodyRead()
++    if (d != null && !d.complete()) {
++      Thread.interrupted()
++      throw new ReadTimedOut
++    }
++    result
+   }
+ 
+   private def tooLarge(max: Int): ApiException =
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ modules/services/src/test/scala/org/scholarchain/services/ReadTimeoutSpec.scala	2026-11-22 20:08:21.845687308 -0600
+@@ -0,0 +1,238 @@
++package org.scholarchain.services
++
++import java.io.IOException
++import java.net.{InetSocketAddress, Socket, SocketTimeoutException}
++import java.nio.charset.StandardCharsets
++import scala.collection.mutable.ListBuffer
++import scala.util.Try
++
++/** Phase 11 repair round 1, finding D4: a connection whose request line, headers and body are not
++  * complete within `services.http.requestReadTimeoutMs` is closed, and stalled connections never
++  * keep other callers away. The timeout here is the configured minimum (1000 ms), set through its
++  * environment variable. Every wait is bounded and every socket is closed in a `finally`.
++  */
++class ReadTimeoutSpec extends munit.FunSuite {
++
++  import TestKit.{Q, query}
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(60, "s")
++
++  private val fast = Map("SCHOLARCHAIN_SERVICES_HTTP_REQUEST_READ_TIMEOUT_MS" -> "1000")
++
++  private val client = java.net.http.HttpClient
++    .newBuilder()
++    .version(java.net.http.HttpClient.Version.HTTP_1_1)
++    .connectTimeout(java.time.Duration.ofSeconds(3))
++    .build()
++
++  /** One call with a hard 4 s bound. Left is the failure, Right the status. */
++  private def call(h: Harness, method: String, path: String, body: String): Either[String, Int] =
++    Try {
++      val b = java.net.http.HttpRequest
++        .newBuilder(java.net.URI.create(h.base + path))
++        .timeout(java.time.Duration.ofSeconds(4))
++      val req =
++        if (method == "POST")
++          b.header("Content-Type", "application/json")
++            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
++        else b.GET()
++      client.send(req.build(), java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode()
++    }.toEither.left.map(e => e.getClass.getSimpleName + ": " + String.valueOf(e.getMessage))
++
++  private def open(h: Harness, text: String): Socket = {
++    val s = new Socket()
++    s.connect(new InetSocketAddress("127.0.0.1", h.api.boundPort), 3000)
++    s.setSoTimeout(200)
++    s.getOutputStream.write(text.getBytes(StandardCharsets.UTF_8))
++    s.getOutputStream.flush()
++    s
++  }
++
++  private val stalledPost =
++    "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++      "Content-Length: 100\r\n\r\n{\"question\""
++
++  /** True when the server closed the socket or wrote to it; false when it stays silent. */
++  private def acted(s: Socket): Boolean =
++    try s.getInputStream.read() != -2
++    catch {
++      case _: SocketTimeoutException => false
++      case _: IOException            => true
++    }
++
++  private def actedWithin(s: Socket, ms: Long): Boolean = {
++    val end = System.nanoTime() + ms * 1000000L
++    var done = false
++    while (!done && System.nanoTime() < end) done = acted(s)
++    done
++  }
++
++  private def withSockets[T](h: Harness, texts: Seq[String])(f: Seq[Socket] => T): T = {
++    val opened = ListBuffer.empty[Socket]
++    try {
++      texts.foreach(t => opened += open(h, t))
++      f(opened.toList)
++    } finally opened.foreach(s => Try(s.close()))
++  }
++
++  test("RT-1 a stalled body is closed within the configured read timeout") {
++    Harness.run(env = fast) { h =>
++      assertEquals(h.app.cfg.services.http.requestReadTimeoutMs, 1000)
++      withSockets(h, List(stalledPost)) { socks =>
++        assert(actedWithin(socks.head, 8000), "the stalled body was neither answered nor closed")
++      }
++    }
++  }
++
++  test("RT-2 an unfinished header is closed within the configured read timeout") {
++    Harness.run(env = fast) { h =>
++      withSockets(h, List("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: a")) { socks =>
++        assert(
++          actedWithin(socks.head, 8000),
++          "the unfinished header was neither answered nor closed"
++        )
++      }
++    }
++  }
++
++  test("RT-3 stalled bodies and headers do not keep other callers away") {
++    Harness.run(env = fast) { h =>
++      val c = h.app.cfg.services
++      val bodies = c.query.threads + c.evidence.threads + c.graph.threads + 1
++      val texts = List.fill(bodies)(stalledPost) ++
++        List.fill(40)("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: a")
++      withSockets(h, texts) { socks =>
++        Thread.sleep(300)
++        assertEquals(call(h, "GET", "/healthz", ""), Right(200))
++        assertEquals(call(h, "GET", "/metrics", ""), Right(200))
++        assertEquals(call(h, "POST", "/v1/query", query(Q.DirectCoauthors, "sync")), Right(200))
++        assert(socks.forall(s => actedWithin(s, 8000)), "a stalled socket was left open")
++      }
++    }
++  }
++
++  test("RT-4 a complete request is not affected by the read timeout") {
++    Harness.run(env = fast) { h =>
++      Thread.sleep(1300) // idle longer than the timeout, then a normal call
++      assertEquals(call(h, "GET", "/healthz", ""), Right(200))
++    }
++  }
++
++  /** True when the server closes the connection (end of stream or a reset) within `ms`; bytes it
++    * wrote before are read and ignored. False when the socket stays open and silent.
++    */
++  private def closedWithin(s: Socket, ms: Long): Boolean = {
++    val end = System.nanoTime() + ms * 1000000L
++    var closed = false
++    while (!closed && System.nanoTime() < end) {
++      try closed = s.getInputStream.read() == -1
++      catch {
++        case _: SocketTimeoutException => ()
++        case _: IOException            => closed = true
++      }
++    }
++    closed
++  }
++
++  private val bodilessGet = "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\n\r\n"
++
++  private def stalledGraphGet: String =
++    "GET /v1/graph/nodes/" + TestKit.enc(TestKit.Researcher) +
++      " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\n\r\n"
++
++  private val chunkedOverLimit: Int => String = max =>
++    "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++      "Transfer-Encoding: chunked\r\n\r\n" + Integer.toHexString(max + 1) + "\r\n" +
++      "a" * (max + 1) + "\r\n"
++
++  test("RT-5 a GET that declares a body and never sends it is closed within the read timeout") {
++    Harness.run(env = fast) { h =>
++      withSockets(h, List(bodilessGet)) { socks =>
++        assert(closedWithin(socks.head, 4000), "the connection stayed open on an unsent body")
++      }
++    }
++  }
++
++  test("RT-6 stalled GET bodies on graph routes do not hold the graph threads") {
++    Harness.run(env = fast) { h =>
++      val n = h.app.cfg.services.graph.threads + 1
++      withSockets(h, List.fill(n)(stalledGraphGet)) { socks =>
++        Thread.sleep(2500) // past the read timeout and the 400 ms graph timeout
++        val r = call(h, "GET", "/v1/graph/nodes/" + TestKit.enc(TestKit.Researcher), "")
++        assert(r == Right(200), "a normal graph read after the stalled GETs gave " + r)
++      }
++    }
++  }
++
++  test("RT-7 a chunked POST over the limit without a last chunk is closed within the timeout") {
++    Harness.run(env = fast) { h =>
++      val max = h.app.cfg.services.http.maxBodyBytes
++      withSockets(h, List(chunkedOverLimit(max))) { socks =>
++        assert(closedWithin(socks.head, 4000), "the connection stayed open on an unfinished body")
++      }
++    }
++  }
++
++  test("RT-7b an over-limit chunk that is only partly sent is closed within the timeout") {
++    Harness.run(env = fast) { h =>
++      val max = h.app.cfg.services.http.maxBodyBytes
++      val partial =
++        "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++          "Transfer-Encoding: chunked\r\n\r\n" + Integer.toHexString(max * 2) + "\r\n" +
++          "a" * (max + 1)
++      withSockets(h, List(partial)) { socks =>
++        assert(closedWithin(socks.head, 4000), "the connection stayed open on a partial chunk")
++      }
++    }
++  }
++
++  test("RT-7c a POST declaring an over-limit length and sending nothing is closed in time") {
++    Harness.run(env = fast) { h =>
++      val max = h.app.cfg.services.http.maxBodyBytes
++      val text =
++        "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++          "Content-Length: " + (max + 1) + "\r\n\r\n"
++      withSockets(h, List(text)) { socks =>
++        assert(closedWithin(socks.head, 4000), "the connection stayed open on an unsent body")
++      }
++    }
++  }
++
++  test("RT-8 a late expiry after a complete body gives a deterministic 408, not a run query") {
++    Harness.run(env = fast) { h =>
++      h.api.afterBodyRead = () =>
++        try Thread.sleep(3000) // the 1000 ms timer fires and interrupts this sleep
++        catch { case _: InterruptedException => () }
++      val before = System.nanoTime()
++      val r = call(h, "POST", "/v1/query", TestKit.query(Q.DirectCoauthors, "sync"))
++      h.api.afterBodyRead = () => ()
++      assertEquals(r, Right(408))
++      assert((System.nanoTime() - before) / 1000000L < 3000, "the timer did not fire")
++      // the flag does not leak: the next request on the service is normal
++      assertEquals(call(h, "GET", "/healthz", ""), Right(200))
++      assertEquals(call(h, "POST", "/v1/query", query(Q.DirectCoauthors, "sync")), Right(200))
++    }
++  }
++
++  test("RT-9 a connection closed by the read deadline is logged as closed, not as a sent 400") {
++    Harness.run(env = fast) { h =>
++      withSockets(h, List(stalledPost)) { socks =>
++        assert(closedWithin(socks.head, 4000), "the stalled body was not closed")
++      }
++      val end = System.nanoTime() + 3000L * 1000000L
++      def access = h.log.lines.filter(l => l.contains("\"event\":\"access\""))
++      while (access.isEmpty && System.nanoTime() < end) Thread.sleep(25)
++      val lines = access
++      assert(lines.nonEmpty, "no access line for the stalled request")
++      assert(lines.forall(l => !l.contains("\"status\":400")), lines.mkString("\n"))
++      val l = lines.head
++      assert(l.contains("\"status\":408"), l)
++      assert(l.contains("\"outcome\":\"READ_TIMEOUT\""), l)
++      assert(l.contains("\"delivered\":false"), l)
++      val m = h.app.metricsLine()
++      assert(!m.contains("\"status\":400"), m)
++      assert(m.contains("\"status\":408"), m)
++    }
++  }
++}

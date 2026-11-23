@@ -1,0 +1,334 @@
+diff --git a/modules/core/src/main/resources/scholarchain-defaults.conf b/modules/core/src/main/resources/scholarchain-defaults.conf
+index 6768f9f..e27234d 100644
+--- a/modules/core/src/main/resources/scholarchain-defaults.conf
++++ b/modules/core/src/main/resources/scholarchain-defaults.conf
+@@ -239,7 +239,8 @@ scholarchain {
+   # syncTimeoutMs may be shorter than downstream.llmTimeoutMs. The graph downstream timeout is
+   # rag.limits.graphTimeoutMs, not a services key.
+   services {
+-    http { port = 8080, bindAddress = "0.0.0.0", maxBodyBytes = 16384 }
++    # requestReadTimeoutMs: longest wait for a complete request before the connection is closed.
++    http { port = 8080, bindAddress = "0.0.0.0", maxBodyBytes = 16384, requestReadTimeoutMs = 5000 }
+     auth { mode = "gateway" }
+     query { threads = 4, queue = 16, syncTimeoutMs = 60000 }
+     evidence { threads = 4, queue = 64, timeoutMs = 5000, maxSupportChars = 2000 }
+diff --git a/modules/core/src/main/resources/scholarchain.conf b/modules/core/src/main/resources/scholarchain.conf
+index fb191e3..bd65c64 100644
+--- a/modules/core/src/main/resources/scholarchain.conf
++++ b/modules/core/src/main/resources/scholarchain.conf
+@@ -198,6 +198,7 @@ scholarchain {
+       port = ${?SCHOLARCHAIN_SERVICES_HTTP_PORT}
+       bindAddress = ${?SCHOLARCHAIN_SERVICES_HTTP_BIND_ADDRESS}
+       maxBodyBytes = ${?SCHOLARCHAIN_SERVICES_HTTP_MAX_BODY_BYTES}
++      requestReadTimeoutMs = ${?SCHOLARCHAIN_SERVICES_HTTP_REQUEST_READ_TIMEOUT_MS}
+     }
+     auth {
+       mode = ${?SCHOLARCHAIN_SERVICES_AUTH_MODE}
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+index 1546f8b..52dc368 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/Configuration.scala
+@@ -318,9 +318,21 @@ object AuthMode extends WireEnum[AuthMode]("AuthMode") {
+ }
+ 
+ /** `services.http`: listening port (Terraform's `api_port`, 8080), bind address, and the largest
+-  * request body in bytes (larger gives 413).
++  * request body in bytes (larger gives 413), and the longest time the server waits to receive a
++  * complete request (request line, headers and body) before it closes the connection
++  * (`requestReadTimeoutMs`, 1000 to 60000).
+   */
+-final case class ServicesHttpConfig(port: Int, bindAddress: String, maxBodyBytes: Int)
++final case class ServicesHttpConfig(
++    port: Int,
++    bindAddress: String,
++    maxBodyBytes: Int,
++    requestReadTimeoutMs: Int
++)
++
++object ServicesHttpConfig {
++  val MinRequestReadTimeoutMs: Int = 1000
++  val MaxRequestReadTimeoutMs: Int = 60000
++}
+ 
+ final case class ServicesAuthConfig(mode: AuthMode)
+ 
+@@ -678,7 +690,7 @@ object ConfigLoader {
+       case "true"  => true
+       case "false" => false
+       case other   =>
+-        throw new IllegalArgumentException(path + " must be true or false, was '" + other + "'")
++        throw new IllegalArgumentException(path + " must be true or false")
+     }
+ 
+   private def provider[T <: WireValue](e: WireEnum[T], c: Config, path: String): T = {
+@@ -686,7 +698,7 @@ object ConfigLoader {
+     e.fromWire(s)
+       .getOrElse(
+         throw new IllegalArgumentException(
+-          path + " must be one of " + e.values.map(_.wire).mkString(", ") + ", was " + s
++          path + " must be one of " + e.values.map(_.wire).mkString(", ")
+         )
+       )
+   }
+@@ -899,7 +911,8 @@ object ConfigLoader {
+           http = ServicesHttpConfig(
+             c.getInt("services.http.port"),
+             c.getString("services.http.bindAddress"),
+-            c.getInt("services.http.maxBodyBytes")
++            c.getInt("services.http.maxBodyBytes"),
++            c.getInt("services.http.requestReadTimeoutMs")
+           ),
+           auth = ServicesAuthConfig(authMode(c, "services.auth.mode")),
+           query = ServicesQueryConfig(
+@@ -1020,7 +1033,7 @@ object ConfigLoader {
+       else
+         List(
+           "storage.neptune.loaderParallelism must be one of " +
+-            StorageConfig.LoaderParallelism.mkString(", ") + ", was " + s.neptune.loaderParallelism
++            StorageConfig.LoaderParallelism.mkString(", ")
+         ),
+       Checks.positive("storage.neptune.pollIntervalSeconds", s.neptune.pollIntervalSeconds),
+       if (s.neptune.loadTimeoutSeconds >= s.neptune.pollIntervalSeconds) Nil
+@@ -1055,20 +1068,17 @@ object ConfigLoader {
+       if (LlmConfig.AllowedEfforts.contains(c.llm.adjudicationEffort)) Nil
+       else
+         List(
+-          "llm.adjudicationEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
+-            ", was " + c.llm.adjudicationEffort
++          "llm.adjudicationEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ")
+         ),
+       if (LlmConfig.AllowedEfforts.contains(c.llm.plannerEffort)) Nil
+       else
+         List(
+-          "llm.plannerEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
+-            ", was " + c.llm.plannerEffort
++          "llm.plannerEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ")
+         ),
+       if (LlmConfig.AllowedEfforts.contains(c.llm.synthesisEffort)) Nil
+       else
+         List(
+-          "llm.synthesisEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ") +
+-            ", was " + c.llm.synthesisEffort
++          "llm.synthesisEffort must be one of " + LlmConfig.AllowedEfforts.mkString(", ")
+         ),
+       Checks.nonNegative("llm.maxStructuredRetries", c.llm.maxStructuredRetries),
+       Checks.positive("llm.maxTokensPerQuery", c.llm.maxTokensPerQuery),
+@@ -1076,7 +1086,10 @@ object ConfigLoader {
+       Checks.positive("llm.maxOutputTokens", c.llm.maxOutputTokens),
+       Checks.positive("llm.maxConcurrency", c.llm.maxConcurrency),
+       if (c.llm.maxTokensPerRun > 0) Nil else List("llm.maxTokensPerRun must be > 0"),
+-      if (c.llm.provider == LlmProvider.AnthropicLlm && c.llm.anthropicSecretId.isEmpty)
++      if (
++        c.llm.provider == LlmProvider.AnthropicLlm &&
++        c.llm.anthropicSecretId.forall(_.trim.isEmpty)
++      )
+         List("llm.anthropicSecretId is required when llm.provider is anthropic")
+       else Nil,
+       Checks.nonEmpty("embedding.modelId", c.embedding.modelId),
+@@ -1085,8 +1098,7 @@ object ConfigLoader {
+       if (EmbeddingConfig.AllowedDtypes.contains(c.embedding.dtype)) Nil
+       else
+         List(
+-          "embedding.dtype must be one of " + EmbeddingConfig.AllowedDtypes.mkString(", ") +
+-            ", was " + c.embedding.dtype
++          "embedding.dtype must be one of " + EmbeddingConfig.AllowedDtypes.mkString(", ")
+         ),
+       Checks.positive("embedding.schemaVersion", c.embedding.schemaVersion),
+       if (c.embedding.batchSize >= 1 && c.embedding.batchSize <= EmbeddingConfig.MaxBatchSize) Nil
+@@ -1102,10 +1114,7 @@ object ConfigLoader {
+       Checks.positive("embedding.maxConsecutiveFailures", c.embedding.maxConsecutiveFailures),
+       if (c.embedding.voyageEndpoint.startsWith("https://")) Nil
+       else
+-        List(
+-          "embedding.voyageEndpoint must be non-empty and start with https://, was " +
+-            c.embedding.voyageEndpoint
+-        ),
++        List("embedding.voyageEndpoint must be non-empty and start with https://"),
+       if (
+         c.embedding.chunkOverlapTokens >= 0 &&
+         c.embedding.chunkOverlapTokens < c.embedding.maxChunkTokens
+@@ -1132,11 +1141,11 @@ object ConfigLoader {
+       else
+         List(
+           "rag.ranking.bridgeMetric must be one of " +
+-            RagRankingConfig.AllowedBridgeMetrics.mkString(", ") + ", was " +
+-            c.rag.ranking.bridgeMetric
++            RagRankingConfig.AllowedBridgeMetrics.mkString(", ")
+         ),
+       if (
+-        c.embedding.provider == EmbeddingProvider.VoyageEmbedding && c.embedding.voyageSecretId.isEmpty
++        c.embedding.provider == EmbeddingProvider.VoyageEmbedding &&
++        c.embedding.voyageSecretId.forall(_.trim.isEmpty)
+       )
+         List("embedding.voyageSecretId is required when embedding.provider is voyage")
+       else Nil,
+@@ -1178,6 +1187,18 @@ object ConfigLoader {
+       else List("services.http.port must be between 1 and 65535, was " + s.http.port),
+       Checks.nonEmpty("services.http.bindAddress", s.http.bindAddress),
+       Checks.positive("services.http.maxBodyBytes", s.http.maxBodyBytes),
++      // Below 1 s a slow but honest client is cut off; above 60 s a stalled client holds a worker
++      // for longer than a typical load balancer idle timeout.
++      if (
++        s.http.requestReadTimeoutMs >= ServicesHttpConfig.MinRequestReadTimeoutMs &&
++        s.http.requestReadTimeoutMs <= ServicesHttpConfig.MaxRequestReadTimeoutMs
++      ) Nil
++      else
++        List(
++          "services.http.requestReadTimeoutMs must be between " +
++            ServicesHttpConfig.MinRequestReadTimeoutMs + " and " +
++            ServicesHttpConfig.MaxRequestReadTimeoutMs + ", was " + s.http.requestReadTimeoutMs
++        ),
+       Checks.positive("services.query.threads", s.query.threads),
+       Checks.positive("services.query.queue", s.query.queue),
+       Checks.positive("services.query.syncTimeoutMs", s.query.syncTimeoutMs),
+@@ -1245,12 +1266,12 @@ object ConfigLoader {
+       if (SparkConfig.InclusionRules.contains(k.windowInclusionRule)) Nil
+       else
+         List(
+-          "spark.windowInclusionRule must be one of " + SparkConfig.InclusionRules.mkString(", ") +
+-            ", was " + k.windowInclusionRule
++          "spark.windowInclusionRule must be one of " + SparkConfig.InclusionRules.mkString(", ")
+         ),
+-      List(k.comparison.baseline, k.comparison.target).flatMap { l =>
+-        if (k.windows.contains(l)) Nil
+-        else List("spark.comparison names window " + l + ", which is not in spark.windows")
++      List("baseline" -> k.comparison.baseline, "target" -> k.comparison.target).flatMap {
++        case (role, l) =>
++          if (k.windows.contains(l)) Nil
++          else List("spark.comparison." + role + " names a window that is not in spark.windows")
+       },
+       if (k.comparison.baseline != k.comparison.target) Nil
+       else List("spark.comparison.baseline and target must differ"),
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/Phase10Spec.scala b/modules/core/src/test/scala/org/scholarchain/core/Phase10Spec.scala
+index 6e5cf00..c58314c 100644
+--- a/modules/core/src/test/scala/org/scholarchain/core/Phase10Spec.scala
++++ b/modules/core/src/test/scala/org/scholarchain/core/Phase10Spec.scala
+@@ -51,7 +51,7 @@ class Phase10Spec extends munit.FunSuite {
+ 
+   test("services defaults are the Phase 10 table, plus the R-10 keys") {
+     val s = cfg().services
+-    assertEquals(s.http, ServicesHttpConfig(8080, "0.0.0.0", 16384))
++    assertEquals(s.http, ServicesHttpConfig(8080, "0.0.0.0", 16384, 5000))
+     assertEquals(s.auth.mode, AuthMode.GatewayAuth)
+     assertEquals(s.query, ServicesQueryConfig(4, 16, 60000))
+     assertEquals(s.evidence, ServicesEvidenceConfig(4, 64, 5000, 2000))
+--- /dev/null	2026-11-21 12:18:35.672401346 -0600
++++ modules/core/src/test/scala/org/scholarchain/core/Round1ConfigSpec.scala	2026-11-22 17:05:17.165362392 -0600
+@@ -0,0 +1,117 @@
++package org.scholarchain.core
++
++/** Phase 11, wave 2 (repair round 1): D1 blank secret IDs are refused, D2 refusals never echo a raw
++  * string from the environment, and the new `services.http.requestReadTimeoutMs` key.
++  */
++class Round1ConfigSpec extends munit.FunSuite {
++
++  private val Sentinel = "sk-SENTINEL-config-FAKE"
++
++  private val fullEnv: Map[String, String] = Map(
++    "SCHOLARCHAIN_AWS_REGION" -> "test-region-1",
++    "SCHOLARCHAIN_BUCKET_RAW" -> "test-raw-bucket",
++    "SCHOLARCHAIN_BUCKET_CURATED" -> "test-data-bucket",
++    "SCHOLARCHAIN_BUCKET_GRAPH" -> "test-graph-bucket",
++    "SCHOLARCHAIN_BUCKET_RAG" -> "test-rag-bucket",
++    "SCHOLARCHAIN_BUCKET_ARTIFACTS" -> "test-artifacts-bucket",
++    "SCHOLARCHAIN_BUCKET_LOGS" -> "test-logs-bucket",
++    "SCHOLARCHAIN_BUCKET_REPORTS" -> "test-reports-bucket",
++    "SCHOLARCHAIN_VECTOR_BUCKET" -> "test-vector-bucket",
++    "SCHOLARCHAIN_TABLE_PREFIX" -> "test-prefix",
++    "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "neptune.test.invalid",
++    "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/test-load-role",
++    "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "test-synthesis-model",
++    "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "test/anthropic-secret-id",
++    "SCHOLARCHAIN_VOYAGE_SECRET_ID" -> "test/voyage-secret-id"
++  )
++
++  private def load(env: Map[String, String]): Either[List[String], ScholarChainConfig] =
++    ConfigLoader.load(fullEnv ++ env)
++
++  private val blanks = List("", " ", "   ", "\t", " \t ")
++
++  test("D1 a blank anthropic secret id is refused, naming the key") {
++    blanks.foreach { b =>
++      load(Map("SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> b)) match {
++        case Left(es) => assert(es.exists(_.contains("llm.anthropicSecretId")), es.toString)
++        case Right(_) => fail("blank anthropic secret id accepted: " + b.length)
++      }
++    }
++  }
++
++  test("D1 a blank voyage secret id is refused, naming the key") {
++    blanks.foreach { b =>
++      load(Map("SCHOLARCHAIN_VOYAGE_SECRET_ID" -> b)) match {
++        case Left(es) => assert(es.exists(_.contains("embedding.voyageSecretId")), es.toString)
++        case Right(_) => fail("blank voyage secret id accepted: " + b.length)
++      }
++    }
++  }
++
++  test("D1 control: a real secret id is accepted") {
++    assert(load(Map.empty).isRight)
++  }
++
++  // Every environment variable the versioned file references, taken from the file itself.
++  private val envNames: List[String] = {
++    val src = scala.io.Source.fromResource("scholarchain.conf")
++    try
++      "\\$\\{\\?(SCHOLARCHAIN_[A-Z0-9_]+)\\}".r.findAllMatchIn(src.mkString).map(_.group(1)).toList
++    finally src.close()
++  }
++
++  test("D2 the list of variables is not empty") {
++    assert(envNames.size > 100, envNames.size.toString)
++  }
++
++  test("D2 no refusal message echoes a raw string from any environment variable") {
++    val shapes = List(Sentinel, "  " + Sentinel + "  ")
++    val leaks = envNames.sorted.flatMap { v =>
++      shapes.flatMap { s =>
++        load(Map(v -> s)) match {
++          case Left(es) if es.exists(_.contains(Sentinel)) =>
++            List(v + ": " + es.filter(_.contains(Sentinel)).mkString(" | "))
++          case _ => Nil
++        }
++      }
++    }
++    assertEquals(leaks, Nil)
++  }
++
++  test("D2 a bad enumerated value still names the key and the allowed values") {
++    load(Map("SCHOLARCHAIN_SERVICES_AUTH_MODE" -> Sentinel)) match {
++      case Left(es) =>
++        val m = es.mkString(" | ")
++        assert(m.contains("services.auth.mode"), m)
++        assert(m.contains("gateway") && m.contains("local"), m)
++      case Right(_) => fail("loaded")
++    }
++  }
++
++  // ----- services.http.requestReadTimeoutMs ----------------------------------------------------
++
++  test("requestReadTimeoutMs defaults to 5000") {
++    assertEquals(load(Map.empty).toOption.get.services.http.requestReadTimeoutMs, 5000)
++  }
++
++  test("requestReadTimeoutMs is read from its environment variable") {
++    val c = load(Map("SCHOLARCHAIN_SERVICES_HTTP_REQUEST_READ_TIMEOUT_MS" -> "2500"))
++    assertEquals(c.toOption.get.services.http.requestReadTimeoutMs, 2500)
++  }
++
++  test("requestReadTimeoutMs accepts the bounds 1000 and 60000") {
++    List("1000", "60000").foreach { v =>
++      assert(load(Map("SCHOLARCHAIN_SERVICES_HTTP_REQUEST_READ_TIMEOUT_MS" -> v)).isRight, v)
++    }
++  }
++
++  test("requestReadTimeoutMs outside 1000..60000 or not an integer is refused with the key") {
++    List("999", "0", "-5", "60001", "abc", "1.5", "").foreach { v =>
++      load(Map("SCHOLARCHAIN_SERVICES_HTTP_REQUEST_READ_TIMEOUT_MS" -> v)) match {
++        case Left(es) =>
++          assert(es.exists(_.contains("services.http.requestReadTimeoutMs")), v + " -> " + es)
++        case Right(_) => fail("accepted " + v)
++      }
++    }
++  }
++}

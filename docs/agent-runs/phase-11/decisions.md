@@ -1,0 +1,36 @@
+# Phase 11 — human decisions
+
+## At the gate (2026-11-22)
+- **G1. Phase 11 is accepted.** The checks are in `human-gate.md`.
+- **G2. The reordered-author behaviour of entity resolution is confirmed as a known limit (T5, A8).**
+  - `tests/adversarial/ReorderedAuthorsSpec.scala` RO-5 and RO-6 pin it: a DBLP work and an OpenAlex work with the same title and year and the author list in reverse order are ACCEPTED as one work (score 0.9866) under er-policy-v1 and v2.
+  - In the usual case this is the right answer, because the two sources list the same paper's authors in different orders. The risk is a false merge of two distinct works that share title, year and author set.
+  - Entity resolution is frozen in this course (A8), so nothing changes under `modules/entity-resolution/**`.
+  - Where it is stated: the project README limits (Phase 13, documentation-engineer, tier 2) and the threats to validity of the Phase 16 entity-resolution evaluation.
+- **G3. The re-review minors are carried to Phase 13 by name (T8).** Two repair rounds were used, and no third round is started.
+  - N1, service-engineer, tier 2: a 408 reply carries the code `INVALID_REQUEST`. Add a retryable 408 code, so that the error table, the README status table and the contract example follow it.
+  - N2, service-engineer, tier 2: an over-limit chunked body, or a non-POST body with a huge declared length, is read until the deadline and then closed. Reply 413 with `Connection: close` while the deadline is still armed, as the declared-length path already does, and correct the README sentence.
+  - N3, spark-engineer, tier 3: the README names `type=` as a partition directory that disappears for an empty table. It should name `window`, `scope`, `summaryType` and `stage`.
+  - Reason for the tiers: N1 reaches a client only in a race of about a microsecond after a complete body, and N2 affects only over-limit or abusive bodies, which the deadline still bounds.
+- **G4. The D4 limit is accepted.** More concurrent stalled connections than the front pool's width (106 with defaults) can still delay callers until their deadlines pass.
+  - The connection limit belongs in front of the service. Terraform already sets API Gateway stage throttling (`throttle_rate_limit`, `throttle_burst_limit` in `modules/runtime_compute`).
+  - Phase 13, documentation-engineer, tier 2: state it in the project README limits.
+- **G5. The D3 consequence is checked before the first real embedding.** After D3, a vector without the current model ID and template version is excluded from the semantic context.
+  - Phase 13, rag-engineer, tier 1, with V-H17: confirm that `EmbedMain` writes the model ID and template version the D3 filter reads, with a test that a freshly embedded vector counts as current. If it does not, the AWS semantic context would be empty.
+  - Phase 14 AP8: the smoke answer's limits note reports no stale vectors excluded.
+  - Phase 16: before a local retrieval figure uses `modules/rag/target/w3-store` (G9 of Phase 10), check whether that store predates template versions. If it does, it now gives an empty semantic context.
+- **G6. The exceptions to "shown failing first" are accepted:**
+  - m3, shown red by a code-level argument that the re-review verified line by line;
+  - m5, documentation of behaviour that already existed;
+  - D3, whose red run went through a stub for the new count field, as rag-engineer's report states.
+- **G7. The new key `services.http.requestReadTimeoutMs` is accepted** (default 5000 ms, bounds 1000 to 60000, environment `SCHOLARCHAIN_SERVICES_HTTP_REQUEST_READ_TIMEOUT_MS`). The ECS task uses the default, so Phase 13 adds no environment variable for it.
+- **G8. AWS tests are left for Phase 14 (T6).**
+  - `AwsStoresContractSuite` (`sbt storageAwsIt`) needs write access. It writes a handful of `it-` items and removes only those. The human runs it in a plain shell after the Phase 14 base apply (added to the Phase 14 prompt, AP5).
+  - The live Neptune check of the openCypher templates and the API Gateway caller header are covered by the Phase 14 smoke test. Live S3 Vectors throttling is observed in Phase 15 experiment D.
+- **G9. Process deviations are recorded, not repeated:**
+  - service-engineer ran two overlapping `sbt check` runs in round 2; that log is not evidence. Its first round-1 check was stopped by its own timeout.
+  - Several agents left background loops that only read logs. The orchestrator stopped them; none held java or wrote a file. Phase 13's rules now forbid background polling loops.
+  - test-engineer left helper scripts under `tests/target/` (ignored, never committed) and an ANSI-stripped log copy at `/tmp/p11clean.log` (outside the repository). Deleting them is the human's action.
+  - The orchestrator's brief to rag-engineer quoted a replay baseline of 91.4 %. The accepted figure is 90.1 % (219 of 243), and the final replay matches it.
+  - Known guard false blocks (M1, X1, W4, K1, K2) hit read-only commands. None was worked around.
+- **G10. Unchanged:** the folders kept by Phase 10 G9 stay until the Phase 16 gate. The AWS API MCP server's retirement stays a Phase 13 factory-engineer known limit (V-H15).
