@@ -33,6 +33,14 @@ Sources:
   V-H4 (`docs/agent-runs/phase-08/decisions.md`): HK-7, the Windows or module launcher row
   and its `settings.json` deny rules, which also closes HK-1; HK-2, the direct P1
   force-push tests; and HK-3 and HK-4, known limits 8 and 9.
+- The phase-13 work order (`docs/agent-runs/phase-13/prompt.md`, carry list,
+  factory-engineer, tier 3) and the human's decisions V-H9, V-H10 and V-H15
+  (`docs/agent-runs/phase-08/decisions.md`): known limits 10 to 14, the rollback writers
+  under decision 2, and the aws-api MCP retirement. The orchestrator's phase-13 tier-3
+  factory-engineer task adds the F1 `--profile` false block observed in phase 13.
+- The human's decision J4 (`docs/agent-runs/phase-13/decisions.md`), applied by the phase-13
+  repair round for review finding 7: known limit 15, the auto-mode limit on the
+  permission-prompt backstop.
 
 ## Topology
 
@@ -255,6 +263,23 @@ with AWS write credentials) is executed by the human in a separate terminal. The
 agent prepares the exact approved command and the evidence, returns `BLOCKED-ON` human for
 the AWS write, and then verifies the result read-only with `scholarchain-ro`.
 
+**Rollback writers (phase-13, V1 warning O02).** Who writes what in a rollback, as in
+`.claude/commands/rollback.md`:
+
+| Actor | Writes | Where |
+|---|---|---|
+| Human | The AWS-side rollback. The human runs `scripts/rollback.sh` (phase-13 U5) with the admin profile in a plain shell. The script points each ECS service back at a task-definition revision recorded in an earlier `deploy-record.json`, waits for stability, and writes `rollback-record.json`. It never runs Terraform and never deletes data. | The ECS services in AWS. The record goes to the script's `--out-dir` (default `SCHOLARCHAIN_RECORDS_DIR`, else `/tmp/scholarchain-records`), outside the repository. `scripts/archive-evidence.sh` copies it into `docs/agent-runs/phase-NN/evidence/` (phase-13 U9). |
+| deploy-engineer, inside an active deployment run | Its rollback report: the evidence, the exact prepared command, and the read-only verification | `reports/deployments/**` |
+| incident-responder, outside a deployment run | The incident record: the evidence, the exact prepared command, and the read-only verification. In either case, before anyone deploys again, it also records the cause, a follow-up owner, and a preventive test or control. | `docs/incidents/**` |
+| Orchestrator | The routed agent's report, archived verbatim | `docs/agent-runs/phase-*/` |
+
+No one else writes during a rollback. The routed agent does not edit `scripts/rollback.sh`
+or Terraform (infra-engineer), the release manifest (documentation-engineer, R3),
+application source, or data. The script's write mode refuses inside an agent session
+(`CLAUDECODE` set) and with `scholarchain-ro` (phase-13 U1), so only the human can perform
+the rollback. After a rollback, Terraform shows the task definitions as drift. As the
+script header says, the human plans again at the earlier commit and applies that signed plan.
+
 The following are not routed to any subagent:
 
 - The orchestrator handles planning and decomposition.
@@ -340,7 +365,7 @@ over allow rules, including allow rules in `.claude/settings.local.json`.
 
 | Hook | Event and matcher | Purpose |
 |---|---|---|
-| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | The explicit deny table (DT, phase-07 side wave E1), checked first, with one row and one named block message per destructive category: Git force push, Git push that deletes remote refs, `git reset --hard`, `git clean`, Git branch deletion, Neptune cluster or instance deletion, Neptune Analytics graph deletion or reset, Neptune fast reset, DynamoDB table or backup deletion, and S3 Vectors deletion. A last row, checked after the categories, blocks the Windows or module launchers `git.exe`, `aws.exe` and `python -m awscli` with any arguments (follow-up 02, HK-7), because every other rule keys on the basenames `git` and `aws`. Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
+| `.claude/hooks/guard-dangerous.sh` | `PreToolUse` on `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Grep`, `Glob`, `mcp__aws-api__.*`, and `mcp__terraform__.*`; `onFailure: block` | The explicit deny table (DT, phase-07 side wave E1), checked first, with one row and one named block message per destructive category: Git force push, Git push that deletes remote refs, `git reset --hard`, `git clean`, Git branch deletion, Neptune cluster or instance deletion, Neptune Analytics graph deletion or reset, Neptune fast reset, DynamoDB table or backup deletion, and S3 Vectors deletion. A last row, checked after the categories, blocks the Windows or module launchers `git.exe`, `aws.exe` and `python -m awscli` with any arguments (follow-up 02, HK-7), because every rule after the deny table keys on the basenames `git` and `aws`. Dangerous-command classes, secret reads (K1) and read roots (K3), environment and secret prints (K2), AWS profile separation (decision F), indirection in git, terraform and aws (repair-05 fix 4), shell `-c` strings and `eval` as command words (X1, decision X-cl-A), test-marker and local-settings protection, constitutional-file protection (decision G), per-agent path fences with the directory-target rule (repair-05 fix 2), the `docs/agent-runs/**` rule, and the terraform MCP execution block (T1, X2). Fails closed. A lexical filter: see "Guard rules and known limits" below. |
 | `.claude/hooks/format-scala.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` | Formats a written `*.scala` or `*.sbt` file with the `scalafmt` CLI when it and `.scalafmt.conf` exist. Always exits 0. |
 | `.claude/hooks/validate-agent-files.sh` | `PostToolUse` on `Write`, `Edit`, `MultiEdit` (with `--hook`); also run by hand | Validates agent frontmatter, tool fences, names, the matrix match, commands, hook bits, and JSON syntax. |
 | `.claude/hooks/verify-tests-ran.sh` | `Stop` and `SubagentStop` | Refuses completion while checked files (`build.sbt`, `.scalafmt.conf`, `project/**`, `modules/**`, `tests/**`, `prompts/**`) changed after `.claude/.last-test-run`, whichever tool changed them (repair-05 fix 6, decisions E4 and X2). `Stop` (main thread): any checked file newer than the marker. `SubagentStop`: a read-only subagent (its tools field lists none of `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or `Bash`) may always stop; any other subagent is refused when a checked file, or a directory under the checked paths (deletions and renames inside an existing top-level checked directory; known limit 6), is newer than both the marker and the subagent's start time, which is the earliest timestamp in its transcript. When the start time is unknown, the main-thread check applies. Names `sbt check`. Allows the stop when `stop_hook_active` is true or no checked file exists yet. |
@@ -425,9 +450,9 @@ run in a temporary fixture project, so the real marker and sources are never tou
 
 The guard is a lexical filter and one layer of defense in depth. It reads command text. It
 does not fully parse the shell, and it cannot see what runs later. The backstops are the
-default-mode permission prompts (no write command is allowlisted), the `settings.json` deny
-rules, and read-only IAM on `scholarchain-ro`. The guard header lists its classes. The
-repair-05 rules:
+default-mode permission prompts (no write command is allowlisted; known limit 15 covers auto
+mode), the `settings.json` deny rules, and read-only IAM on `scholarchain-ro`. The guard
+header lists its classes. The repair-05 rules:
 
 - **Read roots (fix 1; decisions E1, E6/X-b1).** Read, Grep and Glob targets are resolved
   with `realpath`, so `..` and symlinks are followed. They must lie inside the repository,
@@ -551,8 +576,64 @@ risk.
    `shopt -s expand_aliases`, then `alias gp='git push'`, then `gp -f origin main` (three
    lines of one command), the quotes are removed, so the definition becomes the single word
    `gp=git` plus `push`, and the call site shows only `gp`. No rule matches. The backstop
-   is the permission prompt, because no alias name is allowlisted. Case HK2-O03 records it
-   as open (follow-up 02, HK-4).
+   is the permission prompt, because no alias name is allowlisted (but see known limit 15).
+   Case HK2-O03 records it as open (follow-up 02, HK-4).
+10. The AWS CLI run through Python's `runpy` module, as in
+    `python3 -m runpy awscli iam create-access-key --user-name x`. `runpy` runs its next
+    argument as the main module. The DT launcher row checks only the module that `-m`
+    names, and A1, A2, S1, E1 and K1 key on the basename `aws`, so the guard passes it. The
+    `settings.json` rule `Bash(*-m awscli*)` does not match `-m runpy awscli`. The DT
+    category rows still block their destructive operations, because they treat `awscli` as
+    `aws` (housekeeping-02 review finding 2; decision V-H10).
+11. ANSI-C and locale quoting (`$'...'`, `$"..."`). Quote removal keeps the `$`, so
+    `$'git'` becomes the word `$git`, which matches no basename rule. X1 blocks a `$` only in
+    the command word. When the expansion is not the command word, as after `find -exec` or
+    after a wrapper option with a separate value, the DT, launcher, P1 and P2 rules all
+    pass. An example is `find . -maxdepth 0 -exec $'git' push --force origin main \;`
+    (housekeeping-02 review finding 3; decision V-H10).
+12. A launcher name held in a variable, as in `G=git.exe; nice -n 5 $G push origin main`.
+    The assignment is the word `g=git.exe`, and the call site shows only `$G`, which X1 does
+    not see after `nice -n 5`. No basename rule matches. The `settings.json` rules miss it
+    too, because the text has `git.exe;`, not `git.exe ` (housekeeping-02 review finding 3;
+    decision V-H10).
+13. A glob or brace in the command word, as in `/usr/bin/gi? push --force origin main` or
+    `{git,} push --force origin main`. The DT, P1 and indirection rules need the exact
+    basename, and X1 tests only for `$`, so no rule sees `git` (housekeeping-02 escalation 1;
+    decision V-H9).
+14. Windows launchers other than `git.exe` and `aws.exe`, such as `cmd.exe /c aws ...`,
+    `powershell.exe -c "aws ..."` and `wsl.exe`. For git, the word rules still read the
+    text, so `cmd.exe /c git commit -m x` blocks under P2. For aws, the destructive rows
+    still block, so `cmd.exe /c aws dynamodb delete-table ...` blocks under DT. A
+    non-destructive AWS write such as `cmd.exe /c aws s3 cp f s3://b/k` passes. It runs the
+    Windows `aws` with the Windows-side default profile, because `AWS_PROFILE` reaches
+    Windows only through `WSLENV` (housekeeping-02 escalation 2; decision V-H9).
+15. The permission-prompt backstop holds only in a session that prompts (decision J4). Limit
+    9 and the backstop paragraph below for limits 10 to 14 name the prompt as a backstop.
+    The introduction above lists it as a backstop for every command the guard passes, which
+    includes the forms in limits 1 to 3, 7 and 8. In default mode, a command that no allow
+    rule matches needs a prompt. A session in auto mode may approve such a command without a
+    prompt, and bypass mode skips the prompt. `settings.json` sets neither `defaultMode` nor
+    `disableBypassPermissionsMode`, so it enforces neither the prompt nor the human's rule
+    that no session runs in bypass mode (V-H9). Read-only IAM on `scholarchain-ro` remains
+    the backstop for any Linux AWS CLI that these forms reach. It is not a backstop for git,
+    because a push needs no AWS profile, or for limit 14, because the Windows `aws` uses the
+    Windows-side profile. In a session that does not prompt, those forms have no documented
+    backstop left. Per J4, the limit is recorded and no settings change is made in phase 13.
+
+Backstop for known limits 10 to 14 (decision V-H9). Agents hold only `scholarchain-ro`.
+`settings.json` sets `AWS_PROFILE=scholarchain-ro`, and F1 refuses any other literal
+profile, so any Linux AWS CLI that these forms reach is limited by read-only IAM. No allow
+rule matches any of these forms, so in default mode each one needs a permission prompt. In
+auto mode or bypass mode it may run without one (known limit 15). Read-only IAM does not
+cover git, because a push needs no AWS profile. It does not cover limit 14 either, because
+the Windows `aws` uses the Windows-side profile. For those forms the permission prompt is
+the only backstop, and only in a session that prompts (known limit 15). The human may also
+turn off WSL interop outside the repository (`/etc/wsl.conf`, `[interop] enabled=false`) at
+an idle point (V-H9), which closes limit 14 and the Windows forms of limits 11 to 13.
+Closing these limits in the guard needs new guard code and a false-block review. That work
+is deferred, because the phase-13 work order allows documentation only. Possible fixes are
+a launcher check on any Python word with an `awscli` operand, any `*.exe` command word, and
+a block on `$'...'`, globs and braces in a command word or after `-exec`.
 
 False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround follows each.
 
@@ -601,6 +682,17 @@ False blocks. Decisions X5, X-c4 and E-c2-1 keep these blocked. The workaround f
   `Bash(*-m awscli*)` also deny any command whose text contains `git.exe `, `aws.exe ` or
   `-m awscli`. Use the Read tool, or the human runs the command.
   `python3 -m pip show awscli` stays allowed.
+- A `--profile` option that is not an AWS profile (F1; observed in phase 13). F1 requires
+  every `--profile` value in the command text to be the literal read-only profile.
+  `scripts/run-bounded-pipeline.sh --profile dblp-only|enriched` and
+  `experiments/runners/emr-pipeline.sh ... --profile NAME` use the option to pick a
+  stage-argument profile under `scripts/emr/stage-args/`, so the guard blocks them. A grep
+  or echo whose text has `--profile` followed by another word is blocked too, including
+  `\-\-profile` in a grep pattern, because backslashes are removed. Agents run only the
+  `--help` of these scripts (phase-13 U1). The human runs them in a plain shell. Use the
+  Read tool to inspect them. The guard code is unchanged (phase-13 work order). This entry
+  is recorded in phase 13 and takes effect with ratification of this file, like every entry
+  here.
 - A subagent transcript without timestamps makes the stop use the repository-wide check.
 
 ## MCP servers
@@ -641,6 +733,19 @@ declares `mcp>=2.1.0,<3.0.0`, so `uv` found no solution and the server did not s
 constraint was removed for aws-docs. aws-docs therefore resolves `mcp` 2.x within its own
 declared bound, which is still an unpinned transitive range. Both the aws-api and terraform
 servers report upstream deprecation. Revisit both in Phase 12.
+
+Known limit (decision V-H15; phase 13): the aws-api server is being retired upstream. Its
+README says that the newer AWS MCP Server supersedes it. It stays listed in `.mcp.json`,
+unchanged at `awslabs.aws-api-mcp-server@1.6.0`, because the course validator's check R07
+needs one AWS server listed. Decision V-H15 records that no phase uses it. A retired server
+gets no upstream fixes, including security fixes, for defects in its own code. Its
+transitive dependencies still resolve from PyPI at start time, as noted above, so they can
+change without review. The controls in the table above still apply: read-only
+IAM on `scholarchain-ro`, `READ_OPERATIONS_ONLY=true`, the `mcp__aws-api__.*` guard
+matcher, and the human's approval before first use. Moving to the replacement server is
+deferred. It is a constitutional change to `.mcp.json` and this table, and it needs the
+human's verification of the new package and its pinned version, as in phase-01 repair
+round 1.
 
 Optional hardening, a human step outside the repository: the aws-api server reads a
 security policy file at `~/.aws/aws-api-mcp/mcp-security-policy.json`, with `denyList` and

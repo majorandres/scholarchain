@@ -1503,8 +1503,12 @@ def check_deny_table(norm, what):
     def deny(row, detail):
         rid, category, older, _ = row
         block("DT %s: %s [explicit deny table; overlaps %s]" % (rid, category, older), what,
-              "%s is a destructive category listed in the guard's explicit deny table "
-              "(DENY_TABLE); matched %s" % (category, detail),
+              "%s is %s listed in the guard's explicit deny table "
+              "(DENY_TABLE); matched %s" % (
+                  category,
+                  "a launcher that the rules after the deny table do not check,"
+                  if rid == "windows-or-module-launcher" else "a destructive category",
+                  detail),
               DT_LAUNCHER_ACTION if rid == "windows-or-module-launcher" else
               HUMAN if rid.startswith("git-") else HUMAN_ADMIN)
     low = norm.lower()
