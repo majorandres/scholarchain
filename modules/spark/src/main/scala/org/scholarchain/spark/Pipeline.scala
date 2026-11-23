@@ -216,9 +216,14 @@ object GraphOutputs {
       partitionBy: Seq[String] = Nil
   ): OutputTable = {
     val path = root + "/" + name
+    val rows = df.count()
+    // A partitioned write of no row creates no file at all, so the table has no schema for a
+    // reader (Spark: UNABLE_TO_INFER_SCHEMA). An empty table is written unpartitioned, which keeps
+    // a schema-only file; the manifest then records `partitionedBy` as empty (empty input, W2).
+    val by = if (rows == 0L) Nil else partitionBy
     val w = df.write.mode(SaveMode.ErrorIfExists)
-    (if (partitionBy.isEmpty) w else w.partitionBy(partitionBy: _*)).parquet(path)
-    OutputTable(name, path, df.count(), "parquet", partitionBy)
+    (if (by.isEmpty) w else w.partitionBy(by: _*)).parquet(path)
+    OutputTable(name, path, rows, "parquet", by)
   }
 
   private def csvTable(df: DataFrame, root: String, name: String): OutputTable = {

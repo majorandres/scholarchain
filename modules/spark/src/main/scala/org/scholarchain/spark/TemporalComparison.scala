@@ -258,11 +258,13 @@ object TemporalComparison {
         )
       )
       .head() // one row
-    report.count("job9.coauthorsRetained", sums.getLong(0))
-    report.count("job9.coauthorsGained", sums.getLong(1))
-    report.count("job9.coauthorsLost", sums.getLong(2))
-    report.count("job9.nodesWithUnchangedComponentMembers", sums.getLong(3))
-    report.count("job9.nodesWithUnchangedCommunityMembers", sums.getLong(4))
+    // a sum over no row is null (no node in either window): the count is 0
+    def sumAt(i: Int): Long = if (sums.isNullAt(i)) 0L else sums.getLong(i)
+    report.count("job9.coauthorsRetained", sumAt(0))
+    report.count("job9.coauthorsGained", sumAt(1))
+    report.count("job9.coauthorsLost", sumAt(2))
+    report.count("job9.nodesWithUnchangedComponentMembers", sumAt(3))
+    report.count("job9.nodesWithUnchangedCommunityMembers", sumAt(4))
     val union = metrics
       .filter(col("window").isin(b, t))
       .select("nodeId")

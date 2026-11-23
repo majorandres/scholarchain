@@ -183,14 +183,18 @@ object CoauthorGraphBuilder {
       .collect() // bounded: one row per reject reason (3 reasons)
       .foreach(r => report.count("job2.rejects." + r.getString(0), r.getLong(1)))
     report.count("job2.rejects.total", rejects.count())
-    edges
+    val perWindow = edges
       .groupBy("window")
       .agg(count(lit(1)).as("edges"), sum("jointPublicationCount").as("joint"))
       .collect() // bounded: one row per window
-      .foreach { r =>
-        report.count("job2.edges[window=" + r.getString(0) + "]", r.getLong(1))
-        report.count("job2.jointPublications[window=" + r.getString(0) + "]", r.getLong(2))
-      }
+      .map(r => r.getString(0) -> ((r.getLong(1), r.getLong(2))))
+      .toMap
+    // a window with no edge is reported with zero counts, not left out (empty input, W2)
+    ctx.windows.foreach { w =>
+      val (n, joint) = perWindow.getOrElse(w.label, (0L, 0L))
+      report.count("job2.edges[window=" + w.label + "]", n)
+      report.count("job2.jointPublications[window=" + w.label + "]", joint)
+    }
     report.invariant(
       "job2.edges.notCanonicalOrSelf",
       edges.filter(col("nodeA") >= col("nodeB")).count()

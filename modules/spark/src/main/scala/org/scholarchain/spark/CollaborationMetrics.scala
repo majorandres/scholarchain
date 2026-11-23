@@ -137,6 +137,13 @@ object CollaborationMetrics {
       .map(r => r.getString(0) -> ((r.getLong(1), r.getLong(2))))
       .toMap
     var handshakeFailures = 0L
+    // a window with no metric row is reported with zero counts, not left out (empty input, W2)
+    val seen = perWindow.map(_.getString(0)).toSet
+    ctx.windows.map(_.label).filterNot(seen.contains).foreach { w =>
+      report.count("job3.metricRows[window=" + w + "]", 0L)
+      report.count("job3.nodesWithEdgesButNoPublications[window=" + w + "]", 0L)
+      report.count("job3.metricRowsWithOversizeWorks[window=" + w + "]", 0L)
+    }
     perWindow.foreach { r =>
       val w = r.getString(0)
       val (edgeCount, joint) = edgeTotals.getOrElse(w, (0L, 0L))

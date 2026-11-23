@@ -80,7 +80,8 @@ object CanonicalBuilder {
     val assignmentTotals = perEntity
       .agg(sum("_rows").as("rows"), count(lit(1)).as("entities"))
       .head()
-    val assignmentRows = assignmentTotals.getLong(0)
+    // sum over no row is null (an empty ER output): zero rows and zero entities
+    val assignmentRows = if (assignmentTotals.isNullAt(0)) 0L else assignmentTotals.getLong(0)
     val assignmentEntities = assignmentTotals.getLong(1)
     report.count("job1.assignments.rows", assignmentRows)
     report.count("job1.assignments.entities", assignmentEntities)

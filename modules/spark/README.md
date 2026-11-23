@@ -397,7 +397,14 @@ Paths that job 5 did not find have none.
 
 ### Job 11 (exports, S8)
 
-Parquet under `<out>/run=<runSegment>/`, partitioned as the table needs, written with mode `errorifexists`:
+Parquet under `<out>/run=<runSegment>/`, partitioned as the table needs, written with mode `errorifexists`.
+
+Exception (Phase 11, D6): a table with zero rows is written unpartitioned, with no `window=…`, `scope=…`
+or `type=…` partition directories. A partitioned write of no row creates no file, so a reader could not
+infer the schema; the unpartitioned write keeps a schema-only file. For such a table `load-manifest.json`
+(and `run-manifest.json`) records `rows: 0` and an empty `partitionedBy`. A reader must not expect a
+partition directory for a table whose manifest row count is 0. Tests: `P11EmptyInputSpec`, "m5 empty" and
+"m5 isolated".
 
 ```text
 nodes/type=researcher|work|venue|topic|institution
@@ -425,7 +432,8 @@ vertex files (`job11.neptune.vertexIdsSharedAcrossFiles`: Neptune vertex IDs are
 equal to a work ID would be one vertex with two labels; repair-01, finding 12).
 
 `load-manifest.json` lists, for `neptune`, `dynamodb`, `s3Vectors` and `s3`, each table with its path,
-format, row count, schema version, partition columns, key columns and purpose. Plain S3 lists every
+format, row count, schema version, partition columns (empty for a table with zero rows, see the
+exception above), key columns and purpose. Plain S3 lists every
 table. `missingTables` names any table that a store expects and that was not written. The loaders are
 Phase 7; nothing is loaded by this run.
 
