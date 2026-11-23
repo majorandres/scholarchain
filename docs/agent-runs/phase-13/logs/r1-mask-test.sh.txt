@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# shellcheck disable=SC1091
+source /home/majorandres/scholarchain/scripts/lib/common.sh
+input=$(cat <<'EOF'
+arn:aws:iam::123456789012:role/x
+scholarchain-raw-123456789012-us-east-1
+123456789012.dkr.ecr.us-east-1.amazonaws.com/x
+123456789012-123456789012
+no number on this line
+EOF
+)
+echo "--- INPUT"
+printf '%s\n' "${input}"
+out=$(printf '%s\n' "${input}" | sc_mask_registry)
+echo "--- OUTPUT"
+printf '%s\n' "${out}"
+rc=0
+if printf '%s\n' "${out}" | grep -q '123456789012'; then echo "FAIL: account number remains"; rc=1; fi
+if ! printf '%s\n' "${out}" | grep -q '<account-id>'; then echo "FAIL: no <account-id>"; rc=1; fi
+[[ "$(printf '%s\n' "${out}" | tail -n1)" == "no number on this line" ]] || { echo "FAIL: plain line changed"; rc=1; }
+[[ "${rc}" -eq 0 ]] && echo "PASS"
+exit "${rc}"

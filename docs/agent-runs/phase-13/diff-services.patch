@@ -1,0 +1,766 @@
+diff --git a/modules/services/README.md b/modules/services/README.md
+index 2b1e233..d76d9db 100644
+--- a/modules/services/README.md
++++ b/modules/services/README.md
+@@ -36,9 +36,16 @@ the shape of the body, so `sbt check` fails when an example and the code differ.
+ ### POST /v1/query
+ 
+ ```json
+-{"question": "string", "mode": "sync" | "async", "constraints": {"window": "all", "topK": 10, "researcherIds": [], "operations": []}}
++{"question": "string", "mode": "sync" | "async", "retrievalMode": "fused" | "graph" | "vector", "constraints": {"window": "all", "topK": 10, "researcherIds": [], "operations": []}}
+ ```
+ 
++- `retrievalMode` is optional and defaults to `fused`. It is a top-level field, not a constraint.
++  `graph` and `vector` run one retrieval path only (for experiments). Any other value, or a value
++  that is not a string, is `400 INVALID_REQUEST` and the response never repeats it. The mode is
++  part of the idempotency body hash, so the same `Idempotency-Key` with another mode is `409
++  IDEMPOTENCY_KEY_REUSED`. The mode, and the request and trace IDs of the HTTP request, are
++  recorded in the audit record (`rag-audit@1`).
++
+ - `question` is a non-empty string of at most `rag.runtime.maxQuestionChars`. `mode` is required
+   and is exactly `sync` or `async`. `constraints` is optional and may hold only `window` (a
+   `spark.windows` key), `topK` (1 to `rag.limits.maxResults`), `researcherIds` (the way a caller
+@@ -46,7 +53,8 @@ the shape of the body, so `sbt check` fails when an example and the code differ.
+   and `operations` (a list of `QueryOperation` names). Constraints are applied by `rag` after
+   planning, never in a prompt.
+ - Validation order: body size (413, checked while reading, never buffering more than the limit,
+-  and refused before any byte is read when `Content-Length` is over it), UTF-8 and JSON (400
++  and refused before any byte is read when `Content-Length` is over it, or after `max + 1` bytes
++  when no length is declared, with `Connection: close`), UTF-8 and JSON (400
+   `INVALID_JSON`), the shape of the body (400 `INVALID_REQUEST`), then unknown top-level fields,
+   constraints and the question length (422 `UNSUPPORTED_CONSTRAINT`, naming the field).
+ - **A query is a job from the start (P5).** `sync` waits up to `services.query.syncTimeoutMs` and
+@@ -130,6 +138,7 @@ environment value. `/readyz` is a status report, not an error: its 503 body is
+ | `UNAUTHENTICATED` | 401 | false |
+ | `NOT_FOUND` | 404 | false |
+ | `METHOD_NOT_ALLOWED` | 405 | false |
++| `REQUEST_TIMEOUT` | 408 | true |
+ | `IDEMPOTENCY_KEY_REUSED` | 409 | false |
+ | `PAYLOAD_TOO_LARGE` | 413 | false |
+ | `UNSUPPORTED_CONSTRAINT` | 422 | false |
+@@ -141,7 +150,8 @@ environment value. `/readyz` is a status report, not an error: its 503 body is
+ <!-- status-table:end -->
+ 
+ This table is generated from the code's mapping (`ErrorCode.table`) and checked against it by
+-`ReadmeSpec`. `INVALID_REQUEST` and `METHOD_NOT_ALLOWED` are additions to the examples of S7.
++`ReadmeSpec`. `INVALID_REQUEST`, `METHOD_NOT_ALLOWED` and `REQUEST_TIMEOUT` are additions to the
++examples of S7.
+ 
+ ## Timeout, retry and circuit breaker policy
+ 
+@@ -150,7 +160,7 @@ This table is generated from the code's mapping (`ErrorCode.table`) and checked
+ | Evidence route | `services.evidence.timeoutMs` | `504 TIMEOUT` |
+ | Graph routes | `services.graph.timeoutMs` | `504 TIMEOUT` |
+ | Job and explain reads | `services.evidence.timeoutMs` | deadline for retries; the table client enforces its own timeout |
+-| Request read (line, headers, body) | `services.http.requestReadTimeoutMs` (1000 to 60000, default 5000) | the connection is closed. The body of every request, whatever its method, is consumed under this deadline. The interrupt that ends a blocked read closes the socket, so the client sees a closed connection. The access line and the metrics record `408` with `"outcome":"READ_TIMEOUT"` and `"delivered":false`. A deadline that expires just after a complete body is read gets a `408` with `Connection: close` (`"delivered":true`), and the request is not run |
++| Request read (line, headers, body) | `services.http.requestReadTimeoutMs` (1000 to 60000, default 5000) | the connection is closed. The body of every request, whatever its method, is consumed under this deadline. The interrupt that ends a blocked read closes the socket, so the client sees a closed connection. The access line and the metrics record `408` with `"outcome":"READ_TIMEOUT"` and `"delivered":false`. A deadline that expires just after a complete body is read gets a `408 REQUEST_TIMEOUT` (retryable) with `Connection: close` (`"delivered":true`), and the request is not run. A body over the size limit is not read to its end: see "Slow clients" |
+ | Synchronous query | `services.query.syncTimeoutMs` | `202` with the job reference; the job continues (P5) |
+ | Graph call | `rag.limits.graphTimeoutMs` (Neptune adapter) | typed `GraphTimeout`, never retried |
+ | Tables call | `services.downstream.tablesTimeoutMs` (SDK call timeout) | transient, retried when idempotent |
+@@ -164,9 +174,16 @@ A route timeout exceeds the single longest downstream call the route makes (deci
+ - **Retries:** at most `services.retry.maxAttempts` attempts in total, only for idempotent reads
+   (graph reads, table `get`, evidence reads), only when `StorageFailure.isTransient`, with
+   jittered backoff between `retry.baseDelayMs` and `retry.maxDelayMs` (doubling, capped), and only
+-  when the route's remaining deadline can hold the wait and one more full downstream call. Table
+-  writes, the model and a `GraphTimeout` are never retried. Inside a query job nothing is retried
+-  by the service (no route deadline): `rag` turns a failed graph read into a labelled abstention.
++  when the route's remaining deadline can hold the wait and one more full downstream call. The
++  model and a `GraphTimeout` are never retried. Only these table writes are retried, and each in
++  a bounded way: inside a query job, the write-once audit put (`EvidenceBundles.write`) and the
++  evidence-item puts (`writeItems`), at most `services.retry.maxAttempts` attempts in all, on a
++  transient failure only and without a route deadline (N7). That is safe because a duplicate that
++  already landed reads as `Unchanged`. `persistFinal` retries the terminal job write within the
++  same bound (N3). Every other table write (the job create and its progress updates, the
++  idempotency claim, the session summary) is one attempt. Otherwise nothing in a query job is
++  retried by the service (no route deadline): `rag` turns a failed graph read into a labelled
++  abstention.
+   **The services guard is the only retry layer.** In `--store aws` every storage adapter (tables,
+   Neptune, S3, S3 Vectors) is built with a single-attempt `RetryPolicy`
+   (`AwsBackends.storageRetry`: `storage.retry` with `maxAttempts = 1`), and the SDK's own retries
+@@ -237,12 +254,21 @@ A route timeout exceeds the single longest downstream call the route makes (deci
+   the answer's run. Changing it would change the evidence IDs and break the Phase 9 recording
+   replay.
+ - A job's `evidencePersisted` signal is process-local (see above).
++- **A failed or abandoned job keeps its key (N2 with m5).** If a job's create reports an error
++  after the item landed, or its task dies before the job starts, the same `Idempotency-Key`
++  returns that FAILED job until the claim expires. The failure is visible, and the client
++  recovers by sending a new `Idempotency-Key`.
+ - **Slow clients (D4).** The JDK HTTP server reads each request on a front thread. A per-request
+   deadline (`services.http.requestReadTimeoutMs`) interrupts that thread, which closes the
+   connection. The deadline covers the request line, the headers and the whole body of every
+-  method: a GET that declares a body, or an over-limit body, is read and discarded under the
+-  deadline before any reply, because closing an exchange with unread bytes makes the JDK server
+-  read them with no deadline of its own (F1). The front pool is as wide as all group threads plus all group queues, so stalled
++  method: a body within the limit, including a GET that declares a small one, is read to its end
++  under the deadline before any reply, because closing an exchange with unread bytes makes the JDK
++  server read them with no deadline of its own (F1). An over-limit body is not read to its end.
++  For any method, a declared `Content-Length` over the limit gets `413 PAYLOAD_TOO_LARGE` with
++  `Connection: close` before any byte is read, and an undeclared (chunked) body gets it after
++  `max + 1` bytes. The reply is written on the front thread while the deadline is still armed, so
++  the close-time drain of the unread rest is bounded by the deadline (N2). A POST gets this reply
++  after authentication and routing, any other method before them. The front pool is as wide as all group threads plus all group queues, so stalled
+   connections wait out their deadline without starving `/healthz`. More concurrent stalled
+   connections than that width can still delay callers until the deadline passes. A connection
+   limit belongs to API Gateway or the load balancer.
+diff --git a/modules/services/src/main/scala/org/scholarchain/services/ErrorModel.scala b/modules/services/src/main/scala/org/scholarchain/services/ErrorModel.scala
+index 6b471f8..d737be1 100644
+--- a/modules/services/src/main/scala/org/scholarchain/services/ErrorModel.scala
++++ b/modules/services/src/main/scala/org/scholarchain/services/ErrorModel.scala
+@@ -7,8 +7,9 @@ package org.scholarchain.services
+   * A code is a request or service failure. An abstention of the workflow (ambiguous researcher, no
+   * valid plan, insufficient evidence, ...) is an answer and never an error (P4).
+   *
+-  * `METHOD_NOT_ALLOWED` (405) and `INVALID_REQUEST` (400, a well-formed JSON body or parameter of
+-  * the wrong shape) are additions to the examples of S7, which says the enum is open for them.
++  * `METHOD_NOT_ALLOWED` (405), `INVALID_REQUEST` (400, a well-formed JSON body or parameter of the
++  * wrong shape) and `REQUEST_TIMEOUT` (408, retryable: the read deadline expired just after a
++  * complete body) are additions to the examples of S7, which says the enum is open for them.
+   */
+ sealed abstract class ErrorCode(val wire: String, val status: Int, val retryable: Boolean)
+ 
+@@ -18,6 +19,7 @@ object ErrorCode {
+   case object Unauthenticated extends ErrorCode("UNAUTHENTICATED", 401, false)
+   case object NotFound extends ErrorCode("NOT_FOUND", 404, false)
+   case object MethodNotAllowed extends ErrorCode("METHOD_NOT_ALLOWED", 405, false)
++  case object RequestTimeout extends ErrorCode("REQUEST_TIMEOUT", 408, true)
+   case object IdempotencyKeyReused extends ErrorCode("IDEMPOTENCY_KEY_REUSED", 409, false)
+   case object PayloadTooLarge extends ErrorCode("PAYLOAD_TOO_LARGE", 413, false)
+   case object UnsupportedConstraint extends ErrorCode("UNSUPPORTED_CONSTRAINT", 422, false)
+@@ -33,6 +35,7 @@ object ErrorCode {
+     Unauthenticated,
+     NotFound,
+     MethodNotAllowed,
++    RequestTimeout,
+     IdempotencyKeyReused,
+     PayloadTooLarge,
+     UnsupportedConstraint,
+diff --git a/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala b/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala
+index c59d9f8..0403ad0 100644
+--- a/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala
++++ b/modules/services/src/main/scala/org/scholarchain/services/HttpLayer.scala
+@@ -114,7 +114,7 @@ final class Reply(
+       write(
+         408,
+         ErrorBody.of(
+-          ErrorCode.InvalidRequest,
++          ErrorCode.RequestTimeout,
+           "the request was not complete within the read timeout",
+           ctx.requestId,
+           ctx.traceId
+@@ -419,6 +419,10 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+       // the route says, because closing an exchange with an unread body makes the JDK server read
+       // and discard it, and that read has no deadline of its own (F1).
+       val body = readRequestBody(ex)
++      // an over-limit body of a method that takes none is refused here, on the front thread; a
++      // POST is refused in `route`, after authentication and routing
++      if (body.overLimit && !ex.getRequestMethod.equalsIgnoreCase("POST"))
++        throw tooLarge(cfg.http.maxBodyBytes)
+       route(ex, header, ctx, reply, body)
+     } catch {
+       case _: ReadTimedOut =>
+@@ -481,12 +485,13 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+     }
+   }
+ 
+-  /** The whole request body, consumed under the read deadline. At most `maxBodyBytes` are kept (a
+-    * declared length over the limit keeps none, an undeclared body keeps the limit plus one byte at
+-    * most); an over-limit remainder is read and discarded, still under the deadline, so the reply
+-    * never closes an exchange that holds unread bytes. The deadline is marked complete only when
+-    * the body has ended. A deadline that expires at that moment, or during the read, is a
+-    * [[ReadTimedOut]] (m1): the interrupt flag is cleared here, so it never reaches the handler.
++  /** The request body, consumed under the read deadline. A body within the limit is read to its end
++    * and the deadline is marked complete only then. A body that declares a length over the limit,
++    * or that has more than `maxBodyBytes` bytes, is not read further (N2): the result is
++    * `overLimit`, the deadline stays armed, and the caller replies 413 with `Connection: close` on
++    * this front thread, so the close-time drain of the unread bytes is bounded by the deadline. A
++    * deadline that expires at the end of the read, or during it, is a [[ReadTimedOut]] (m1): the
++    * interrupt flag is cleared here, so it never reaches the handler.
+     */
+   private def readRequestBody(ex: HttpExchange): RequestBody = {
+     val max = cfg.http.maxBodyBytes
+@@ -494,21 +499,17 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+     val declared =
+       Option(ex.getRequestHeaders.getFirst("Content-Length")).flatMap(_.trim.toLongOption)
+     val over = declared.exists(_ > max)
+-    // A POST that declares a length over the limit is refused before any byte is read (413). Its
+-    // reply is always written on this front thread (the refusal comes before any hand-off), so the
+-    // deadline stays armed through the reply and its close, which reads the unread bytes.
+-    if (over && ex.getRequestMethod.equalsIgnoreCase("POST"))
+-      return RequestBody(Array.empty[Byte], true)
++    // A body that declares a length over the limit, of any method, is refused before any byte is
++    // read (413). A body that turns out to be over the limit is refused after `max + 1` bytes, and
++    // the rest is not read. Either reply is written on this front thread (the refusal comes before
++    // any hand-off), so the deadline stays armed through the reply and its close, which reads the
++    // unread bytes (N2). The deadline is deliberately not marked complete here.
++    if (over) return RequestBody(Array.empty[Byte], true)
+     val result =
+       try {
+-        val in = ex.getRequestBody
+-        val bytes = if (over) Array.empty[Byte] else in.readNBytes(max + 1)
+-        val tooBig = over || bytes.length > max
+-        if (tooBig) {
+-          val sink = new Array[Byte](8192)
+-          while (in.read(sink) >= 0) ()
+-        }
+-        RequestBody(if (tooBig) Array.empty[Byte] else bytes, tooBig)
++        val bytes = ex.getRequestBody.readNBytes(max + 1)
++        if (bytes.length > max) return RequestBody(Array.empty[Byte], true)
++        RequestBody(bytes, false)
+       } catch {
+         case _: IOException if d != null && d.expired => throw new ReadTimedOut
+       }
+@@ -521,7 +522,11 @@ final class ApiServer(app: ServiceApp, bindAddress: String, port: Int) {
+   }
+ 
+   private def tooLarge(max: Int): ApiException =
+-    new ApiException(ErrorCode.PayloadTooLarge, "the request body is larger than " + max + " bytes")
++    new ApiException(
++      ErrorCode.PayloadTooLarge,
++      "the request body is larger than " + max + " bytes",
++      List("Connection" -> "close")
++    )
+ 
+   private def runHandler(route: Route, req: Request, reply: Reply): Unit =
+     try route.handler(req, reply)
+diff --git a/modules/services/src/main/scala/org/scholarchain/services/QueryService.scala b/modules/services/src/main/scala/org/scholarchain/services/QueryService.scala
+index 1ae4cff..08326a6 100644
+--- a/modules/services/src/main/scala/org/scholarchain/services/QueryService.scala
++++ b/modules/services/src/main/scala/org/scholarchain/services/QueryService.scala
+@@ -9,6 +9,7 @@ import org.scholarchain.core.{
+   JobState,
+   QueryConstraints,
+   RagAuditRecord,
++  RetrievalMode,
+   ScholarChainConfig,
+   StableIds
+ }
+@@ -46,7 +47,8 @@ final case class QueryInput(
+     question: String,
+     mode: QueryMode,
+     constraints: QueryConstraints,
+-    bodyHash: String
++    bodyHash: String,
++    retrievalMode: RetrievalMode = RetrievalMode.Default
+ )
+ 
+ object QueryInput {
+@@ -54,7 +56,7 @@ object QueryInput {
+   /** The deepest JSON nesting a body may have. A valid body has three levels. */
+   val MaxJsonDepth: Int = 16
+ 
+-  private val TopLevel = Set("question", "mode", "constraints")
++  private val TopLevel = Set("question", "mode", "constraints", "retrievalMode")
+ 
+   private def utf8(bytes: Array[Byte]): Option[String] =
+     try
+@@ -119,6 +121,10 @@ object QueryInput {
+         QueryMode.parse(m).getOrElse(bad(ErrorCode.InvalidRequest, "mode must be sync or async"))
+       case _ => bad(ErrorCode.InvalidRequest, "mode must be sync or async")
+     }
++    val retrievalMode = RetrievalMode.fromJson(obj.value.get("retrievalMode")) match {
++      case Right(m) => m
++      case Left(_)  => bad(ErrorCode.InvalidRequest, RetrievalMode.Violation)
++    }
+     val unknown = obj.value.keys.toList.filterNot(TopLevel.contains).sorted
+     if (unknown.nonEmpty)
+       bad(
+@@ -139,7 +145,7 @@ object QueryInput {
+         ErrorCode.UnsupportedConstraint,
+         "question is longer than " + cfg.rag.runtime.maxQuestionChars + " characters"
+       )
+-    QueryInput(question, mode, constraints, Hashing.canonicalJsonHash(json))
++    QueryInput(question, mode, constraints, Hashing.canonicalJsonHash(json), retrievalMode)
+   }
+ }
+ 
+@@ -491,7 +497,10 @@ final class QueryService(
+             onStage = stage => {
+               cur = JobRecord.running(cur, Some(stage), stamp(cur))
+               persistQuiet(cur)
+-            }
++            },
++            retrievalMode = in.retrievalMode,
++            requestId = Some(cur.requestId).filter(_.nonEmpty),
++            traceId = Some(cur.traceId).filter(_.nonEmpty)
+           )
+         )
+         noteEvidence(cur, result)
+diff --git a/modules/services/src/main/scala/org/scholarchain/services/Resilience.scala b/modules/services/src/main/scala/org/scholarchain/services/Resilience.scala
+index 5da02ec..9a5719e 100644
+--- a/modules/services/src/main/scala/org/scholarchain/services/Resilience.scala
++++ b/modules/services/src/main/scala/org/scholarchain/services/Resilience.scala
+@@ -134,10 +134,19 @@ final class DownstreamGuard(
+     * `retry.maxAttempts` attempts in total, with jittered backoff, and only while the route's
+     * deadline can hold the wait and one more full downstream call.
+     */
+-  def call[T](idempotentRead: Boolean)(body: => T): T = attempt(idempotentRead, 1, () => body)
++  def call[T](idempotentRead: Boolean)(body: => T): T =
++    attempt(idempotentRead, writeOnce = false, 1, () => body)
++
++  /** Runs a write-once put (the audit record, the evidence items) through the breaker. A transient
++    * failure is retried up to `retry.maxAttempts` attempts in total, with jittered backoff. It does
++    * not need a route deadline, because it runs inside a query job. The repeat is safe: a duplicate
++    * that already landed reads as `Unchanged`. No other write uses this (N7, G4).
++    */
++  def callWriteOnce[T](body: => T): T =
++    attempt(idempotentRead = false, writeOnce = true, 1, () => body)
+ 
+   @scala.annotation.tailrec
+-  private def attempt[T](idempotentRead: Boolean, n: Int, body: () => T): T = {
++  private def attempt[T](idempotentRead: Boolean, writeOnce: Boolean, n: Int, body: () => T): T = {
+     if (!breaker.tryAcquire()) throw new DependencyUnavailable(downstream.wire)
+     val outcome: Either[Throwable, T] =
+       try {
+@@ -159,10 +168,13 @@ final class DownstreamGuard(
+       case Right(r) => r
+       case Left(t)  =>
+         val wait = Backoff.delayMs(n, retry.baseDelayMs, retry.maxDelayMs, random())
+-        val fits = Deadline.remainingMs(clock).exists(_ >= wait + callTimeoutMs)
+-        if (idempotentRead && n < retry.maxAttempts && StorageFailure.isTransient(t) && fits) {
++        val fits = writeOnce || Deadline.remainingMs(clock).exists(_ >= wait + callTimeoutMs)
++        if (
++          (idempotentRead || writeOnce) && n < retry.maxAttempts &&
++          StorageFailure.isTransient(t) && fits
++        ) {
+           sleep(wait)
+-          attempt(idempotentRead, n + 1, body)
++          attempt(idempotentRead, writeOnce, n + 1, body)
+         } else throw t
+     }
+   }
+@@ -202,11 +214,18 @@ final class Guards(
+ 
+ /** Wraps a port (any Scala trait) so that every call goes through a [[DownstreamGuard]]. It is a
+   * JDK dynamic proxy, so a method added to the port later is guarded without a change here. Methods
+-  * in `reads` are idempotent reads and may be retried; every other method is breaker-only.
++  * in `reads` are idempotent reads and may be retried; methods in `writeOnce` are write-once puts
++  * and are retried in a job (N7); every other method is breaker-only.
+   */
+ object GuardedPorts {
+ 
+-  def wrap[T](iface: Class[T], target: T, guard: DownstreamGuard, reads: String => Boolean): T = {
++  def wrap[T](
++      iface: Class[T],
++      target: T,
++      guard: DownstreamGuard,
++      reads: String => Boolean,
++      writeOnce: String => Boolean = _ => false
++  ): T = {
+     val handler = new InvocationHandler {
+       def invoke(proxy: Object, m: Method, args: Array[Object]): Object =
+         m.getName match {
+@@ -217,10 +236,11 @@ object GuardedPorts {
+             java.lang.Boolean.valueOf(proxy eq args(0))
+           case name =>
+             val a: Array[Object] = if (args == null) Array.empty[Object] else args
+-            guard.call(reads(name)) {
++            def invoke0(): Object =
+               try m.invoke(target, a*)
+               catch { case e: InvocationTargetException => throw e.getCause }
+-            }
++            if (writeOnce(name)) guard.callWriteOnce(invoke0())
++            else guard.call(reads(name))(invoke0())
+         }
+     }
+     Proxy
+diff --git a/modules/services/src/main/scala/org/scholarchain/services/ServiceApp.scala b/modules/services/src/main/scala/org/scholarchain/services/ServiceApp.scala
+index d157dd3..ff6227c 100644
+--- a/modules/services/src/main/scala/org/scholarchain/services/ServiceApp.scala
++++ b/modules/services/src/main/scala/org/scholarchain/services/ServiceApp.scala
+@@ -109,7 +109,8 @@ final class ServiceApp(
+       classOf[EvidenceBundles],
+       backends.bundles,
+       guards(Downstream.Tables),
+-      tableReads.contains
++      tableReads.contains,
++      n => n == "write" || n == "writeItems" // the write-once puts of a job (N7)
+     )
+ 
+   // ------------------------------------------------------------------------------ runtime
+diff --git a/modules/services/src/test/resources/contracts/manifest.json b/modules/services/src/test/resources/contracts/manifest.json
+index f1be7e1..735a5b6 100644
+--- a/modules/services/src/test/resources/contracts/manifest.json
++++ b/modules/services/src/test/resources/contracts/manifest.json
+@@ -56,6 +56,15 @@
+       "request": "query-async.request.json",
+       "response": "query-async.response.json"
+     },
++    {
++      "name": "query-retrieval-mode",
++      "route": "POST /v1/query",
++      "method": "POST",
++      "path": "/v1/query",
++      "status": 202,
++      "request": "query-retrieval-mode.request.json",
++      "response": "query-async.response.json"
++    },
+     {
+       "name": "query-sync-evidence-not-persisted",
+       "route": "POST /v1/query",
+@@ -222,6 +231,16 @@
+       "run": false,
+       "response": "error-job-abandoned.response.json"
+     },
++    {
++      "name": "error-request-timeout",
++      "route": "POST /v1/query",
++      "method": "POST",
++      "path": "/v1/query",
++      "status": 408,
++      "run": false,
++      "request": "query-async.request.json",
++      "response": "error-request-timeout.response.json"
++    },
+     {
+       "name": "error-timeout",
+       "route": "GET /v1/graph/nodes/{nodeId}/neighbors",
+diff --git a/modules/services/src/test/scala/org/scholarchain/services/ReadTimeoutSpec.scala b/modules/services/src/test/scala/org/scholarchain/services/ReadTimeoutSpec.scala
+index 494a4b4..47b8a4e 100644
+--- a/modules/services/src/test/scala/org/scholarchain/services/ReadTimeoutSpec.scala
++++ b/modules/services/src/test/scala/org/scholarchain/services/ReadTimeoutSpec.scala
+@@ -215,6 +215,94 @@ class ReadTimeoutSpec extends munit.FunSuite {
+     }
+   }
+ 
++  /** The status line and headers of the reply, read until the blank line or `ms`. */
++  private def head(s: Socket, ms: Long): String = {
++    val end = System.nanoTime() + ms * 1000000L
++    val sb = new StringBuilder
++    var done = false
++    while (!done && System.nanoTime() < end && !sb.toString.contains("\r\n\r\n")) {
++      try {
++        val c = s.getInputStream.read()
++        if (c == -1) done = true else sb.append(c.toChar)
++      } catch {
++        case _: SocketTimeoutException => ()
++        case _: IOException            => done = true
++      }
++    }
++    sb.toString
++  }
++
++  test("N1 a late-expiry 408 carries the retryable REQUEST_TIMEOUT code of the error table") {
++    Harness.run(env = fast) { h =>
++      h.api.afterBodyRead = () =>
++        try Thread.sleep(3000)
++        catch { case _: InterruptedException => () }
++      val req = java.net.http.HttpRequest
++        .newBuilder(java.net.URI.create(h.base + "/v1/query"))
++        .timeout(java.time.Duration.ofSeconds(4))
++        .header("Content-Type", "application/json")
++        .POST(
++          java.net.http.HttpRequest.BodyPublishers
++            .ofString(TestKit.query(Q.DirectCoauthors, "sync"))
++        )
++        .build()
++      val r = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
++      h.api.afterBodyRead = () => ()
++      assertEquals(r.statusCode(), 408)
++      val e = ujson.read(r.body())("error")
++      assertEquals(e("code").str, "REQUEST_TIMEOUT")
++      assertEquals(e("retryable").bool, true)
++      val code = ErrorCode.fromWire("REQUEST_TIMEOUT").getOrElse(fail("not in the table"))
++      assertEquals(code.status, 408)
++    }
++  }
++
++  test("N2 a chunked POST over the limit gets 413 with Connection: close before the deadline") {
++    Harness.run(env = fast) { h =>
++      val max = h.app.cfg.services.http.maxBodyBytes
++      // a chunk of 2 * max declared, max + 1 bytes sent: the 413 must not wait for the rest. (A
++      // chunk that ends exactly at max + 1 makes the JDK stream wait for the next chunk header, so
++      // that input is still closed at the deadline: RT-7.)
++      val partial =
++        "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++          "Transfer-Encoding: chunked\r\n\r\n" + Integer.toHexString(max * 2) + "\r\n" +
++          "a" * (max + 1)
++      withSockets(h, List(partial)) { socks =>
++        val t0 = System.nanoTime()
++        val reply = head(socks.head, 3000)
++        assert(reply.startsWith("HTTP/1.1 413"), "no 413, got: " + reply)
++        assert(reply.toLowerCase.contains("connection: close"), reply)
++        assert((System.nanoTime() - t0) / 1000000L < 900, "the 413 came after the deadline")
++      }
++    }
++  }
++
++  test("N2 a GET that declares a huge body gets 413 with Connection: close, nothing read") {
++    Harness.run(env = fast) { h =>
++      val text =
++        "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1000000000\r\n\r\n"
++      withSockets(h, List(text)) { socks =>
++        val reply = head(socks.head, 3000)
++        assert(reply.startsWith("HTTP/1.1 413"), "no 413, got: " + reply)
++        assert(reply.toLowerCase.contains("connection: close"), reply)
++      }
++    }
++  }
++
++  test("N2 a POST that declares an over-limit length gets 413 with Connection: close") {
++    Harness.run(env = fast) { h =>
++      val max = h.app.cfg.services.http.maxBodyBytes
++      val text =
++        "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
++          "Content-Length: " + (max + 1) + "\r\n\r\n"
++      withSockets(h, List(text)) { socks =>
++        val reply = head(socks.head, 3000)
++        assert(reply.startsWith("HTTP/1.1 413"), "no 413, got: " + reply)
++        assert(reply.toLowerCase.contains("connection: close"), reply)
++      }
++    }
++  }
++
+   test("RT-9 a connection closed by the read deadline is logged as closed, not as a sent 400") {
+     Harness.run(env = fast) { h =>
+       withSockets(h, List(stalledPost)) { socks =>
+diff --git a/modules/services/src/test/resources/contracts/error-request-timeout.response.json b/modules/services/src/test/resources/contracts/error-request-timeout.response.json
+new file mode 100644
+index 0000000..13e4bbf
+--- /dev/null
++++ b/modules/services/src/test/resources/contracts/error-request-timeout.response.json
+@@ -0,0 +1,9 @@
++{
++  "error": {
++    "code": "REQUEST_TIMEOUT",
++    "message": "the request was not complete within the read timeout",
++    "requestId": "7f0c1d5e-2a4b-4c6d-8e9f-0a1b2c3d4e73",
++    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
++    "retryable": true
++  }
++}
+diff --git a/modules/services/src/test/resources/contracts/query-retrieval-mode.request.json b/modules/services/src/test/resources/contracts/query-retrieval-mode.request.json
+new file mode 100644
+index 0000000..b65b186
+--- /dev/null
++++ b/modules/services/src/test/resources/contracts/query-retrieval-mode.request.json
+@@ -0,0 +1,5 @@
++{
++  "question": "Who had the most distinct coauthors in 2023?",
++  "mode": "async",
++  "retrievalMode": "graph"
++}
+diff --git a/modules/services/src/test/scala/org/scholarchain/services/Phase13Spec.scala b/modules/services/src/test/scala/org/scholarchain/services/Phase13Spec.scala
+new file mode 100644
+index 0000000..8512d97
+--- /dev/null
++++ b/modules/services/src/test/scala/org/scholarchain/services/Phase13Spec.scala
+@@ -0,0 +1,128 @@
++package org.scholarchain.services
++
++import org.scholarchain.core.{RagAuditRecord, RetrievalMode}
++
++/** Phase 13, wave 1: the `retrievalMode` body field and the request and trace IDs in the audit
++  * record (Phase 10 HD-M5).
++  */
++class Phase13Spec extends munit.FunSuite {
++
++  import TestKit.{query, Q}
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(120, "s")
++
++  private val KeyHeader = "Idempotency-Key"
++
++  /** The audit record of a query, read from the stores behind the service. */
++  private def audit(b: FixtureBackends, queryId: String): RagAuditRecord = {
++    val summary = b.sessions.get(queryId).getOrElse(fail("no session for " + queryId))
++    val bundleId = ujson.read(summary.payloadJson)("bundleId").str
++    val stored = b.bundles.get(queryId, bundleId).getOrElse(fail("no bundle for " + queryId))
++    RagAuditRecord.parse(stored.bundleJson).fold(e => fail(e.toString), identity)
++  }
++
++  private def withBackends[T](f: (Harness, FixtureBackends) => T): T = {
++    val fb = new FixtureBackends(TestKit.world, TestKit.replay(), SystemClock)
++    Harness.run(backends = Some(_ => fb))(h => f(h, fb))
++  }
++
++  private def withMode(question: String, mode: String, rm: ujson.Value): String =
++    query(question, mode, "retrievalMode" -> rm)
++
++  test("an invalid or non-string retrievalMode is 400 INVALID_REQUEST with both IDs") {
++    Harness.run() { h =>
++      List[ujson.Value](
++        ujson.Str("hybrid"),
++        ujson.Str("GRAPH"),
++        ujson.Str(""),
++        ujson.Num(1),
++        ujson.Bool(true),
++        ujson.Arr("graph"),
++        ujson.Obj()
++      ).foreach { bad =>
++        val r = h.post("/v1/query", withMode(Q.ByYear, "sync", bad))
++        assertEquals(r.status, 400, r.text)
++        assertEquals(r.code, "INVALID_REQUEST")
++        assertEquals(r.error("requestId").str, r.header("X-Request-Id").get)
++        assertEquals(r.error("traceId").str, r.header("X-Trace-Id").get)
++      }
++      val echo = h.post("/v1/query", withMode(Q.ByYear, "sync", ujson.Str("secret-marker-x")))
++      assertEquals(echo.status, 400)
++      assert(!echo.text.contains("secret-marker-x"), "the caller's value is not echoed")
++    }
++  }
++
++  test("fused, graph, vector and an absent or null retrievalMode are accepted") {
++    Harness.run() { h =>
++      List[ujson.Value](ujson.Str("fused"), ujson.Str("graph"), ujson.Str("vector"), ujson.Null)
++        .foreach { m =>
++          val r = h.post("/v1/query", withMode(Q.CoauthorBreadth, "sync", m))
++          assertEquals(r.status, 200, r.text)
++        }
++    }
++  }
++
++  test("the same Idempotency-Key with a different retrievalMode is 409, not a replay") {
++    Harness.run() { h =>
++      val first =
++        h.post("/v1/query", withMode(Q.CoauthorBreadth, "sync", "graph"), KeyHeader -> "k-mode-1")
++      assertEquals(first.status, 200, first.text)
++      val other =
++        h.post("/v1/query", withMode(Q.CoauthorBreadth, "sync", "vector"), KeyHeader -> "k-mode-1")
++      assertEquals(other.status, 409, other.text)
++      assertEquals(other.code, "IDEMPOTENCY_KEY_REUSED")
++      val same =
++        h.post("/v1/query", withMode(Q.CoauthorBreadth, "sync", "graph"), KeyHeader -> "k-mode-1")
++      assertEquals(same.status, 200)
++      assertEquals(same.header("Idempotent-Replayed"), Some("true"))
++    }
++  }
++
++  test("the mode reaches the runtime on the sync path: the audit record holds it") {
++    withBackends { (h, fb) =>
++      val r = h.post("/v1/query", withMode(Q.CoauthorBreadth, "sync", "graph"))
++      assertEquals(r.status, 200, r.text)
++      assertEquals(audit(fb, r.json("queryId").str).retrievalMode, Some(RetrievalMode.Graph))
++      val d = h.post("/v1/query", query(Q.ByYear))
++      assertEquals(d.status, 200, d.text)
++      assertEquals(audit(fb, d.json("queryId").str).retrievalMode, None)
++    }
++  }
++
++  test("the mode reaches the runtime on the async path: the audit record holds it") {
++    withBackends { (h, fb) =>
++      val r = h.post("/v1/query", withMode(Q.CoauthorBreadth, "async", "vector"))
++      assertEquals(r.status, 202, r.text)
++      val queryId = r.json("queryId").str
++      assert(
++        Harness.eventually()(scala.util.Try(audit(fb, queryId)).isSuccess),
++        "the job finished and was audited"
++      )
++      assertEquals(audit(fb, queryId).retrievalMode, Some(RetrievalMode.Vector))
++    }
++  }
++
++  test("the request and trace IDs of the HTTP request are in the audit record, sync") {
++    withBackends { (h, fb) =>
++      val r = h.post("/v1/query", query(Q.CoauthorBreadth))
++      assertEquals(r.status, 200, r.text)
++      val rec = audit(fb, r.json("queryId").str)
++      assertEquals(rec.requestId, r.header("X-Request-Id"))
++      assertEquals(rec.traceId, r.header("X-Trace-Id"))
++      assert(rec.requestId.exists(_.nonEmpty) && rec.traceId.exists(_.nonEmpty))
++    }
++  }
++
++  test("the request and trace IDs of the HTTP request are in the audit record, async") {
++    withBackends { (h, fb) =>
++      val r = h.post("/v1/query", query(Q.CoauthorBreadth, "async"))
++      assertEquals(r.status, 202, r.text)
++      val queryId = r.json("queryId").str
++      assert(Harness.eventually()(scala.util.Try(audit(fb, queryId)).isSuccess))
++      val rec = audit(fb, queryId)
++      assertEquals(rec.requestId, r.header("X-Request-Id"))
++      assertEquals(rec.traceId, r.header("X-Trace-Id"))
++    }
++  }
++}
+diff --git a/modules/services/src/test/scala/org/scholarchain/services/WriteOnceRetrySpec.scala b/modules/services/src/test/scala/org/scholarchain/services/WriteOnceRetrySpec.scala
+new file mode 100644
+index 0000000..ab2e06b
+--- /dev/null
++++ b/modules/services/src/test/scala/org/scholarchain/services/WriteOnceRetrySpec.scala
+@@ -0,0 +1,85 @@
++package org.scholarchain.services
++
++import java.io.IOException
++import software.amazon.awssdk.core.exception.SdkClientException
++
++/** Phase 13, N7 (Phase 10 G4): inside a job, the write-once audit put and the evidence-item puts
++  * are retried within `services.retry.maxAttempts` attempts. A duplicate that already landed reads
++  * as Unchanged, so the repeat is safe. No other write is retried.
++  */
++class WriteOnceRetrySpec extends munit.FunSuite {
++
++  import TestKit.{query, Q}
++
++  override val munitTimeout: scala.concurrent.duration.Duration =
++    scala.concurrent.duration.Duration(120, "s")
++
++  private val transient: () => Throwable = () =>
++    SdkClientException.builder().message("throttled").cause(new IOException("reset")).build()
++
++  private def withFaults[T](f: (Harness, FaultyBackends) => T): T = {
++    var faults: FaultyBackends = null
++    Harness.run(backends = Some { c =>
++      faults = new FaultyBackends(new FixtureBackends(TestKit.world, TestKit.replay(), c))
++      faults
++    })(h => f(h, faults))
++  }
++
++  test("N7: an audit put that fails once is retried and the evidence is persisted") {
++    withFaults { (h, faults) =>
++      faults.bundlesFault.only = _ == "write"
++      faults.bundlesFault.failFirst(1, transient)
++      val r = h.post("/v1/query", query(Q.ByYear))
++      assertEquals(r.status, 200, r.text)
++      assert(r.json.obj.get("evidencePersisted").isEmpty, "the audit landed: " + r.text)
++      assertEquals(faults.bundlesFault.calls.get(), 2, "one failure, one success")
++      assertEquals(h.get("/v1/explain/" + r.json("queryId").str).status, 200)
++    }
++  }
++
++  test("N7: an evidence-item put that fails once is retried and the items are persisted") {
++    withFaults { (h, faults) =>
++      faults.bundlesFault.only = _ == "writeItems"
++      faults.bundlesFault.failFirst(1, transient)
++      val r = h.post("/v1/query", query(Q.ByYear))
++      assertEquals(r.status, 200, r.text)
++      assert(r.json.obj.get("evidencePersisted").isEmpty, "the items landed: " + r.text)
++      assertEquals(faults.bundlesFault.calls.get(), 2, "one failure, one success")
++    }
++  }
++
++  test("N7: a put that always fails is attempted services.retry.maxAttempts times, no more") {
++    withFaults { (h, faults) =>
++      val max = h.app.cfg.services.retry.maxAttempts
++      assert(max > 1, "the default policy retries")
++      faults.bundlesFault.only = n => n == "write" || n == "writeItems"
++      faults.bundlesFault.failure = Some(transient)
++      val r = h.post("/v1/query", query(Q.ByYear))
++      assertEquals(r.status, 200, r.text)
++      assertEquals(r.json("evidencePersisted").bool, false)
++      assertEquals(r.json("evidenceNotPersisted").arr.map(_.str).toList, List("audit", "items"))
++      assertEquals(faults.bundlesFault.calls.get(), 2 * max, "write and writeItems, max each")
++    }
++  }
++
++  test("N7: a failure that is not transient is not retried") {
++    withFaults { (h, faults) =>
++      faults.bundlesFault.only = _ == "write"
++      faults.bundlesFault.failure = Some(() => new IllegalStateException("x"))
++      val r = h.post("/v1/query", query(Q.ByYear))
++      assertEquals(r.status, 200, r.text)
++      assertEquals(faults.bundlesFault.calls.get(), 1)
++    }
++  }
++
++  test("N7: the guard retries only through callWriteOnce, an ordinary write is one attempt") {
++    val cfg = TestKit.cfg()
++    val g = new Guards(cfg, new ManualClock, _ => (), () => 0.5)(Downstream.Tables)
++    var n = 0
++    intercept[SdkClientException](g.call(idempotentRead = false) { n += 1; throw transient() })
++    assertEquals(n, 1, "an ordinary write is one attempt")
++    n = 0
++    intercept[SdkClientException](g.callWriteOnce { n += 1; throw transient() })
++    assertEquals(n, cfg.services.retry.maxAttempts)
++  }
++}

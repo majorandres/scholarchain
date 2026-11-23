@@ -1,0 +1,31 @@
+diff --git a/build.sbt b/build.sbt
+index 2e22990..67d8368 100644
+--- a/build.sbt
++++ b/build.sbt
+@@ -115,10 +115,14 @@ lazy val storage = (project in file("modules/storage"))
+ // code-reviewer checks it.
+ lazy val entityResolution = (project in file("modules/entity-resolution"))
+   .dependsOn(core, entityResolutionKeys, storage)
+-  .settings(commonSettings, scala3Only)
++  .settings(commonSettings, scala3Only, assemblySettings)
+   .settings(
+     name := "scholarchain-entity-resolution",
+-    libraryDependencies ++= Seq(slf4jApi, anthropicJava)
++    libraryDependencies ++= Seq(slf4jApi, anthropicJava),
++    // Phase 13 H2: a self-contained jar (Scala 3 library included) for plain
++    // `java -cp <jar> org.scholarchain.entityresolution.cli.Main <command> ...` on an EMR node.
++    Compile / mainClass := Some("org.scholarchain.entityresolution.cli.Main"),
++    assembly / mainClass := Some("org.scholarchain.entityresolution.cli.Main")
+   )
+ 
+ // Scala 2.12.18 to match the EMR Spark binary. Spark is Provided. A Spark test run on Java 17
+@@ -388,5 +392,8 @@ addCommandAlias(
+   "check",
+   "scalafmtCheckAll; scalafmtSbtCheck; Test/compile; test; contractTests; markTestRun"
+ )
+-addCommandAlias("packageJobs", "hadoop/assembly; sparkAnalytics/assembly")
++addCommandAlias(
++  "packageJobs",
++  "hadoop/assembly; entityResolution/assembly; sparkAnalytics/assembly"
++)
+ addCommandAlias("dockerLocal", "dockerBuildLocal")

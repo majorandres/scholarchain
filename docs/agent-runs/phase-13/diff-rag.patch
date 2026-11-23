@@ -1,0 +1,1059 @@
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
+index 8883de6..bdb9557 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala
+@@ -21,6 +21,7 @@ import org.scholarchain.core.{
+   Hashing,
+   QueryPlan,
+   RagAuditRecord,
++  RetrievalMode,
+   ScholarChainConfig
+ }
+ import org.scholarchain.storage.{
+@@ -61,7 +62,10 @@ final case class AuditInput(
+     statedClaimTypes: List[String] = Nil,
+     limitationsKept: Int = 0,
+     limitationsDropped: Int = 0,
+-    scoreComponents: Option[List[AuditPlanScores]] = None
++    scoreComponents: Option[List[AuditPlanScores]] = None,
++    retrievalMode: RetrievalMode = RetrievalMode.Default,
++    requestId: Option[String] = None,
++    traceId: Option[String] = None
+ )
+ 
+ /** The audit record of one question: the core record, its JSON object, the text, and the sha256 of
+@@ -194,7 +198,11 @@ object AuditRecords {
+       r.abstention.map(a => AuditAbstention(a.reason, a.candidates.size)),
+       r.responseId,
+       sha(r.answerText),
+-      in.scoreComponents
++      in.scoreComponents,
++      in.requestId,
++      in.traceId,
++      // the default mode is not written, so a fused record is a Phase 9 record
++      if (in.retrievalMode == RetrievalMode.Default) None else Some(in.retrievalMode)
+     )
+   }
+ 
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala b/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
+index 9cb5daf..120003f 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
+@@ -174,11 +174,6 @@ object EmbedMain {
+     val calls = new AtomicLong(0)
+     val retries = new AtomicLong(0)
+ 
+-    /** Tokens billed for answers that were refused as unusable (finding 4), when the port knows. */
+-    def unusableTokens: Long = inner match {
+-      case b: BilledTokens => b.unusableTokens
+-      case _               => 0L
+-    }
+     def embed(
+         texts: Seq[String],
+         inputType: InputType
+@@ -379,7 +374,8 @@ object EmbedMain {
+     val c = o.counts
+     def counts(e: org.scholarchain.storage.EmbedCounts): String =
+       "units=" + e.units + " skipped=" + e.skipped + " embedded=" + e.embedded + " written=" +
+-        e.written + " rejected=" + e.rejected + " notReached=" + e.notReached + " tokens=" + e.tokens
++        e.written + " rejected=" + e.rejected + " failedUnits=" + e.failedUnits + " notReached=" +
++        e.notReached + " tokens=" + e.tokens
+     out("embed run summary")
+     out("runId: " + o.runId)
+     out("units: " + units)
+@@ -393,10 +389,10 @@ object EmbedMain {
+       "voyageCalls=" + c.calls + " retries=" + c.retries + " failures=" + c.failures +
+         " batches=" + o.batches + " tokens=" + c.tokens
+     )
+-    // Billed tokens of answers that were refused as unusable are not in `tokens`, because the queue
+-    // cannot see them. The cost is `billedTokens` (finding 4).
+-    val unusable = port.unusableTokens
+-    out("unusableTokens=" + unusable + " billedTokens=" + (c.tokens + unusable))
++    // Billed tokens of answers that were refused as unusable are not in `tokens`. The queue counts
++    // them from the failures (`EmbeddingFailure.billedTokens`), so this line, `failedUnits` and the
++    // ledger agree. The cost is `billedTokens` (finding 4; Phase 13, V-H17 item 3).
++    out("unusableTokens=" + c.unusableTokens + " billedTokens=" + (c.tokens + c.unusableTokens))
+     out(
+       "batchesMeans: input batches of up to " + cfg.embedding.batchSize +
+         " units of one index, counted whether skipped or not; it is not the call count " +
+@@ -414,6 +410,10 @@ object EmbedMain {
+         else if (c.skipped > 0)
+           "unitsPerSecond counts skipped units too, so it is not embedding throughput; use " +
+             "tokensPerSecond or a run with skipped=0"
++        else if (c.embedded != c.units)
++          "not every unit was embedded (" + (c.units - c.embedded) + " failed, rejected or not " +
++            "reached), so unitsPerSecond is not embedding throughput; use tokensPerSecond, or " +
++            "embedded divided by elapsedSeconds"
+         else "every unit was embedded, so unitsPerSecond is embedding throughput"
+       )
+     )
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
+index 678169f..f68cc04 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Resolver.scala
+@@ -254,9 +254,10 @@ final class ResearcherResolver(
+           )
+         )
+       else
+-        // an AMBIGUOUS_RESEARCHER abstention must list two candidates (core rule)
++        // an AMBIGUOUS_RESEARCHER abstention must list two candidates (core rule), and this is a
++        // name problem, not a lack of evidence (R4): no researcher could be settled for the name
+         throw new AbstainException(
+-          AbstentionSpec(AbstentionReason.InsufficientEvidence, message)
++          AbstentionSpec(AbstentionReason.ResearcherNotFound, message)
+         )
+     } else if (narrowed.size == 1) {
+       val c = narrowed.head
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+index 8c6b74a..b48c07a 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Runtime.scala
+@@ -11,6 +11,7 @@ import org.scholarchain.core.{
+   Provenance,
+   QueryConstraints,
+   QueryPlan,
++  RetrievalMode,
+   ScholarChainConfig,
+   SourceType,
+   StableIds,
+@@ -110,14 +111,24 @@ final class NoServedRun(msg: String) extends RuntimeException(msg)
+   *     names are `plan`, `resolve`, `retrieve`, `semantic`, `evidence`, `synthesis`, `verify` (only
+   *     the stages that start) and `audit` (always last). A listener that throws is ignored;
+   *   - `plans`: plans given instead of planned by the model (tests and the graph layer of the
+-  *     benchmark). They pass through the same validator and the same constraints.
++  *     benchmark). They pass through the same validator and the same constraints;
++  *   - `retrievalMode` (Phase 13): `Fused` (the default) runs the graph and the semantic retrieval
++  *     as before; `Graph` skips the semantic retrieval (no question embedding, no vector search);
++  *     `Vector` skips the graph retrieval stages (metrics, paths, communities). Researcher
++  *     resolution always runs, so an ambiguous or unknown name still abstains. The mode is written
++  *     to the audit record when it is not `Fused`;
++  *   - `requestId`, `traceId`: the caller's request and trace IDs, copied into the audit record
++  *     when present (Phase 10, M5). They are never used in any decision.
+   */
+ final case class RuntimeRequest(
+     question: String,
+     queryId: String,
+     constraints: QueryConstraints = QueryConstraints.empty,
+     onStage: String => Unit = _ => (),
+-    plans: Option[List[PlanDraft]] = None
++    plans: Option[List[PlanDraft]] = None,
++    retrievalMode: RetrievalMode = RetrievalMode.Default,
++    requestId: Option[String] = None,
++    traceId: Option[String] = None
+ )
+ 
+ /** The collaboration-analysis workflow (phase-09 Q1, Q2): ten stages in a fixed order, each with
+@@ -198,7 +209,10 @@ final class Runtime(deps: RuntimeDeps) {
+       request.plans,
+       Some(request.queryId),
+       request.constraints,
+-      request.onStage
++      request.onStage,
++      request.retrievalMode,
++      request.requestId,
++      request.traceId
+     )
+   }
+ 
+@@ -215,7 +229,8 @@ final class Runtime(deps: RuntimeDeps) {
+   def gather(
+       question: String,
+       drafts: List[PlanDraft],
+-      constraints: QueryConstraints = QueryConstraints.empty
++      constraints: QueryConstraints = QueryConstraints.empty,
++      mode: RetrievalMode = RetrievalMode.Default
+   ): Either[AbstentionSpec, Gathered] = {
+     val s = served()
+     val timer = new StageTimer(clock.millis)
+@@ -224,7 +239,7 @@ final class Runtime(deps: RuntimeDeps) {
+         case Left(spec) => throw new AbstainException(spec)
+         case Right(p)   => p
+       }
+-      Right(gatherPlans(question, s, plans, timer, constraints.researcherIds.toSet))
++      Right(gatherPlans(question, s, plans, timer, constraints.researcherIds.toSet, mode))
+     } catch { case a: AbstainException => Left(a.spec) }
+   }
+ 
+@@ -264,7 +279,8 @@ final class Runtime(deps: RuntimeDeps) {
+       s: ServedRun,
+       plans: List[ValidPlan],
+       timer: StageTimer,
+-      chosen: Set[String] = Set.empty
++      chosen: Set[String] = Set.empty,
++      mode: RetrievalMode = RetrievalMode.Default
+   ): Gathered = {
+     def guarded[A](what: String)(body: => A): A =
+       try body
+@@ -282,9 +298,15 @@ final class Runtime(deps: RuntimeDeps) {
+     val who = timer.time("resolve")(guarded("name resolution")(resolver.resolve(plans)))
+     val retrieval = new GraphRetrieval(deps.reader, cfg, s)
+     val graph = timer.time("retrieve")(
+-      guarded("graph retrieval")(plans.flatMap(p => retrieval.retrieve(p, who(p.plan.planId))))
++      if (mode == RetrievalMode.Vector) Nil
++      else
++        guarded("graph retrieval")(plans.flatMap(p => retrieval.retrieve(p, who(p.plan.planId))))
++    )
++    val sem = timer.time("semantic")(
++      if (mode == RetrievalMode.Graph)
++        SemanticOutcome.Skipped("semantic retrieval was not run: the retrieval mode is graph")
++      else deps.semantic.retrieve(question, s.runId)
+     )
+-    val sem = timer.time("semantic")(deps.semantic.retrieve(question, s.runId))
+     val (semDrafts, skipped, hits, tokens) = sem match {
+       case rt @ SemanticOutcome.Retrieved(ctx, tk, failed) =>
+         val notes = List(
+@@ -412,7 +434,10 @@ final class Runtime(deps: RuntimeDeps) {
+       fixedPlans: Option[List[PlanDraft]],
+       givenQueryId: Option[String] = None,
+       constraints: QueryConstraints = QueryConstraints.empty,
+-      onStage: String => Unit = _ => ()
++      onStage: String => Unit = _ => (),
++      mode: RetrievalMode = RetrievalMode.Default,
++      requestId: Option[String] = None,
++      traceId: Option[String] = None
+   ): RuntimeResult = {
+     val s = served()
+     val timer = new StageTimer(clock.millis, onStage)
+@@ -460,7 +485,7 @@ final class Runtime(deps: RuntimeDeps) {
+           }
+         }
+         plans = planned
+-        val g = gatherPlans(question, s, planned, timer, constraints.researcherIds.toSet)
++        val g = gatherPlans(question, s, planned, timer, constraints.researcherIds.toSet, mode)
+         gathered = Some(g)
+         if (g.bundle.items.isEmpty)
+           throw new AbstainException(
+@@ -576,7 +601,10 @@ final class Runtime(deps: RuntimeDeps) {
+       stated,
+       limitsKept,
+       limitsDropped,
+-      gathered.flatMap(g => ScoreComponents.of(g.plans, g.researchers, g.bundle))
++      gathered.flatMap(g => ScoreComponents.of(g.plans, g.researchers, g.bundle)),
++      mode,
++      requestId,
++      traceId
+     )
+     timer.announce("audit")
+     val rec = AuditRecords.build(input)
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala
+index 700665e..74561c6 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala
+@@ -212,10 +212,18 @@ final class ClaimVerifier(cfg: ScholarChainConfig) {
+   /** One verdict per claim, in order. */
+   def verify(claims: List[RawClaim], bundle: EvidenceBundle): List[Verdict] = {
+     val byId = bundle.items.map(i => i.evidenceId -> parseItem(i)).toMap
+-    claims.map(c => verifyOne(c, byId))
++    // display names anywhere in the bundle's graph facts (R1): a claim may name a researcher whose
++    // name the cited fact does not carry
++    val bundleNames =
++      byId.values.toList.filterNot(_.isSemantic).flatMap(p => namesOf(p.fact, None)).distinct
++    claims.map(c => verifyOne(c, byId, bundleNames))
+   }
+ 
+-  private def verifyOne(c: RawClaim, byId: Map[String, Parsed]): Verdict = {
++  private def verifyOne(
++      c: RawClaim,
++      byId: Map[String, Parsed],
++      bundleNames: List[String]
++  ): Verdict = {
+     if (c.evidenceIds.isEmpty) Verdict(Unsupported, "no-evidence-cited")
+     else if (c.evidenceIds.exists(id => !byId.contains(id)))
+       Verdict(Unsupported, "unknown-evidence-id")
+@@ -225,7 +233,7 @@ final class ClaimVerifier(cfg: ScholarChainConfig) {
+       val graph = cited.filterNot(_.isSemantic)
+       val typed = byType(c, graph, cited)
+       typed.status match {
+-        case Verified | PartiallySupported if !figuresOk(c, graph) =>
++        case Verified | PartiallySupported if !figuresOk(c, graph, bundleNames) =>
+           Verdict(Unsupported, "figure-not-in-evidence")
+         case Verified | PartiallySupported if metricLabelDiffers(c) =>
+           Verdict(Unsupported, "metric-label-differs")
+@@ -296,18 +304,41 @@ final class ClaimVerifier(cfg: ScholarChainConfig) {
+     * other quoted string has no exemption, so a retrieved title cannot carry a false count into an
+     * answer. What is allowed is only the numbers of the facts (see [[numbersOf]]).
+     */
+-  private def textFigures(text: String, graph: List[Parsed]): Set[String] = {
+-    val homonyms = graph
+-      .flatMap(g => namesOf(g.fact, None))
+-      .distinct
++  private def textFigures(
++      c: RawClaim,
++      graph: List[Parsed],
++      bundleNames: List[String]
++  ): Set[String] = {
++    val homonyms = (graph.flatMap(g => namesOf(g.fact, None)) ++ bundleNames).distinct
+       .collect { case n @ HomonymRe(base, _) => n -> base }
+       .sortBy(p => -p._1.length)
+-    val plain = homonyms.foldLeft(text) { case (t, (full, base)) => t.replace(full, base) }
+-    figures(IdTokenRe.replaceAllIn(plain, " "))
++    val plain = homonyms.foldLeft(c.text) { case (t, (full, base)) => t.replace(full, base) }
++    // only an identifier that a cited fact (or the claim's own typed IDs) holds is a name (R2)
++    val known =
++      graph
++        .flatMap(g => stringsOf(g.fact))
++        .toSet ++ c.subjectIds ++ c.hopFrom ++ c.hopTo ++ c.workId
++    figures(
++      IdTokenRe.replaceAllIn(
++        plain,
++        m => {
++          val t = m.matched
++          val isKnown = known.contains(t) || known.contains(t.stripSuffix("."))
++          if (isKnown) " " else java.util.regex.Matcher.quoteReplacement(t)
++        }
++      )
++    )
++  }
++
++  private def stringsOf(v: ujson.Value): List[String] = v match {
++    case ujson.Str(s) => List(s)
++    case a: ujson.Arr => a.value.toList.flatMap(stringsOf)
++    case o: ujson.Obj => o.value.values.toList.flatMap(stringsOf)
++    case _            => Nil
+   }
+ 
+-  private def figuresOk(c: RawClaim, graph: List[Parsed]): Boolean = {
+-    val used = textFigures(c.text, graph)
++  private def figuresOk(c: RawClaim, graph: List[Parsed], bundleNames: List[String]): Boolean = {
++    val used = textFigures(c, graph, bundleNames)
+     if (used.isEmpty) true
+     else {
+       val allowed =
+@@ -914,8 +945,10 @@ object AnswerAssembler {
+           goodIds,
+           VerificationStatus.Unsupported
+         ),
+-        // only a kept verdict is overturned here; a rejection the verifier gave stays as it was
+-        if (VerificationStatus.requiresEvidence(v.status)) Verdict(v.status, CoreValidationFailed)
++        // a kept verdict is overturned here, and its status follows the claim's (R3); a rejection
++        // the verifier gave stays as it was
++        if (VerificationStatus.requiresEvidence(v.status))
++          Verdict(VerificationStatus.Unsupported, CoreValidationFailed)
+         else v
+       )
+     }
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala b/modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala
+index dfdcbf3..4491cdf 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/Voyage.scala
+@@ -69,8 +69,10 @@ final class JdkHttpTransport(client: HttpClient = HttpClient.newHttpClient())
+ }
+ 
+ /** A port that knows the tokens it was billed for answers it could not use (a 2xx answer with a
+-  * wrong embedding length, a bad index or a wrong count). The queue never sees those tokens,
+-  * because a failure carries none, so `EmbedMain` reads them here (phase-08 repair R2, finding 4).
++  * wrong embedding length, a bad index or a wrong count). In Phase 8 the queue never saw those
++  * tokens, because a failure carried none in Phase 8. Since Phase 13 the failure carries them
++  * (`EmbeddingFailure.billedTokens`) and `EmbedMain` reports the queue's count; this trait is the
++  * port's own running total.
+   */
+ trait BilledTokens {
+ 
+@@ -105,9 +107,10 @@ trait BilledTokens {
+   * Billed tokens of an unusable answer (finding 4): when a 2xx body has a readable
+   * `usage.total_tokens` but fails the count, index or dimension check, those tokens are added to
+   * `billedTokens` and `unusableTokens` before the [[EmbeddingFailure.Permanent]] is returned. The
+-  * client refuses a new call, as a `Permanent` failure with the reason "token cap reached", once
+-  * `billedTokens` has reached `embedding.maxTokensPerRun`. So unusable answers count toward the cap
+-  * even though the queue cannot see them, and `EmbedMain` reports them in its summary.
++  * client refuses a new call, as [[EmbeddingFailure.TokenCapReached]] (not a call and not a failure
++  * for the queue), once `billedTokens` has reached `embedding.maxTokensPerRun`. The unusable
++  * answer's tokens are on the `Permanent` failure (`billedTokens`), so the queue counts them toward
++  * its cap and in `EmbedCounts.unusableTokens`, and `EmbedMain` reports them.
+   *
+   * The `reason` of a failure is a fixed phrase. The response body and the request text are in no
+   * failure, no exception and no log. The class does not log at all.
+@@ -146,8 +149,11 @@ final class VoyageEmbeddingPort(
+       extends RuntimeException(reason, null, false, false)
+ 
+   /** An answer that no retry can improve. */
+-  private final class PermanentAttempt(val status: Option[Int], val reason: String)
+-      extends RuntimeException(reason, null, false, false)
++  private final class PermanentAttempt(
++      val status: Option[Int],
++      val reason: String,
++      val billedTokens: Long = 0L
++  ) extends RuntimeException(reason, null, false, false)
+ 
+   private def requestBody(texts: Seq[String], inputType: InputType): String =
+     ujson.write(
+@@ -180,13 +186,8 @@ final class VoyageEmbeddingPort(
+     else if (texts.size > org.scholarchain.core.EmbeddingConfig.MaxBatchSize)
+       Left(EmbeddingFailure.Permanent(None, 1, "too many texts in one request"))
+     else if (billed.get >= emb.maxTokensPerRun)
+-      Left(
+-        EmbeddingFailure.Permanent(
+-          None,
+-          1,
+-          "token cap reached: " + billed.get + " of " + emb.maxTokensPerRun + " billed tokens"
+-        )
+-      )
++      // No request is sent: the queue records a token-cap stop, not a call and not a failure.
++      Left(EmbeddingFailure.TokenCapReached(billed.get, emb.maxTokensPerRun))
+     else {
+       val body = requestBody(texts, inputType)
+       val headers = Map(
+@@ -211,7 +212,7 @@ final class VoyageEmbeddingPort(
+             case _ => Left(EmbeddingFailure.Transient(None, attempts, "gave up"))
+           }
+         case p: PermanentAttempt =>
+-          Left(EmbeddingFailure.Permanent(p.status, attempts, p.reason))
++          Left(EmbeddingFailure.Permanent(p.status, attempts, p.reason, p.billedTokens))
+         case NonFatal(_) =>
+           Left(EmbeddingFailure.Permanent(None, math.max(1, attempts), "unexpected client error"))
+       }
+@@ -292,7 +293,8 @@ final class VoyageEmbeddingPort(
+           billed.addAndGet(t)
+           unusable.addAndGet(t)
+         }
+-        throw p
++        // the billed tokens travel on the failure, so the queue counts them (V-H17 item 3)
++        throw new PermanentAttempt(p.status, p.reason, usage.getOrElse(0L))
+     }
+   }
+ 
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
+index dd0c54d..0c5a03c 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
+@@ -58,7 +58,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       assert(lines.contains("runId: sc-run:v1:fixture"), lines.toString)
+       assert(
+         lines.contains(
+-          "total: units=40 skipped=0 embedded=40 written=40 rejected=0 notReached=0 tokens=400"
++          "total: units=40 skipped=0 embedded=40 written=40 rejected=0 failedUnits=0 notReached=0 tokens=400"
+         ),
+         lines.toString
+       )
+@@ -99,7 +99,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       assertEquals(second.texts, 0L)
+       assert(
+         lines.contains(
+-          "total: units=40 skipped=40 embedded=0 written=0 rejected=0 notReached=0 tokens=0"
++          "total: units=40 skipped=40 embedded=0 written=0 rejected=0 failedUnits=0 notReached=0 tokens=0"
+         ),
+         lines.toString
+       )
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/RepairW4R1Spec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/RepairW4R1Spec.scala
+index 86eb6a3..7e57dc3 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/RepairW4R1Spec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/RepairW4R1Spec.scala
+@@ -325,9 +325,8 @@ class RepairW4R1Spec extends munit.FunSuite {
+     )
+     assertEquals(a.claims.map(_.status), List(Unsupported))
+     assertEquals(a.claims.map(_.claimType), List(ClaimType.DescriptiveClaim))
+-    // only the reason changes: the verifier's own status stays on the verdict, and the core claim
+-    // (and so the audit `status`) is UNSUPPORTED
+-    assertEquals(a.verdicts, List(Verdict(Verified, "core-validation-failed")))
++    // the reason changes, and (Phase 13, R3) so does the verdict's status: it follows the core claim
++    assertEquals(a.verdicts, List(Verdict(Unsupported, "core-validation-failed")))
+     // a claim that stays valid keeps the verifier's verdict
+     val ok = AnswerAssembler.assemble(
+       SynthesisOutput(List(good(b)), Nil),
+@@ -588,7 +587,7 @@ class RepairW4R1Spec extends munit.FunSuite {
+     // only the resolved one is read, with the cut: a single candidate cannot be listed (core rule)
+     val only = resolveOn(new Rows(mentions :+ resolved)).left.toOption
+       .getOrElse(fail("a researcher was chosen"))
+-    assertEquals(only.reason, AbstentionReason.InsufficientEvidence)
++    assertEquals(only.reason, AbstentionReason.ResearcherNotFound) // Phase 13, R4
+     assert(only.message.contains("more than"), only.message)
+   }
+ 
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala
+index c42e44f..96d79f9 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/VoyageEmbeddingPortSpec.scala
+@@ -333,8 +333,13 @@ class VoyageEmbeddingPortSpec extends munit.FunSuite {
+     assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
+     assertEquals(permanent(p.embed(List("a"), InputType.Document)).reason, "dimension mismatch")
+     assertEquals(p.billedTokens, 34L)
+-    val refused = permanent(p.embed(List("a"), InputType.Document))
+-    assert(refused.reason.startsWith("token cap reached"), refused.reason)
++    // Phase 13: the refusal is a TokenCapReached, not a Permanent failure
++    p.embed(List("a"), InputType.Document) match {
++      case Left(r: EmbeddingFailure.TokenCapReached) =>
++        assert(r.reason.startsWith("token cap reached"), r.reason)
++        assertEquals((r.billed, r.cap), (34L, 30L))
++      case other => fail("expected TokenCapReached, got " + other)
++    }
+     assertEquals(t.count, 2) // the third call was never sent
+   }
+ 
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala
+new file mode 100644
+index 0000000..a6295b5
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala
+@@ -0,0 +1,408 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{
++  ConfigLoader,
++  EvidenceType,
++  RagAuditRecord,
++  RetrievalMode,
++  ScholarChainConfig,
++  StableIds
++}
++import org.scholarchain.storage.{
++  BackedVectorStore,
++  EmbeddingFailure,
++  GraphReader,
++  RetryPolicy,
++  VectorIndexNames,
++  VectorValidator
++}
++import org.scholarchain.storage.fake.{FakeEmbeddingPort, FileObjectStore, FileVectorBackend}
++
++import java.lang.reflect.{InvocationTargetException, Method, Proxy}
++import java.nio.file.{Files, Path}
++import java.time.Instant
++import java.util.concurrent.ConcurrentLinkedQueue
++import scala.collection.mutable.ListBuffer
++import scala.jdk.CollectionConverters._
++
++/** Phase 13, wave 1 (rag-engineer): V-H17 items 2, 3 and 5 of the embedding job, the retrieval
++  * mode, and the request and trace IDs of the audit record (M5). No test reaches a network: the
++  * Voyage HTTP layer, the embedding port and the model are fakes, and no recording is read or
++  * written.
++  */
++class Phase13RagSpec extends munit.FunSuite {
++
++  private val Sentinel = "sentinel-VOYAGE-key-4f9a1c7e"
++  private val cfg = RagTestConfig.cfg
++  private val model = cfg.embedding.modelVersion
++  private val Env: Map[String, String] = RagTestConfig.env + (EmbedMain.KeyVariable -> Sentinel)
++  private val FixtureUnits =
++    new java.io.File(
++      new java.io.File(RagFiles.repoRoot, EmbedMain.DefaultFixtureDir),
++      "units.jsonl"
++    ).getAbsolutePath
++
++  private def withTemp[A](f: Path => A): A = {
++    val dir = Files.createTempDirectory("phase13rag-")
++    try f(dir)
++    finally TestFiles.deleteTree(dir)
++  }
++
++  private def runFixture(
++      store: Path,
++      port: FakeEmbeddingPort,
++      env: Map[String, String] = Env
++  ): (Int, List[String]) = {
++    val lines = ListBuffer.empty[String]
++    val code = EmbedMain.run(
++      List("run", "--units", FixtureUnits, "--fake-store", store.toString),
++      env,
++      s => lines += s,
++      (_, _) => port
++    )
++    (code, lines.toList)
++  }
++
++  // ------------------------------------------------------------ item 1: rateMeans
++
++  test("V-H17 item 2: a partial run does not claim that every unit was embedded") {
++    withTemp { dir =>
++      val port = new FakeEmbeddingPort(4, model)
++      // one of the five calls fails: embedded > 0 and skipped = 0, but not every unit is embedded
++      port.failWhen(_ == 3, EmbeddingFailure.Permanent(Some(400), 1, "bad request"))
++      val (code, lines) = runFixture(dir.resolve("s"), port)
++      assertEquals(code, 1, lines.mkString("\n"))
++      val total = lines.find(_.startsWith("total: ")).get
++      assert(!total.contains("embedded=40"), total)
++      assert(total.contains("failedUnits="), total)
++      val means = lines.find(_.startsWith("rateMeans: ")).get
++      assert(!means.contains("every unit was embedded, so"), means)
++      assert(!means.contains("is embedding throughput"), means)
++      assert(means.contains("not every unit was embedded"), means)
++    }
++  }
++
++  // ------------------------------------------------------------ item 2: billed tokens, token cap
++
++  private final class Transport(answer: Int => HttpReply) extends HttpTransport {
++    private val n = new java.util.concurrent.atomic.AtomicInteger(0)
++    def post(
++        url: String,
++        headers: Map[String, String],
++        body: String,
++        timeoutSeconds: Int
++    ): Either[TransportError, HttpReply] = Right(answer(n.incrementAndGet()))
++    def count: Int = n.get
++  }
++
++  private val BadLength =
++    HttpReply(200, """{"data":[{"embedding":[1.0],"index":0}],"usage":{"total_tokens":17}}""")
++
++  private def voyage(c: ScholarChainConfig, t: HttpTransport): VoyageEmbeddingPort =
++    new VoyageEmbeddingPort(
++      c,
++      "pa-test-KEY-0123456789",
++      t,
++      new RetryPolicy(
++        1,
++        1L,
++        1L,
++        new org.scholarchain.storage.Sleeper { def sleep(m: Long) = () },
++        _ => 0L
++      )
++    )
++
++  test("V-H17 item 3: an unusable 2xx answer returns its billed tokens on the failure") {
++    val p = voyage(cfg, new Transport(_ => BadLength))
++    p.embed(List("a"), org.scholarchain.storage.InputType.Document) match {
++      case Left(f: EmbeddingFailure.Permanent) =>
++        assertEquals(f.billedTokens, 17L)
++        assertEquals(f.reason, "dimension mismatch")
++      case other => fail("expected Permanent, got " + other)
++    }
++    // a failure that was not billed carries none
++    val bad = voyage(cfg, new Transport(_ => HttpReply(400, "{}")))
++    bad.embed(List("a"), org.scholarchain.storage.InputType.Document) match {
++      case Left(f) => assertEquals(f.billedTokens, 0L)
++      case other   => fail("expected a failure, got " + other)
++    }
++  }
++
++  private def capped(cap: Long): ScholarChainConfig =
++    ConfigLoader.load(
++      RagTestConfig.env + ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> cap.toString)
++    ) match {
++      case Right(c) => c
++      case Left(es) => throw new IllegalStateException(es.mkString("; "))
++    }
++
++  test("V-H17 item 3: the refusal after the token cap is a TokenCapReached, not a Permanent") {
++    val c = capped(30)
++    val t = new Transport(_ => BadLength)
++    val p = voyage(c, t)
++    val in = org.scholarchain.storage.InputType.Document
++    p.embed(List("a"), in)
++    p.embed(List("a"), in)
++    assertEquals(p.billedTokens, 34L)
++    p.embed(List("a"), in) match {
++      case Left(EmbeddingFailure.TokenCapReached(billed, cap)) =>
++        assertEquals((billed, cap), (34L, 30L))
++      case other => fail("expected TokenCapReached, got " + other)
++    }
++    assertEquals(t.count, 2) // the refused call was never sent
++  }
++
++  test("V-H17 item 3: the summary counts unusable tokens and failed units, and the cap is a stop") {
++    withTemp { dir =>
++      val c = capped(30)
++      val t = new Transport(_ => BadLength)
++      val lines = ListBuffer.empty[String]
++      val env = Env +
++        ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "30") +
++        ("SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY" -> "1")
++      val code = EmbedMain.run(
++        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
++        env,
++        s => lines += s,
++        (_, _) => voyage(c, t)
++      )
++      assertEquals(code, 1, lines.mkString("\n"))
++      assertEquals(t.count, 2, "the third call is refused, not sent")
++      assert(lines.contains("unusableTokens=34 billedTokens=34"), lines.toString)
++      val calls = lines.find(_.startsWith("voyageCalls=")).get
++      // the refusal is not a call and not a failure
++      assert(calls.startsWith("voyageCalls=2 retries=0 failures=2 "), calls)
++      val stop = lines.find(_.startsWith("stopReason: ")).get
++      assert(stop.contains("token cap reached"), stop)
++      val total = lines.find(_.startsWith("total: ")).get
++      assert(!total.contains("failedUnits=0"), total)
++      assert(!total.contains("notReached=0"), total)
++      assert(lines.last.contains("FAILED (exit 1)"), lines.last)
++    }
++  }
++
++  // ------------------------------------------------------------ item 5: current vectors
++
++  test("V-H17 item 5: a vector written by the real EmbedMain counts as current") {
++    withTemp { dir =>
++      val store = dir.resolve("s")
++      val port = new FakeEmbeddingPort(4, model)
++      val (code, lines) = runFixture(store, port)
++      assertEquals(code, 0, lines.mkString("\n"))
++      val vectors = new BackedVectorStore(
++        new FileVectorBackend(store),
++        VectorIndexNames.all(cfg.storage.vectorIndexes),
++        new VectorValidator(cfg.embedding.dimension),
++        cfg.storage.batch.s3VectorsPut,
++        cfg.storage.batch.getVectors,
++        RetryPolicy(cfg.storage.retry),
++        _ => false
++      )
++      val objects = new FileObjectStore(store.resolve("objects"))
++      List(true, false).foreach { restrict =>
++        val r = new SemanticRetrieval(
++          Some(new FakeEmbeddingPort(4, model)),
++          Some(vectors),
++          Some(objects),
++          cfg,
++          restrictToRun = restrict
++        ).retrieve("collaboration between researchers", "sc-run:v1:fixture")
++        r match {
++          case rt: SemanticOutcome.Retrieved =>
++            assertEquals(rt.staleExcluded, 0, "a freshly embedded vector was left out as stale")
++            assert(
++              rt.context.entries.nonEmpty,
++              "the semantic context is empty (restrict=" + restrict + ")"
++            )
++            rt.context.entries.foreach { e =>
++              assertEquals(e.hit.embeddingModel, model)
++              assertEquals(Some(e.hit.templateVersion), Templates.versions.get(e.hit.documentType))
++            }
++          case other => fail("semantic search did not run: " + other)
++        }
++      }
++    }
++  }
++
++  // ------------------------------------------------------------ item 4: retrieval mode
++
++  private val faithful = new FaithfulModel(RT.questions)
++  private val QueryId = StableIds.newQueryId("nonce-p13", 1763726400000L)
++
++  private final class Embedder extends org.scholarchain.storage.EmbeddingPort {
++    val calls = new java.util.concurrent.atomic.AtomicInteger(0)
++    def embed(texts: Seq[String], t: org.scholarchain.storage.InputType) = {
++      calls.incrementAndGet()
++      // the recorded fixture knows only its own queries: every question is embedded as the
++      // recorded query of b37, so a question with graph evidence also gets semantic hits
++      RT.world.embedder.embed(List(RT.question("b37").question), t)
++    }
++  }
++
++  /** A graph reader that records the names of the methods called on it. */
++  private def recording(target: GraphReader, seen: ConcurrentLinkedQueue[String]): GraphReader =
++    Proxy
++      .newProxyInstance(
++        getClass.getClassLoader,
++        Array[Class[?]](classOf[GraphReader]),
++        (_: Object, m: Method, args: Array[Object]) => {
++          seen.add(m.getName)
++          try m.invoke(target, args*)
++          catch { case e: InvocationTargetException => throw e.getCause }
++        }
++      )
++      .asInstanceOf[GraphReader]
++
++  private final class Run(val result: RuntimeResult, val graphCalls: Set[String], val embeds: Int)
++
++  private def ask(
++      id: String,
++      mode: Option[RetrievalMode],
++      requestId: Option[String] = None,
++      traceId: Option[String] = None
++  ): Run = {
++    val seen = new ConcurrentLinkedQueue[String]
++    val emb = new Embedder
++    val sem = new SemanticRetrieval(
++      Some(emb),
++      Some(RT.world.vectors),
++      Some(RT.world.objects),
++      RT.cfg,
++      restrictToRun = false
++    )
++    var n = 0L
++    val clock =
++      RuntimeClock(() => { n += 3000000L; n }, () => Instant.parse("2026-11-21T12:00:00Z"))
++    val rt = new Runtime(
++      RuntimeDeps(
++        RT.cfg,
++        RT.assets,
++        new ScriptedLlm(faithful.complete),
++        recording(RT.world.graph, seen),
++        sem,
++        None,
++        clock
++      )
++    )
++    val base = RuntimeRequest(RT.question(id).question, QueryId, plans = Some(RT.question(id).plan))
++    val req = mode match {
++      case Some(m) => base.copy(retrievalMode = m, requestId = requestId, traceId = traceId)
++      case None    => base.copy(requestId = requestId, traceId = traceId)
++    }
++    val r = rt.answer(req)
++    new Run(r, seen.asScala.toSet, emb.calls.get)
++  }
++
++  private def types(r: RuntimeResult): Set[EvidenceType] = r.bundle.items.map(_.evidenceType).toSet
++
++  private val Q = "b06" // graph evidence; the embedder above gives it semantic hits too
++  private lazy val fused = ask(Q, None)
++  private lazy val graph = ask(Q, Some(RetrievalMode.Graph))
++  private lazy val vector = ask(Q, Some(RetrievalMode.Vector))
++
++  test("fused (the default): both retrievals run, and the audit record has no retrievalMode") {
++    assert(fused.embeds > 0, "the semantic retrieval did not run")
++    assert(types(fused.result).contains(EvidenceType.Semantic), types(fused.result).toString)
++    assert(types(fused.result).exists(_ != EvidenceType.Semantic), types(fused.result).toString)
++    assertEquals(fused.result.audit.record.retrievalMode, None)
++    assert(!fused.result.audit.json.value.contains("retrievalMode"))
++    val explicit = ask(Q, Some(RetrievalMode.Fused))
++    assertEquals(explicit.result.audit.text, fused.result.audit.text)
++    assertEquals(explicit.result.response, fused.result.response)
++  }
++
++  test("graph: no semantic retrieval, the graph evidence is the fused graph evidence") {
++    assertEquals(graph.embeds, 0)
++    assert(!types(graph.result).contains(EvidenceType.Semantic), types(graph.result).toString)
++    assertEquals(graph.graphCalls, fused.graphCalls)
++    assertEquals(graph.result.audit.record.retrievalMode, Some(RetrievalMode.Graph))
++    assertEquals(graph.result.audit.json("retrievalMode").str, "graph")
++    assertEquals(graph.result.audit.record.semantic.entries, Nil)
++    assert(graph.result.audit.record.semantic.skipped.exists(_.contains("graph")))
++    // the bundle holds exactly the graph items of the fused bundle
++    val fusedGraph = fused.result.bundle.items.filter(_.evidenceType != EvidenceType.Semantic)
++    assertEquals(graph.result.bundle.items.map(_.evidenceId), fusedGraph.map(_.evidenceId))
++  }
++
++  test("vector: no graph retrieval, only semantic evidence") {
++    assert(vector.embeds > 0)
++    assert(
++      vector.result.bundle.items.forall(_.evidenceType == EvidenceType.Semantic),
++      types(vector.result).toString
++    )
++    assert(vector.result.bundle.items.nonEmpty)
++    // researcher resolution still reads the graph, but the retrieval reads do not
++    assert(vector.graphCalls.subsetOf(fused.graphCalls))
++    assert(vector.graphCalls.size < fused.graphCalls.size, vector.graphCalls.toString)
++    assertEquals(vector.result.audit.record.retrievalMode, Some(RetrievalMode.Vector))
++    assertEquals(vector.result.audit.json("retrievalMode").str, "vector")
++  }
++
++  test(
++    "vector: semantic text alone cannot support a number, so the answer abstains or is weakened"
++  ) {
++    val r = vector.result.response
++    val claimsOk = r.claims.filter(c =>
++      org.scholarchain.core.VerificationStatus.requiresEvidence(c.status) &&
++        c.evidenceIds.nonEmpty &&
++        c.evidenceIds.forall(id =>
++          vector.result.bundle.items.exists(i =>
++            i.evidenceId == id && i.evidenceType == EvidenceType.Semantic
++          )
++        )
++    )
++    // every kept claim that rests on evidence cites only evidence of the bundle
++    assert(
++      r.abstention.isDefined || claimsOk.forall(
++        _.evidenceIds.forall(id => vector.result.bundle.items.exists(_.evidenceId == id))
++      )
++    )
++  }
++
++  test("an unknown name still abstains in every mode, and the mode is in the audit record") {
++    val ambiguous =
++      RT.questions.find(_.expectedAbstention.contains("AMBIGUOUS_RESEARCHER")).get
++    List(RetrievalMode.Fused, RetrievalMode.Graph, RetrievalMode.Vector).foreach { m =>
++      val rt = RT.runtime(new ScriptedLlm(faithful.complete))
++      val r = rt.answer(
++        RuntimeRequest(
++          ambiguous.question,
++          QueryId,
++          plans = Some(ambiguous.plan),
++          retrievalMode = m
++        )
++      )
++      assert(r.response.abstention.isDefined, m.wire)
++      assertEquals(
++        r.audit.record.retrievalMode,
++        if (m == RetrievalMode.Fused) None else Some(m)
++      )
++    }
++  }
++
++  test("the audit record with a non-default mode reads back, and an old record reads unchanged") {
++    val rec = graph.result.audit.record
++    assertEquals(RagAuditRecord.parse(graph.result.audit.text), Right(rec))
++    assertEquals(
++      RagAuditRecord.parse(fused.result.audit.text).map(_.retrievalMode),
++      Right(None)
++    )
++  }
++
++  // ------------------------------------------------------------ M5: request and trace IDs
++
++  test("M5: the request and trace IDs go to the audit record, and are absent when not given") {
++    val r = ask(Q, None, Some("req-123"), Some("0af7651916cd43dd8448eb211c80319c"))
++    assertEquals(r.result.audit.record.requestId, Some("req-123"))
++    assertEquals(r.result.audit.record.traceId, Some("0af7651916cd43dd8448eb211c80319c"))
++    assertEquals(r.result.audit.json("requestId").str, "req-123")
++    assertEquals(r.result.audit.json("traceId").str, "0af7651916cd43dd8448eb211c80319c")
++    // they change nothing else: the answer is the fused answer
++    assertEquals(r.result.response, fused.result.response)
++    assertEquals(fused.result.audit.record.requestId, None)
++    assertEquals(fused.result.audit.record.traceId, None)
++    assert(!fused.result.audit.json.value.contains("requestId"))
++    assert(!fused.result.audit.json.value.contains("traceId"))
++    assertEquals(RagAuditRecord.parse(r.result.audit.text), Right(r.result.audit.record))
++  }
++}
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/Phase13Tier2Spec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/Phase13Tier2Spec.scala
+new file mode 100644
+index 0000000..d7a0c18
+--- /dev/null
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/Phase13Tier2Spec.scala
+@@ -0,0 +1,158 @@
++package org.scholarchain.rag
++
++import org.scholarchain.core.{AbstentionReason, ClaimType, EvidenceBundle, VerificationStatus}
++import org.scholarchain.storage.{
++  CypherTemplates,
++  GraphReader,
++  MatchVia,
++  NameCandidate,
++  NameMatch,
++  NameProperty
++}
++
++/** Phase 13, tier 2 (Phase 9 review items R1 to R4). Code only: no prompt, schema or recording. */
++class Phase13Tier2Spec extends munit.FunSuite {
++
++  import VerificationStatus._
++
++  private val verifier = new ClaimVerifier(RT.cfg)
++  private val R01 = "dblp:homepages/r/R01"
++  private val R02 = "dblp:homepages/r/R02"
++
++  private def hex(n: Int): String = "%064x".format(n)
++
++  private def idOf(b: EvidenceBundle, expect: ujson.Value): String =
++    b.items
++      .find(i => Facts.matches(expect, ujson.read(i.text)))
++      .getOrElse(fail("no item for " + ujson.write(expect)))
++      .evidenceId
++
++  private def claim(
++      t: ClaimType,
++      cites: List[String],
++      text: String,
++      subjects: List[String] = Nil,
++      from: Option[String] = None,
++      to: Option[String] = None,
++      window: Option[String] = None
++  ): RawClaim = RawClaim(text, t, subjects, None, window, None, from, to, None, cites)
++
++  private def verdict(b: EvidenceBundle, c: RawClaim): Verdict = verifier.verify(List(c), b).head
++
++  private def withFact(b: EvidenceBundle, id: String)(f: ujson.Obj => Unit): EvidenceBundle =
++    b.copy(items = b.items.map { i =>
++      if (i.evidenceId != id) i
++      else {
++        val o = ujson.read(i.text) match {
++          case x: ujson.Obj => x
++          case _            => fail("the fact is not an object")
++        }
++        f(o)
++        i.copy(text = ujson.write(o))
++      }
++    })
++
++  // ------------------------------------------------------------------------ R1
++
++  test("R1: a homonym number of a researcher named elsewhere in the bundle is not a figure") {
++    val b0 = RT.bundleOf("b09")
++    val identity = idOf(b0, ujson.Obj("kind" -> "identity", "researcherId" -> R01))
++    val edge = idOf(b0, ujson.Obj("kind" -> "edge", "a" -> R01, "b" -> R02, "window" -> "all"))
++    val b = withFact(b0, identity)(_("displayName") = "Wei Wang 0115")
++    // the claim cites only the edge, which carries no name field
++    val c = claim(
++      ClaimType.DescriptiveClaim,
++      List(edge),
++      "Wei Wang 0115 and Bob Baker wrote 2 papers together."
++    )
++    assertEquals(verdict(b, c).status, Verified)
++    // a figure beside the name is still checked, and so is a suffix the bundle does not name
++    assertEquals(
++      verdict(b, c.copy(text = "Wei Wang 0115 and Bob Baker wrote 115 papers together.")).status,
++      Unsupported
++    )
++    assertEquals(
++      verdict(b, c.copy(text = "Wei Wang 0116 and Bob Baker wrote 2 papers together.")).status,
++      Unsupported
++    )
++  }
++
++  // ------------------------------------------------------------------------ R2
++
++  test("R2: an ID-shaped token that is in no cited fact does not hide a figure") {
++    val b = RT.bundleOf("b09")
++    val edge = idOf(b, ujson.Obj("kind" -> "edge", "a" -> R01, "b" -> R02, "window" -> "all"))
++    def c(t: String) = claim(ClaimType.DescriptiveClaim, List(edge), t)
++    List("doi:7", "s2/7", "repo:7", "sc-x:7", "orcid:7").foreach { tok =>
++      assertEquals(
++        verdict(b, c("Alice Archer and Bob Baker wrote " + tok + " papers together.")),
++        Verdict(Unsupported, "figure-not-in-evidence"),
++        tok
++      )
++    }
++    // an ID that a cited fact holds is still a name, with or without a closing full stop
++    assertEquals(
++      verdict(b, c("The pair " + R01 + " and " + R02 + " wrote 2 papers together.")).status,
++      Verified
++    )
++    assertEquals(verdict(b, c("They are " + R01 + " and " + R02 + ".")).status, Verified)
++  }
++
++  // ------------------------------------------------------------------------ R3
++
++  test("R3: a claim the core validator refuses has an UNSUPPORTED verdict, not VERIFIED") {
++    val b = RT.bundleOf("b09")
++    val edge = idOf(b, ujson.Obj("kind" -> "edge", "a" -> R01, "b" -> R02, "window" -> "all"))
++    val hop = claim(
++      ClaimType.PathHopClaim,
++      List(edge),
++      "A hop to a mention.",
++      from = Some(R01),
++      to = Some("sc-mention:v1:" + hex(7)),
++      window = Some("all")
++    )
++    val a = AnswerAssembler.assemble(
++      SynthesisOutput(List(hop), Nil),
++      List(Verdict(Verified, "hop-in-evidence")),
++      RT.cfg.spark.windows,
++      RT.served,
++      Nil
++    )
++    assertEquals(a.claims.map(_.status), List(Unsupported))
++    assertEquals(a.verdicts, List(Verdict(Unsupported, "core-validation-failed")))
++  }
++
++  // ------------------------------------------------------------------------ R4
++
++  private val Key = "radu timofte"
++
++  private def row(id: String, resolved: Boolean): NameCandidate =
++    NameCandidate(
++      id,
++      "Radu Timofte",
++      resolved,
++      List(NameMatch(MatchVia.Direct, NameProperty.NameKey, 0, None, Nil))
++    )
++
++  private final class Rows(rows: List[NameCandidate]) extends ForwardingReader(RT.world.graph) {
++    private val all = rows.sortBy(_.researcherId)
++    override def researchersByNameKey(key: String, limit: Int): List[NameCandidate] =
++      if (key == Key) all.take(limit) else inner.researchersByNameKey(key, limit)
++  }
++
++  test("R4: one researcher among more than MaxLimit name matches is not 'insufficient evidence'") {
++    val max = CypherTemplates.MaxLimit
++    val mentions = (1 to max - 1).map(i => row("sc-mention:v1:" + hex(i), false)).toList
++    val resolved = row("sc-researcher:v1:" + hex(1), true)
++    val d = RT.draft("DIRECT_COAUTHORS", List("Radu Timofte"))
++    val p = new PlanValidator(RT.cfg, RT.served).validate(List(d)).toOption.get.head
++    val spec =
++      try {
++        new ResearcherResolver(new Rows(mentions :+ resolved), RT.cfg, RT.served).resolve(List(p))
++        fail("a researcher was chosen")
++      } catch { case a: AbstainException => a.spec }
++    assertEquals(spec.reason, AbstentionReason.ResearcherNotFound)
++    assert(spec.message.contains("more than"), spec.message)
++    assert(spec.candidates.isEmpty)
++  }
++}

@@ -1,0 +1,2489 @@
+diff --git a/experiments/manifest.schema.json b/experiments/manifest.schema.json
+new file mode 100644
+index 0000000..53bbe7c
+--- /dev/null
++++ b/experiments/manifest.schema.json
+@@ -0,0 +1,101 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "experiment-manifest@1",
++  "title": "ScholarChain experiment manifest (decision U8)",
++  "description": "One approved experiment. scripts/run-experiment.sh reads exactly: id, purpose, approvedCommit, limits.{emrMinUnits,emrMaxUnits,ecsMaxTasks,maxConcurrency}, cost.{estimateUsd,hardCeilingUsd}, durationCapSeconds, metrics, outputPrefix, runner. The other keys are recorded by committing the manifest (run-record.json holds the manifest sha256). Validated by experiments/scripts/validate_manifests.py, which implements only the keywords used here.",
++  "x-totalHardCeilingUsd": 25,
++  "x-approvedCommitPlaceholder": "0000000000000000000000000000000000000000",
++  "type": "object",
++  "additionalProperties": false,
++  "required": ["id", "purpose", "approvedCommit", "limits", "cost", "durationCapSeconds", "metrics", "outputPrefix", "runner"],
++  "properties": {
++    "schemaVersion": {"const": "experiment-manifest@1"},
++    "id": {
++      "type": "string",
++      "pattern": "^[A-Za-z0-9._-]+$",
++      "description": "Also the manifest file name without .json."
++    },
++    "title": {"type": "string", "minLength": 1},
++    "purpose": {
++      "type": "string",
++      "minLength": 1,
++      "description": "What it measures, its open dependencies, and the cost arithmetic."
++    },
++    "approvedCommit": {
++      "type": "string",
++      "pattern": "^[0-9a-f]{7,40}$",
++      "description": "The commit this manifest was approved at; run-experiment.sh requires HEAD or an ancestor. The committed value is the placeholder (forty zeros): the human commits the phase, then runs experiments/scripts/set-approved-commit.sh SHA and commits that change. A placeholder is never an ancestor, so run-experiment.sh refuses it."
++    },
++    "limits": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["emrMinUnits", "emrMaxUnits", "ecsMaxTasks", "maxConcurrency"],
++      "properties": {
++        "emrMinUnits": {"type": "integer", "minimum": 0},
++        "emrMaxUnits": {"type": "integer", "minimum": 0},
++        "ecsMaxTasks": {"type": "integer", "minimum": 0},
++        "maxConcurrency": {"type": "integer", "minimum": 0}
++      }
++    },
++    "cost": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["estimateUsd", "hardCeilingUsd"],
++      "properties": {
++        "estimateUsd": {"type": "number", "minimum": 0},
++        "hardCeilingUsd": {"type": "number", "minimum": 0}
++      }
++    },
++    "costBasis": {
++      "type": "array",
++      "items": {"type": "string", "minLength": 1},
++      "description": "The cost arithmetic, one line per term."
++    },
++    "durationCapSeconds": {"type": "integer", "minimum": 1},
++    "metrics": {
++      "type": "array",
++      "minItems": 1,
++      "uniqueItems": true,
++      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
++      "description": "Names of files or folders the runner writes under <run folder>/metrics/. A file may carry an extension."
++    },
++    "outputPrefix": {
++      "type": "string",
++      "pattern": "^[A-Za-z0-9._/-]+$"
++    },
++    "runner": {
++      "type": "array",
++      "minItems": 1,
++      "items": {"type": "string"},
++      "description": "A tracked .sh file under experiments/ or load-tests/, then its arguments."
++    },
++    "datasetSnapshot": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["manifest"],
++      "properties": {
++        "manifest": {"type": "string", "minLength": 1},
++        "note": {"type": "string"}
++      },
++      "description": "Where the dataset snapshot is fixed. The runner records the sha256 of that file in metrics/context.json."
++    },
++    "configuration": {
++      "type": "object",
++      "description": "Experiment settings (levels, modes, counts). Free-form; the runner arguments carry the same values."
++    },
++    "region": {
++      "type": "string",
++      "description": "Informational. The Region of a run comes from SC_REGION and is recorded in run-record.json."
++    },
++    "dependencies": {
++      "type": "array",
++      "items": {"type": "string", "minLength": 1},
++      "description": "Open items that must be closed before a real run."
++    },
++    "requiredEnvironment": {
++      "type": "array",
++      "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
++      "description": "Names (never values) of the environment variables the runner needs beyond the SC_* variables."
++    }
++  }
++}
+diff --git a/experiments/manifests/exp-a-baseline.json b/experiments/manifests/exp-a-baseline.json
+new file mode 100644
+index 0000000..504f3a0
+--- /dev/null
++++ b/experiments/manifests/exp-a-baseline.json
+@@ -0,0 +1,62 @@
++{
++  "schemaVersion": "experiment-manifest@1",
++  "id": "exp-a-baseline",
++  "title": "Experiment A: Hadoop and Spark baseline at minimum EMR capacity",
++  "purpose": "Run the bounded slice (profile dblp-only, slice tier-small: DBLP 2024, 56,345 works measured, the DBLP-only scalability tier of datasets/dataset-manifest.yaml, and the slice of Phase 14 AP7) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark) with EMR managed scaling held at the minimum (2 units, 2 core nodes). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small. Records input and output records, task counts, duration, shuffle, failures and estimated cost. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap, so it may fail with an out-of-memory exit; a failure is a recorded result, and the runner does not resize the node. Cost: about 1.5 h of the analytics toggle at about $0.47 per hour is about $0.71; hard ceiling $2.00 (see costBasis).",
++  "approvedCommit": "0000000000000000000000000000000000000000",
++  "limits": {
++    "emrMinUnits": 2,
++    "emrMaxUnits": 2,
++    "ecsMaxTasks": 0,
++    "maxConcurrency": 1
++  },
++  "cost": {
++    "estimateUsd": 0.71,
++    "hardCeilingUsd": 2.0
++  },
++  "costBasis": [
++    "Prices: infra/terraform/README.md cost table (EMR 3 x m5.large $0.36 per hour, EBS 3 x $0.02 per hour, NAT $0.05 per hour): $0.47 per hour all-in.",
++    "Assumption: the bounded pipeline takes about 1.5 hours (not yet measured; no pipeline has run on EMR).",
++    "Estimate: 1.5 h x $0.47 = $0.705, rounded to $0.71.",
++    "Hard ceiling $2.00 is about 4.25 hours at the baseline rate; the duration cap (2 h) plus start-up and idle auto-termination (30 min) stays below it.",
++    "Real cost is read from Cost Explorer after the run; this estimate is not a measurement."
++  ],
++  "durationCapSeconds": 7200,
++  "metrics": [
++    "context.json",
++    "scaling-policy-before.json",
++    "scaling-policy-after.json",
++    "pipeline",
++    "emr-capacity-samples.jsonl",
++    "emr-steps.json",
++    "emr-cloudwatch.json",
++    "cost-inputs.json"
++  ],
++  "outputPrefix": "exp-a-baseline",
++  "runner": ["experiments/runners/emr-pipeline.sh", "baseline", "--profile", "dblp-only", "--slice", "tier-small"],
++  "datasetSnapshot": {
++    "manifest": "datasets/dataset-manifest.yaml",
++    "note": "The bounded snapshot named there; the runner records the sha256 of that file and the pipeline record holds the snapshot label and the input checksum."
++  },
++  "configuration": {
++    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small --run-label <experiment id, commit12, UTC time>",
++    "profile": "dblp-only",
++    "slice": "tier-small",
++    "inputChoice": "The smallest tier of the dataset manifest, DBLP only, which is also the Phase 14 AP7 slice; the j02 step is a recorded no-op in this profile.",
++    "emrScaling": "minimum 2, maximum 2 units; the runner reads the live policy and refuses if it differs, unless SCHOLARCHAIN_EXP_SET_SCALING=yes (then it applies exactly these limits and saves the policy before and after)",
++    "samplingIntervalSeconds": 30
++  },
++  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
++  "dependencies": [
++    "OPEN HUMAN DECISION: ER primary-node heap (infra report RISKS 1). The entity-resolution step needs about 7 to 8 GB of heap on tier-small, and the primary node is an m5.large with 8 GiB. Choose a bigger primary node (an expensive scale change that needs a cost estimate) or accept that the step may fail; there is no smaller slice than tier-small",
++    "The DBLP tier-small file uploaded to the raw bucket, the jars and wrappers uploaded (run-bounded-pipeline.sh --upload-only), a signed analytics-on plan applied, and a clean package record for HEAD (scripts/package.sh)",
++    "Human decision: the runner may change the live EMR managed-scaling policy (an AWS write outside Terraform) when SCHOLARCHAIN_EXP_SET_SCALING=yes"
++  ],
++  "requiredEnvironment": [
++    "AWS_PROFILE",
++    "SCHOLARCHAIN_STATE_BUCKET",
++    "SCHOLARCHAIN_EMR_CLUSTER_ID",
++    "SCHOLARCHAIN_PACKAGE_RECORD",
++    "SCHOLARCHAIN_EXP_SET_SCALING"
++  ]
++}
+diff --git a/experiments/manifests/exp-b-burst.json b/experiments/manifests/exp-b-burst.json
+new file mode 100644
+index 0000000..5cf17a3
+--- /dev/null
++++ b/experiments/manifests/exp-b-burst.json
+@@ -0,0 +1,63 @@
++{
++  "schemaVersion": "experiment-manifest@1",
++  "id": "exp-b-burst",
++  "title": "Experiment B: Hadoop and Spark burst under EMR managed scaling",
++  "purpose": "Run a larger input with EMR managed scaling allowed 2 to 4 units, and record requested, provisioned and released capacity over time, to try to show a scale-out and a scale-in (not guaranteed: whether the load makes managed scaling add nodes is a result, not an assumption). The input is profile dblp-only on slice tier-main (DBLP 2023-2024, 101,934 works measured, about 1.8 times tier-small of experiment A), through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-main. Input choice, recorded: the dblp-only profile accepts any tier slice and the enriched profile only tier-main, so the larger input is a slice change, run DBLP-only so that A and B differ in size and scaling limits and not in the enrichment sources. tier-large (394,713 works) was not chosen: about 7 times tier-small, it would not fit the 2.5 h duration cap and the $3.00 ceiling on at most 5 m5.large nodes. A higher partition count was not chosen: the committed stage files pass no --reducers or --shuffle-partitions (configuration defaults), and changing them is the infra-engineer's file. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap on tier-main as well, so it may fail with an out-of-memory exit; a failure is a recorded result. Cost: about 2 h at an average of about $0.65 per hour is about $1.30; hard ceiling $3.00 (see costBasis).",
++  "approvedCommit": "0000000000000000000000000000000000000000",
++  "limits": {
++    "emrMinUnits": 2,
++    "emrMaxUnits": 4,
++    "ecsMaxTasks": 0,
++    "maxConcurrency": 1
++  },
++  "cost": {
++    "estimateUsd": 1.3,
++    "hardCeilingUsd": 3.0
++  },
++  "costBasis": [
++    "Prices: infra/terraform/README.md cost table. 3 nodes (1 primary, 2 core) $0.47 per hour all-in; at the 5-node cap (1 primary plus 4) EMR $0.60 + EBS 5 x $0.02 + NAT $0.05 = $0.75 per hour.",
++    "Assumption: a burst run takes about 2 hours and averages between the two rates, about $0.65 per hour (not yet measured).",
++    "Estimate: 2 h x $0.65 = $1.30.",
++    "Hard ceiling $3.00 is 4 hours at the cap rate of $0.75; the duration cap is 2.5 h, so the cap alone costs at most 2.5 x $0.75 = $1.88.",
++    "Real cost is read from Cost Explorer after the run."
++  ],
++  "durationCapSeconds": 9000,
++  "metrics": [
++    "context.json",
++    "scaling-policy-before.json",
++    "scaling-policy-after.json",
++    "pipeline",
++    "emr-capacity-samples.jsonl",
++    "emr-steps.json",
++    "emr-cloudwatch.json",
++    "cost-inputs.json"
++  ],
++  "outputPrefix": "exp-b-burst",
++  "runner": ["experiments/runners/emr-pipeline.sh", "burst", "--profile", "dblp-only", "--slice", "tier-main"],
++  "datasetSnapshot": {
++    "manifest": "datasets/dataset-manifest.yaml",
++    "note": "The DBLP snapshot named there, slice tier-main (larger than the tier-small of experiment A); the runner records the sha256 of that file and the pipeline record holds the snapshot label and input checksum."
++  },
++  "configuration": {
++    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-main --run-label <experiment id, commit12, UTC time>",
++    "profile": "dblp-only",
++    "slice": "tier-main",
++    "inputChoice": "Larger input by slice (tier-main, 101,934 works) with the DBLP-only profile; tier-large and a higher partition count are not used, see purpose.",
++    "emrScaling": "minimum 2, maximum 4 units, the Terraform default; the runner refuses a live policy with a maximum above 4, and with SCHOLARCHAIN_EXP_SET_SCALING=yes it applies exactly 2 to 4",
++    "samplingIntervalSeconds": 30,
++    "scaleEvidence": "capacity samples every 30 s plus the EMR CloudWatch metrics; the policy is not restored afterwards (saved before and after)"
++  },
++  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
++  "dependencies": [
++    "OPEN HUMAN DECISION: ER primary-node heap (infra report RISKS 1). The entity-resolution step needs about 7 to 8 GB of heap on tier-main, and the primary node is an m5.large with 8 GiB. A bigger primary node is an expensive scale change that needs a cost estimate and approval; without it the step may fail and the run records that",
++    "The DBLP tier-main file uploaded to the raw bucket, the jars and wrappers uploaded (run-bounded-pipeline.sh --upload-only), a signed analytics-on plan applied, and a clean package record for HEAD",
++    "Run after experiment A, on the same cluster if it is still up (idle auto-termination is 30 minutes)"
++  ],
++  "requiredEnvironment": [
++    "AWS_PROFILE",
++    "SCHOLARCHAIN_STATE_BUCKET",
++    "SCHOLARCHAIN_EMR_CLUSTER_ID",
++    "SCHOLARCHAIN_PACKAGE_RECORD",
++    "SCHOLARCHAIN_EXP_SET_SCALING"
++  ]
++}
+diff --git a/experiments/manifests/exp-c-embedding-backlog.json b/experiments/manifests/exp-c-embedding-backlog.json
+new file mode 100644
+index 0000000..cf994b5
+--- /dev/null
++++ b/experiments/manifests/exp-c-embedding-backlog.json
+@@ -0,0 +1,73 @@
++{
++  "schemaVersion": "experiment-manifest@1",
++  "id": "exp-c-embedding-backlog",
++  "title": "Experiment C: queue-backlog scaling-policy test of the worker-service (decision H1)",
++  "purpose": "Test the scaling policy of the restored queue-scaled worker-service ECS service (desired 0, min 0, max 2, SQS backlog target tracking on the embedding-work queue's ApproximateNumberOfMessagesVisible, target 10 messages, scale-out cooldown 60 s, scale-in cooldown 300 s). Its tasks hold for 30 minutes and never call Voyage: they run sh -c with a sleep, hold no secret and start no application process (infra/terraform/README.md, 'Embedding workers'). Steps: seed the queue with a controlled number of harmless test-marker messages (30, which is a backlog of 3 times the target, above what 2 tasks cover); observe scale-out (queue depth and the desired, running and pending task counts, sampled together every 30 s with one timestamp); purge the seeded messages; observe scale-in. The runner refuses a non-empty queue, so it purges only its own messages. An idle queue stops reporting metrics and target tracking does not scale in on missing data, so scale-in by the policy may not happen; if the service is still above 0 at the end the runner sets the desired count to 0 and records that, and it also does so on exit. MEASURED: queue depth and the task counts, with the scaling activities and the target-tracking alarm states. NOT MEASURED: drain time, because no module consumes the queue (known gap, infra README). The message body is a harmless test marker and no consumer exists. Every AWS write (sqs send-message-batch, sqs purge-queue, ecs update-service desired count 0) is made by the runner, which only the human runs through scripts/run-experiment.sh. The real embedding run (run-task of the worker task definition, which does call Voyage) is not part of C; it would be a separate, separately approved measurement with its own manifest (experiments/runners/embedding-backlog.sh). Cost: about 1.5 h of the runtime toggle plus at most 2 idle tasks, about $0.30; hard ceiling $0.75.",
++  "approvedCommit": "0000000000000000000000000000000000000000",
++  "limits": {
++    "emrMinUnits": 0,
++    "emrMaxUnits": 0,
++    "ecsMaxTasks": 2,
++    "maxConcurrency": 2
++  },
++  "cost": {
++    "estimateUsd": 0.3,
++    "hardCeilingUsd": 0.75
++  },
++  "costBasis": [
++    "Runtime toggle (README cost table): Neptune $0.093 + api task $0.025 + NAT $0.05 = $0.168 per hour. Window 1.5 h (the duration cap): $0.25.",
++    "worker-service tasks: about $0.012 per hour each (0.25 vCPU, 0.5 GB; an estimate, README). At most 2 tasks for about 1 h: $0.024.",
++    "SQS: 30 messages and a few thousand API calls: under $0.01 (1M requests free). No Voyage, no Anthropic call, no S3 Vectors write.",
++    "Estimate: $0.25 + $0.03 = $0.28, rounded to $0.30.",
++    "Hard ceiling $0.75: 3 h of the runtime window ($0.50) plus 2 tasks for 3 h ($0.07) plus margin; the duration cap is 1.5 h (5400 s)."
++  ],
++  "durationCapSeconds": 5400,
++  "metrics": [
++    "context.json",
++    "events.jsonl",
++    "queue-and-service-samples.jsonl",
++    "scaling-config.json",
++    "scaling-activities.json",
++    "scaling-alarms.json",
++    "cloudwatch-window.json"
++  ],
++  "outputPrefix": "exp-c-embedding-backlog",
++  "runner": [
++    "experiments/runners/queue-scaling.sh",
++    "--messages", "30",
++    "--sample-seconds", "30",
++    "--scale-out-wait-seconds", "1200",
++    "--hold-seconds", "180",
++    "--scale-in-wait-seconds", "2400"
++  ],
++  "datasetSnapshot": {
++    "manifest": "datasets/dataset-manifest.yaml",
++    "note": "No dataset is read. The test messages are synthetic markers; the runner records the sha256 of the dataset manifest only as run context."
++  },
++  "configuration": {
++    "service": "worker-service (infra/terraform runtime_compute): desired 0, min 0, max 2, target tracking on ApproximateNumberOfMessagesVisible of the embedding-work queue",
++    "seedMessages": 30,
++    "seedChoice": "30 messages are 3 times the target of 10, so the policy asks for more than the maximum of 2 tasks; the maximum, not the message count, limits the tasks.",
++    "scaleOutWaitSeconds": 1200,
++    "holdAtMaxSeconds": 180,
++    "scaleInWaitSeconds": 2400,
++    "samplingIntervalSeconds": 30,
++    "timeline": "baseline samples, seed, observe scale-out, hold at the maximum, purge, observe scale-in, reset the desired count to 0 if needed, collect",
++    "taskBehaviour": "each task holds for 30 minutes, then exits and ECS starts a replacement while the desired count is above 0; no Voyage call",
++    "notMeasured": "drain time: no module consumes the queue"
++  },
++  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
++  "dependencies": [
++    "A signed runtime-on plan applied with the H1 worker-service (Phase 14 deploy); the service starts at desired 0 and the embedding-work queue is empty",
++    "The runner refuses a non-empty queue or a service that is not at 0, and a scalable target whose maximum exceeds the manifest's ecsMaxTasks of 2",
++    "The human confirms the H1 hold variant (a 30-minute hold, not an immediate exit), see the infra report H1",
++    "Run with the admin profile in a plain shell through scripts/run-experiment.sh; the runner refuses under CLAUDECODE"
++  ],
++  "requiredEnvironment": [
++    "AWS_PROFILE",
++    "SCHOLARCHAIN_STATE_BUCKET",
++    "SCHOLARCHAIN_ECS_CLUSTER",
++    "SCHOLARCHAIN_WORKER_SERVICE",
++    "SCHOLARCHAIN_EMBED_QUEUE_URL"
++  ]
++}
+diff --git a/experiments/manifests/exp-d-query-load.json b/experiments/manifests/exp-d-query-load.json
+new file mode 100644
+index 0000000..542dcfd
+--- /dev/null
++++ b/experiments/manifests/exp-d-query-load.json
+@@ -0,0 +1,71 @@
++{
++  "schemaVersion": "experiment-manifest@1",
++  "id": "exp-d-query-load",
++  "title": "Experiment D: query load at 1, 10, 50 and 100 concurrent clients",
++  "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10, 50 and 100 concurrent clients, 120 s per level with a per-level request cap, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Concurrency levels are the spec's 1, 10, 50 and 100 and fit the budget; no level was lowered. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Cost: about $1.95 (see costBasis); hard ceiling $5.50.",
++  "approvedCommit": "0000000000000000000000000000000000000000",
++  "limits": {
++    "emrMinUnits": 0,
++    "emrMaxUnits": 0,
++    "ecsMaxTasks": 2,
++    "maxConcurrency": 100
++  },
++  "cost": {
++    "estimateUsd": 1.95,
++    "hardCeilingUsd": 5.5
++  },
++  "costBasis": [
++    "Requests: per-level caps 20, 60, 200 and 300 at concurrency 1, 10, 50 and 100 = 580 requests at most.",
++    "LLM cost per query (ASSUMPTION from the Phase 9 final report): claude-haiku-5-5 at $0.10 per M input and $0.50 per M output tokens; the recording averaged $0.0764 / 52 = $0.0015 per question and ask on r4 $0.024 / 10 = $0.0024; budget llm.maxTokensPerQuery 50,000, worst recorded question about 43k tokens, so worst case about 35k input + 8k output = $0.0035 + $0.0041 = $0.0076, rounded to $0.0075.",
++    "Typical LLM: 580 x $0.0025 = $1.45. Worst case: 580 x $0.0075 = $4.35. Voyage query embeddings: 580 x about $0.00002 = $0.01.",
++    "Infrastructure (README cost table): runtime toggle with the Neptune T4g surcharge under load: $0.093 + $0.30 + api task $0.025 + NAT $0.05 = $0.468 per hour; a second api task adds $0.025. Window 1 h: $0.49.",
++    "Estimate: $1.45 + $0.01 + $0.49 = $1.95.",
++    "Hard ceiling $5.50: worst-case LLM $4.35 + 2 h of infrastructure at $0.52 = $1.04, which is $5.39."
++  ],
++  "durationCapSeconds": 3600,
++  "metrics": [
++    "context.json",
++    "load-c1",
++    "load-c10",
++    "load-c50",
++    "load-c100",
++    "ecs-service-samples.jsonl",
++    "cloudwatch-window.json"
++  ],
++  "outputPrefix": "exp-d-query-load",
++  "runner": [
++    "load-tests/query-load.sh",
++    "--levels", "1,10,50,100",
++    "--stage-seconds", "120",
++    "--max-requests", "20,60,200,300",
++    "--request-timeout", "90"
++  ],
++  "datasetSnapshot": {
++    "manifest": "datasets/dataset-manifest.yaml",
++    "note": "The bounded snapshot loaded in Phase 14; the graph run ID is the one the loader recorded."
++  },
++  "configuration": {
++    "levels": [1, 10, 50, 100],
++    "stageSeconds": 120,
++    "maxRequestsPerLevel": [20, 60, 200, 300],
++    "requestBody": "POST /v1/query, mode sync, retrievalMode omitted (fused), a distinct Idempotency-Key per request, questions from load-tests/questions-default.txt",
++    "client": "load-tests/load-client.sh --aws URL, SigV4 through curl, credentials only on standard input",
++    "apiMaxTasks": 2
++  },
++  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
++  "dependencies": [
++    "Phase 14: signed runtime-on deploy, loaded stores, filled Anthropic and Voyage secrets, a passing smoke test",
++    "Human confirmation that the model-provider rate limits allow 100 concurrent clients (a 429 or timeout is recorded as a result)",
++    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot"
++  ],
++  "requiredEnvironment": [
++    "AWS_PROFILE",
++    "SCHOLARCHAIN_STATE_BUCKET",
++    "SCHOLARCHAIN_API_URL",
++    "SCHOLARCHAIN_ECS_CLUSTER",
++    "SCHOLARCHAIN_ECS_API_SERVICE",
++    "SCHOLARCHAIN_API_ID",
++    "SCHOLARCHAIN_NEPTUNE_CLUSTER_ID",
++    "SCHOLARCHAIN_DYNAMODB_TABLES"
++  ]
++}
+diff --git a/experiments/manifests/exp-e-retrieval-modes.json b/experiments/manifests/exp-e-retrieval-modes.json
+new file mode 100644
+index 0000000..a4f60c1
+--- /dev/null
++++ b/experiments/manifests/exp-e-retrieval-modes.json
+@@ -0,0 +1,63 @@
++{
++  "schemaVersion": "experiment-manifest@1",
++  "id": "exp-e-retrieval-modes",
++  "title": "Experiment E: graph-only, vector-only and fused retrieval",
++  "purpose": "Send the same 12 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the new optional retrievalMode body field, at concurrency 2, and record per-request latency and status per mode. For each request the load client also records the answer status and the claim count read from the response (never the body), so that answer quality can be compared per mode; fuller comparison uses the audit records exported for the window. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.53 (see costBasis); hard ceiling $2.00.",
++  "approvedCommit": "0000000000000000000000000000000000000000",
++  "limits": {
++    "emrMinUnits": 0,
++    "emrMaxUnits": 0,
++    "ecsMaxTasks": 2,
++    "maxConcurrency": 2
++  },
++  "cost": {
++    "estimateUsd": 0.53,
++    "hardCeilingUsd": 2.0
++  },
++  "costBasis": [
++    "Requests: 12 questions x 4 repeats x 3 modes = 144.",
++    "LLM cost per query (ASSUMPTION, Phase 9 final report): typical $0.0025, worst case $0.0075 (derivation in exp-d-query-load.json). Typical 144 x $0.0025 = $0.36; worst case 144 x $0.0075 = $1.08. Graph-only and vector-only answers use less context, so this is conservative.",
++    "Infrastructure: runtime toggle without sustained load $0.168 per hour (Neptune $0.093 + api $0.025 + NAT $0.05). Window 1 h: $0.17.",
++    "Estimate: $0.36 + $0.17 = $0.53.",
++    "Hard ceiling $2.00: worst-case LLM $1.08 + 2 h of infrastructure at $0.17 = $0.34 is $1.42, plus margin."
++  ],
++  "durationCapSeconds": 3600,
++  "metrics": [
++    "context.json",
++    "load-fused",
++    "load-graph",
++    "load-vector"
++  ],
++  "outputPrefix": "exp-e-retrieval-modes",
++  "runner": [
++    "load-tests/retrieval-modes.sh",
++    "--modes", "fused,graph,vector",
++    "--questions-file", "load-tests/questions-default.txt",
++    "--repeats", "4",
++    "--concurrency", "2",
++    "--request-timeout", "90"
++  ],
++  "datasetSnapshot": {
++    "manifest": "datasets/dataset-manifest.yaml",
++    "note": "The bounded snapshot loaded in Phase 14."
++  },
++  "configuration": {
++    "modes": ["fused", "graph", "vector"],
++    "questions": 12,
++    "repeatsPerQuestion": 4,
++    "concurrency": 2,
++    "requestBody": "POST /v1/query, mode sync, retrievalMode set explicitly for every request (fused included), a distinct Idempotency-Key per request",
++    "openSearch": "not implemented, no fourth mode"
++  },
++  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
++  "dependencies": [
++    "Phase 14: signed runtime-on deploy, loaded stores, filled secrets, a passing smoke test, and embedded vectors with the current model ID (Phase 11 G5)",
++    "The retrievalMode field of Phase 13 wave 1 deployed in the image",
++    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot"
++  ],
++  "requiredEnvironment": [
++    "AWS_PROFILE",
++    "SCHOLARCHAIN_STATE_BUCKET",
++    "SCHOLARCHAIN_API_URL"
++  ]
++}
+diff --git a/experiments/manifests/exp-f-failure-recovery.json b/experiments/manifests/exp-f-failure-recovery.json
+new file mode 100644
+index 0000000..abecf1a
+--- /dev/null
++++ b/experiments/manifests/exp-f-failure-recovery.json
+@@ -0,0 +1,65 @@
++{
++  "schemaVersion": "experiment-manifest@1",
++  "id": "exp-f-failure-recovery",
++  "title": "Experiment F: worker termination and idempotent recovery",
++  "purpose": "One safe failure: start one embedding job (run-task, a small units file of about 200 chunks), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.15 (see costBasis); hard ceiling $1.00.",
++  "approvedCommit": "0000000000000000000000000000000000000000",
++  "limits": {
++    "emrMinUnits": 0,
++    "emrMaxUnits": 0,
++    "ecsMaxTasks": 1,
++    "maxConcurrency": 1
++  },
++  "cost": {
++    "estimateUsd": 0.15,
++    "hardCeilingUsd": 1.0
++  },
++  "costBasis": [
++    "Runtime toggle: $0.168 per hour (README cost table). Window 0.5 h: $0.084.",
++    "Worker task: $0.012 per hour, two runs of at most 10 minutes: under $0.01.",
++    "Voyage embeddings (ASSUMPTION, price not confirmed): 200 chunks x 250 tokens = 50,000 tokens at $0.18 per million = $0.009 per run; the resumed run re-embeds at most the unwritten part. Two runs: $0.02.",
++    "Estimate: $0.084 + $0.01 + $0.02 = $0.114, rounded up to $0.15 for logs and S3 requests.",
++    "Hard ceiling $1.00: far above anything one stopped and one resumed 200-chunk job can cost; the duration cap is 30 minutes."
++  ],
++  "durationCapSeconds": 1800,
++  "metrics": [
++    "context.json",
++    "queue-metrics-note.txt",
++    "task-launch.jsonl",
++    "task-samples.jsonl",
++    "stop-task.json",
++    "task-final.json",
++    "worker-logs.json"
++  ],
++  "outputPrefix": "exp-f-failure-recovery",
++  "runner": ["experiments/runners/failure-recovery.sh", "--stop-after-seconds", "60", "--sample-seconds", "10"],
++  "datasetSnapshot": {
++    "manifest": "datasets/dataset-manifest.yaml",
++    "note": "A small units file taken from the graph run loaded in Phase 14; the URI is supplied in SCHOLARCHAIN_EMBED_UNITS_URI and recorded in context.json."
++  },
++  "configuration": {
++    "failure": "ecs stop-task on the first embedding task, 60 seconds after it reaches RUNNING (or at the first progress line, whichever is later, within 180 s)",
++    "recovery": "the same job, the same units file, started again after the first task is STOPPED",
++    "chunks": 200,
++    "samplingIntervalSeconds": 10,
++    "safety": "only the experiment's own task is stopped; no delete, no scale change, no data repair"
++  },
++  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
++  "dependencies": [
++    "A signed runtime-on plan applied; the first embedding job already proven in Phase 14 (G15 and V-H17 items closed)",
++    "A units file of about 200 chunks",
++    "SCHOLARCHAIN_WORKER_TASK_DEF must be the worker (embedding job) task definition, not worker-service",
++    "The spec's poison-message and dead-letter evidence is not obtainable: no module consumes the embedding-work queue (decision H1 known gap)"
++  ],
++  "requiredEnvironment": [
++    "AWS_PROFILE",
++    "SCHOLARCHAIN_STATE_BUCKET",
++    "SCHOLARCHAIN_ECS_CLUSTER",
++    "SCHOLARCHAIN_WORKER_TASK_DEF",
++    "SCHOLARCHAIN_WORKER_CONTAINER",
++    "SCHOLARCHAIN_APP_SUBNETS",
++    "SCHOLARCHAIN_WORKER_SECURITY_GROUP",
++    "SCHOLARCHAIN_WORKER_LOG_GROUP",
++    "SCHOLARCHAIN_EMBED_UNITS_URI"
++  ]
++}
+diff --git a/experiments/runners/embedding-backlog.sh b/experiments/runners/embedding-backlog.sh
+new file mode 100644
+index 0000000..e8f7c67
+--- /dev/null
++++ b/experiments/runners/embedding-backlog.sh
+@@ -0,0 +1,113 @@
++#!/usr/bin/env bash
++# embedding-backlog.sh: OPTIONAL, separate measurement of the real embedding run (decision H1). It is NOT
++# experiment C: C is the scaling-policy test of the worker-service (experiments/runners/queue-scaling.sh).
++# No committed manifest uses this runner yet; a run needs its own manifest, human approval and a Voyage
++# cost estimate (this runner calls Voyage through the worker task). No SQS consumer exists, so the embedding
++# worker is a run-task job. This runner starts N parallel run-task jobs, each embedding its own units file,
++# and measures them. It does not invent a queue or a consumer, and it records that queue metrics are not
++# available.
++#
++# Usage (as the manifest's runner array):
++#   experiments/runners/embedding-backlog.sh --jobs N --sample-seconds S
++#
++# AWS writes (the human runs them by running this through run-experiment.sh): `aws ecs run-task`, N times,
++# one attempt each, never more than N and never more than the manifest's ecsMaxTasks or maxConcurrency.
++# Everything else is read-only (describe-tasks, logs).
++# Raw files under $SC_RUN_DIR/metrics (each created once): context.json, queue-metrics-note.txt,
++#   task-launch.jsonl, task-samples.jsonl (describe-tasks every S seconds until all tasks stopped),
++#   task-final.json (the last description, with start, stop, exit codes and drain time), worker-logs.json
++#   (each task's log events: progress, throughput, retries as the job logs them).
++#
++# Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET,
++#   SCHOLARCHAIN_ECS_CLUSTER, SCHOLARCHAIN_WORKER_TASK_DEF, SCHOLARCHAIN_APP_SUBNETS (comma-separated),
++#   SCHOLARCHAIN_WORKER_SECURITY_GROUP, SCHOLARCHAIN_WORKER_LOG_GROUP,
++#   SCHOLARCHAIN_EMBED_UNITS_URIS (N s3:// units locations, separated by spaces, one per job).
++# Optional: SCHOLARCHAIN_WORKER_CONTAINER (default worker).
++# Exit codes: 0 all tasks stopped and every exit code 0; 1 a task failed, a launch failed or the cap was hit
++#   (everything is recorded); 2 refused; 3 bad usage.
++# Rollback: nothing is deleted or scaled. A task still running at the cap is stopped by the human
++#   (aws ecs stop-task); the runner stops nothing.
++
++set -euo pipefail
++
++# shellcheck source=experiments/runners/lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++jobs=""
++sample_seconds=15
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --jobs)
++      [[ $# -ge 2 ]] || sc_usage_error "--jobs needs a value"
++      jobs="$2"
++      shift 2
++      ;;
++    --sample-seconds)
++      [[ $# -ge 2 ]] || sc_usage_error "--sample-seconds needs a value"
++      sample_seconds="$2"
++      shift 2
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ "${jobs}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--jobs must be a positive integer"
++[[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 5 ]] || sc_usage_error "--sample-seconds must be an integer of at least 5"
++
++exp_init
++sc_need_tool aws
++[[ "${jobs}" -le "${SC_ECS_MAX_TASKS}" ]] || sc_refuse "--jobs ${jobs} exceeds the manifest's ecsMaxTasks ${SC_ECS_MAX_TASKS}"
++[[ "${jobs}" -le "${SC_MAX_CONCURRENCY}" ]] || sc_refuse "--jobs ${jobs} exceeds the manifest's maxConcurrency ${SC_MAX_CONCURRENCY}"
++exp_ecs_env
++exp_need_var SCHOLARCHAIN_EMBED_UNITS_URIS "${SCHOLARCHAIN_EMBED_UNITS_URIS:-}"
++read -r -a uris <<< "${SCHOLARCHAIN_EMBED_UNITS_URIS}"
++[[ "${#uris[@]}" -eq "${jobs}" ]] || sc_refuse "SCHOLARCHAIN_EMBED_UNITS_URIS holds ${#uris[@]} locations; --jobs is ${jobs}"
++deadline="$(exp_deadline_epoch 60)"
++
++sc_step "1/4 context" "run settings and the queue-metrics note"
++exp_context "$(jq -cn --argjson j "${jobs}" --args '{experiment: "embedding-backlog", jobs: $j, unitsUris: $ARGS.positional}' "${uris[@]}")"
++exp_queue_note
++exp_new_log task-launch.jsonl
++exp_new_log task-samples.jsonl
++
++sc_step "2/4 launch" "${jobs} run-task jobs (AWS writes, one attempt each)"
++arns=()
++launch_failed=0
++t0="$(sc_utc_now)"
++for i in "${!uris[@]}"; do
++  if arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))")"; then
++    arns+=("${arn}")
++    echo "launched job-$((i + 1))"
++  else
++    launch_failed=$((launch_failed + 1))
++    echo "launch of job-$((i + 1)) failed (recorded in task-launch.jsonl)" >&2
++  fi
++done
++
++rc=0
++if [[ "${#arns[@]}" -gt 0 ]]; then
++  sc_step "3/4 observe" "sample every ${sample_seconds}s until all tasks stop or the cap"
++  exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${arns[@]}" || rc=$?
++  t1="$(sc_utc_now)"
++  final="$(exp_ecs_describe "${arns[@]}" 2> /dev/null || echo '{"error":"final describe-tasks failed"}')"
++  jq --arg a "${t0}" --arg b "${t1}" --argjson lf "${launch_failed}" \
++    '{launchStartedUtc: $a, observedUntilUtc: $b, launchFailures: $lf, final: .}' <<< "${final}" | exp_put task-final.json
++
++  sc_step "4/4 logs" "each task's log events (read-only)"
++  logs_json="[]"
++  n=0
++  for arn in "${arns[@]}"; do
++    n=$((n + 1))
++    logs_json="$(jq -c --argjson o "$(exp_ecs_logs "job-${n}" "${arn}")" '. + [$o]' <<< "${logs_json}")"
++  done
++  printf '%s\n' "${logs_json}" | exp_put worker-logs.json
++else
++  echo '{"error":"no task was launched"}' | exp_put task-final.json
++  echo '[]' | exp_put worker-logs.json
++  rc=1
++fi
++
++bad="$(jq '[.final.tasks[]? | select((.exitCodes // []) | any(. != 0))] | length' "${SC_RUN_DIR}/metrics/task-final.json" 2> /dev/null || echo 1)"
++if [[ "${rc}" -ne 0 || "${launch_failed}" -gt 0 || "${bad}" -gt 0 ]]; then
++  sc_fail "experiment C recorded a problem: wait code ${rc}, ${launch_failed} failed launch(es), ${bad} task(s) with a non-zero exit (all recorded; raw results stay)"
++fi
++sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#arns[@]} jobs stopped with exit code 0"
+diff --git a/experiments/runners/emr-pipeline.sh b/experiments/runners/emr-pipeline.sh
+new file mode 100644
+index 0000000..d1bf2b2
+--- /dev/null
++++ b/experiments/runners/emr-pipeline.sh
+@@ -0,0 +1,172 @@
++#!/usr/bin/env bash
++# emr-pipeline.sh: the runner of experiments A (baseline) and B (burst). HUMAN USE ONLY, through
++# scripts/run-experiment.sh (which sets the SC_* variables, the run folder and the duration cap).
++#
++# Usage (as the manifest's runner array):
++#   experiments/runners/emr-pipeline.sh baseline|burst --profile NAME --slice SLICE
++# --profile and --slice are passed to scripts/run-bounded-pipeline.sh (decision H2). Profile dblp-only runs on
++# any DBLP tier slice; profile enriched only on tier-main. The manifest's runner array and its configuration
++# name the same values, so the approved manifest decides the input.
++#
++# What it does, in order. Raw files go under $SC_RUN_DIR/metrics, each created once:
++#   1. context.json: commit, Region, limits, dataset manifest sha256.
++#   2. Reads the live EMR managed-scaling policy (scaling-policy-before.json). If it differs from the manifest's
++#      emrMinUnits and emrMaxUnits it refuses, unless SCHOLARCHAIN_EXP_SET_SCALING=yes: then it applies exactly
++#      the manifest's limits (an AWS write that Terraform will show as drift) and records the policy after
++#      (scaling-policy-after.json). The limits are never exceeded and the policy is not restored.
++#   3. Samples cluster state and instance-group counts every SCHOLARCHAIN_EXP_SAMPLE_SECONDS (default 30)
++#      into emr-capacity-samples.jsonl (requested and running capacity over time, so scale-out and scale-in
++#      show), until the pipeline ends.
++#   4. Runs scripts/run-bounded-pipeline.sh once (never retried) with the stage argument files; its
++#      pipeline-record.json lands in metrics/pipeline/.
++#   5. Collects emr-steps.json (steps with their timings), emr-cloudwatch.json (EMR CloudWatch metrics for the
++#      window) and cost-inputs.json (node-hours from the samples; an estimate, Cost Explorer is the measure).
++# A failed pipeline is recorded, not hidden: the runner still collects, then exits with the pipeline's code.
++#
++# Required environment (names only): AWS_PROFILE (must be scholarchain), SCHOLARCHAIN_STATE_BUCKET,
++#   SCHOLARCHAIN_EMR_CLUSTER_ID, SCHOLARCHAIN_PACKAGE_RECORD (a clean package record for HEAD). The stage
++#   argument files are the committed ones under scripts/emr/stage-args/<profile>/.
++# ER note (open human decision): the entity-resolution step runs on the primary node (m5.large, 8 GiB) and
++#   needs about 7 to 8 GB of heap on tier-small and tier-main (infra report RISKS 1). It may fail with an
++#   out-of-memory exit; that is recorded as a result, and nothing here resizes the node.
++# Optional: SCHOLARCHAIN_EXP_SET_SCALING=yes, SCHOLARCHAIN_EXP_SAMPLE_SECONDS, SCHOLARCHAIN_EXP_EMR_NODE_HOURLY
++#   (default 0.12: m5.large EC2 $0.096 + EMR fee $0.024 per node-hour, infra/terraform/README.md).
++# Exit codes: 0 pipeline SUCCEEDED; 2 refused; 3 bad usage; otherwise the pipeline script's code
++#   (1 failed, 4 execution FAILED or TIMED_OUT, 5 still running).
++# Rollback: nothing is deleted. The EMR policy change (only with SCHOLARCHAIN_EXP_SET_SCALING=yes) is undone by
++#   Terraform (plan, then the human applies) or by put-managed-scaling-policy with scaling-policy-before.json.
++
++set -euo pipefail
++
++# shellcheck source=experiments/runners/lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++usage="usage: emr-pipeline.sh baseline|burst --profile dblp-only|enriched --slice SLICE"
++mode="${1:-}"
++case "${mode}" in
++  baseline | burst) shift ;;
++  *) sc_usage_error "${usage}" ;;
++esac
++profile=""
++slice=""
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --profile)
++      [[ $# -ge 2 ]] || sc_usage_error "--profile needs a value"
++      profile="$2"
++      shift 2
++      ;;
++    --slice)
++      [[ $# -ge 2 ]] || sc_usage_error "--slice needs a value"
++      slice="$2"
++      shift 2
++      ;;
++    *) sc_usage_error "${usage}" ;;
++  esac
++done
++case "${profile}" in
++  dblp-only | enriched) ;;
++  *) sc_usage_error "--profile must be dblp-only or enriched" ;;
++esac
++[[ "${slice}" =~ ^tier-[a-z]+$ ]] || sc_usage_error "--slice must look like tier-small, tier-main or tier-large"
++[[ "${profile}" != "enriched" || "${slice}" == "tier-main" ]] || sc_refuse "profile enriched runs only on slice tier-main (the enrichment files hold the tier-main DOIs)"
++
++exp_init
++sc_need_tool aws
++
++cluster="${SCHOLARCHAIN_EMR_CLUSTER_ID:-}"
++exp_need_var SCHOLARCHAIN_EMR_CLUSTER_ID "${cluster}"
++[[ "${cluster}" =~ ^j-[A-Z0-9]+$ ]] || sc_refuse "SCHOLARCHAIN_EMR_CLUSTER_ID must look like j-XXXXXXXX"
++[[ -d "${exp_repo_root}/scripts/emr/stage-args/${profile}" ]] || sc_refuse "no stage argument directory for profile ${profile} under scripts/emr/stage-args"
++package_record="${SCHOLARCHAIN_PACKAGE_RECORD:-}"
++exp_need_var SCHOLARCHAIN_PACKAGE_RECORD "${package_record}"
++sample_seconds="${SCHOLARCHAIN_EXP_SAMPLE_SECONDS:-30}"
++[[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 10 ]] || sc_usage_error "SCHOLARCHAIN_EXP_SAMPLE_SECONDS must be an integer of at least 10"
++node_hourly="${SCHOLARCHAIN_EXP_EMR_NODE_HOURLY:-0.12}"
++[[ "${node_hourly}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || sc_usage_error "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY must be a number"
++[[ "${SC_DURATION_CAP_SECONDS}" -gt 900 ]] || sc_refuse "the duration cap must exceed 900 seconds for a pipeline run"
++
++sc_step "1/5 context" "run settings"
++run_label="${SC_EXPERIMENT_ID}-${SC_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
++exp_context "$(jq -cn --arg mode "${mode}" --arg cluster "${cluster}" --arg p "${profile}" --arg s "${slice}" --arg l "${run_label}" \
++  '{experiment: $mode, emrClusterId: $cluster, pipelineProfile: $p, pipelineSlice: $s, pipelineRunLabel: $l}')"
++
++sc_step "2/5 scaling-policy" "the live managed-scaling policy against the manifest limits"
++policy="$(sc_aws_read emr get-managed-scaling-policy --cluster-id "${cluster}" --output json)" \
++  || sc_fail "could not read the managed-scaling policy"
++printf '%s\n' "${policy}" | exp_put scaling-policy-before.json
++live_min="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MinimumCapacityUnits // -1' <<< "${policy}")"
++live_max="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits // -1' <<< "${policy}")"
++echo "live policy: min=${live_min} max=${live_max}; manifest: min=${SC_EMR_MIN_UNITS} max=${SC_EMR_MAX_UNITS}"
++if [[ "${live_min}" != "${SC_EMR_MIN_UNITS}" || "${live_max}" != "${SC_EMR_MAX_UNITS}" ]]; then
++  [[ "${SCHOLARCHAIN_EXP_SET_SCALING:-}" == "yes" ]] \
++    || sc_refuse "the live policy (${live_min}..${live_max}) differs from the manifest limits (${SC_EMR_MIN_UNITS}..${SC_EMR_MAX_UNITS}); set SCHOLARCHAIN_EXP_SET_SCALING=yes to apply the manifest limits, or fix the cluster"
++  work="$(mktemp -d)"
++  trap 'exp_cleanup; rm -rf "${work}"' EXIT
++  jq --argjson mn "${SC_EMR_MIN_UNITS}" --argjson mx "${SC_EMR_MAX_UNITS}" '
++    .ManagedScalingPolicy
++    | .ComputeLimits.MinimumCapacityUnits = $mn
++    | .ComputeLimits.MaximumCapacityUnits = $mx
++    | (if .ComputeLimits | has("MaximumOnDemandCapacityUnits") then .ComputeLimits.MaximumOnDemandCapacityUnits = ([.ComputeLimits.MaximumOnDemandCapacityUnits, $mx] | min) else . end)
++    | (if .ComputeLimits | has("MaximumCoreCapacityUnits") then .ComputeLimits.MaximumCoreCapacityUnits = ([.ComputeLimits.MaximumCoreCapacityUnits, $mx] | min) else . end)
++  ' <<< "${policy}" > "${work}/policy.json"
++  sc_aws_write emr put-managed-scaling-policy --cluster-id "${cluster}" --managed-scaling-policy "file://${work}/policy.json" > /dev/null \
++    || sc_fail "put-managed-scaling-policy failed (one attempt, not retried)"
++  echo "applied the manifest limits to the EMR managed-scaling policy"
++fi
++sc_aws_read emr get-managed-scaling-policy --cluster-id "${cluster}" --output json | exp_put scaling-policy-after.json
++
++emr_snapshot() {
++  local groups fleets state
++  state="$(exp_aws_once emr describe-cluster --cluster-id "${cluster}" --query 'Cluster.Status.State' --output text)" || state="unknown"
++  groups="$(exp_aws_once emr list-instance-groups --cluster-id "${cluster}" --output json \
++    --query 'InstanceGroups[].{type: InstanceGroupType, requested: RequestedInstanceCount, running: RunningInstanceCount, state: Status.State}' 2> /dev/null)" || groups="null"
++  fleets="$(exp_aws_once emr list-instance-fleets --cluster-id "${cluster}" --output json \
++    --query 'InstanceFleets[].{type: InstanceFleetType, target: TargetOnDemandCapacity, provisioned: ProvisionedOnDemandCapacity, state: Status.State}' 2> /dev/null)" || fleets="null"
++  jq -cn --arg s "${state}" --argjson g "${groups:-null}" --argjson f "${fleets:-null}" '{clusterState: $s, instanceGroups: $g, instanceFleets: $f}'
++}
++
++sc_step "3/5 sampling" "capacity every ${sample_seconds}s until the pipeline ends"
++window_start="$(sc_utc_now)"
++exp_sampler_start emr-capacity-samples.jsonl "${sample_seconds}" emr_snapshot
++
++sc_step "4/5 pipeline" "scripts/run-bounded-pipeline.sh, once, never retried"
++pipeline_timeout=$((SC_DURATION_CAP_SECONDS - 600))
++rc=0
++bash "${exp_repo_root}/scripts/run-bounded-pipeline.sh" --profile "${profile}" --slice "${slice}" --run-label "${run_label}" \
++  --package-record "${package_record}" --timeout-seconds "${pipeline_timeout}" --stop-on-timeout \
++  --out-dir "${SC_RUN_DIR}/metrics/pipeline" || rc=$?
++window_end="$(sc_utc_now)"
++exp_sampler_stop
++echo "pipeline exit code: ${rc}"
++
++sc_step "5/5 collect" "steps, CloudWatch metrics and the cost inputs (read-only calls)"
++if steps="$(sc_aws_read emr list-steps --cluster-id "${cluster}" --output json)"; then
++  printf '%s\n' "${steps}" | exp_put emr-steps.json
++else
++  echo '{"error":"list-steps failed"}' | exp_put emr-steps.json
++fi
++dims="$(jq -cn --arg c "${cluster}" '[{Name: "JobFlowId", Value: $c}]')"
++exp_cw_window emr-cloudwatch.json "${window_start}" "${window_end}" \
++  "$(exp_cw_q m1 AWS/ElasticMapReduce TotalNodesRunning Maximum 60 "${dims}")" \
++  "$(exp_cw_q m2 AWS/ElasticMapReduce TotalNodesRequested Maximum 60 "${dims}")" \
++  "$(exp_cw_q m3 AWS/ElasticMapReduce CoreNodesRunning Maximum 60 "${dims}")" \
++  "$(exp_cw_q m4 AWS/ElasticMapReduce TaskNodesRunning Maximum 60 "${dims}")" \
++  "$(exp_cw_q m5 AWS/ElasticMapReduce ContainerPending Maximum 60 "${dims}")" \
++  "$(exp_cw_q m6 AWS/ElasticMapReduce YARNMemoryAvailablePercentage Minimum 60 "${dims}")" \
++  "$(exp_cw_q m7 AWS/ElasticMapReduce AppsRunning Maximum 60 "${dims}")" \
++  "$(exp_cw_q m8 AWS/ElasticMapReduce AppsFailed Maximum 60 "${dims}")" \
++  "$(exp_cw_q m9 AWS/ElasticMapReduce AppsCompleted Maximum 60 "${dims}")"
++
++# Node-hours from the samples: running core and task nodes, plus the primary, held until the next sample.
++jq -s --arg ws "${window_start}" --arg we "${window_end}" --argjson hourly "${node_hourly}" --argjson interval "${sample_seconds}" '
++  ([.[] | select(.value != null) | ([.value.instanceGroups[]? | .running] | add // 0)]) as $n
++  | {windowStart: $ws, windowEnd: $we, sampleIntervalSeconds: $interval, samples: ($n | length),
++     nodeHours: ((($n | add // 0) * $interval) / 3600),
++     assumedNodeHourlyUsd: $hourly,
++     estimatedEmrUsd: (((($n | add // 0) * $interval) / 3600) * $hourly),
++     note: "An estimate from sampled running instances (EC2 plus EMR fee; excludes EBS, NAT and the other toggles). The measured cost is read from Cost Explorer."}
++' "${SC_RUN_DIR}/metrics/emr-capacity-samples.jsonl" | exp_put cost-inputs.json
++
++[[ "${rc}" -eq 0 ]] || sc_fail "the pipeline ended with exit code ${rc} (recorded; raw results stay)" "${rc}"
++sc_pass "experiment ${SC_EXPERIMENT_ID} (${mode}) collected"
+diff --git a/experiments/runners/failure-recovery.sh b/experiments/runners/failure-recovery.sh
+new file mode 100644
+index 0000000..95fef39
+--- /dev/null
++++ b/experiments/runners/failure-recovery.sh
+@@ -0,0 +1,118 @@
++#!/usr/bin/env bash
++# failure-recovery.sh: the runner of experiment F, one safe failure. HUMAN USE ONLY, through
++# scripts/run-experiment.sh.
++#
++# The failure: one embedding run-task job (a small units file) is stopped part-way with `aws ecs stop-task`
++# (a planned worker termination of the experiment's own one-off task). The recovery: the same job, the same
++# units file, is started again. The embedding job is idempotent (units already written are skipped), so the
++# second run's logs show the resume and no duplicates. Nothing is deleted, scaled or repaired, and no
++# infrastructure changes, so it is safe in the course account. A poison message or dead-letter demonstration
++# is not possible: no module consumes the embedding-work queue (decision H1 known gap). The worker-service
++# does not change this experiment: it never embeds, and the runner refuses its task definition.
++#
++# Usage (as the manifest's runner array):
++#   experiments/runners/failure-recovery.sh --stop-after-seconds N --sample-seconds S
++#
++# AWS writes: `ecs run-task` twice (one attempt each) and `ecs stop-task` once. Reads: describe-tasks, logs.
++# Raw files under $SC_RUN_DIR/metrics (each created once): context.json, queue-metrics-note.txt,
++#   task-launch.jsonl, task-samples.jsonl, stop-task.json, task-final.json (both runs), worker-logs.json.
++#
++# Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET,
++#   SCHOLARCHAIN_ECS_CLUSTER, SCHOLARCHAIN_WORKER_TASK_DEF, SCHOLARCHAIN_APP_SUBNETS,
++#   SCHOLARCHAIN_WORKER_SECURITY_GROUP, SCHOLARCHAIN_WORKER_LOG_GROUP, SCHOLARCHAIN_EMBED_UNITS_URI.
++# Optional: SCHOLARCHAIN_WORKER_CONTAINER (default worker).
++# Exit codes: 0 the first task was stopped by the experiment and the second ran to exit code 0; 1 anything else
++#   (everything is recorded); 2 refused; 3 bad usage.
++# Rollback: nothing to undo. The embedding outputs are the job's own idempotent writes.
++
++set -euo pipefail
++
++# shellcheck source=experiments/runners/lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++stop_after=60
++sample_seconds=10
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --stop-after-seconds)
++      [[ $# -ge 2 ]] || sc_usage_error "--stop-after-seconds needs a value"
++      stop_after="$2"
++      shift 2
++      ;;
++    --sample-seconds)
++      [[ $# -ge 2 ]] || sc_usage_error "--sample-seconds needs a value"
++      sample_seconds="$2"
++      shift 2
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ "${stop_after}" =~ ^[0-9]+$ && "${stop_after}" -ge 10 && "${stop_after}" -le 600 ]] || sc_usage_error "--stop-after-seconds must be 10 to 600"
++[[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 5 ]] || sc_usage_error "--sample-seconds must be an integer of at least 5"
++
++exp_init
++sc_need_tool aws
++[[ "${SC_ECS_MAX_TASKS}" -ge 1 ]] || sc_refuse "the manifest allows no ECS task"
++exp_ecs_env
++uri="${SCHOLARCHAIN_EMBED_UNITS_URI:-}"
++exp_need_var SCHOLARCHAIN_EMBED_UNITS_URI "${uri}"
++deadline="$(exp_deadline_epoch 60)"
++
++sc_step "1/6 context" "run settings and the queue-metrics note"
++exp_context "$(jq -cn --arg u "${uri}" --argjson s "${stop_after}" '{experiment: "failure-recovery", unitsUri: $u, stopAfterSeconds: $s}')"
++exp_queue_note
++exp_new_log task-launch.jsonl
++exp_new_log task-samples.jsonl
++
++sc_step "2/6 start" "the first embedding job (an AWS write, one attempt)"
++first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped")" || sc_fail "the first run-task failed (recorded in task-launch.jsonl)"
++
++sc_step "3/6 wait" "until the first task is RUNNING, then ${stop_after}s (bounded to 180s)"
++running_deadline=$(($(date +%s) + 180))
++while :; do
++  desc="$(exp_ecs_describe "${first}" 2> /dev/null || echo '{}')"
++  exp_log_line task-samples.jsonl "$(jq -c --arg t "$(sc_utc_now)" '{utc: $t, value: .}' <<< "${desc}" 2> /dev/null || echo '{}')"
++  [[ "$(jq -r '.tasks[0].lastStatus // ""' <<< "${desc}" 2> /dev/null)" != "RUNNING" ]] || break
++  [[ "$(date +%s)" -lt "${running_deadline}" ]] || break
++  sleep "${sample_seconds}"
++done
++sleep "${stop_after}"
++
++sc_step "4/6 failure" "stop that one task (a planned worker termination)"
++stop_rc=0
++stop_out="$(sc_aws_write ecs stop-task --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --task "${first}" \
++  --reason "experiment F planned termination" --output json \
++  --query 'task.{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode, stoppedReason: stoppedReason}')" || stop_rc=$?
++if [[ "${stop_rc}" -eq 0 ]]; then
++  jq --arg t "$(sc_utc_now)" '{stoppedByExperimentAtUtc: $t, result: .}' <<< "${stop_out}" | exp_put stop-task.json
++else
++  jq -n --arg t "$(sc_utc_now)" --argjson rc "${stop_rc}" '{attemptedAtUtc: $t, error: "stop-task failed", exitCode: $rc}' | exp_put stop-task.json
++fi
++wait_rc=0
++exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${first}" || wait_rc=$?
++
++sc_step "5/6 recovery" "the same job, the same units file, started again"
++second=""
++if [[ "${wait_rc}" -eq 0 ]]; then
++  second="$(exp_ecs_run_job "${uri}" "run-2-recovery")" || second=""
++fi
++if [[ -n "${second}" ]]; then
++  exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${second}" || wait_rc=$?
++fi
++
++sc_step "6/6 collect" "final state and logs of both runs (read-only)"
++arns=("${first}")
++[[ -z "${second}" ]] || arns+=("${second}")
++final="$(exp_ecs_describe "${arns[@]}" 2> /dev/null || echo '{"error":"final describe-tasks failed"}')"
++printf '%s\n' "${final}" | exp_put task-final.json
++logs_json="$(jq -cn --argjson a "$(exp_ecs_logs run-1-stopped "${first}")" '[$a]')"
++[[ -z "${second}" ]] || logs_json="$(jq -c --argjson b "$(exp_ecs_logs run-2-recovery "${second}")" '. + [$b]' <<< "${logs_json}")"
++printf '%s\n' "${logs_json}" | exp_put worker-logs.json
++
++second_ok="$(jq -r --arg a "${second}" 'if $a == "" then "no" else ([.tasks[]? | select(.taskArn == $a) | (.exitCodes // []) | all(. == 0)] | first // false | tostring) end' <<< "${final}" 2> /dev/null || echo no)"
++if [[ "${stop_rc}" -ne 0 || "${wait_rc}" -ne 0 || -z "${second}" || "${second_ok}" != "true" ]]; then
++  recovery_state="not started"
++  [[ -z "${second}" ]] || recovery_state="started"
++  sc_fail "experiment F recorded a problem: stop-task code ${stop_rc}, wait code ${wait_rc}, recovery run ${recovery_state}, recovery exit codes all zero: ${second_ok} (all recorded; raw results stay)"
++fi
++sc_pass "experiment ${SC_EXPERIMENT_ID}: first task stopped, recovery run exited 0"
+diff --git a/experiments/runners/lib.sh b/experiments/runners/lib.sh
+new file mode 100644
+index 0000000..426163f
+--- /dev/null
++++ b/experiments/runners/lib.sh
+@@ -0,0 +1,247 @@
++# shellcheck shell=bash
++# Shared helpers for the experiment runners under experiments/runners/ and load-tests/. Sourced, never run.
++# It prints nothing by itself. It builds on scripts/lib/common.sh (sc_refuse, sc_fail, sc_aws_read,
++# sc_aws_write, sc_require_human_write, sc_utc_now, sc_sha256).
++#
++# Rules every runner follows through these helpers:
++#   - refuse inside an agent session (CLAUDECODE) and without the SC_* variables run-experiment.sh exports;
++#   - write raw files only under $SC_RUN_DIR/metrics, each created once (noclobber) and then made read-only;
++#     a sample file that grows is created once and only appended to;
++#   - never print a credential, a response body or the account number; ARNs may sit in raw files (the
++#     account ID is redacted later by scripts/archive-evidence.sh, never by editing the raw file);
++#   - every loop is bounded by the duration cap, and every background sampler is stopped on exit.
++
++_exp_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++exp_repo_root="$(cd "${_exp_lib_dir}/../.." && pwd)"
++# shellcheck source-path=SCRIPTDIR
++# shellcheck source=../../scripts/lib/common.sh
++source "${exp_repo_root}/scripts/lib/common.sh"
++
++exp_started_epoch="$(date +%s)"
++exp_sampler_pids=()
++
++exp_need_var() {
++  [[ -n "$2" ]] || sc_refuse "$1 is not set: run through scripts/run-experiment.sh (and set the documented variables)"
++}
++
++# exp_init: the refusals and the common setup. Call first.
++exp_init() {
++  [[ -z "${CLAUDECODE:-}" ]] || sc_refuse "this runner can write to AWS: run it through scripts/run-experiment.sh in a plain shell, not inside an agent session"
++  exp_need_var SC_RUN_DIR "${SC_RUN_DIR:-}"
++  exp_need_var SC_EXPERIMENT_ID "${SC_EXPERIMENT_ID:-}"
++  exp_need_var SC_DURATION_CAP_SECONDS "${SC_DURATION_CAP_SECONDS:-}"
++  exp_need_var SC_MAX_CONCURRENCY "${SC_MAX_CONCURRENCY:-}"
++  exp_need_var SC_ECS_MAX_TASKS "${SC_ECS_MAX_TASKS:-}"
++  exp_need_var SC_EMR_MIN_UNITS "${SC_EMR_MIN_UNITS:-}"
++  exp_need_var SC_EMR_MAX_UNITS "${SC_EMR_MAX_UNITS:-}"
++  exp_need_var SC_OUTPUT_PREFIX "${SC_OUTPUT_PREFIX:-}"
++  exp_need_var SC_REGION "${SC_REGION:-}"
++  exp_need_var SC_COMMIT "${SC_COMMIT:-}"
++  [[ -d "${SC_RUN_DIR}/metrics" ]] || sc_refuse "${SC_RUN_DIR}/metrics does not exist: run through scripts/run-experiment.sh"
++  sc_need_tool jq timeout date
++  sc_require_human_write
++  export AWS_DEFAULT_REGION="${SC_REGION}"
++  trap exp_cleanup EXIT
++}
++
++exp_cleanup() {
++  exp_sampler_stop
++}
++
++# exp_deadline_epoch [MARGIN_SECONDS]: the epoch second after which loops must stop.
++exp_deadline_epoch() {
++  echo $((exp_started_epoch + SC_DURATION_CAP_SECONDS - ${1:-60}))
++}
++
++# exp_put NAME: stdin becomes metrics/NAME. Never overwrites; the file is then read-only.
++exp_put() {
++  local name="$1" f
++  [[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || sc_fail "bad metric file name: ${name}"
++  f="${SC_RUN_DIR}/metrics/${name}"
++  (
++    set -o noclobber
++    cat > "${f}"
++  ) || sc_fail "raw results are never overwritten: ${name} exists or cannot be written"
++  chmod a-w "${f}"
++}
++
++# exp_new_log NAME: create an empty append-only sample file, once.
++exp_new_log() {
++  local f="${SC_RUN_DIR}/metrics/$1"
++  [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || sc_fail "bad metric file name: $1"
++  (
++    set -o noclobber
++    : > "${f}"
++  ) || sc_fail "raw results are never overwritten: $1 exists"
++}
++
++# exp_log_line NAME JSON: append one JSON line to a file made by exp_new_log.
++exp_log_line() {
++  printf '%s\n' "$2" >> "${SC_RUN_DIR}/metrics/$1"
++}
++
++# exp_context EXTRA_JSON_OBJECT: context.json, the run settings the Phase 15 rules ask for (commit, dataset
++# snapshot by checksum, configuration, limits, Region, start time). Run IDs are added by the runner through
++# EXTRA_JSON_OBJECT or by the files it records.
++exp_context() {
++  local extra="${1:-}"
++  [[ -n "${extra}" ]] || extra='{}'
++  jq -n --arg id "${SC_EXPERIMENT_ID}" --arg commit "${SC_COMMIT}" --arg region "${SC_REGION}" \
++    --arg started "$(sc_utc_now)" --arg cap "${SC_DURATION_CAP_SECONDS}" --arg conc "${SC_MAX_CONCURRENCY}" \
++    --arg ecs "${SC_ECS_MAX_TASKS}" --arg emin "${SC_EMR_MIN_UNITS}" --arg emax "${SC_EMR_MAX_UNITS}" \
++    --arg dsha "$(sc_sha256 "${exp_repo_root}/datasets/dataset-manifest.yaml")" --argjson extra "${extra}" \
++    '{schema: "experiment-context@1", experimentId: $id, commit: $commit, region: $region, startedUtc: $started,
++      datasetManifest: "datasets/dataset-manifest.yaml", datasetManifestSha256: $dsha,
++      limits: {durationCapSeconds: ($cap | tonumber), maxConcurrency: ($conc | tonumber),
++               ecsMaxTasks: ($ecs | tonumber), emrMinUnits: ($emin | tonumber), emrMaxUnits: ($emax | tonumber)}} + $extra' \
++    | exp_put context.json
++}
++
++# exp_aws_once ARGS...: one read call with a timeout and no retry (samplers must not stall).
++exp_aws_once() {
++  AWS_MAX_ATTEMPTS=1 timeout 40 aws --cli-read-timeout 30 --cli-connect-timeout 10 "$@"
++}
++
++# exp_sampler_start FILE INTERVAL_SECONDS FUNCTION [ARGS...]: every INTERVAL seconds, until the duration cap, run
++# FUNCTION (a shell function that prints one JSON value) and append {utc, value} or {utc, error} to FILE.
++# The loop is bounded by the cap and stopped by exp_sampler_stop (also on exit).
++exp_sampler_start() {
++  local file="$1" interval="$2" end
++  shift 2
++  end="$(exp_deadline_epoch 30)"
++  exp_new_log "${file}"
++  (
++    while [[ "$(date +%s)" -lt "${end}" ]]; do
++      out="$("$@" 2> /dev/null)" || out=""
++      if [[ -n "${out}" ]] && jq -e . > /dev/null 2>&1 <<< "${out}"; then
++        jq -cn --arg t "$(sc_utc_now)" --argjson v "${out}" '{utc: $t, value: $v}' >> "${SC_RUN_DIR}/metrics/${file}"
++      else
++        jq -cn --arg t "$(sc_utc_now)" '{utc: $t, error: "sample call failed or returned no JSON"}' >> "${SC_RUN_DIR}/metrics/${file}"
++      fi
++      sleep "${interval}"
++    done
++  ) &
++  exp_sampler_pids+=("$!")
++}
++
++exp_sampler_stop() {
++  local p
++  for p in "${exp_sampler_pids[@]:-}"; do
++    [[ -z "${p}" ]] || kill "${p}" 2> /dev/null || true
++  done
++  exp_sampler_pids=()
++}
++
++# exp_cw_q ID NAMESPACE METRIC STAT PERIOD DIMENSIONS_JSON: one get-metric-data query object.
++exp_cw_q() {
++  jq -cn --arg id "$1" --arg ns "$2" --arg m "$3" --arg s "$4" --argjson p "$5" --argjson d "$6" \
++    '{Id: $id, MetricStat: {Metric: {Namespace: $ns, MetricName: $m, Dimensions: $d}, Period: $p, Stat: $s}, ReturnData: true}'
++}
++
++# exp_cw_window FILE START_ISO END_ISO QUERY_JSON...: get-metric-data for the window into metrics/FILE.
++# A failed call is recorded as an error object: a missing metric is a result, not a reason to stop.
++exp_cw_window() {
++  local file="$1" start="$2" end="$3" queries out
++  shift 3
++  queries="$(printf '%s\n' "$@" | jq -cs '.')"
++  if out="$(sc_aws_read cloudwatch get-metric-data --start-time "${start}" --end-time "${end}" \
++    --metric-data-queries "${queries}" --scan-by TimestampAscending --output json)"; then
++    printf '%s\n' "${out}" | exp_put "${file}"
++  else
++    jq -n --arg s "${start}" --arg e "${end}" '{error: "get-metric-data failed", start: $s, end: $e}' | exp_put "${file}"
++  fi
++}
++
++# ---- ECS one-off embedding jobs (experiments C and F) ----------------------------------------------------
++
++exp_ecs_env() {
++  exp_need_var SCHOLARCHAIN_ECS_CLUSTER "${SCHOLARCHAIN_ECS_CLUSTER:-}"
++  exp_need_var SCHOLARCHAIN_WORKER_TASK_DEF "${SCHOLARCHAIN_WORKER_TASK_DEF:-}"
++  exp_need_var SCHOLARCHAIN_APP_SUBNETS "${SCHOLARCHAIN_APP_SUBNETS:-}"
++  exp_need_var SCHOLARCHAIN_WORKER_SECURITY_GROUP "${SCHOLARCHAIN_WORKER_SECURITY_GROUP:-}"
++  exp_need_var SCHOLARCHAIN_WORKER_LOG_GROUP "${SCHOLARCHAIN_WORKER_LOG_GROUP:-}"
++  [[ "${SCHOLARCHAIN_ECS_CLUSTER}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_ECS_CLUSTER has unexpected characters"
++  [[ "${SCHOLARCHAIN_WORKER_TASK_DEF}" =~ ^[A-Za-z0-9_:-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_TASK_DEF has unexpected characters"
++  # The worker-service task definition (decision H1) runs sh -c with a hold and no application; a command
++  # override meant for the embedding job would be passed to that shell. Jobs use the worker definition only.
++  [[ "${SCHOLARCHAIN_WORKER_TASK_DEF}" != *worker-service* ]] || sc_refuse "SCHOLARCHAIN_WORKER_TASK_DEF is the worker-service definition: the embedding job uses the worker task definition"
++  [[ "${SCHOLARCHAIN_APP_SUBNETS}" =~ ^subnet-[a-z0-9]+(,subnet-[a-z0-9]+)*$ ]] || sc_refuse "SCHOLARCHAIN_APP_SUBNETS must be comma-separated subnet IDs"
++  [[ "${SCHOLARCHAIN_WORKER_SECURITY_GROUP}" =~ ^sg-[a-z0-9]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_SECURITY_GROUP must be one security group ID"
++  [[ "${SCHOLARCHAIN_WORKER_LOG_GROUP}" =~ ^[A-Za-z0-9_./#-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_LOG_GROUP has unexpected characters"
++  exp_worker_container="${SCHOLARCHAIN_WORKER_CONTAINER:-worker}"
++  [[ "${exp_worker_container}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_CONTAINER has unexpected characters"
++}
++
++# exp_ecs_run_job UNITS_URI LABEL: starts one embedding job (an AWS write) and prints its task ARN.
++# One attempt only. The launch is recorded in task-launch.jsonl (created by the caller with exp_new_log).
++exp_ecs_run_job() {
++  local uri="$1" label="$2" overrides netcfg out arn nfail
++  [[ "${uri}" =~ ^s3://[a-z0-9.-]+/[A-Za-z0-9._/=:-]+$ ]] || sc_refuse "the units location must be an s3:// URI"
++  overrides="$(jq -cn --arg c "${exp_worker_container}" --arg u "${uri}" \
++    '{containerOverrides: [{name: $c, command: ["run", "--units", $u, "--progress"]}]}')"
++  netcfg="awsvpcConfiguration={subnets=[${SCHOLARCHAIN_APP_SUBNETS}],securityGroups=[${SCHOLARCHAIN_WORKER_SECURITY_GROUP}],assignPublicIp=DISABLED}"
++  out="$(sc_aws_write ecs run-task --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --task-definition "${SCHOLARCHAIN_WORKER_TASK_DEF}" \
++    --launch-type FARGATE --count 1 --started-by "${SC_EXPERIMENT_ID}" --network-configuration "${netcfg}" \
++    --overrides "${overrides}" --output json)" || {
++    exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" '{label: $l, utc: $t, launched: false, error: "run-task call failed"}')"
++    return 1
++  }
++  nfail="$(jq '.failures | length' <<< "${out}")"
++  arn="$(jq -r '.tasks[0].taskArn // empty' <<< "${out}")"
++  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${arn}" --arg u "${uri}" --argjson f "${nfail}" \
++    '{label: $l, utc: $t, launched: ($a != ""), taskArn: $a, unitsUri: $u, failures: $f}')"
++  [[ -n "${arn}" && "${nfail}" -eq 0 ]] || return 1
++  printf '%s\n' "${arn}"
++}
++
++# exp_ecs_describe ARN...: a compact JSON description of the tasks (no response is printed).
++exp_ecs_describe() {
++  exp_aws_once ecs describe-tasks --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --tasks "$@" --output json \
++    --query '{tasks: tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}, failures: failures}'
++}
++
++# exp_ecs_wait_stopped INTERVAL DEADLINE_EPOCH ARN...: sample into task-samples.jsonl until every task is
++# STOPPED. Returns 0 when all stopped, 124 at the deadline. Bounded; no unbounded polling.
++exp_ecs_wait_stopped() {
++  local interval="$1" deadline="$2" out running
++  shift 2
++  while :; do
++    if out="$(exp_ecs_describe "$@" 2> /dev/null)" && [[ -n "${out}" ]]; then
++      exp_log_line task-samples.jsonl "$(jq -c --arg t "$(sc_utc_now)" '{utc: $t, value: .}' <<< "${out}")"
++      running="$(jq '[.tasks[] | select(.lastStatus != "STOPPED")] | length' <<< "${out}")"
++      [[ "${running}" -gt 0 ]] || return 0
++    else
++      exp_log_line task-samples.jsonl "$(jq -cn --arg t "$(sc_utc_now)" '{utc: $t, error: "describe-tasks failed"}')"
++    fi
++    [[ "$(date +%s)" -lt "${deadline}" ]] || return 124
++    sleep "${interval}"
++  done
++}
++
++# exp_ecs_logs LABEL ARN: the task's log events as one JSON object on stdout (messages and timestamps only).
++# The stream is found by the task ID at the end of the stream name; at most 10000 events are read, and the
++# object says when that cap was hit.
++exp_ecs_logs() {
++  local label="$1" arn="$2" task_id stream events
++  task_id="${arn##*/}"
++  stream="$(sc_aws_read logs describe-log-streams --log-group-name "${SCHOLARCHAIN_WORKER_LOG_GROUP}" --order-by LastEventTime --descending \
++    --max-items 100 --query "logStreams[?ends_with(logStreamName, '/${task_id}')].logStreamName | [0]" --output text 2> /dev/null || true)"
++  if [[ -z "${stream}" || "${stream}" == "None" ]]; then
++    jq -cn --arg l "${label}" --arg t "${task_id}" '{label: $l, taskId: $t, stream: null, events: [], note: "no log stream found"}'
++    return 0
++  fi
++  events="$(sc_aws_read logs get-log-events --log-group-name "${SCHOLARCHAIN_WORKER_LOG_GROUP}" --log-stream-name "${stream}" \
++    --start-from-head --limit 10000 --query 'events[].{timestamp: timestamp, message: message}' --output json 2> /dev/null || echo '[]')"
++  jq -cn --arg l "${label}" --arg t "${task_id}" --argjson e "${events}" \
++    '{label: $l, taskId: $t, events: $e, eventCap: 10000, capReached: (($e | length) >= 10000)}'
++}
++
++exp_queue_note() {
++  cat << 'EOF' | exp_put queue-metrics-note.txt
++Queue metrics (SQS depth, desired and running task counts of a queue-scaled service, dead-letter count)
++are NOT part of this run. The code has no SQS consumer: the real embedding job is a run-task job, not a
++service that drains a queue. The queue-scaled worker-service exists (decision H1) and its scaling policy is
++tested by experiment C (experiments/runners/queue-scaling.sh), which is a separate run. A poison message or
++a dead-letter count cannot be shown, because nothing reads the queue.
++EOF
++}
+diff --git a/experiments/runners/queue-scaling.sh b/experiments/runners/queue-scaling.sh
+new file mode 100644
+index 0000000..6f4bb0d
+--- /dev/null
++++ b/experiments/runners/queue-scaling.sh
+@@ -0,0 +1,333 @@
++#!/usr/bin/env bash
++# queue-scaling.sh: the runner of experiment C, the scaling-policy test of decision H1. HUMAN USE ONLY,
++# through scripts/run-experiment.sh (which sets the SC_* variables, the run folder and the duration cap).
++# The runner refuses under CLAUDECODE.
++#
++# What it tests: the restored queue-scaled `worker-service` ECS service (desired 0, min 0, max 2, SQS backlog
++# target tracking on the embedding-work queue's ApproximateNumberOfMessagesVisible). Its tasks hold for
++# 30 minutes and never call Voyage (infra/terraform/README.md, "Embedding workers"). No module consumes the
++# queue, so this is a scaling-policy test only: seed, scale out, purge, scale in.
++# MEASURED: queue depth (visible, in flight, delayed) and the service's desired, running and pending task
++#   counts over time, sampled together with one timestamp per sample. NOT MEASURED: drain time, because
++#   nothing drains the queue.
++#
++# Usage (as the manifest's runner array):
++#   experiments/runners/queue-scaling.sh --messages N --sample-seconds S --scale-out-wait-seconds A
++#       --hold-seconds H --scale-in-wait-seconds B
++#
++# Steps (every AWS write is made by this runner, so only the human runs it, through run-experiment.sh):
++#   1. context.json, then read-only checks: the queue is empty (the runner never purges messages it did not
++#      send), the service has desired 0 and running 0, and the scalable target has min 0 and a max that does
++#      not exceed the manifest's ecsMaxTasks.
++#   2. Start the sampler (queue-and-service-samples.jsonl, every S seconds, until the end). Baseline samples.
++#   3. SEED (AWS write: sqs send-message-batch): N messages, each a harmless test marker. Nothing reads them.
++#   4. Observe scale-out until running reaches the target-tracking maximum or A seconds pass; then hold H
++#      seconds at that level.
++#   5. PURGE (AWS write: sqs purge-queue, once). It empties only the experiment's own messages, because step 1
++#      refused a non-empty queue.
++#   6. Observe scale-in until desired and running are 0, or B seconds pass. Target tracking scales in only
++#      after its low alarm has seen enough low data points, and an idle queue stops reporting metrics, which
++#      can leave it without scale-in (infra README): that outcome is recorded, not hidden.
++#   7. If the service is still above 0 at the end, set the desired count to 0 (AWS write:
++#      ecs update-service --desired-count 0) and observe until the tasks stop. This reset also runs on exit,
++#      and the purge runs on exit if it had not happened (a killed or failed run leaves nothing behind that
++#      costs money). Both are recorded in events.jsonl.
++#   8. Collect read-only: CloudWatch (SQS and ECS metrics), the scaling activities, the scaling configuration
++#      and the target-tracking alarm states.
++#
++# Raw files under $SC_RUN_DIR/metrics (each created once, or only appended to): context.json,
++#   events.jsonl (the UTC time of every step and AWS write), queue-and-service-samples.jsonl,
++#   scaling-config.json, scaling-activities.json, scaling-alarms.json, cloudwatch-window.json.
++#
++# Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET,
++#   SCHOLARCHAIN_ECS_CLUSTER, SCHOLARCHAIN_WORKER_SERVICE (the service name of worker-service),
++#   SCHOLARCHAIN_EMBED_QUEUE_URL (the embedding-work queue URL; never printed or recorded, only its name).
++# Exit codes: 0 scale-out reached the maximum, the seeded messages were purged and the service came back to 0
++#   (by the policy or by the reset); 1 anything else (everything is recorded); 2 refused; 3 bad usage.
++# Rollback: nothing is deleted except the experiment's own test messages. The final reset sets the desired
++#   count to 0 (Terraform ignores desired_count). A task still running after a failure of this runner is
++#   stopped by the human with: aws ecs update-service --desired-count 0.
++
++set -euo pipefail
++
++# shellcheck source=experiments/runners/lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++messages=30
++sample_seconds=30
++out_wait=1200
++hold_seconds=180
++in_wait=2400
++while [[ $# -gt 0 ]]; do
++  [[ $# -ge 2 ]] || sc_usage_error "$1 needs a value"
++  case "$1" in
++    --messages) messages="$2" ;;
++    --sample-seconds) sample_seconds="$2" ;;
++    --scale-out-wait-seconds) out_wait="$2" ;;
++    --hold-seconds) hold_seconds="$2" ;;
++    --scale-in-wait-seconds) in_wait="$2" ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++  shift 2
++done
++[[ "${messages}" =~ ^[0-9]+$ && "${messages}" -ge 1 && "${messages}" -le 100 ]] || sc_usage_error "--messages must be 1 to 100"
++[[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 10 ]] || sc_usage_error "--sample-seconds must be an integer of at least 10"
++for v in "${out_wait}" "${hold_seconds}" "${in_wait}"; do
++  [[ "${v}" =~ ^[0-9]+$ && "${v}" -ge 30 ]] || sc_usage_error "the wait and hold seconds must be integers of at least 30"
++done
++
++exp_init
++sc_need_tool aws
++[[ "${SC_ECS_MAX_TASKS}" -ge 1 ]] || sc_refuse "the manifest allows no ECS task"
++exp_need_var SCHOLARCHAIN_ECS_CLUSTER "${SCHOLARCHAIN_ECS_CLUSTER:-}"
++exp_need_var SCHOLARCHAIN_WORKER_SERVICE "${SCHOLARCHAIN_WORKER_SERVICE:-}"
++exp_need_var SCHOLARCHAIN_EMBED_QUEUE_URL "${SCHOLARCHAIN_EMBED_QUEUE_URL:-}"
++cluster="${SCHOLARCHAIN_ECS_CLUSTER}"
++service="${SCHOLARCHAIN_WORKER_SERVICE}"
++queue_url="${SCHOLARCHAIN_EMBED_QUEUE_URL}"
++[[ "${cluster}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_ECS_CLUSTER has unexpected characters"
++[[ "${service}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_SERVICE has unexpected characters"
++[[ "${queue_url}" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]+/[A-Za-z0-9_-]+$ ]] \
++  || sc_refuse "SCHOLARCHAIN_EMBED_QUEUE_URL must be a standard SQS queue URL (a FIFO queue is refused)"
++queue_name="${queue_url##*/}"
++resource_id="service/${cluster}/${service}"
++max_tasks="${SC_ECS_MAX_TASKS}"
++samples_file="queue-and-service-samples.jsonl"
++
++# The deadline for the observation loops leaves room for the reset and the collection.
++deadline="$(exp_deadline_epoch 300)"
++seeded=0
++purged=0
++reset_done=0
++
++event() {
++  exp_log_line events.jsonl "$(jq -cn --arg t "$(sc_utc_now)" --arg e "$1" --arg d "${2:-}" '{utc: $t, event: $e, detail: $d}')"
++}
++
++# One sample: the queue depth and the service counts, with one timestamp added by the sampler.
++sample_scaling() {
++  local q s
++  q="$(exp_aws_once sqs get-queue-attributes --queue-url "${queue_url}" --output json \
++    --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible ApproximateNumberOfMessagesDelayed \
++    --query 'Attributes' 2> /dev/null)" || q=""
++  s="$(exp_aws_once ecs describe-services --cluster "${cluster}" --services "${service}" --output json \
++    --query 'services[0].{desired: desiredCount, running: runningCount, pending: pendingCount, status: status}' 2> /dev/null)" || s=""
++  jq -cn --argjson q "${q:-null}" --argjson s "${s:-null}" '
++    {queue: (if $q == null then null else
++       {visible: ($q.ApproximateNumberOfMessages | tonumber), inFlight: ($q.ApproximateNumberOfMessagesNotVisible | tonumber),
++        delayed: ($q.ApproximateNumberOfMessagesDelayed | tonumber)} end),
++     service: $s}'
++}
++
++# last_field FIELD: the latest sample's service.FIELD, or "x" when unknown.
++last_field() {
++  tail -n 1 "${SC_RUN_DIR}/metrics/${samples_file}" 2> /dev/null | jq -r --arg f "$1" '.value.service[$f] // "x"' 2> /dev/null || echo x
++}
++
++# nap SECONDS: a bounded sleep in short pieces, so a TERM from the duration cap reaches the exit trap quickly.
++nap() {
++  local end
++  end=$(($(date +%s) + $1))
++  [[ "${end}" -le "${deadline}" ]] || end="${deadline}"
++  while [[ "$(date +%s)" -lt "${end}" ]]; do
++    sleep 5
++  done
++}
++
++# wait_until DESCRIPTION CONDITION_FUNCTION SECONDS: bounded; returns 0 when the condition holds, 1 at the limit.
++wait_until() {
++  local end now
++  now="$(date +%s)"
++  end=$((now + $3))
++  [[ "${end}" -le "${deadline}" ]] || end="${deadline}"
++  while [[ "$(date +%s)" -lt "${end}" ]]; do
++    if "$2"; then
++      return 0
++    fi
++    sleep 5
++  done
++  return 1
++}
++at_max() {
++  local r
++  r="$(last_field running)"
++  [[ "${r}" =~ ^[0-9]+$ && "${r}" -ge "${max_tasks}" ]]
++}
++at_zero() {
++  local r d
++  r="$(last_field running)"
++  d="$(last_field desired)"
++  [[ "${r}" == "0" && "${d}" == "0" ]]
++}
++
++purge_queue() {
++  [[ "${purged}" -eq 0 ]] || return 0
++  purged=1
++  event "purge" "sqs purge-queue on ${queue_name} (AWS write, one attempt)"
++  if sc_aws_write sqs purge-queue --queue-url "${queue_url}" > /dev/null; then
++    event "purge-ok" ""
++  else
++    event "purge-failed" "the human purges the queue: aws sqs purge-queue"
++    return 1
++  fi
++}
++
++reset_desired() {
++  [[ "${reset_done}" -eq 0 ]] || return 0
++  reset_done=1
++  local d
++  d="$(exp_aws_once ecs describe-services --cluster "${cluster}" --services "${service}" --query 'services[0].desiredCount' --output text 2> /dev/null || echo unknown)"
++  if [[ "${d}" == "0" ]]; then
++    event "reset-not-needed" "desired count is already 0"
++    return 0
++  fi
++  event "reset-desired-zero" "desired count was ${d}; ecs update-service --desired-count 0 (AWS write, one attempt)"
++  if sc_aws_write ecs update-service --cluster "${cluster}" --service "${service}" --desired-count 0 --output json --query 'service.desiredCount' > /dev/null; then
++    event "reset-ok" ""
++  else
++    event "reset-failed" "the human sets the count to 0: aws ecs update-service --desired-count 0"
++    return 1
++  fi
++}
++
++# On every exit: purge the experiment's own messages if that has not happened, set the count to 0 if needed,
++# then stop the sampler. Failures here are recorded and never hidden.
++safety_cleanup() {
++  trap - EXIT
++  # Before the seed the runner changed nothing, so it touches nothing (a refusal must not reset a service
++  # or purge a queue that someone else uses).
++  if [[ "${seeded}" -eq 1 ]]; then
++    purge_queue || true
++    reset_desired || true
++  fi
++  exp_sampler_stop
++}
++trap safety_cleanup EXIT
++trap 'exit 143' TERM INT
++
++sc_step "1/8 context" "run settings and read-only checks"
++exp_context "$(jq -cn --arg q "${queue_name}" --arg s "${service}" --arg c "${cluster}" --argjson m "${messages}" \
++  --argjson o "${out_wait}" --argjson h "${hold_seconds}" --argjson i "${in_wait}" --argjson sm "${sample_seconds}" \
++  '{experiment: "queue-scaling", queueName: $q, workerService: $s, ecsCluster: $c, seedMessages: $m,
++    scaleOutWaitSeconds: $o, holdAtMaxSeconds: $h, scaleInWaitSeconds: $i, sampleSeconds: $sm,
++    notMeasured: "drain time: no module consumes the queue"}')"
++exp_new_log events.jsonl
++exp_new_log "${samples_file}"
++event "start" "queue ${queue_name}, service ${service}"
++
++target="$(sc_aws_read application-autoscaling describe-scalable-targets --service-namespace ecs --resource-ids "${resource_id}" \
++  --scalable-dimension ecs:service:DesiredCount --output json --query 'ScalableTargets[0].{min: MinCapacity, max: MaxCapacity}')" \
++  || sc_fail "could not read the scalable target"
++printf '%s\n' "${target}" | exp_put scaling-config.json
++t_min="$(jq -r '.min // "x"' <<< "${target}")"
++t_max="$(jq -r '.max // "x"' <<< "${target}")"
++[[ "${t_min}" == "0" ]] || sc_refuse "the scalable target's minimum is ${t_min}, expected 0"
++[[ "${t_max}" =~ ^[0-9]+$ && "${t_max}" -ge 1 && "${t_max}" -le "${SC_ECS_MAX_TASKS}" ]] \
++  || sc_refuse "the scalable target's maximum (${t_max}) is missing or above the manifest's ecsMaxTasks (${SC_ECS_MAX_TASKS})"
++max_tasks="${t_max}"
++first="$(sample_scaling)"
++[[ "$(jq -r '.service.desired // "x"' <<< "${first}")" == "0" && "$(jq -r '.service.running // "x"' <<< "${first}")" == "0" ]] \
++  || sc_refuse "the service must start with desired 0 and running 0"
++[[ "$(jq -r '(.queue.visible // -1) + (.queue.inFlight // -1) + (.queue.delayed // -1)' <<< "${first}")" == "0" ]] \
++  || sc_refuse "the queue is not empty or could not be read: the runner never purges messages it did not send"
++
++sc_step "2/8 sampler" "queue depth and task counts every ${sample_seconds}s"
++exp_sampler_start "${samples_file}" "${sample_seconds}" sample_scaling
++nap $((sample_seconds * 2 + 5))
++event "baseline-done" "two or more samples before the seed"
++
++sc_step "3/8 seed" "${messages} test markers (AWS write: send-message-batch)"
++seeded=1
++event "seed-start" "${messages} messages"
++sent=0
++failed=0
++while [[ "${sent}" -lt "${messages}" ]]; do
++  batch=$((messages - sent))
++  [[ "${batch}" -le 10 ]] || batch=10
++  entries="$(jq -cn --arg id "${SC_EXPERIMENT_ID}" --argjson from "${sent}" --argjson n "${batch}" \
++    '[range($n) | {Id: (. | tostring), MessageBody: ({marker: "scholarchain-exp-c-scaling-test", experiment: $id, seq: ($from + .), note: "harmless test marker, no consumer reads it"} | tojson)}]')"
++  if out="$(sc_aws_write sqs send-message-batch --queue-url "${queue_url}" --entries "${entries}" --output json)"; then
++    f="$(jq '.Failed // [] | length' <<< "${out}")"
++    failed=$((failed + f))
++    sent=$((sent + batch - f))
++    [[ "${f}" -eq 0 ]] || break
++  else
++    failed=$((failed + batch))
++    break
++  fi
++done
++event "seed-end" "sent ${sent}, failed ${failed}"
++[[ "${failed}" -eq 0 ]] || sc_fail "the seed did not complete (${sent} sent, ${failed} failed): recorded; the exit trap purges and resets"
++
++sc_step "4/8 scale-out" "until running reaches ${max_tasks} or ${out_wait}s"
++out_rc=0
++wait_until scale-out at_max "${out_wait}" || out_rc=$?
++if [[ "${out_rc}" -eq 0 ]]; then
++  event "scale-out-reached" "running reached ${max_tasks}; holding ${hold_seconds}s"
++  nap "${hold_seconds}"
++else
++  event "scale-out-not-reached" "running did not reach ${max_tasks} within ${out_wait}s or the deadline"
++fi
++
++sc_step "5/8 purge" "the experiment's own messages (AWS write, once)"
++purge_rc=0
++purge_queue || purge_rc=$?
++
++sc_step "6/8 scale-in" "until desired and running are 0, or ${in_wait}s"
++in_rc=0
++if [[ "${purge_rc}" -eq 0 ]]; then
++  wait_until scale-in at_zero "${in_wait}" || in_rc=$?
++else
++  in_rc=1
++fi
++if [[ "${in_rc}" -eq 0 ]]; then
++  event "scale-in-by-policy" "desired and running are 0 without the reset"
++else
++  event "scale-in-not-observed" "desired and running did not reach 0 within ${in_wait}s or the deadline (a result)"
++fi
++
++sc_step "7/8 reset" "set the desired count to 0 if the policy did not"
++deadline="$(exp_deadline_epoch 60)" # the observation deadline is over; the reset confirmation may use the margin
++reset_rc=0
++reset_desired || reset_rc=$?
++if [[ "${in_rc}" -ne 0 ]]; then
++  wait_until reset at_zero 240 || event "reset-not-confirmed" "running did not reach 0 within 240s"
++fi
++event "end" ""
++exp_sampler_stop
++
++sc_step "8/8 collect" "CloudWatch, scaling activities and alarms (read-only)"
++window_start="$(jq -r '.startedUtc' "${SC_RUN_DIR}/metrics/context.json")"
++window_end="$(sc_utc_now)"
++qdim="$(jq -cn --arg q "${queue_name}" '[{Name: "QueueName", Value: $q}]')"
++sdim="$(jq -cn --arg c "${cluster}" --arg s "${service}" '[{Name: "ClusterName", Value: $c}, {Name: "ServiceName", Value: $s}]')"
++exp_cw_window cloudwatch-window.json "${window_start}" "${window_end}" \
++  "$(exp_cw_q m1 AWS/SQS ApproximateNumberOfMessagesVisible Maximum 60 "${qdim}")" \
++  "$(exp_cw_q m2 AWS/SQS ApproximateNumberOfMessagesNotVisible Maximum 60 "${qdim}")" \
++  "$(exp_cw_q m3 AWS/SQS NumberOfMessagesSent Sum 60 "${qdim}")" \
++  "$(exp_cw_q m4 AWS/ECS CPUUtilization Average 60 "${sdim}")" \
++  "$(exp_cw_q m5 ECS/ContainerInsights RunningTaskCount Maximum 60 "${sdim}")"
++if act="$(sc_aws_read application-autoscaling describe-scaling-activities --service-namespace ecs --resource-id "${resource_id}" \
++  --scalable-dimension ecs:service:DesiredCount --output json --query 'ScalingActivities[].{start: StartTime, end: EndTime, status: StatusCode, cause: Cause, description: Description}')"; then
++  printf '%s\n' "${act}" | exp_put scaling-activities.json
++else
++  echo '{"error":"describe-scaling-activities failed"}' | exp_put scaling-activities.json
++fi
++if alarms="$(sc_aws_read cloudwatch describe-alarms --alarm-name-prefix "TargetTracking-${resource_id}" --output json \
++  --query 'MetricAlarms[].{name: AlarmName, state: StateValue, reason: StateReason, updated: StateUpdatedTimestamp, metric: MetricName, period: Period, evaluationPeriods: EvaluationPeriods, threshold: Threshold}')"; then
++  printf '%s\n' "${alarms}" | exp_put scaling-alarms.json
++else
++  echo '{"error":"describe-alarms failed"}' | exp_put scaling-alarms.json
++fi
++
++over="$(jq -s --argjson m "${max_tasks}" '[.[] | select((.value.service.running // 0) > $m)] | length' "${SC_RUN_DIR}/metrics/${samples_file}" 2> /dev/null || echo 1)"
++problems=""
++[[ "${out_rc}" -eq 0 ]] || problems="${problems} scale-out-not-reached"
++[[ "${purge_rc}" -eq 0 ]] || problems="${problems} purge-failed"
++[[ "${in_rc}" -eq 0 ]] || problems="${problems} scale-in-not-by-policy"
++[[ "${reset_rc}" -eq 0 ]] || problems="${problems} reset-failed"
++[[ "${over}" -eq 0 ]] || problems="${problems} running-above-max"
++if [[ -n "${problems}" ]]; then
++  sc_fail "experiment C recorded:${problems} (all recorded in events.jsonl and the samples; raw results stay)"
++fi
++sc_pass "experiment ${SC_EXPERIMENT_ID}: scaled out to ${max_tasks}, purged, scaled in by the policy"
+diff --git a/experiments/scripts/set-approved-commit.sh b/experiments/scripts/set-approved-commit.sh
+new file mode 100644
+index 0000000..9cf71b7
+--- /dev/null
++++ b/experiments/scripts/set-approved-commit.sh
+@@ -0,0 +1,58 @@
++#!/usr/bin/env bash
++# set-approved-commit.sh: replace the approvedCommit placeholder in every experiment manifest with a real
++# commit. HUMAN USE, after committing the phase. Local only: no AWS call.
++#
++# Usage:
++#   experiments/scripts/set-approved-commit.sh COMMIT_SHA
++#
++# The committed manifests carry the placeholder (forty zeros) because a manifest cannot name the commit
++# that contains it. The human commits the phase, runs this with that commit's SHA, and commits the
++# result. run-experiment.sh then accepts the manifests (the approved commit is an ancestor of HEAD).
++# It refuses a SHA that is not a commit, not HEAD or an ancestor of HEAD, or a manifest whose
++# approvedCommit is not the placeholder (an approved manifest is never rewritten).
++# Exit codes: 0 done; 1 a step failed; 2 refused; 3 bad usage.
++# Rollback: git checkout -- experiments/manifests
++
++set -euo pipefail
++
++placeholder="0000000000000000000000000000000000000000"
++root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
++
++[[ $# -eq 1 ]] || {
++  echo "RESULT: FAIL usage: set-approved-commit.sh COMMIT_SHA" >&2
++  exit 3
++}
++sha="$1"
++[[ "${sha}" =~ ^[0-9a-f]{7,40}$ ]] || {
++  echo "RESULT: FAIL usage: the argument must be a hex commit SHA (7 to 40 characters)" >&2
++  exit 3
++}
++[[ -z "${CLAUDECODE:-}" ]] || {
++  echo "RESULT: REFUSED this rewrites approved manifests: the human runs it in a plain shell" >&2
++  exit 2
++}
++git -C "${root}" cat-file -e "${sha}^{commit}" 2> /dev/null || {
++  echo "RESULT: REFUSED ${sha} is not a commit in this repository" >&2
++  exit 2
++}
++git -C "${root}" merge-base --is-ancestor "${sha}" HEAD || {
++  echo "RESULT: REFUSED ${sha} is not HEAD or an ancestor of HEAD" >&2
++  exit 2
++}
++shopt -s nullglob
++files=("${root}"/experiments/manifests/*.json)
++[[ ${#files[@]} -gt 0 ]] || {
++  echo "RESULT: FAIL no manifests found" >&2
++  exit 1
++}
++for f in "${files[@]}"; do
++  grep -q "\"approvedCommit\": \"${placeholder}\"" "${f}" || {
++    echo "RESULT: REFUSED $(basename "${f}") does not carry the placeholder: nothing was changed" >&2
++    exit 2
++  }
++done
++for f in "${files[@]}"; do
++  sed -i "s/\"approvedCommit\": \"${placeholder}\"/\"approvedCommit\": \"${sha}\"/" "${f}"
++  echo "set approvedCommit in $(basename "${f}")"
++done
++echo "RESULT: PASS ${#files[@]} manifests updated; review with git diff, then commit"
+diff --git a/experiments/scripts/validate_manifests.py b/experiments/scripts/validate_manifests.py
+new file mode 100644
+index 0000000..96a2f82
+--- /dev/null
++++ b/experiments/scripts/validate_manifests.py
+@@ -0,0 +1,212 @@
++#!/usr/bin/env python3
++"""Validate every experiments/manifests/*.json against experiments/manifest.schema.json.
++
++Run from the repository root (scripts/check.sh gate 4):
++    python3 -B -I experiments/scripts/validate_manifests.py [--require-approved] [--manifests-dir DIR]
++
++Standard library only. It implements the JSON Schema keywords the schema uses: type, const, enum,
++pattern, minLength, minimum, maximum, minItems, uniqueItems, items, required, properties,
++additionalProperties (false or a schema). An unknown keyword that is not an annotation is an error,
++so the schema cannot silently use something this file ignores.
++
++On top of the schema it checks what run-experiment.sh checks, plus project rules:
++  - estimate <= hard ceiling; emrMinUnits <= emrMaxUnits;
++  - runner[0] is a .sh under experiments/ or load-tests/, with no "..", and exists in the tree;
++  - id equals the file name; ids and outputPrefixes are unique;
++  - the hard ceilings of all manifests sum to at most the schema's x-totalHardCeilingUsd.
++approvedCommit: the placeholder (forty zeros) is accepted with a NOTE, because the human fills in
++the commit after committing the phase. --require-approved rejects the placeholder (use it before a
++real run).
++
++Exit 0: every manifest is valid. Exit 1: a manifest or the schema is invalid. Exit 2: bad usage.
++"""
++import json
++import re
++import sys
++from pathlib import Path
++
++ANNOTATIONS = {
++    "$schema", "$id", "title", "description", "default", "examples",
++}
++KNOWN = {
++    "type", "const", "enum", "pattern", "minLength", "minimum", "maximum", "minItems",
++    "uniqueItems", "items", "required", "properties", "additionalProperties",
++}
++
++
++def type_ok(value, name):
++    if name == "string":
++        return isinstance(value, str)
++    if name == "boolean":
++        return isinstance(value, bool)
++    if name == "integer":
++        return isinstance(value, int) and not isinstance(value, bool)
++    if name == "number":
++        return isinstance(value, (int, float)) and not isinstance(value, bool)
++    if name == "array":
++        return isinstance(value, list)
++    if name == "object":
++        return isinstance(value, dict)
++    raise ValueError("unsupported type in schema: " + name)
++
++
++def check(value, schema, path, errors):
++    for key in schema:
++        if key in ANNOTATIONS or key.startswith("x-") or key in KNOWN:
++            continue
++        raise ValueError("schema keyword not implemented by this validator: " + key)
++    if "type" in schema and not type_ok(value, schema["type"]):
++        errors.append("%s: expected %s, got %s" % (path, schema["type"], type(value).__name__))
++        return
++    if "const" in schema and value != schema["const"]:
++        errors.append("%s: must be %r" % (path, schema["const"]))
++    if "enum" in schema and value not in schema["enum"]:
++        errors.append("%s: must be one of %r" % (path, schema["enum"]))
++    if isinstance(value, str):
++        if "pattern" in schema and re.search(schema["pattern"], value) is None:
++            errors.append("%s: does not match %s" % (path, schema["pattern"]))
++        if "minLength" in schema and len(value) < schema["minLength"]:
++            errors.append("%s: shorter than %d" % (path, schema["minLength"]))
++    if isinstance(value, (int, float)) and not isinstance(value, bool):
++        if "minimum" in schema and value < schema["minimum"]:
++            errors.append("%s: below %s" % (path, schema["minimum"]))
++        if "maximum" in schema and value > schema["maximum"]:
++            errors.append("%s: above %s" % (path, schema["maximum"]))
++    if isinstance(value, list):
++        if "minItems" in schema and len(value) < schema["minItems"]:
++            errors.append("%s: fewer than %d items" % (path, schema["minItems"]))
++        if schema.get("uniqueItems") and len(set(json.dumps(v, sort_keys=True) for v in value)) != len(value):
++            errors.append("%s: items are not unique" % path)
++        if "items" in schema:
++            for i, item in enumerate(value):
++                check(item, schema["items"], "%s[%d]" % (path, i), errors)
++    if isinstance(value, dict):
++        for name in schema.get("required", []):
++            if name not in value:
++                errors.append("%s: missing required key %s" % (path, name))
++        props = schema.get("properties", {})
++        for name, sub in value.items():
++            if name in props:
++                check(sub, props[name], "%s.%s" % (path, name), errors)
++            else:
++                extra = schema.get("additionalProperties", True)
++                if extra is False:
++                    errors.append("%s: unknown key %s" % (path, name))
++                elif isinstance(extra, dict):
++                    check(sub, extra, "%s.%s" % (path, name), errors)
++
++
++def rules(manifest, name, root, placeholder, require_approved, errors, notes):
++    if manifest.get("id") != name:
++        errors.append("id %r must equal the file name %r" % (manifest.get("id"), name))
++    cost = manifest.get("cost", {})
++    if isinstance(cost.get("estimateUsd"), (int, float)) and isinstance(cost.get("hardCeilingUsd"), (int, float)):
++        if cost["estimateUsd"] > cost["hardCeilingUsd"]:
++            errors.append("cost.estimateUsd exceeds cost.hardCeilingUsd")
++    limits = manifest.get("limits", {})
++    if isinstance(limits.get("emrMinUnits"), int) and isinstance(limits.get("emrMaxUnits"), int):
++        if limits["emrMinUnits"] > limits["emrMaxUnits"]:
++            errors.append("limits.emrMinUnits exceeds limits.emrMaxUnits")
++    prefix = manifest.get("outputPrefix", "")
++    if ".." in prefix or prefix.startswith("/"):
++        errors.append("outputPrefix must be relative and contain no ..")
++    runner = manifest.get("runner")
++    if isinstance(runner, list) and runner and isinstance(runner[0], str):
++        first = runner[0]
++        if not (first.startswith("experiments/") or first.startswith("load-tests/")) or not first.endswith(".sh"):
++            errors.append("runner[0] must be a .sh file under experiments/ or load-tests/")
++        elif ".." in first:
++            errors.append("runner[0] must not contain ..")
++        elif not (root / first).is_file():
++            errors.append("runner[0] does not exist: " + first)
++        if not all(isinstance(a, str) for a in runner):
++            errors.append("runner must hold only strings")
++    approved = manifest.get("approvedCommit")
++    if approved == placeholder:
++        if require_approved:
++            errors.append("approvedCommit is still the placeholder (run experiments/scripts/set-approved-commit.sh)")
++        else:
++            notes.append("approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it")
++    snapshot = manifest.get("datasetSnapshot")
++    if isinstance(snapshot, dict) and isinstance(snapshot.get("manifest"), str):
++        if not (root / snapshot["manifest"]).is_file():
++            errors.append("datasetSnapshot.manifest does not exist: " + snapshot["manifest"])
++
++
++def main(argv):
++    require_approved = False
++    manifests_dir = None
++    args = list(argv)
++    while args:
++        a = args.pop(0)
++        if a == "--require-approved":
++            require_approved = True
++        elif a == "--manifests-dir" and args:
++            manifests_dir = Path(args.pop(0))
++        else:
++            print("usage: validate_manifests.py [--require-approved] [--manifests-dir DIR]", file=sys.stderr)
++            return 2
++    root = Path(__file__).resolve().parents[2]
++    schema_path = root / "experiments" / "manifest.schema.json"
++    mdir = manifests_dir if manifests_dir is not None else root / "experiments" / "manifests"
++    try:
++        schema = json.loads(schema_path.read_text(encoding="utf-8"))
++    except (OSError, ValueError) as e:
++        print("FAIL: cannot read the schema %s: %s" % (schema_path, e), file=sys.stderr)
++        return 1
++    placeholder = schema.get("x-approvedCommitPlaceholder", "0" * 40)
++    total_cap = schema.get("x-totalHardCeilingUsd")
++    files = sorted(mdir.glob("*.json"))
++    if not files:
++        print("FAIL: no manifests in %s" % mdir, file=sys.stderr)
++        return 1
++    failed = 0
++    total = 0.0
++    ids, prefixes = {}, {}
++    for f in files:
++        errors, notes = [], []
++        try:
++            manifest = json.loads(f.read_text(encoding="utf-8"))
++        except (OSError, ValueError) as e:
++            errors.append("not valid JSON: %s" % e)
++            manifest = None
++        if isinstance(manifest, dict):
++            try:
++                check(manifest, schema, "$", errors)
++            except ValueError as e:
++                print("FAIL: " + str(e), file=sys.stderr)
++                return 1
++            rules(manifest, f.stem, root, placeholder, require_approved, errors, notes)
++            ceiling = manifest.get("cost", {}).get("hardCeilingUsd")
++            if isinstance(ceiling, (int, float)):
++                total += ceiling
++            for table, key in ((ids, "id"), (prefixes, "outputPrefix")):
++                v = manifest.get(key)
++                if v in table:
++                    errors.append("%s %r is also used by %s" % (key, v, table[v]))
++                else:
++                    table[v] = f.name
++        elif manifest is not None:
++            errors.append("the manifest must be a JSON object")
++        if errors:
++            failed += 1
++            print("FAIL %s" % f.name)
++            for e in errors:
++                print("  - " + e)
++        else:
++            print("ok   %s" % f.name)
++            for n in notes:
++                print("  note: " + n)
++    if isinstance(total_cap, (int, float)) and total > total_cap + 1e-9:
++        failed += 1
++        print("FAIL the hard ceilings sum to %.2f USD, above the total ceiling %.2f USD" % (total, total_cap))
++    print("sum of hard ceilings: %.2f USD (total ceiling %s USD)" % (total, total_cap))
++    if failed:
++        print("RESULT: FAIL %d problem(s)" % failed, file=sys.stderr)
++        return 1
++    print("RESULT: PASS %d manifest(s) valid" % len(files))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/load-tests/load-client.sh b/load-tests/load-client.sh
+new file mode 100644
+index 0000000..ac14eeb
+--- /dev/null
++++ b/load-tests/load-client.sh
+@@ -0,0 +1,264 @@
++#!/usr/bin/env bash
++# load-client.sh: a bounded closed-loop load client for POST /v1/query (experiments D and E). curl and the
++# shell only. It records, per request, the start time, latency and HTTP status in raw files, and nothing else
++# about the response except the answer status and the claim count. It never prints a response body or a
++# credential.
++#
++# Usage:
++#   load-tests/load-client.sh (--local http://127.0.0.1:PORT | --aws https://<api-id>.execute-api.<region>.amazonaws.com)
++#       --concurrency N --duration SECONDS --max-requests M --out-dir DIR
++#       [--questions-file FILE] [--retrieval-mode fused|graph|vector] [--request-mode sync|async]
++#       [--constraints-json JSON] [--request-timeout SECONDS]
++#
++#   --local   127.0.0.1 only (any other host is refused). No credentials. Allowed inside an agent session.
++#   --aws     SigV4-signed like scripts/smoke-test.sh --aws: credentials come from `aws configure
++#             export-credentials` for the active AWS_PROFILE and reach curl only through `-K -` on standard
++#             input (a printf pipe), never on a command line, in output or in a file. Refused inside an agent
++#             session (CLAUDECODE): a signed run is the human's, normally through scripts/run-experiment.sh.
++#
++# Bounds (all enforced): concurrency 1 to 100 and at most SC_MAX_CONCURRENCY when that is set; duration 1 to 900
++# seconds; max requests N to 5000 (at least one per client); request timeout 1 to 120 seconds (default 90). No
++# new request starts after the duration, so the run lasts at most duration plus the request timeout. Each
++# client sends its share of the max requests, one at a time.
++#
++# Questions: one per line in the questions file (blank lines and lines starting with # are skipped; default
++# load-tests/questions-default.txt). Request i of client w uses question (i * concurrency + w) mod count, so
++# every question is used evenly. Every request has its own Idempotency-Key, so none is replayed.
++#
++# Output: DIR must not exist; it is created and never overwritten. In it:
++#   requests-w<k>.tsv   one file per client, header line first, then one line per request:
++#                       start_epoch_s  start_utc  worker  seq  question_index  retrieval_mode  http_status
++#                       curl_exit  time_total_s  time_connect_s  time_starttransfer_s  answer_status  claims
++#                       (http_status 000 means curl failed; curl_exit is its exit code, 28 is a timeout)
++#   run-meta.json       settings, start and end times, number of requests recorded (no URL, no credential).
++# Derived tables: load-tests/summarize-load.sh DIR (reproducible from the raw files; it writes nothing).
++# Exit codes: 0 finished (individual request failures are recorded, not hidden, and do not fail the run);
++#   1 the client could not run; 2 refused; 3 bad usage.
++# Rollback: none; it writes only DIR.
++
++set -euo pipefail
++
++die() {
++  printf 'RESULT: FAIL %s\n' "$1" >&2
++  exit "${2:-1}"
++}
++refuse() {
++  printf 'RESULT: REFUSED %s\n' "$1" >&2
++  exit 2
++}
++usage_error() {
++  printf 'RESULT: FAIL usage: %s\n' "$1" >&2
++  exit 3
++}
++
++root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++mode=""
++base_url=""
++concurrency=""
++duration=""
++max_requests=""
++out_dir=""
++questions_file="${root}/load-tests/questions-default.txt"
++retrieval=""
++request_mode="sync"
++constraints="null"
++request_timeout=90
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --local | --aws)
++      [[ $# -ge 2 ]] || usage_error "$1 needs a URL"
++      [[ -z "${mode}" ]] || usage_error "give exactly one of --local and --aws"
++      mode="${1#--}"
++      base_url="$2"
++      shift 2
++      ;;
++    --concurrency)
++      [[ $# -ge 2 ]] || usage_error "--concurrency needs a value"
++      concurrency="$2"
++      shift 2
++      ;;
++    --duration)
++      [[ $# -ge 2 ]] || usage_error "--duration needs a value"
++      duration="$2"
++      shift 2
++      ;;
++    --max-requests)
++      [[ $# -ge 2 ]] || usage_error "--max-requests needs a value"
++      max_requests="$2"
++      shift 2
++      ;;
++    --out-dir)
++      [[ $# -ge 2 ]] || usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    --questions-file)
++      [[ $# -ge 2 ]] || usage_error "--questions-file needs a value"
++      questions_file="$2"
++      shift 2
++      ;;
++    --retrieval-mode)
++      [[ $# -ge 2 ]] || usage_error "--retrieval-mode needs a value"
++      retrieval="$2"
++      shift 2
++      ;;
++    --request-mode)
++      [[ $# -ge 2 ]] || usage_error "--request-mode needs a value"
++      request_mode="$2"
++      shift 2
++      ;;
++    --constraints-json)
++      [[ $# -ge 2 ]] || usage_error "--constraints-json needs a value"
++      constraints="$2"
++      shift 2
++      ;;
++    --request-timeout)
++      [[ $# -ge 2 ]] || usage_error "--request-timeout needs a value"
++      request_timeout="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
++      exit 0
++      ;;
++    *) usage_error "unknown argument: $1" ;;
++  esac
++done
++
++command -v curl > /dev/null 2>&1 || refuse "required tool not found: curl"
++command -v jq > /dev/null 2>&1 || refuse "required tool not found: jq"
++[[ -n "${mode}" ]] || usage_error "one of --local URL and --aws URL is required"
++[[ "${concurrency}" =~ ^[0-9]+$ && "${concurrency}" -ge 1 && "${concurrency}" -le 100 ]] || usage_error "--concurrency must be 1 to 100"
++[[ "${duration}" =~ ^[0-9]+$ && "${duration}" -ge 1 && "${duration}" -le 900 ]] || usage_error "--duration must be 1 to 900 seconds"
++[[ "${max_requests}" =~ ^[0-9]+$ && "${max_requests}" -ge 1 && "${max_requests}" -le 5000 ]] || usage_error "--max-requests must be 1 to 5000"
++[[ "${max_requests}" -ge "${concurrency}" ]] || usage_error "--max-requests must be at least --concurrency (one request per client)"
++[[ "${request_timeout}" =~ ^[0-9]+$ && "${request_timeout}" -ge 1 && "${request_timeout}" -le 120 ]] || usage_error "--request-timeout must be 1 to 120 seconds"
++[[ -n "${out_dir}" ]] || usage_error "--out-dir is required"
++case "${request_mode}" in sync | async) ;; *) usage_error "--request-mode must be sync or async" ;; esac
++case "${retrieval}" in "" | fused | graph | vector) ;; *) usage_error "--retrieval-mode must be fused, graph or vector" ;; esac
++jq . > /dev/null 2>&1 <<< "${constraints}" || usage_error "--constraints-json is not valid JSON"
++if [[ -n "${SC_MAX_CONCURRENCY:-}" ]]; then
++  [[ "${SC_MAX_CONCURRENCY}" =~ ^[0-9]+$ ]] || refuse "SC_MAX_CONCURRENCY is not an integer"
++  [[ "${concurrency}" -le "${SC_MAX_CONCURRENCY}" ]] || refuse "--concurrency ${concurrency} exceeds the manifest's maxConcurrency ${SC_MAX_CONCURRENCY}"
++fi
++[[ -f "${questions_file}" ]] || refuse "questions file not found: ${questions_file}"
++mapfile -t questions < <(grep -v -E '^[[:space:]]*(#|$)' "${questions_file}" | cut -c1-500)
++[[ "${#questions[@]}" -gt 0 ]] || refuse "the questions file holds no question"
++nq="${#questions[@]}"
++
++sigv4_region=""
++case "${mode}" in
++  local)
++    re_local='^http://127\.0\.0\.1:[0-9]{1,5}$'
++    [[ "${base_url}" =~ ${re_local} ]] || refuse "--local accepts only http://127.0.0.1:PORT"
++    ;;
++  aws)
++    [[ -z "${CLAUDECODE:-}" ]] || refuse "--aws sends signed requests to AWS: run it in a plain shell, not inside an agent session"
++    re_aws='^https://[a-z0-9]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com$'
++    [[ "${base_url}" =~ ${re_aws} ]] || refuse "--aws accepts only https://<api-id>.execute-api.<region>.amazonaws.com"
++    sigv4_region="${BASH_REMATCH[1]}"
++    command -v aws > /dev/null 2>&1 || refuse "required tool not found: aws"
++    [[ -n "${AWS_PROFILE:-}" ]] || refuse "AWS_PROFILE is not set: --aws needs a profile with execute-api:Invoke on this API"
++    ;;
++esac
++
++[[ ! -e "${out_dir}" ]] || refuse "the output folder already exists: raw results are never overwritten"
++[[ -d "$(dirname "${out_dir}")" ]] || refuse "the parent of the output folder does not exist"
++mkdir "${out_dir}" || die "cannot create the output folder"
++
++work="$(mktemp -d)"
++pids=()
++cleanup() {
++  local p
++  for p in "${pids[@]:-}"; do
++    [[ -z "${p}" ]] || kill "${p}" 2> /dev/null || true
++  done
++  rm -rf "${work}"
++}
++trap cleanup EXIT
++
++# Credentials for --aws: curl config lines held only in this shell's memory (never exported), handed to curl
++# on standard input (`-K -`) through a pipe from printf, a builtin, so no process lists them.
++creds_conf=""
++if [[ "${mode}" == "aws" ]]; then
++  creds_json="$(timeout 30 aws --cli-read-timeout 20 --cli-connect-timeout 10 configure export-credentials --format process 2> /dev/null)" \
++    || refuse "could not export credentials for the active profile"
++  creds_conf="$(jq -r '"user = \"\(.AccessKeyId):\(.SecretAccessKey)\"", (if (.SessionToken // "") != "" then "header = \"x-amz-security-token: \(.SessionToken)\"" else empty end)' <<< "${creds_json}")" \
++    || refuse "the exported credentials were not in the expected form"
++  unset creds_json
++  [[ -n "${creds_conf}" ]] || refuse "no credentials were exported"
++fi
++
++run_tag="$(date -u +%Y%m%dT%H%M%S)-$$"
++start_epoch="$(date +%s)"
++start_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++end_epoch=$((start_epoch + duration))
++header=$'start_epoch_s\tstart_utc\tworker\tseq\tquestion_index\tretrieval_mode\thttp_status\tcurl_exit\ttime_total_s\ttime_connect_s\ttime_starttransfer_s\tanswer_status\tclaims'
++
++# worker ID QUOTA: one client. Sends QUOTA requests one after another, or fewer when the duration ends.
++worker() {
++  local id="$1" quota="$2" k=0 qi body resp out req_start req_utc idem fields curl_rc extra
++  local tsv="${out_dir}/requests-w${id}.tsv"
++  body="${work}/body-w${id}"
++  resp="${work}/resp-w${id}"
++  (
++    set -o noclobber
++    printf '%s\n' "${header}" > "${tsv}"
++  )
++  while [[ "${k}" -lt "${quota}" && "$(date +%s)" -lt "${end_epoch}" ]]; do
++    qi=$(((k * concurrency + id) % nq))
++    jq -n --arg q "${questions[${qi}]}" --arg m "${request_mode}" --arg r "${retrieval}" --argjson c "${constraints}" \
++      '{question: $q, mode: $m} + (if $r != "" then {retrievalMode: $r} else {} end) + (if $c != null then {constraints: $c} else {} end)' > "${body}"
++    idem="load-${run_tag}-w${id}-${k}"
++    local args=(-s --max-time "${request_timeout}" --connect-timeout 10 -X POST -H 'Content-Type: application/json'
++      -H "Idempotency-Key: ${idem}" --data-binary "@${body}" -o "${resp}"
++      -w '%{http_code}\t%{time_total}\t%{time_connect}\t%{time_starttransfer}')
++    req_start="$(date +%s.%N)"
++    req_utc="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
++    curl_rc=0
++    if [[ "${mode}" == "aws" ]]; then
++      fields="$(printf '%s\n' "${creds_conf}" | curl "${args[@]}" --aws-sigv4 "aws:amz:${sigv4_region}:execute-api" -K - "${base_url}/v1/query" 2> /dev/null)" || curl_rc=$?
++    else
++      fields="$(curl "${args[@]}" "${base_url}/v1/query" 2> /dev/null)" || curl_rc=$?
++    fi
++    [[ -n "${fields}" ]] || fields=$'000\t0\t0\t0'
++    extra=$'\t0'
++    if [[ -s "${resp}" ]]; then
++      extra="$(jq -r '[(.answer.answerStatus // .state // ""), ((.answer.claims // []) | length)] | @tsv' "${resp}" 2> /dev/null)" || extra=$'\t0'
++      [[ -n "${extra}" ]] || extra=$'\t0'
++    fi
++    rm -f "${resp}"
++    out="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "${req_start}" "${req_utc}" "${id}" "${k}" "${qi}" "${retrieval:-default}" "${fields%%$'\t'*}" "${curl_rc}" "${fields#*$'\t'}")"
++    printf '%s\t%s\n' "${out}" "${extra}" >> "${tsv}"
++    k=$((k + 1))
++  done
++}
++
++base=$((max_requests / concurrency))
++rem=$((max_requests % concurrency))
++for ((w = 0; w < concurrency; w++)); do
++  quota="${base}"
++  [[ "${w}" -ge "${rem}" ]] || quota=$((base + 1))
++  worker "${w}" "${quota}" &
++  pids+=("$!")
++done
++for p in "${pids[@]}"; do
++  wait "${p}" || true
++done
++pids=()
++
++end_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++recorded="$(cat "${out_dir}"/requests-w*.tsv | grep -c -v '^start_epoch_s' || true)"
++(
++  set -o noclobber
++  jq -n --arg mode "${mode}" --argjson c "${concurrency}" --argjson d "${duration}" --argjson m "${max_requests}" \
++    --argjson t "${request_timeout}" --arg rm "${request_mode}" --arg r "${retrieval:-default}" --arg qf "$(basename "${questions_file}")" \
++    --argjson nq "${nq}" --arg s "${start_utc}" --arg e "${end_utc}" --argjson n "${recorded}" --arg reg "${sigv4_region}" \
++    --arg cm "${SC_COMMIT:-}" --arg exp "${SC_EXPERIMENT_ID:-}" \
++    '{schema: "load-run-meta@1", experimentId: $exp, commit: $cm, mode: $mode, sigv4Region: $reg, concurrency: $c, durationSeconds: $d,
++      maxRequests: $m, requestTimeoutSeconds: $t, requestMode: $rm, retrievalMode: $r, questionsFile: $qf, questionCount: $nq,
++      startedUtc: $s, endedUtc: $e, requestsRecorded: $n}' > "${out_dir}/run-meta.json"
++)
++chmod a-w "${out_dir}"/requests-w*.tsv "${out_dir}/run-meta.json"
++echo "LOAD-CLIENT finished: ${recorded} request(s) recorded, concurrency ${concurrency}, mode ${mode}"
+diff --git a/load-tests/query-load.sh b/load-tests/query-load.sh
+new file mode 100644
+index 0000000..a0b7920
+--- /dev/null
++++ b/load-tests/query-load.sh
+@@ -0,0 +1,157 @@
++#!/usr/bin/env bash
++# query-load.sh: the runner of experiment D (query load at several concurrency levels). HUMAN USE ONLY, through
++# scripts/run-experiment.sh. The load is the experiment's own: signed POST /v1/query requests through API
++# Gateway, one level after another, each bounded in time and in requests, never above the manifest's
++# maxConcurrency. It changes no infrastructure and writes nothing in AWS except the load itself (which the
++# service records in its own audit tables, as for any query).
++#
++# Usage (as the manifest's runner array):
++#   load-tests/query-load.sh --levels 1,10,50,100 --stage-seconds 120 --max-requests 20,60,200,300 [--request-timeout 90]
++#
++# Raw files under $SC_RUN_DIR/metrics (each created once):
++#   context.json                 commit, Region, limits, dataset manifest sha256, the levels.
++#   load-c<N>/                   one folder per level: requests-w*.tsv (start time, latency, status per request)
++#                                and run-meta.json, from load-tests/load-client.sh --aws.
++#   ecs-service-samples.jsonl    ecs describe-services (desired, running, pending) every 15 s: the task count.
++#   cloudwatch-window.json       CloudWatch for the whole window: ECS CPU and memory, API Gateway count, latency
++#                                percentiles and 4xx/5xx, DynamoDB throttle events and consumed capacity, Neptune CPU.
++# Application-side LLM, vector and graph latency are in the rag-audit records, exported for the window by
++# scripts/archive-evidence.sh --export-dynamodb (the window start and end are in context.json and run-record.json).
++# Derived tables: load-tests/summarize-load.sh <run folder>/metrics/load-c*.
++#
++# Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET, SCHOLARCHAIN_API_URL
++#   (https://<api-id>.execute-api.<region>.amazonaws.com), SCHOLARCHAIN_API_ID, SCHOLARCHAIN_ECS_CLUSTER,
++#   SCHOLARCHAIN_ECS_API_SERVICE, SCHOLARCHAIN_NEPTUNE_CLUSTER_ID, SCHOLARCHAIN_DYNAMODB_TABLES (space-separated).
++# Exit codes: 0 every level ran; 1 a level failed to run (request errors are results, not failures); 2 refused;
++#   3 bad usage.
++# Rollback: none. A level in progress at the duration cap is killed by run-experiment.sh; raw files stay.
++
++set -euo pipefail
++
++# shellcheck source=experiments/runners/lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/../experiments/runners/lib.sh"
++
++levels_arg=""
++stage_seconds=""
++max_arg=""
++request_timeout=90
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --levels)
++      [[ $# -ge 2 ]] || sc_usage_error "--levels needs a value"
++      levels_arg="$2"
++      shift 2
++      ;;
++    --stage-seconds)
++      [[ $# -ge 2 ]] || sc_usage_error "--stage-seconds needs a value"
++      stage_seconds="$2"
++      shift 2
++      ;;
++    --max-requests)
++      [[ $# -ge 2 ]] || sc_usage_error "--max-requests needs a value"
++      max_arg="$2"
++      shift 2
++      ;;
++    --request-timeout)
++      [[ $# -ge 2 ]] || sc_usage_error "--request-timeout needs a value"
++      request_timeout="$2"
++      shift 2
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ "${levels_arg}" =~ ^[0-9]+(,[0-9]+)*$ ]] || sc_usage_error "--levels must be comma-separated integers"
++[[ "${max_arg}" =~ ^[0-9]+(,[0-9]+)*$ ]] || sc_usage_error "--max-requests must be comma-separated integers"
++[[ "${stage_seconds}" =~ ^[0-9]+$ ]] || sc_usage_error "--stage-seconds must be an integer"
++[[ "${request_timeout}" =~ ^[0-9]+$ ]] || sc_usage_error "--request-timeout must be an integer"
++IFS=',' read -r -a levels <<< "${levels_arg}"
++IFS=',' read -r -a maxreqs <<< "${max_arg}"
++[[ "${#levels[@]}" -eq "${#maxreqs[@]}" ]] || sc_usage_error "--levels and --max-requests must have the same number of entries"
++
++exp_init
++sc_need_tool aws curl
++for l in "${levels[@]}"; do
++  [[ "${l}" -le "${SC_MAX_CONCURRENCY}" ]] || sc_refuse "level ${l} exceeds the manifest's maxConcurrency ${SC_MAX_CONCURRENCY}"
++done
++need=$(((${#levels[@]}) * (stage_seconds + request_timeout + 30) + 300))
++[[ "${need}" -le "${SC_DURATION_CAP_SECONDS}" ]] || sc_refuse "the levels need about ${need}s but the duration cap is ${SC_DURATION_CAP_SECONDS}s"
++api_url="${SCHOLARCHAIN_API_URL:-}"
++exp_need_var SCHOLARCHAIN_API_URL "${api_url}"
++exp_need_var SCHOLARCHAIN_API_ID "${SCHOLARCHAIN_API_ID:-}"
++exp_need_var SCHOLARCHAIN_ECS_CLUSTER "${SCHOLARCHAIN_ECS_CLUSTER:-}"
++exp_need_var SCHOLARCHAIN_ECS_API_SERVICE "${SCHOLARCHAIN_ECS_API_SERVICE:-}"
++exp_need_var SCHOLARCHAIN_NEPTUNE_CLUSTER_ID "${SCHOLARCHAIN_NEPTUNE_CLUSTER_ID:-}"
++exp_need_var SCHOLARCHAIN_DYNAMODB_TABLES "${SCHOLARCHAIN_DYNAMODB_TABLES:-}"
++for v in "${SCHOLARCHAIN_API_ID}" "${SCHOLARCHAIN_ECS_CLUSTER}" "${SCHOLARCHAIN_ECS_API_SERVICE}" "${SCHOLARCHAIN_NEPTUNE_CLUSTER_ID}"; do
++  [[ "${v}" =~ ^[A-Za-z0-9_.-]+$ ]] || sc_refuse "a name variable has unexpected characters"
++done
++read -r -a tables <<< "${SCHOLARCHAIN_DYNAMODB_TABLES}"
++for t in "${tables[@]}"; do
++  [[ "${t}" =~ ^[A-Za-z0-9_.-]+$ ]] || sc_refuse "SCHOLARCHAIN_DYNAMODB_TABLES has an unexpected name"
++done
++
++sc_step "1/4 context" "run settings"
++exp_context "$(jq -cn --arg lv "${levels_arg}" --arg mr "${max_arg}" --argjson s "${stage_seconds}" \
++  '{experiment: "query-load", levels: $lv, maxRequestsPerLevel: $mr, stageSeconds: $s, retrievalMode: "default (fused)"}')"
++
++ecs_snapshot() {
++  exp_aws_once ecs describe-services --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --services "${SCHOLARCHAIN_ECS_API_SERVICE}" --output json \
++    --query 'services[0].{desired: desiredCount, running: runningCount, pending: pendingCount, deployments: length(deployments)}'
++}
++
++sc_step "2/4 sampling" "ECS task count every 15s until the levels end"
++window_start="$(sc_utc_now)"
++exp_sampler_start ecs-service-samples.jsonl 15 ecs_snapshot
++
++sc_step "3/4 levels" "${levels_arg} concurrent clients, ${stage_seconds}s each"
++failed=0
++for i in "${!levels[@]}"; do
++  lvl="${levels[${i}]}"
++  echo "level ${lvl}: up to ${maxreqs[${i}]} requests in ${stage_seconds}s"
++  rc=0
++  bash "${exp_repo_root}/load-tests/load-client.sh" --aws "${api_url}" --concurrency "${lvl}" --duration "${stage_seconds}" \
++    --max-requests "${maxreqs[${i}]}" --request-timeout "${request_timeout}" --out-dir "${SC_RUN_DIR}/metrics/load-c${lvl}" || rc=$?
++  if [[ "${rc}" -ne 0 ]]; then
++    echo "level ${lvl}: the client exited ${rc} (recorded in the runner log; the next levels are skipped)" >&2
++    failed=1
++    break
++  fi
++  [[ "${i}" -eq $((${#levels[@]} - 1)) ]] || sleep 20
++done
++window_end="$(sc_utc_now)"
++exp_sampler_stop
++
++sc_step "4/4 collect" "CloudWatch for the window (read-only)"
++queries=()
++n=0
++add_q() { # METRIC_ID_PREFIX NAMESPACE METRIC STAT DIMENSIONS_JSON
++  n=$((n + 1))
++  queries+=("$(exp_cw_q "$1${n}" "$2" "$3" "$4" 60 "$5")")
++}
++ecs_dims="$(jq -cn --arg c "${SCHOLARCHAIN_ECS_CLUSTER}" --arg s "${SCHOLARCHAIN_ECS_API_SERVICE}" '[{Name: "ClusterName", Value: $c}, {Name: "ServiceName", Value: $s}]')"
++add_q ecscpuavg AWS/ECS CPUUtilization Average "${ecs_dims}"
++add_q ecscpumax AWS/ECS CPUUtilization Maximum "${ecs_dims}"
++add_q ecsmemavg AWS/ECS MemoryUtilization Average "${ecs_dims}"
++add_q ecsmemmax AWS/ECS MemoryUtilization Maximum "${ecs_dims}"
++api_dims="$(jq -cn --arg a "${SCHOLARCHAIN_API_ID}" '[{Name: "ApiId", Value: $a}]')"
++add_q apicount AWS/ApiGateway Count Sum "${api_dims}"
++add_q apilatp50 AWS/ApiGateway Latency p50 "${api_dims}"
++add_q apilatp95 AWS/ApiGateway Latency p95 "${api_dims}"
++add_q apilatp99 AWS/ApiGateway Latency p99 "${api_dims}"
++add_q apiintp95 AWS/ApiGateway IntegrationLatency p95 "${api_dims}"
++add_q api4xx AWS/ApiGateway 4xx Sum "${api_dims}"
++add_q api5xx AWS/ApiGateway 5xx Sum "${api_dims}"
++for t in "${tables[@]}"; do
++  tdims="$(jq -cn --arg t "${t}" '[{Name: "TableName", Value: $t}]')"
++  add_q ddbreadthrottle AWS/DynamoDB ReadThrottleEvents Sum "${tdims}"
++  add_q ddbwritethrottle AWS/DynamoDB WriteThrottleEvents Sum "${tdims}"
++  add_q ddbreadcap AWS/DynamoDB ConsumedReadCapacityUnits Sum "${tdims}"
++  add_q ddbwritecap AWS/DynamoDB ConsumedWriteCapacityUnits Sum "${tdims}"
++done
++nep_dims="$(jq -cn --arg c "${SCHOLARCHAIN_NEPTUNE_CLUSTER_ID}" '[{Name: "DBClusterIdentifier", Value: $c}]')"
++add_q neptunecpu AWS/Neptune CPUUtilization Average "${nep_dims}"
++add_q neptunequeue AWS/Neptune MainRequestQueuePendingRequests Maximum "${nep_dims}"
++exp_cw_window cloudwatch-window.json "${window_start}" "${window_end}" "${queries[@]}"
++
++[[ "${failed}" -eq 0 ]] || sc_fail "a level did not run (recorded; raw results stay)"
++sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#levels[@]} levels run"
+diff --git a/load-tests/questions-default.txt b/load-tests/questions-default.txt
+new file mode 100644
+index 0000000..bc3d6ab
+--- /dev/null
++++ b/load-tests/questions-default.txt
+@@ -0,0 +1,16 @@
++# Questions for experiments D and E, one per line. Blank lines and lines starting with # are skipped.
++# These are drafts written without access to the loaded snapshot: the human reviews them against the bounded
++# data before Phase 15 (the manifests list this as a dependency). The first one is the scripts/smoke-test.sh
++# default AWS question. Keep the file at 12 questions: experiment E's cost arithmetic assumes it.
++Who are Radu Timofte's strongest coauthors?
++Who are Radu Timofte's direct coauthors?
++Who had the most distinct coauthors in 2023?
++Who had the most distinct coauthors in 2022?
++Which researchers collaborated most often with Radu Timofte between 2020 and 2023?
++Who are the strongest coauthors of Radu Timofte in 2021?
++Which researchers act as bridges between collaboration communities in 2023?
++What collaboration communities are around Radu Timofte in 2022?
++Which researchers have the most recent collaborations with Radu Timofte?
++Which of Radu Timofte's coauthors have the most coauthors of their own?
++Who are the top five researchers by number of coauthors in 2021?
++Which collaboration between two researchers was strongest in 2023?
+diff --git a/load-tests/questions-fixture.txt b/load-tests/questions-fixture.txt
+new file mode 100644
+index 0000000..948ec9d
+--- /dev/null
++++ b/load-tests/questions-fixture.txt
+@@ -0,0 +1,3 @@
++# The recorded fixture question for the local fixture service (ServiceMain --store fixture), the same question
++# scripts/smoke-test.sh --local uses. Use it with:  --constraints-json '{"operations":["DIRECT_COAUTHORS"]}'
++Who are Alice Archer's direct coauthors?
+diff --git a/load-tests/retrieval-modes.sh b/load-tests/retrieval-modes.sh
+new file mode 100644
+index 0000000..533a5b3
+--- /dev/null
++++ b/load-tests/retrieval-modes.sh
+@@ -0,0 +1,117 @@
++#!/usr/bin/env bash
++# retrieval-modes.sh: the runner of experiment E (graph-only, vector-only and fused retrieval). HUMAN USE ONLY,
++# through scripts/run-experiment.sh. For each mode it sends the same questions, REPEATS times each, as signed
++# POST /v1/query requests with the optional body field retrievalMode set to that mode, at the manifest's
++# concurrency. It changes no infrastructure. OpenSearch is not implemented, so there is no fourth mode.
++#
++# Usage (as the manifest's runner array):
++#   load-tests/retrieval-modes.sh --modes fused,graph,vector --questions-file FILE --repeats N --concurrency C
++#                                 [--request-timeout 90]
++#
++# Raw files under $SC_RUN_DIR/metrics (each created once): context.json and one folder per mode,
++# load-<mode>/ (requests-w*.tsv with start time, latency, HTTP status, answer status and claim count per
++# request, and run-meta.json), from load-tests/load-client.sh --aws. The modes run one after another, in the order
++# given, so they do not compete for the model provider's rate limit.
++# Derived tables: load-tests/summarize-load.sh <run folder>/metrics/load-*.
++# Per-request requests = (non-blank, non-comment lines of the questions file) x REPEATS, at most 5000.
++#
++# Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET, SCHOLARCHAIN_API_URL.
++# Exit codes: 0 every mode ran; 1 a mode failed to run (request errors are results, not failures); 2 refused;
++#   3 bad usage.
++# Rollback: none.
++
++set -euo pipefail
++
++# shellcheck source=experiments/runners/lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/../experiments/runners/lib.sh"
++
++modes_arg=""
++questions_file=""
++repeats=""
++concurrency=""
++request_timeout=90
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --modes)
++      [[ $# -ge 2 ]] || sc_usage_error "--modes needs a value"
++      modes_arg="$2"
++      shift 2
++      ;;
++    --questions-file)
++      [[ $# -ge 2 ]] || sc_usage_error "--questions-file needs a value"
++      questions_file="$2"
++      shift 2
++      ;;
++    --repeats)
++      [[ $# -ge 2 ]] || sc_usage_error "--repeats needs a value"
++      repeats="$2"
++      shift 2
++      ;;
++    --concurrency)
++      [[ $# -ge 2 ]] || sc_usage_error "--concurrency needs a value"
++      concurrency="$2"
++      shift 2
++      ;;
++    --request-timeout)
++      [[ $# -ge 2 ]] || sc_usage_error "--request-timeout needs a value"
++      request_timeout="$2"
++      shift 2
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ "${modes_arg}" =~ ^(fused|graph|vector)(,(fused|graph|vector))*$ ]] || sc_usage_error "--modes must be a comma-separated list of fused, graph, vector"
++[[ "${repeats}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--repeats must be a positive integer"
++[[ "${concurrency}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--concurrency must be a positive integer"
++[[ "${request_timeout}" =~ ^[0-9]+$ ]] || sc_usage_error "--request-timeout must be an integer"
++[[ -n "${questions_file}" ]] || sc_usage_error "--questions-file is required"
++IFS=',' read -r -a modes <<< "${modes_arg}"
++
++exp_init
++sc_need_tool aws curl
++[[ "${concurrency}" -le "${SC_MAX_CONCURRENCY}" ]] || sc_refuse "--concurrency ${concurrency} exceeds the manifest's maxConcurrency ${SC_MAX_CONCURRENCY}"
++case "${questions_file}" in
++  load-tests/* | experiments/*) ;;
++  *) sc_refuse "the questions file must be a tracked file under load-tests/ or experiments/" ;;
++esac
++[[ "${questions_file}" != *..* ]] || sc_refuse "the questions file must not contain .."
++qpath="${exp_repo_root}/${questions_file}"
++[[ -f "${qpath}" ]] || sc_refuse "questions file not found: ${questions_file}"
++git -C "${exp_repo_root}" ls-files --error-unmatch -- "${questions_file}" > /dev/null 2>&1 || sc_refuse "the questions file is not tracked by Git"
++nq="$(grep -c -v -E '^[[:space:]]*(#|$)' "${qpath}" || true)"
++[[ "${nq}" -gt 0 ]] || sc_refuse "the questions file holds no question"
++per_mode=$((nq * repeats))
++[[ "${per_mode}" -le 5000 && "${per_mode}" -ge "${concurrency}" ]] || sc_refuse "${per_mode} requests per mode is outside the client's bounds"
++api_url="${SCHOLARCHAIN_API_URL:-}"
++exp_need_var SCHOLARCHAIN_API_URL "${api_url}"
++# The duration bound per mode: enough for the requests at the observed 15 to 34 s per answer, within the cap.
++mode_seconds=$(((per_mode + concurrency - 1) * (request_timeout + 1) / concurrency))
++[[ "${mode_seconds}" -le 900 ]] || mode_seconds=900
++need=$((${#modes[@]} * (mode_seconds + request_timeout + 30) + 300))
++[[ "${need}" -le "${SC_DURATION_CAP_SECONDS}" ]] || sc_refuse "the modes could need ${need}s in the worst case, above the duration cap ${SC_DURATION_CAP_SECONDS}s"
++
++sc_step "1/2 context" "run settings"
++exp_context "$(jq -cn --arg m "${modes_arg}" --arg q "${questions_file}" --argjson nq "${nq}" --argjson r "${repeats}" --argjson c "${concurrency}" \
++  '{experiment: "retrieval-modes", modes: $m, questionsFile: $q, questionCount: $nq, repeats: $r, concurrency: $c}')"
++
++sc_step "2/2 modes" "${modes_arg}: ${per_mode} requests each, concurrency ${concurrency}"
++failed=0
++for m in "${modes[@]}"; do
++  end_by=$(($(date +%s) + mode_seconds))
++  if [[ "${end_by}" -gt $((exp_started_epoch + SC_DURATION_CAP_SECONDS)) ]]; then
++    echo "mode ${m}: not started, the duration cap would pass (recorded here, not hidden)" >&2
++    failed=1
++    continue
++  fi
++  rc=0
++  bash "${exp_repo_root}/load-tests/load-client.sh" --aws "${api_url}" --concurrency "${concurrency}" --duration "${mode_seconds}" \
++    --max-requests "${per_mode}" --request-timeout "${request_timeout}" --questions-file "${qpath}" --retrieval-mode "${m}" \
++    --out-dir "${SC_RUN_DIR}/metrics/load-${m}" || rc=$?
++  if [[ "${rc}" -ne 0 ]]; then
++    echo "mode ${m}: the client exited ${rc} (recorded in the runner log)" >&2
++    failed=1
++  fi
++done
++
++[[ "${failed}" -eq 0 ]] || sc_fail "a mode did not run completely (recorded; raw results stay)"
++sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#modes[@]} modes run"
+diff --git a/load-tests/summarize-load.sh b/load-tests/summarize-load.sh
+new file mode 100644
+index 0000000..ee833ab
+--- /dev/null
++++ b/load-tests/summarize-load.sh
+@@ -0,0 +1,61 @@
++#!/usr/bin/env bash
++# summarize-load.sh: a derived table from the raw files of load-client.sh. It reads and writes nothing in the
++# raw folder: the result goes to standard output, so it is reproducible from the raw data at any time.
++#
++# Usage:
++#   load-tests/summarize-load.sh DIR [DIR...]      DIR holds requests-w*.tsv (one load-client.sh run)
++#
++# Output: one JSON object per DIR, one per line: requests, per-status counts, error count and error rate (HTTP
++# 4xx or 5xx, or curl failure status 000), throughput (requests per second over the span from the first start
++# to the last end), and latency p50, p95, p99, min and max in seconds (nearest rank, over all recorded requests
++# that got an HTTP status, and again over the 200 responses only). 202 means the sync wait timed out and a job
++# was accepted: it is counted as its own status, not as an error and not as a completed answer.
++# Exit codes: 0 done; 1 a folder has no records; 3 bad usage.
++
++set -euo pipefail
++export LC_ALL=C
++
++[[ $# -ge 1 ]] || {
++  echo "usage: summarize-load.sh DIR [DIR...]" >&2
++  exit 3
++}
++command -v jq > /dev/null 2>&1 || {
++  echo "jq is required" >&2
++  exit 1
++}
++
++# pct FILE P: nearest-rank percentile of the sorted numbers in FILE, or null.
++pct() {
++  awk -v p="$2" '{a[NR] = $1} END {if (NR == 0) {print "null"; exit} i = p / 100 * NR; k = int(i); if (k < i) k++; if (k < 1) k = 1; printf "%.4f\n", a[k]}' "$1"
++}
++
++work="$(mktemp -d)"
++trap 'rm -rf "${work}"' EXIT
++
++for dir in "$@"; do
++  files=("${dir}"/requests-w*.tsv)
++  [[ -e "${files[0]}" ]] || {
++    echo "no requests-w*.tsv in ${dir}" >&2
++    exit 1
++  }
++  tail -q -n +2 "${files[@]}" > "${work}/all.tsv"
++  n="$(wc -l < "${work}/all.tsv")"
++  [[ "${n}" -gt 0 ]] || {
++    echo "no request records in ${dir}" >&2
++    exit 1
++  }
++  statuses="$(cut -f7 "${work}/all.tsv" | sort | uniq -c | awk '{printf "%s\"%s\":%s", (NR > 1 ? "," : ""), $2, $1}')"
++  errors="$(awk -F'\t' '$7 ~ /^[45]/ || $7 == "000" {c++} END {print c + 0}' "${work}/all.tsv")"
++  throughput="$(awk -F'\t' '{s = $1 + 0; e = s + $9; if (NR == 1 || s < mn) mn = s; if (NR == 1 || e > mx) mx = e} END {span = mx - mn; if (span > 0) printf "%.4f", NR / span; else print "null"}' "${work}/all.tsv")"
++  awk -F'\t' '$7 != "000" {print $9}' "${work}/all.tsv" | sort -g > "${work}/lat-all"
++  awk -F'\t' '$7 == "200" {print $9}' "${work}/all.tsv" | sort -g > "${work}/lat-200"
++  meta="{}"
++  [[ ! -f "${dir}/run-meta.json" ]] || meta="$(jq -c '{experimentId, mode, concurrency, durationSeconds, retrievalMode, startedUtc, endedUtc}' "${dir}/run-meta.json")"
++  jq -cn --arg dir "$(basename "${dir}")" --argjson meta "${meta}" --argjson n "${n}" --argjson st "{${statuses}}" \
++    --argjson err "${errors}" --argjson thr "${throughput}" \
++    --argjson a50 "$(pct "${work}/lat-all" 50)" --argjson a95 "$(pct "${work}/lat-all" 95)" --argjson a99 "$(pct "${work}/lat-all" 99)" \
++    --argjson amin "$(pct "${work}/lat-all" 0)" --argjson amax "$(pct "${work}/lat-all" 100)" \
++    --argjson b50 "$(pct "${work}/lat-200" 50)" --argjson b95 "$(pct "${work}/lat-200" 95)" --argjson b99 "$(pct "${work}/lat-200" 99)" \
++    '{folder: $dir, run: $meta, requests: $n, statusCounts: $st, errors: $err, errorRate: ($err / $n), throughputRps: $thr,
++      latencySeconds: {allWithStatus: {p50: $a50, p95: $a95, p99: $a99, min: $amin, max: $amax}, status200Only: {p50: $b50, p95: $b95, p99: $b99}}}'
++done

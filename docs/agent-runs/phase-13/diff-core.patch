@@ -1,0 +1,244 @@
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/AuditRecords.scala b/modules/core/src/main/scala/org/scholarchain/core/AuditRecords.scala
+index 3058c43..445f9c4 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/AuditRecords.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/AuditRecords.scala
+@@ -23,7 +23,15 @@ import scala.util.control.NonFatal
+  *     older record); Some(None) is JSON null (the model stated no type); Some(Some(t)) is the type
+  *     the model wrote before the validator may have downgraded the claim;
+  *   - scoreComponents: additive in Phase 10 (S11), absent in Phase 9 records, and omitted by the
+- *     writer when None.
++ *     writer when None;
++ *   - requestId, traceId, retrievalMode: additive in Phase 13 (Phase 10 M5, experiment E), written
++ *     after scoreComponents, in that order. requestId and traceId are omitted when None.
++ *     retrievalMode is omitted when None or when it is the default `fused`, so a record of a
++ *     default query is byte for byte what it was before; a record that carries `"fused"` reads as
++ *     Some(Fused) and writes back without the key.
++ *
++ * The schema version stays `rag-audit@1`: all three fields are optional and additive, an older
++ * record reads and writes back unchanged, and an older reader ignores unknown keys.
+  */
+ 
+ /** A prompt or schema file used: name, version, file name and its sha256. */
+@@ -171,7 +179,10 @@ final case class RagAuditRecord(
+     abstention: Option[AuditAbstention],
+     responseId: String,
+     answerSha256: String,
+-    scoreComponents: Option[List[AuditPlanScores]]
++    scoreComponents: Option[List[AuditPlanScores]],
++    requestId: Option[String] = None,
++    traceId: Option[String] = None,
++    retrievalMode: Option[RetrievalMode] = None
+ )
+ 
+ object RagAuditRecord {
+@@ -243,8 +254,9 @@ object RagAuditRecord {
+   /** The JSON object, keys in this order: auditVersion, queryId, createdAt, questionSha256,
+     * questionChars, plans, resolvedResearcherIds, [nameResolution], [limitations], run, bundleId,
+     * evidence, truncation, prompts, schemas, models, calls, tokens, latencyMs, semantic,
+-    * verification, answerStatus, abstention, responseId, answerSha256, [scoreComponents]. Keys in
+-    * brackets are written only when the record has them. `droppedByType` is sorted by key.
++    * verification, answerStatus, abstention, responseId, answerSha256, [scoreComponents],
++    * [requestId], [traceId], [retrievalMode] (omitted when `fused`). Keys in brackets are written
++    * only when the record has them. `droppedByType` is sorted by key.
+     */
+   def toJson(r: RagAuditRecord): ujson.Obj = {
+     val fields = ListBuffer.empty[(String, ujson.Value)]
+@@ -353,6 +365,11 @@ object RagAuditRecord {
+     r.scoreComponents.foreach { ps =>
+       fields += "scoreComponents" -> ujson.Arr.from(ps.map(scoresJson))
+     }
++    r.requestId.foreach(x => fields += "requestId" -> str(x))
++    r.traceId.foreach(x => fields += "traceId" -> str(x))
++    r.retrievalMode.filterNot(_ == RetrievalMode.Default).foreach { m =>
++      fields += "retrievalMode" -> str(m.wire)
++    }
+     ujson.Obj.from(fields.toList)
+   }
+ 
+@@ -612,7 +629,12 @@ object RagAuditRecord {
+           responseId = str(m, p, "responseId"),
+           answerSha256 = str(m, p, "answerSha256"),
+           scoreComponents =
+-            m.get("scoreComponents").map(_ => list(m, p, "scoreComponents")(readScores))
++            m.get("scoreComponents").map(_ => list(m, p, "scoreComponents")(readScores)),
++          requestId = m.get("requestId").map(v => asStr(v, p + ".requestId")),
++          traceId = m.get("traceId").map(v => asStr(v, p + ".traceId")),
++          retrievalMode = m.get("retrievalMode").map { v =>
++            wireOf(RetrievalMode, asStr(v, p + ".retrievalMode"), p + ".retrievalMode")
++          }
+         )
+       )
+     } catch {
+@@ -657,6 +679,8 @@ object RagAuditRecord {
+           ) ++
+           p.ranked.flatMap(x => Checks.positive("scoreComponents.rank", x.rank))
+       },
++      r.requestId.toList.flatMap(x => Checks.nonEmpty("requestId", x)),
++      r.traceId.toList.flatMap(x => Checks.nonEmpty("traceId", x)),
+       Checks.nonEmpty("createdAt", r.createdAt)
+     )
+   }
+diff --git a/modules/core/src/main/scala/org/scholarchain/core/ServiceRecords.scala b/modules/core/src/main/scala/org/scholarchain/core/ServiceRecords.scala
+index a2dc4b5..faf2f4c 100644
+--- a/modules/core/src/main/scala/org/scholarchain/core/ServiceRecords.scala
++++ b/modules/core/src/main/scala/org/scholarchain/core/ServiceRecords.scala
+@@ -155,6 +155,44 @@ object QueryConstraints {
+     )
+ }
+ 
++/** Which retrievals a query uses (Phase 13, experiment E). Wire strings: `fused` (graph and
++  * semantic retrieval, the default), `graph` (graph retrieval only), `vector` (semantic retrieval
++  * only). It is the optional top-level `retrievalMode` field of the `POST /v1/query` body, beside
++  * `constraints`, not a constraint. Read it with [[RetrievalMode.fromJson]] or
++  * [[RetrievalMode.parse]].
++  */
++sealed trait RetrievalMode extends WireValue
++object RetrievalMode extends WireEnum[RetrievalMode]("RetrievalMode") {
++  case object Fused extends RetrievalMode { val wire = "fused" }
++  case object Graph extends RetrievalMode { val wire = "graph" }
++  case object Vector extends RetrievalMode { val wire = "vector" }
++
++  protected def members: List[RetrievalMode] = List(Fused, Graph, Vector)
++
++  /** The mode when the caller sends none. The audit record omits it. */
++  val Default: RetrievalMode = Fused
++
++  /** The violation text for any refused value. It never repeats the caller's text. */
++  val Violation: String = "retrievalMode must be one of: fused, graph, vector"
++
++  /** Exact, case-sensitive parse of a wire string. */
++  def parse(s: String): Either[String, RetrievalMode] =
++    fromWire(s) match {
++      case Some(m) => Right(m)
++      case None    => Left(Violation)
++    }
++
++  /** Reads the body's `retrievalMode` value: absent or `null` is [[Default]], a string goes to
++    * [[parse]], anything else is refused with [[Violation]].
++    */
++  def fromJson(v: Option[ujson.Value]): Either[String, RetrievalMode] =
++    v match {
++      case None | Some(ujson.Null) => Right(Default)
++      case Some(s: ujson.Str)      => parse(s.value)
++      case Some(_)                 => Left(Violation)
++    }
++}
++
+ /** State of an asynchronous job (Phase 10, S3). Wire strings: QUEUED, RUNNING, SUCCEEDED, FAILED.
+   */
+ sealed trait JobState extends WireValue {
+diff --git a/modules/core/src/test/scala/org/scholarchain/core/Phase13Spec.scala b/modules/core/src/test/scala/org/scholarchain/core/Phase13Spec.scala
+new file mode 100644
+index 0000000..5effea3
+--- /dev/null
++++ b/modules/core/src/test/scala/org/scholarchain/core/Phase13Spec.scala
+@@ -0,0 +1,109 @@
++package org.scholarchain.core
++
++/** Phase 13, wave 1: the retrieval mode and the optional request and trace IDs of `rag-audit@1`
++  * (Phase 10 M5).
++  */
++class Phase13Spec extends munit.FunSuite {
++
++  private def auditText(name: String): String = {
++    val in = getClass.getClassLoader.getResourceAsStream("audit/" + name + ".jsonl")
++    val line =
++      try scala.io.Source.fromInputStream(in, "UTF-8").mkString
++      finally in.close()
++    ujson.read(line.trim)("bundle_json")("S").str
++  }
++
++  private def audit(name: String): RagAuditRecord =
++    RagAuditRecord.parse(auditText(name)) match {
++      case Right(r) => r
++      case Left(es) => fail("cannot parse " + name + ": " + es)
++    }
++
++  // ----- RetrievalMode -------------------------------------------------------------------------
++
++  test("RetrievalMode: wire strings, default and parse") {
++    assertEquals(RetrievalMode.values.map(_.wire), List("fused", "graph", "vector"))
++    assertEquals(RetrievalMode.Default, RetrievalMode.Fused)
++    assertEquals(RetrievalMode.parse("fused"), Right(RetrievalMode.Fused))
++    assertEquals(RetrievalMode.parse("graph"), Right(RetrievalMode.Graph))
++    assertEquals(RetrievalMode.parse("vector"), Right(RetrievalMode.Vector))
++  }
++
++  test("RetrievalMode: any other value is refused, and the error does not echo the text") {
++    val hostile = "FUSED<script>alert(1)</script>"
++    List("", "Fused", "both", " fused", hostile).foreach { s =>
++      RetrievalMode.parse(s) match {
++        case Left(e) =>
++          assert(e.contains("retrievalMode must be one of: fused, graph, vector"), e)
++          assert(!e.contains("script"), e)
++        case Right(m) => fail("accepted " + s + " as " + m)
++      }
++    }
++  }
++
++  test("RetrievalMode.fromJson: absent or null is the default, a non-string is refused") {
++    assertEquals(RetrievalMode.fromJson(None), Right(RetrievalMode.Fused))
++    assertEquals(RetrievalMode.fromJson(Some(ujson.Null)), Right(RetrievalMode.Fused))
++    assertEquals(RetrievalMode.fromJson(Some(ujson.Str("graph"))), Right(RetrievalMode.Graph))
++    assert(RetrievalMode.fromJson(Some(ujson.Num(1))).isLeft)
++    assert(RetrievalMode.fromJson(Some(ujson.Str("nope"))).isLeft)
++  }
++
++  // ----- rag-audit@1 additive fields -----------------------------------------------------------
++
++  test("audit: a record without the new fields reads back unchanged and writes the same bytes") {
++    List("phase9-answered-old", "phase9-abstain-old", "phase9-answered-new").foreach { n =>
++      val text = auditText(n)
++      val r = audit(n)
++      assertEquals(r.requestId, None)
++      assertEquals(r.traceId, None)
++      assertEquals(r.retrievalMode, None)
++      assertEquals(RagAuditRecord.write(r), text)
++      assertEquals(RagAuditRecord.validate(r), Nil)
++    }
++  }
++
++  test("audit: requestId, traceId and retrievalMode are additive and round-trip") {
++    val base = audit("phase9-answered-old")
++    val baseText = RagAuditRecord.write(base)
++    val r = base.copy(
++      requestId = Some("req-1"),
++      traceId = Some("trace-1"),
++      retrievalMode = Some(RetrievalMode.Vector)
++    )
++    val text = RagAuditRecord.write(r)
++    assertEquals(
++      text,
++      baseText.dropRight(1) +
++        ",\"requestId\":\"req-1\",\"traceId\":\"trace-1\",\"retrievalMode\":\"vector\"}"
++    )
++    assertEquals(RagAuditRecord.parse(text), Right(r))
++    assertEquals(RagAuditRecord.validate(r), Nil)
++    assertEquals(
++      RagAuditRecord.fromJson(ujson.read(text)).map(_.auditVersion),
++      Right("rag-audit@1")
++    )
++  }
++
++  test("audit: retrievalMode is omitted when it is the default fused") {
++    val base = audit("phase9-answered-old")
++    assertEquals(
++      RagAuditRecord.write(base.copy(retrievalMode = Some(RetrievalMode.Fused))),
++      RagAuditRecord.write(base)
++    )
++    assert(!RagAuditRecord.write(base.copy(retrievalMode = None)).contains("retrievalMode"))
++    assert(
++      RagAuditRecord
++        .write(base.copy(retrievalMode = Some(RetrievalMode.Graph)))
++        .contains("\"retrievalMode\":\"graph\"")
++    )
++  }
++
++  test("audit: an unknown retrievalMode, or a non-string requestId, is a violation") {
++    val text = RagAuditRecord.write(audit("phase9-answered-old"))
++    val withBad = text.dropRight(1) + ",\"retrievalMode\":\"both\"}"
++    assert(RagAuditRecord.parse(withBad).isLeft)
++    val badId = text.dropRight(1) + ",\"requestId\":7}"
++    assert(RagAuditRecord.parse(badId).isLeft)
++  }
++}

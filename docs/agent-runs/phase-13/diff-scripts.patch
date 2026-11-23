@@ -1,0 +1,3678 @@
+diff --git a/scripts/cleanup.sh b/scripts/cleanup.sh
+index 2dbd48b..93e3306 100755
+--- a/scripts/cleanup.sh
++++ b/scripts/cleanup.sh
+@@ -17,7 +17,14 @@
+ #
+ # Default cleanup (--yes-destroy-course alone) DELETES every hourly and costly resource and the
+ # regenerable buckets (raw, curated, graph, rag, artifacts, with their contents), and KEEPS the
+-# evidence: the reports and logs buckets with all their objects, and the state bucket.
++# evidence buckets: the reports and logs buckets, and the state bucket. The kept buckets still
++# expire objects by their lifecycle rules (logs: objects after 30 days; reports: noncurrent versions
++# after 30 days), so copy the evidence you need first with scripts/archive-evidence.sh.
++#
++# Greppable markers and exit codes (decision U2): STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK,
++# RESULT: PASS|FAIL|REFUSED. Exit 0 PASS; 1 FAIL (a step failed); 2 REFUSED (no mode, wrong profile,
++# inside an agent session, an archive check or a plan check refused, nothing was changed).
++# Rollback: none. A destroy is final; the evidence buckets and the state bucket are kept.
+ #
+ # How the evidence is kept without a Terraform state command: the root configuration creates the
+ # reports and logs buckets in their own module instance, module.data_lake_evidence. Every Terraform
+@@ -57,6 +64,10 @@
+ #    refuses it if it would destroy anything in the evidence module (default mode).
+ #
+ # Greppable markers: lines starting with STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK, RESULT.
++#
++# The terminal copy of every plan and apply output, and of the bucket names, has the account number
++# masked as <account-id>. The raw plan text is kept in the 0600 files of --out-dir.
++# SCHOLARCHAIN_TF_TIMEOUT_SECONDS (default 7200) bounds each Terraform call that reaches AWS.
+ 
+ set -euo pipefail
+ 
+@@ -67,9 +78,15 @@ readonly EVIDENCE_MODULE="module.data_lake_evidence"
+ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ repo_root="$(cd "${script_dir}/.." && pwd)"
+ env_dir="${repo_root}/infra/terraform/envs/course"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++# From common.sh: sc_mask_registry hides the 12-digit account number and ECR registry hosts in every
++# terminal copy of Terraform output (decision U2); the raw text stays only in the 0600 files of out_dir.
++# SC_TF_TIMEOUT (SCHOLARCHAIN_TF_TIMEOUT_SECONDS, default 7200) bounds each Terraform call.
+ 
+ mode=""
+ delete_evidence="no"
++archive_checked="no"
+ archive_location=""
+ archive_manifest=""
+ out_dir="/tmp/scholarchain-cleanup"
+@@ -184,11 +201,13 @@ if [[ "${mode}" == "destroy" ]]; then
+   [[ "${AWS_PROFILE:-}" == "${ADMIN_PROFILE}" ]] || refuse "destroy needs AWS_PROFILE=${ADMIN_PROFILE} (the human's admin profile)"
+   if [[ "${delete_evidence}" == "yes" ]]; then
+     check_archive
++    archive_checked="yes"
+   fi
+ else
+   [[ "${AWS_PROFILE:-}" == "${READ_ONLY_PROFILE}" || "${AWS_PROFILE:-}" == "${ADMIN_PROFILE}" ]] || fail "AWS_PROFILE must be ${READ_ONLY_PROFILE} or ${ADMIN_PROFILE}"
+   if [[ "${delete_evidence}" == "yes" && -n "${archive_manifest}${archive_location}" ]]; then
+     check_archive
++    archive_checked="yes"
+   fi
+ fi
+ 
+@@ -209,11 +228,11 @@ destroy_plan_file="${out_dir}/destroy.tfplan"
+ destroy_text_file="${out_dir}/destroy-plan.txt"
+ 
+ step "2/9 init" "terraform init against the S3 backend"
+-terraform -chdir="${env_dir}" init -input=false -reconfigure \
+-  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}"
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure \
++  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2> >(sc_mask_registry >&2) | sc_mask_registry
+ 
+ step "3/9 inventory-before" "every resource in the course state"
+-terraform -chdir="${env_dir}" state list > "${before_file}"
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state list > "${before_file}"
+ cat "${before_file}"
+ printf 'INVENTORY before: %s entries, saved to %s\n' "$(wc -l < "${before_file}")" "${before_file}"
+ [[ -s "${before_file}" ]] || fail "the course state is empty: nothing to clean up"
+@@ -240,12 +259,16 @@ printf 'DELETE total: %s resources (listing saved to %s)\n' "$(wc -l < "${delete
+ printf 'KEEP total: %s resources (listing saved to %s)\n' "$(wc -l < "${keep_file}")" "${keep_file}"
+ echo "RETAINED: the state bucket (infra/terraform/bootstrap) is not part of this state and is always kept"
+ if [[ "${delete_evidence}" == "yes" ]]; then
+-  echo "DELETE evidence buckets (reports and logs) with all their objects and versions: archive checked above"
++  if [[ "${archive_checked}" == "yes" ]]; then
++    echo "DELETE evidence buckets (reports and logs) with all their objects and versions: archive checked above"
++  else
++    echo "DELETE evidence buckets (reports and logs) with all their objects and versions: NO archive check ran (list mode without --archive-location and --archive-manifest); a real run would REFUSE unless both are given and pass"
++  fi
+ else
+-  echo "KEEP evidence buckets (reports and logs) and every object in them"
++  echo "KEEP evidence buckets (reports and logs): the buckets stay, and so do their objects, except what the lifecycle rules expire (logs bucket: objects after 30 days; reports bucket: noncurrent versions after 30 days; both are module defaults). Copy the evidence you need into docs/agent-runs with scripts/archive-evidence.sh before then"
+ fi
+-echo "Bucket names (from the state outputs):"
+-terraform -chdir="${env_dir}" output -json bucket_names || echo "  (outputs not available)"
++echo "Bucket names (from the state outputs, account number masked):"
++{ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" output -json bucket_names | sc_mask_registry; } || echo "  (outputs not available)"
+ 
+ # Toggle values currently in the state, so the change plan never adds or removes hourly resources.
+ analytics_tf="false"
+@@ -286,8 +309,8 @@ plan_counts() {
+ }
+ 
+ step "5/9 change-plan" "saved plan of the changes before the destroy (full output follows)"
+-terraform -chdir="${env_dir}" plan -input=false -no-color ${lock_arg[@]+"${lock_arg[@]}"} \
+-  "${tf_vars[@]}" "${targets[@]}" -out="${change_plan_file}" | tee "${change_text_file}"
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -no-color ${lock_arg[@]+"${lock_arg[@]}"} \
++  "${tf_vars[@]}" "${targets[@]}" -out="${change_plan_file}" 2> >(sc_mask_registry >&2) | tee "${change_text_file}" | sc_mask_registry
+ counts="$(plan_counts "${change_text_file}")" || fail "could not read the plan summary of ${change_text_file}"
+ read -r n_add n_change n_destroy <<< "${counts}"
+ printf 'PRECHECK change plan: %s to add, %s to change, %s to destroy\n' "${n_add}" "${n_change}" "${n_destroy}"
+@@ -299,12 +322,12 @@ fi
+ 
+ if [[ "${mode}" == "list" ]]; then
+   step "6/9 destroy-plan" "what a destroy would remove (full output follows, nothing is applied)"
+-  terraform -chdir="${env_dir}" plan -destroy -input=false -no-color -lock=false \
+-    "${tf_vars[@]}" "${targets[@]}" | tee "${destroy_text_file}"
++  timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -destroy -input=false -no-color -lock=false \
++    "${tf_vars[@]}" "${targets[@]}" 2> >(sc_mask_registry >&2) | tee "${destroy_text_file}" | sc_mask_registry
+   if [[ "${change_ok}" == "no" ]]; then
+-    printf 'RESULT: OK list only, nothing was changed. A real run would REFUSE at the change plan (see PRECHECK above). Inventory in %s\n' "${before_file}"
++    printf 'RESULT: PASS list only, nothing was changed. A real run would REFUSE at the change plan (see PRECHECK above). Inventory in %s\n' "${before_file}"
+   else
+-    printf 'RESULT: OK list only, nothing was changed (inventory in %s, listing in %s and %s)\n' "${before_file}" "${delete_file}" "${keep_file}"
++    printf 'RESULT: PASS list only, nothing was changed (inventory in %s, listing in %s and %s)\n' "${before_file}" "${delete_file}" "${keep_file}"
+   fi
+   exit 0
+ fi
+@@ -313,14 +336,15 @@ fi
+ 
+ if [[ "${n_change}" != "0" ]]; then
+   step "6/9 apply-change-plan" "applying exactly the saved plan ${change_plan_file} (in-place updates only)"
+-  terraform -chdir="${env_dir}" apply -input=false "${change_plan_file}"
++  timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" apply -input=false -no-color "${change_plan_file}" 2>&1 \
++    | tee "${out_dir}/apply-change.log" | sc_mask_registry
+ else
+   step "6/9 apply-change-plan" "skipped: the change plan has no changes"
+ fi
+ 
+ step "7/9 destroy-plan" "saved destroy plan (full output follows)"
+-terraform -chdir="${env_dir}" plan -destroy -input=false -no-color \
+-  "${tf_vars[@]}" "${targets[@]}" -out="${destroy_plan_file}" | tee "${destroy_text_file}"
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -destroy -input=false -no-color \
++  "${tf_vars[@]}" "${targets[@]}" -out="${destroy_plan_file}" 2> >(sc_mask_registry >&2) | tee "${destroy_text_file}" | sc_mask_registry
+ if [[ "${delete_evidence}" == "no" ]] && grep -q -E '^ *# module\.data_lake_evidence\..* (will be destroyed|must be replaced|will be replaced)' "${destroy_text_file}"; then
+   refuse "the destroy plan would destroy or replace something in ${EVIDENCE_MODULE}; the evidence would not be kept. Nothing was destroyed. Read ${destroy_text_file}"
+ fi
+@@ -329,14 +353,15 @@ if grep -q -E 'must be replaced|will be replaced' "${destroy_text_file}"; then
+ fi
+ 
+ step "8/9 destroy" "applying exactly the saved destroy plan ${destroy_plan_file}"
+-terraform -chdir="${env_dir}" apply -input=false "${destroy_plan_file}"
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" apply -input=false -no-color "${destroy_plan_file}" 2>&1 \
++  | tee "${out_dir}/apply-destroy.log" | sc_mask_registry
+ 
+ step "9/9 inventory-after" "what remains in the course state"
+-terraform -chdir="${env_dir}" state list > "${after_file}" || true
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state list > "${after_file}" || true
+ cat "${after_file}"
+ printf 'INVENTORY after: %s entries, saved to %s\n' "$(wc -l < "${after_file}")" "${after_file}"
+ echo "RETAINED: the state bucket (infra/terraform/bootstrap)"
+ if [[ "${delete_evidence}" == "no" ]]; then
+-  echo "RETAINED: the reports and logs buckets with all their objects (${EVIDENCE_MODULE} stays in the course state)"
++  echo "RETAINED: the reports and logs buckets (${EVIDENCE_MODULE} stays in the course state). Their objects stay until the lifecycle rules expire them: logs after 30 days, noncurrent reports versions after 30 days"
+ fi
+-printf 'RESULT: OK cleanup finished, inventories in %s\n' "${out_dir}"
++printf 'RESULT: PASS cleanup finished, inventories in %s\n' "${out_dir}"
+diff --git a/scripts/emulator-check.sh b/scripts/emulator-check.sh
+index de22bc6..c4c2cd5 100755
+--- a/scripts/emulator-check.sh
++++ b/scripts/emulator-check.sh
+@@ -21,7 +21,11 @@
+ #   AWS_DISABLE_HOST_PREFIX_INJECTION set to true by this script
+ #   AWS_PROFILE must NOT be set to a scholarchain profile.
+ #
+-# Greppable markers: lines starting with STEP, RESULT.
++# Greppable markers: lines starting with STEP, RESULT (RESULT: PASS|FAIL|REFUSED).
++# Exit codes: 0 PASS; 1 FAIL (a step failed, or an unknown argument); 2 REFUSED (wrong endpoint,
++# profile, account or Region, missing variable, or --apply inside an agent session; nothing changed).
++# Rollback: the emulator keeps state in memory only; stopping it discards everything. No real account
++# is reachable (the account check refuses anything but 000000000000).
+ 
+ set -euo pipefail
+ 
+@@ -52,7 +56,7 @@ while [[ $# -gt 0 ]]; do
+       shift
+       ;;
+     -h | --help)
+-      sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
++      sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+       exit 0
+       ;;
+     *)
+@@ -125,4 +129,4 @@ else
+   step "6/6 apply" "skipped (pass --apply to apply to the emulator)"
+ fi
+ 
+-echo "RESULT: OK emulator check finished"
++echo "RESULT: PASS emulator check finished"
+diff --git a/scripts/plan.sh b/scripts/plan.sh
+index e856ac1..f32247a 100755
+--- a/scripts/plan.sh
++++ b/scripts/plan.sh
+@@ -4,26 +4,45 @@
+ #
+ # Usage:
+ #   scripts/plan.sh [--analytics on|off] [--runtime on|off] [--name NAME]
+-#                   [--out-dir DIR] [--require-clean]
++#                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.large|m5.xlarge]
++#
++# --require-clean: refuse when the tree has uncommitted or untracked changes (infra, scripts or anywhere). A plan that is meant to be
++#   deployed MUST be made with it: scripts/deploy.sh refuses any plan record whose tree_infra_scripts or
++#   tree_all is not "clean". Without the option plan.sh is for review only.
++# --emr-primary-type TYPE: the EMR primary node type, passed as -var master_instance_type and written to
++#   the record (emr_primary_instance_type) and to the PLAN-SUMMARY. Default m5.large (decision J1:
++#   m5.xlarge for the Phase 14 AP7 run). Only m5.large and m5.xlarge pass the Terraform validation.
+ #
+ # Required environment (names only; values are never printed):
+ #   AWS_PROFILE                 must be scholarchain-ro (read-only)
+ #   SCHOLARCHAIN_STATE_BUCKET   name of the state bucket (output of infra/terraform/bootstrap)
+ #   TF_VAR_budget_email         budget alert email (needed by the configuration; never printed)
++# Optional: SCHOLARCHAIN_TF_TIMEOUT_SECONDS bounds terraform init and plan (default 7200).
++#
++# The terminal copy of the init and plan output has the 12-digit account number masked as <account-id>
++# (and ECR registry hosts as <registry>). NAME.txt keeps the raw text, in a 0600 file.
++#
++# The image tag of the runtime task definitions is the first 12 characters of HEAD, passed as
++# -var image_tag, so the signed plan names the tag that scripts/deploy.sh pushes (deploy path (a)).
+ #
+-# Output (in --out-dir, default /tmp/scholarchain-plans):
+-#   NAME.tfplan   the plan file (the .tfplan suffix is ignored by Git)
++# Output (in --out-dir, default /tmp/scholarchain-plans; the directory is made owner-only, existing
++# files of the same name are chmod 600, and a directory owned by another user is refused):
++#   NAME.tfplan   the plan file (the .tfplan suffix is ignored by Git; it holds sensitive values)
+ #   NAME.txt      the full plan text
+-#   NAME.record   git SHA, tree state, toggles, counts and the sha256 of NAME.tfplan
++#   NAME.record   key=value record: commit, tree state, toggles, image tag, counts, sha256 of NAME.tfplan
+ #
+-# Greppable markers: lines starting with STEP, PLAN-SUMMARY, PLAN-CHECKSUM, RESULT.
++# Greppable markers: STEP, PLAN-SUMMARY, PLAN-CHECKSUM, RESULT.
++# Exit codes: 0 PASS (exit 0 or 2 of terraform plan: no changes, or changes); 1 a step failed;
++#             2 REFUSED (wrong profile, missing variable or tool, dirty tree with --require-clean,
++#             out-dir owned by another user); 3 bad usage.
++# Rollback: none needed. Nothing in AWS or in the state changes (the plan is made with -lock=false).
+ 
+ set -euo pipefail
+ 
+-readonly READ_ONLY_PROFILE="scholarchain-ro"
+-
+ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+-repo_root="$(cd "${script_dir}/.." && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
+ env_dir="${repo_root}/infra/terraform/envs/course"
+ 
+ analytics="off"
+@@ -31,36 +50,27 @@ runtime="off"
+ name=""
+ out_dir="/tmp/scholarchain-plans"
+ require_clean="no"
+-
+-step() { printf 'STEP %s: %s\n' "$1" "$2"; }
+-fail() {
+-  printf 'RESULT: FAIL %s\n' "$1" >&2
+-  exit 1
+-}
+-
+-usage() {
+-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+-}
++emr_primary_type="m5.large"
+ 
+ while [[ $# -gt 0 ]]; do
+   case "$1" in
+     --analytics)
+-      [[ $# -ge 2 ]] || fail "--analytics needs on or off"
++      [[ $# -ge 2 ]] || sc_usage_error "--analytics needs on or off"
+       analytics="$2"
+       shift 2
+       ;;
+     --runtime)
+-      [[ $# -ge 2 ]] || fail "--runtime needs on or off"
++      [[ $# -ge 2 ]] || sc_usage_error "--runtime needs on or off"
+       runtime="$2"
+       shift 2
+       ;;
+     --name)
+-      [[ $# -ge 2 ]] || fail "--name needs a value"
++      [[ $# -ge 2 ]] || sc_usage_error "--name needs a value"
+       name="$2"
+       shift 2
+       ;;
+     --out-dir)
+-      [[ $# -ge 2 ]] || fail "--out-dir needs a value"
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
+       out_dir="$2"
+       shift 2
+       ;;
+@@ -68,74 +78,92 @@ while [[ $# -gt 0 ]]; do
+       require_clean="yes"
+       shift
+       ;;
++    --emr-primary-type)
++      [[ $# -ge 2 ]] || sc_usage_error "--emr-primary-type needs m5.large or m5.xlarge"
++      emr_primary_type="$2"
++      shift 2
++      ;;
+     -h | --help)
+-      usage
++      sc_usage "${BASH_SOURCE[0]}"
+       exit 0
+       ;;
+     *)
+-      fail "unknown argument: $1"
++      sc_usage_error "unknown argument: $1"
+       ;;
+   esac
+ done
+ 
+ for toggle in "${analytics}" "${runtime}"; do
+-  [[ "${toggle}" == "on" || "${toggle}" == "off" ]] || fail "toggle values must be on or off"
++  [[ "${toggle}" == "on" || "${toggle}" == "off" ]] || sc_usage_error "toggle values must be on or off"
+ done
+ analytics_tf="false"
+ runtime_tf="false"
++[[ "${emr_primary_type}" == "m5.large" || "${emr_primary_type}" == "m5.xlarge" ]] \
++  || sc_usage_error "--emr-primary-type must be m5.large or m5.xlarge"
+ if [[ "${analytics}" == "on" ]]; then analytics_tf="true"; fi
+ if [[ "${runtime}" == "on" ]]; then runtime_tf="true"; fi
+ if [[ -z "${name}" ]]; then
+   name="course-analytics-${analytics}-runtime-${runtime}"
+ fi
+-[[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || fail "--name may contain only letters, digits, dot, underscore, hyphen"
+-
+-step "1/6 preflight" "checking profile, environment and tools"
+-[[ "${AWS_PROFILE:-}" == "${READ_ONLY_PROFILE}" ]] || fail "AWS_PROFILE must be ${READ_ONLY_PROFILE}"
+-[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || fail "SCHOLARCHAIN_STATE_BUCKET is not set"
+-[[ -n "${TF_VAR_budget_email:-}" ]] || fail "TF_VAR_budget_email is not set"
+-command -v terraform > /dev/null || fail "terraform not found"
+-command -v sha256sum > /dev/null || fail "sha256sum not found"
+-command -v git > /dev/null || fail "git not found"
+-[[ -d "${env_dir}" ]] || fail "missing ${env_dir}"
+-
+-step "2/6 source tree" "recording the commit and tree state"
++[[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || sc_usage_error "--name may contain only letters, digits, dot, underscore, hyphen"
++
++sc_step "1/6 preflight" "checking profile, environment and tools"
++[[ "${AWS_PROFILE:-}" == "${SC_RO_PROFILE}" ]] || sc_refuse "AWS_PROFILE must be ${SC_RO_PROFILE}"
++[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
++[[ -n "${TF_VAR_budget_email:-}" ]] || sc_refuse "TF_VAR_budget_email is not set"
++sc_need_tool terraform sha256sum git
++[[ -d "${env_dir}" ]] || sc_fail "missing ${env_dir}"
++
++sc_step "2/6 source tree" "recording the commit and tree state"
+ git_sha="$(git -C "${repo_root}" rev-parse HEAD)"
++image_tag="${git_sha:0:12}"
+ if [[ -n "$(git -C "${repo_root}" status --porcelain -- infra scripts)" ]]; then
+   tree_state="dirty"
+ else
+   tree_state="clean"
+ fi
+-printf 'commit=%s tree(infra,scripts)=%s\n' "${git_sha}" "${tree_state}"
+-if [[ "${require_clean}" == "yes" && "${tree_state}" != "clean" ]]; then
+-  fail "infra or scripts have uncommitted changes and --require-clean was given"
++tree_all="$(sc_tree_state "${repo_root}")"
++printf 'commit=%s image_tag=%s tree(infra,scripts)=%s tree(all)=%s\n' "${git_sha}" "${image_tag}" "${tree_state}" "${tree_all}"
++if [[ "${require_clean}" == "yes" && ( "${tree_state}" != "clean" || "${tree_all}" != "clean" ) ]]; then
++  sc_refuse "the tree has uncommitted or untracked changes (infra,scripts=${tree_state}, all=${tree_all}) and --require-clean was given: deploy.sh would refuse this plan"
+ fi
+ 
+ # A .tfplan holds sensitive values and the account ID in clear: owner-only files and directory.
+ umask 077
+-mkdir -p "${out_dir}"
++sc_make_private_dir "${out_dir}"
+ plan_file="${out_dir}/${name}.tfplan"
+ text_file="${out_dir}/${name}.txt"
+ record_file="${out_dir}/${name}.record"
++# Files left by an earlier run keep their old mode when they are overwritten: tighten them now.
++for existing in "${plan_file}" "${text_file}" "${record_file}"; do
++  if [[ -e "${existing}" ]]; then
++    [[ -O "${existing}" ]] || sc_refuse "${existing} is owned by another user"
++    chmod 600 "${existing}"
++  fi
++done
+ 
+-step "3/6 init" "terraform init against the S3 backend (read-only profile)"
+-terraform -chdir="${env_dir}" init -input=false -reconfigure \
+-  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}"
++sc_step "3/6 init" "terraform init against the S3 backend (read-only profile)"
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure \
++  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2> >(sc_mask_registry >&2) | sc_mask_registry
+ 
+-step "4/6 validate" "terraform validate"
++sc_step "4/6 validate" "terraform validate"
+ terraform -chdir="${env_dir}" validate
+ 
+-step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} (-lock=false, full output follows)"
++sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} (-lock=false, full output follows, account number masked)"
+ plan_rc=0
+-terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
++# The raw text goes to NAME.txt (0600); the terminal copy is masked.
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
+   -var "analytics_enabled=${analytics_tf}" \
+   -var "runtime_enabled=${runtime_tf}" \
+-  -out="${plan_file}" | tee "${text_file}" || plan_rc="${PIPESTATUS[0]}"
++  -var "image_tag=${image_tag}" \
++  -var "master_instance_type=${emr_primary_type}" \
++  -out="${plan_file}" 2> >(sc_mask_registry >&2) | tee "${text_file}" | sc_mask_registry || plan_rc="${PIPESTATUS[0]}"
+ if [[ "${plan_rc}" != "0" && "${plan_rc}" != "2" ]]; then
+-  fail "terraform plan failed with exit code ${plan_rc}"
++  sc_fail "terraform plan failed with exit code ${plan_rc} (124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit)"
+ fi
++chmod 600 "${plan_file}" "${text_file}"
+ 
+-step "6/6 summary" "counts, replacements, IAM, cost, checksum"
++sc_step "6/6 summary" "counts, replacements, IAM, cost, checksum"
+ checksum="$(sha256sum "${plan_file}" | cut -d' ' -f1)"
+ 
+ if grep -q '^Plan: ' "${text_file}"; then
+@@ -148,7 +176,7 @@ stateful_re='aws_s3_bucket\.|aws_s3vectors_|aws_dynamodb_table\.|aws_neptune_clu
+ cost_re='aws_nat_gateway|aws_eip\.|aws_emr_cluster|aws_neptune_cluster_instance|aws_neptune_cluster\.|aws_ecs_service|aws_vpc_endpoint\.interface|aws_apigatewayv2_vpc_link|aws_cloudwatch_dashboard'
+ 
+ echo "PLAN-SUMMARY ${counts}"
+-echo "PLAN-SUMMARY replacements (must be explained):"
++echo "PLAN-SUMMARY replacements (must be explained; an ECS task definition replaced for a new image tag or environment is the normal path of a deploy):"
+ grep -E '# .* must be replaced|# .* will be replaced' "${text_file}" || echo "  none"
+ echo "PLAN-SUMMARY destroyed resources (must be explained):"
+ grep -E '# .* will be destroyed' "${text_file}" || echo "  none"
+@@ -160,14 +188,28 @@ echo "PLAN-SUMMARY high-cost resources in the plan:"
+ { grep -E '^  # ' "${text_file}" | grep -E "${cost_re}"; } || echo "  none"
+ echo "PLAN-CHECKSUM sha256=${checksum} file=${plan_file}"
+ 
++account_match="$(sc_account_matches_bootstrap)"
++region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
++region="${region:-default}"
++echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
++echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
++
+ {
+   echo "name=${name}"
+   echo "commit=${git_sha}"
++  echo "image_tag=${image_tag}"
+   echo "tree_infra_scripts=${tree_state}"
++  echo "tree_all=${tree_all}"
+   echo "analytics_enabled=${analytics_tf}"
+   echo "runtime_enabled=${runtime_tf}"
++  echo "emr_primary_instance_type=${emr_primary_type}"
++  echo "region=${region}"
++  echo "account_matches_bootstrap=${account_match}"
+   echo "${counts}"
++  echo "plan_file=${plan_file}"
+   echo "plan_sha256=${checksum}"
++  echo "created_utc=$(sc_utc_now)"
+ } > "${record_file}"
++chmod 600 "${record_file}"
+ 
+-printf 'RESULT: OK plan recorded in %s (exit code %s: 0 no changes, 2 changes)\n' "${record_file}" "${plan_rc}"
++printf 'RESULT: PASS plan recorded in %s (terraform plan exit code %s: 0 no changes, 2 changes)\n' "${record_file}" "${plan_rc}"
+diff --git a/scripts/archive-evidence.sh b/scripts/archive-evidence.sh
+new file mode 100644
+index 0000000..e2a2384
+--- /dev/null
++++ b/scripts/archive-evidence.sh
+@@ -0,0 +1,317 @@
++#!/usr/bin/env bash
++# archive-evidence.sh: gather the run records, plan records and checksums, test reports, experiment raw
++# data, selected CloudWatch metric exports and the DynamoDB rows grading needs into
++# docs/agent-runs/phase-NN/evidence/<label>/, with the account ID redacted. HUMAN USE ONLY: it writes
++# under docs/agent-runs/ (which agents never write) and may read AWS. It refuses inside an agent
++# session. It never prompts.
++#
++# Usage:
++#   scripts/archive-evidence.sh --phase NN [--label LABEL] [--records-dir DIR] [--plans-dir DIR]
++#                               [--experiments-dir DIR] [--include FILE]... [--cloudwatch --start ISO --end ISO]
++#                               [--export-dynamodb] [--s3-copy]
++#
++# What is copied (decision U9), each as plain text only (json, jsonl, txt, log, csv, md, sha256, record,
++# yaml, tsv; a .tfplan or any other file is SKIPped by name, never copied):
++#   --records-dir      package-record.json, deploy-record.json, rollback-record.json, pipeline-record.json,
++#                      smoke-record.json, check-record.json (every *-record.json), default
++#                      SCHOLARCHAIN_RECORDS_DIR (/tmp/scholarchain-records)
++#   --plans-dir        the plan records (*.record: commit, counts, sha256) and plan texts (*.txt) of
++#                      scripts/plan.sh, default /tmp/scholarchain-plans. The .tfplan files are never copied.
++#   --experiments-dir  the experiment run folders (run-record.json, raw results, runner logs)
++#   --include FILE     any other file: the `sbt check` log, test reports (repeatable)
++#   --cloudwatch       with --start and --end (UTC, ISO 8601): ECS api CPU and memory, Neptune CPU and API
++#                      Gateway count, latency and 5xx to cloudwatch/metrics.json (read-only calls)
++#   --export-dynamodb  the RunLedger and EvidenceBundle table rows to dynamodb/<table>.json (read-only
++#                      Scan, bounded by SCHOLARCHAIN_EXPORT_MAX_ITEMS, default 100000). Decision I-15
++#                      note 5: this script, not run-bounded-pipeline.sh, exports them, because the rows
++#                      that grading needs exist only after the load and the queries, and the export must
++#                      run before cleanup.sh.
++#   --s3-copy          also copy the redacted result to the reports bucket under evidence/phase-NN/<label>/
++#                      (a write: admin profile; refused when that prefix already holds objects)
++#
++# Redaction: every account number (the caller's, and any 12-digit number bounded by non-alphanumeric
++# characters) becomes <account-id> in every copied file. The script fails, and copies nothing, if a
++# 12-digit account-shaped number remains. Nothing is staged in a repository path until it has passed.
++#
++# Required environment (names only; never printed):
++#   AWS_PROFILE                       --cloudwatch and --export-dynamodb: scholarchain-ro or scholarchain;
++#                                     --s3-copy: scholarchain
++#   SCHOLARCHAIN_STATE_BUCKET         those same options (terraform outputs and the account check)
++#   SCHOLARCHAIN_BUCKET_REPORTS       --s3-copy only
++#   SCHOLARCHAIN_RECORDS_DIR, SCHOLARCHAIN_EXPORT_MAX_ITEMS, SCHOLARCHAIN_ARCHIVE_MAX_FILE_BYTES (default 52428800)
++#   Prerequisites: git, jq, sha256sum, sed, find; terraform and the aws CLI v2 for the AWS options.
++#
++# Output: docs/agent-runs/phase-NN/evidence/<label>/ with archive-record.json and evidence-manifest.sha256.
++# Markers: STEP, COPY, SKIP, ARCHIVE-RECORD, RESULT.
++# Exit codes: 0 PASS; 1 a step failed (nothing is left in docs/agent-runs); 2 REFUSED; 3 bad usage.
++# Rollback: the evidence folder is new (an existing one is refused). To undo, delete that folder by hand;
++#           the script deletes nothing. The S3 copy, if made, is a new prefix.
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++env_dir="${repo_root}/infra/terraform/envs/course"
++
++phase_no=""
++label=""
++records_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++plans_dir="/tmp/scholarchain-plans"
++experiments_dir=""
++includes=()
++do_cloudwatch="no"
++cw_start=""
++cw_end=""
++do_dynamo="no"
++do_s3="no"
++max_file="${SCHOLARCHAIN_ARCHIVE_MAX_FILE_BYTES:-52428800}"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --phase)
++      [[ $# -ge 2 ]] || sc_usage_error "--phase needs a value"
++      phase_no="$2"
++      shift 2
++      ;;
++    --label)
++      [[ $# -ge 2 ]] || sc_usage_error "--label needs a value"
++      label="$2"
++      shift 2
++      ;;
++    --records-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--records-dir needs a value"
++      records_dir="$2"
++      shift 2
++      ;;
++    --plans-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--plans-dir needs a value"
++      plans_dir="$2"
++      shift 2
++      ;;
++    --experiments-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--experiments-dir needs a value"
++      experiments_dir="$2"
++      shift 2
++      ;;
++    --include)
++      [[ $# -ge 2 ]] || sc_usage_error "--include needs a value"
++      includes+=("$2")
++      shift 2
++      ;;
++    --cloudwatch)
++      do_cloudwatch="yes"
++      shift
++      ;;
++    --start)
++      [[ $# -ge 2 ]] || sc_usage_error "--start needs a value"
++      cw_start="$2"
++      shift 2
++      ;;
++    --end)
++      [[ $# -ge 2 ]] || sc_usage_error "--end needs a value"
++      cw_end="$2"
++      shift 2
++      ;;
++    --export-dynamodb)
++      do_dynamo="yes"
++      shift
++      ;;
++    --s3-copy)
++      do_s3="yes"
++      shift
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ "${phase_no}" =~ ^[0-9]{2}$ ]] || sc_usage_error "--phase NN (two digits) is required"
++if [[ "${do_cloudwatch}" == "yes" ]]; then
++  [[ -n "${cw_start}" && -n "${cw_end}" ]] || sc_usage_error "--cloudwatch needs --start and --end"
++fi
++
++sc_step "1/7 preflight" "agent session, tools, destination"
++[[ -z "${CLAUDECODE:-}" ]] || sc_refuse "this script writes under docs/agent-runs: run it in a plain shell, not inside an agent session"
++sc_need_tool git jq sha256sum sed find
++phase_dir="${repo_root}/docs/agent-runs/phase-${phase_no}"
++[[ -d "${phase_dir}" ]] || sc_refuse "docs/agent-runs/phase-${phase_no} does not exist"
++commit="$(git -C "${repo_root}" rev-parse HEAD)"
++[[ -n "${label}" ]] || label="${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
++[[ "${label}" =~ ^[A-Za-z0-9._-]+$ ]] || sc_usage_error "--label may contain only letters, digits, dot, underscore, hyphen"
++target="${phase_dir}/evidence/${label}"
++[[ ! -e "${target}" ]] || sc_refuse "${target#"${repo_root}"/} already exists: evidence is never overwritten"
++aws_needed="no"
++if [[ "${do_cloudwatch}" == "yes" || "${do_dynamo}" == "yes" || "${do_s3}" == "yes" ]]; then aws_needed="yes"; fi
++account=""
++prefix=""
++if [[ "${aws_needed}" == "yes" ]]; then
++  sc_need_tool aws terraform
++  [[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
++  if [[ "${do_s3}" == "yes" ]]; then
++    sc_require_human_write
++    [[ -n "${SCHOLARCHAIN_BUCKET_REPORTS:-}" ]] || sc_refuse "--s3-copy needs SCHOLARCHAIN_BUCKET_REPORTS"
++  else
++    [[ "${AWS_PROFILE:-}" == "${SC_RO_PROFILE}" || "${AWS_PROFILE:-}" == "${SC_ADMIN_PROFILE}" ]] || sc_refuse "AWS_PROFILE must be ${SC_RO_PROFILE} or ${SC_ADMIN_PROFILE}"
++  fi
++  account="$(sc_aws_read sts get-caller-identity --query Account --output text)" || sc_fail "could not read the caller identity"
++  [[ "${SCHOLARCHAIN_STATE_BUCKET}" == *"-${account}" ]] || sc_refuse "the caller's account does not match the bootstrap state bucket"
++  echo "matches the bootstrap state bucket: yes"
++fi
++
++stage="$(mktemp -d)"
++trap 'rm -rf "${stage}"' EXIT
++chmod 700 "${stage}"
++
++# stage_copy SRC DEST_RELATIVE: one plain-text file into the stage.
++copied=0
++skipped=0
++stage_copy() {
++  local src="$1" dest="${stage}/$2"
++  case "${src##*.}" in
++    json | jsonl | txt | log | csv | md | sha256 | record | yaml | yml | tsv) ;;
++    *)
++      echo "SKIP ${src##*/} (not a plain-text evidence type)"
++      skipped=$((skipped + 1))
++      return 0
++      ;;
++  esac
++  if [[ "$(stat -c %s "${src}")" -gt "${max_file}" ]]; then
++    echo "SKIP ${src##*/} (larger than ${max_file} bytes)"
++    skipped=$((skipped + 1))
++    return 0
++  fi
++  mkdir -p "$(dirname "${dest}")"
++  cp -- "${src}" "${dest}"
++  echo "COPY $2"
++  copied=$((copied + 1))
++}
++
++sc_step "2/7 records" "run records and plan records"
++if [[ -d "${records_dir}" ]]; then
++  for f in "${records_dir}"/*-record.json; do
++    [[ -f "${f}" ]] || continue
++    stage_copy "${f}" "records/$(basename "${f}")"
++  done
++else
++  echo "no records directory (${records_dir}): none copied"
++fi
++if [[ -d "${plans_dir}" ]]; then
++  for f in "${plans_dir}"/*.record "${plans_dir}"/*.txt; do
++    [[ -f "${f}" ]] || continue
++    stage_copy "${f}" "plans/$(basename "${f}")"
++  done
++  for f in "${plans_dir}"/*.tfplan; do
++    [[ -f "${f}" ]] || continue
++    echo "SKIP $(basename "${f}") (a plan file holds sensitive values; its sha256 is in the .record)"
++    skipped=$((skipped + 1))
++  done
++else
++  echo "no plans directory (${plans_dir}): none copied"
++fi
++
++sc_step "3/7 experiments and included files" "raw results, test reports, logs"
++if [[ -n "${experiments_dir}" ]]; then
++  [[ -d "${experiments_dir}" ]] || sc_refuse "experiments directory not found: ${experiments_dir}"
++  while IFS= read -r -d '' f; do
++    stage_copy "${f}" "experiments/${f#"${experiments_dir}"/}"
++  done < <(find "${experiments_dir}" -type f -print0 | sort -z)
++fi
++for f in ${includes[@]+"${includes[@]}"}; do
++  [[ -f "${f}" ]] || sc_refuse "--include file not found: ${f}"
++  stage_copy "${f}" "included/$(basename "${f}")"
++done
++
++sc_step "4/7 aws exports" "CloudWatch metrics and DynamoDB rows (read-only calls)"
++if [[ "${aws_needed}" == "yes" && ( "${do_cloudwatch}" == "yes" || "${do_dynamo}" == "yes" ) ]]; then
++  # Each terraform call is bounded by SCHOLARCHAIN_TF_TIMEOUT_SECONDS (default 7200).
++  init_out="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2>&1)" || {
++    printf '%s\n' "${init_out}" | sc_mask_registry >&2
++    sc_fail "terraform init failed"
++  }
++  prefix="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" output -json name_prefix | jq -r '.')" || sc_fail "no name_prefix output in the state"
++  if [[ "${do_cloudwatch}" == "yes" ]]; then
++    api_url="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" output -json api_endpoint 2> /dev/null | jq -r '. // empty')" || api_url=""
++    api_id="${api_url#https://}"
++    api_id="${api_id%%.*}"
++    queries="$(jq -n --arg cluster "${prefix}-cluster" --arg graph "${prefix}-graph" --arg api "${api_id}" '
++      def q($id; $ns; $metric; $dims; $stat): {Id: $id, MetricStat: {Metric: {Namespace: $ns, MetricName: $metric, Dimensions: $dims}, Period: 60, Stat: $stat}};
++      [q("ecs_api_cpu"; "AWS/ECS"; "CPUUtilization"; [{Name: "ClusterName", Value: $cluster}, {Name: "ServiceName", Value: "api"}]; "Average"),
++       q("ecs_api_memory"; "AWS/ECS"; "MemoryUtilization"; [{Name: "ClusterName", Value: $cluster}, {Name: "ServiceName", Value: "api"}]; "Average"),
++       q("neptune_cpu"; "AWS/Neptune"; "CPUUtilization"; [{Name: "DBClusterIdentifier", Value: $graph}]; "Average")]
++      + (if $api == "" then [] else
++         [q("apigw_count"; "AWS/ApiGateway"; "Count"; [{Name: "ApiId", Value: $api}]; "Sum"),
++          q("apigw_latency_p95"; "AWS/ApiGateway"; "Latency"; [{Name: "ApiId", Value: $api}]; "p95"),
++          q("apigw_5xx"; "AWS/ApiGateway"; "5xx"; [{Name: "ApiId", Value: $api}]; "Sum")] end)')"
++    mkdir -p "${stage}/cloudwatch"
++    timeout 120 aws --cli-read-timeout 60 --cli-connect-timeout 10 cloudwatch get-metric-data --start-time "${cw_start}" --end-time "${cw_end}" \
++      --metric-data-queries "${queries}" --output json > "${stage}/cloudwatch/metrics.json" || sc_fail "CloudWatch get-metric-data failed"
++    echo "COPY cloudwatch/metrics.json"
++    copied=$((copied + 1))
++  fi
++  if [[ "${do_dynamo}" == "yes" ]]; then
++    mkdir -p "${stage}/dynamodb"
++    for logical in RunLedger EvidenceBundle; do
++      SC_AWS_READ_TIMEOUT=600 sc_aws_read dynamodb scan --table-name "${prefix}-${logical}" --max-items "${SCHOLARCHAIN_EXPORT_MAX_ITEMS:-100000}" \
++        --output json > "${stage}/dynamodb/${logical}.json" || sc_fail "scan of table ${logical} failed"
++      printf 'COPY dynamodb/%s.json items=%s truncated=%s\n' "${logical}" \
++        "$(jq '.Items | length' "${stage}/dynamodb/${logical}.json")" "$(jq 'has("NextToken")' "${stage}/dynamodb/${logical}.json")"
++      copied=$((copied + 1))
++    done
++  fi
++else
++  echo "no AWS export requested"
++fi
++
++sc_step "5/7 redact" "account numbers become <account-id>; fail if one remains"
++[[ "${copied}" -gt 0 ]] || sc_refuse "nothing was copied: give at least one source"
++while IFS= read -r -d '' f; do
++  if [[ -n "${account}" ]]; then
++    sed -i -f <(printf 's/%s/<account-id>/g\n' "${account}") "${f}"
++  fi
++  for _ in 1 2 3; do
++    sed -i -E 's/(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)/\1<account-id>\2/g' "${f}"
++  done
++done < <(find "${stage}" -type f -print0)
++leaks=0
++while IFS= read -r -d '' f; do
++  if ! sc_assert_no_account_id "${f}"; then
++    echo "LEAK ${f#"${stage}"/}: a 12-digit account-shaped number remains"
++    leaks=$((leaks + 1))
++  fi
++  if [[ -n "${account}" ]] && grep -q -F -- "${account}" "${f}"; then
++    echo "LEAK ${f#"${stage}"/}: the caller's account number remains"
++    leaks=$((leaks + 1))
++  fi
++done < <(find "${stage}" -type f -print0)
++[[ "${leaks}" -eq 0 ]] || sc_fail "${leaks} file(s) still hold an account number: nothing was copied into docs/agent-runs"
++
++sc_step "6/7 record" "archive-record.json and the checksum manifest"
++jq -n --arg commit "${commit}" --arg label "${label}" --arg phase "${phase_no}" --arg ts "$(sc_utc_now)" \
++  --argjson copied "${copied}" --argjson skipped "${skipped}" --arg cw "${do_cloudwatch}" --arg ddb "${do_dynamo}" --arg s3 "${do_s3}" \
++  '{schema: "archive-record@1", phase: $phase, label: $label, commit: $commit, createdUtc: $ts, filesCopied: $copied,
++    filesSkipped: $skipped, cloudwatchExport: ($cw == "yes"), dynamodbExport: ($ddb == "yes"), s3Copy: ($s3 == "yes"),
++    accountRedaction: "every 12-digit account-shaped number replaced by <account-id>; none remains"}' > "${stage}/archive-record.json"
++(cd "${stage}" && find . -type f ! -name evidence-manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > "${stage}/evidence-manifest.sha256")
++mkdir -p "${phase_dir}/evidence"
++mkdir "${target}" || sc_fail "could not create ${target#"${repo_root}"/}"
++cp -a "${stage}/." "${target}/"
++echo "ARCHIVE-RECORD ${target#"${repo_root}"/}/archive-record.json files=${copied} skipped=${skipped}"
++
++sc_step "7/7 s3" "optional copy to the reports bucket"
++if [[ "${do_s3}" == "yes" ]]; then
++  s3_key="evidence/phase-${phase_no}/${label}"
++  existing="$(sc_aws_read s3api list-objects-v2 --bucket "${SCHOLARCHAIN_BUCKET_REPORTS}" --prefix "${s3_key}/" --max-items 1 --query 'Contents[0].Key' --output text 2> /dev/null || true)"
++  if [[ -n "${existing}" && "${existing}" != "None" ]]; then
++    sc_fail "the S3 prefix evidence/phase-${phase_no}/${label}/ already holds objects: never overwritten (the local copy was made)"
++  fi
++  SC_AWS_WRITE_TIMEOUT=900 sc_aws_write s3 cp --recursive --only-show-errors "${target}" "s3://${SCHOLARCHAIN_BUCKET_REPORTS}/${s3_key}/" \
++    || sc_fail "S3 copy failed (the local copy is intact)"
++  echo "copied to <bucket:reports>/${s3_key}/"
++else
++  echo "skipped (pass --s3-copy to copy to the reports bucket)"
++fi
++sc_pass "evidence archived in ${target#"${repo_root}"/}"
+diff --git a/scripts/check.sh b/scripts/check.sh
+new file mode 100644
+index 0000000..9aeeb5a
+--- /dev/null
++++ b/scripts/check.sh
+@@ -0,0 +1,172 @@
++#!/usr/bin/env bash
++# check.sh: the full non-cloud validation gate. It stops at the first failed gate and exits nonzero.
++# It makes no AWS call and changes nothing outside build output and Terraform's local .terraform
++# directories. An agent may run it. From a clean checkout it needs only the prerequisites below.
++#
++# Usage:
++#   scripts/check.sh [--out-dir DIR]
++#
++# Gates, in order (decision U10):
++#   1 agent system   .claude/hooks/validate-agent-files.sh; JSON validity of .claude/settings.json and
++#                    .mcp.json; the guard's own case tests (.claude/hooks/tests/run-hook-tests.py)
++#   2 shell          `bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh and .claude/hooks/*.sh
++#   3 terraform      `terraform fmt -check -recursive` on infra/terraform, then `terraform init
++#                    -backend=false` and `terraform validate` in every root (bootstrap, envs/*)
++#   4 schemas        python3 -B datasets/scripts/validate_manifest.py (the dataset manifest) and
++#                    python3 -B -I experiments/scripts/validate_manifests.py (every
++#                    experiments/manifests/*.json against experiments/manifest.schema.json). The gate
++#                    FAILS when the experiment validator is missing. It also checks the EMR stage
++#                    arguments: every profile under scripts/emr/stage-args/ holds one JSON array of
++#                    strings for each step of the workflow module's default stage list, and nothing else.
++#   5 sbt            `sbt check`: scalafmt check, compile, tests (including integrationTests), the
++#                    AWS-free contract tests, then markTestRun (which writes the test marker; only sbt does)
++#
++# Environment (names only):
++#   SCHOLARCHAIN_SBT_TIMEOUT_SECONDS  upper bound for gate 5 (default 5400)
++#   XDG_RUNTIME_DIR                   sbt needs it; set here only when unset and /run/user/<uid> is missing
++#   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
++#   Prerequisites (host tools, not project dependencies): bash, git, jq, shellcheck, terraform (1.11 or
++#   newer, with network access to the provider registry for `init -backend=false` the first time),
++#   python3 with PyYAML and jsonschema, sbt, a JDK 17, sha256sum, timeout.
++#
++# Output: OUT_DIR/check-record.json. Markers: STEP, CHECK-GATE n name PASS|FAIL, CHECK-RECORD, RESULT.
++# Exit codes: 0 PASS (every gate passed); 1 a gate failed (the first failure stops the run);
++#             2 REFUSED (a prerequisite tool is missing); 3 bad usage.
++# Rollback: none needed. Gate 5 updates .claude/.last-test-run through sbt markTestRun only.
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++out_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --out-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++
++cd "${repo_root}"
++sc_need_tool git jq shellcheck terraform python3 sbt sha256sum timeout bash
++
++gates_json="[]"
++started="$(sc_utc_now)"
++current_gate="none"
++final="FAIL"
++
++write_record() {
++  sc_make_private_dir "${out_dir}"
++  jq -n --arg commit "$(git rev-parse HEAD)" --arg tree "$(sc_tree_state "${repo_root}")" --arg started "${started}" \
++    --arg ended "$(sc_utc_now)" --arg result "${final}" --arg failed "${current_gate}" --argjson gates "${gates_json}" \
++    '{schema: "check-record@1", commit: $commit, tree: $tree, startedUtc: $started, endedUtc: $ended,
++      result: $result, failedGate: (if $result == "PASS" then null else $failed end), gates: $gates}' > "${out_dir}/check-record.json"
++  chmod 644 "${out_dir}/check-record.json"
++  echo "CHECK-RECORD ${out_dir}/check-record.json result=${final}"
++}
++on_exit() {
++  local rc=$?
++  if [[ "${rc}" -ne 0 && "${final}" != "PASS" ]]; then
++    write_record || true
++  fi
++  exit "${rc}"
++}
++trap on_exit EXIT
++
++gate_pass() {
++  printf 'CHECK-GATE %s %s PASS\n' "$1" "$2"
++  gates_json="$(jq -c --argjson n "$1" --arg name "$2" '. + [{n: $n, name: $name, result: "PASS"}]' <<< "${gates_json}")"
++}
++gate_fail() {
++  printf 'CHECK-GATE %s %s FAIL\n' "$1" "$2"
++  gates_json="$(jq -c --argjson n "$1" --arg name "$2" '. + [{n: $n, name: $name, result: "FAIL"}]' <<< "${gates_json}")"
++  sc_fail "gate $1 ($2) failed: $3"
++}
++
++# ---- gate 1: the agent system ---------------------------------------------------------------------
++current_gate="1 agent-system"
++sc_step "1/5 agent-system" "agent files, JSON configuration, guard case tests"
++bash .claude/hooks/validate-agent-files.sh || gate_fail 1 agent-system "validate-agent-files.sh"
++jq empty .claude/settings.json || gate_fail 1 agent-system ".claude/settings.json is not valid JSON"
++jq empty .mcp.json || gate_fail 1 agent-system ".mcp.json is not valid JSON"
++python3 -B .claude/hooks/tests/run-hook-tests.py || gate_fail 1 agent-system "the guard case tests failed"
++gate_pass 1 agent-system
++
++# ---- gate 2: shell syntax and shellcheck -----------------------------------------------------------
++current_gate="2 shell"
++sc_step "2/5 shell" "bash -n and shellcheck"
++shell_files=()
++for f in scripts/*.sh scripts/lib/*.sh scripts/emr/*.sh .claude/hooks/*.sh; do
++  [[ -f "${f}" ]] && shell_files+=("${f}")
++done
++# The experiment runners and the load-test scripts include AWS-writing runners (review finding 10).
++while IFS= read -r f; do
++  shell_files+=("${f}")
++done < <(find experiments load-tests -type f -name '*.sh' 2> /dev/null | sort)
++[[ "${#shell_files[@]}" -gt 0 ]] || gate_fail 2 shell "no shell files found"
++for f in "${shell_files[@]}"; do
++  bash -n "${f}" || gate_fail 2 shell "bash -n ${f}"
++done
++shellcheck -x --source-path=SCRIPTDIR "${shell_files[@]}" || gate_fail 2 shell "shellcheck"
++printf 'checked %s shell files\n' "${#shell_files[@]}"
++gate_pass 2 shell
++
++# ---- gate 3: terraform -------------------------------------------------------------------------------
++current_gate="3 terraform"
++sc_step "3/5 terraform" "fmt -check -recursive, then init -backend=false and validate in every root"
++terraform fmt -check -recursive infra/terraform || gate_fail 3 terraform "terraform fmt -check (run terraform fmt -recursive infra/terraform)"
++roots=(infra/terraform/bootstrap)
++for d in infra/terraform/envs/*/; do
++  roots+=("${d%/}")
++done
++for root in "${roots[@]}"; do
++  [[ -d "${root}" ]] || continue
++  echo "root ${root}"
++  terraform -chdir="${root}" init -backend=false -input=false -no-color > /dev/null || gate_fail 3 terraform "terraform init -backend=false in ${root}"
++  terraform -chdir="${root}" validate -no-color || gate_fail 3 terraform "terraform validate in ${root}"
++done
++gate_pass 3 terraform
++
++# ---- gate 4: schemas -----------------------------------------------------------------------------------
++current_gate="4 schemas"
++sc_step "4/5 schemas" "dataset manifest and experiment manifests"
++python3 -B datasets/scripts/validate_manifest.py || gate_fail 4 schemas "the dataset manifest validator"
++[[ -f experiments/scripts/validate_manifests.py ]] || gate_fail 4 schemas "experiments/scripts/validate_manifests.py is missing"
++python3 -B -I experiments/scripts/validate_manifests.py || gate_fail 4 schemas "the experiment manifest validator"
++# EMR stage arguments (decision H2): every profile holds exactly one file for each step of the state
++# machine's default stage list, each a non-empty JSON array of strings, and profile.json parses.
++mapfile -t tf_steps < <(sed -n 's/.*step *= *"\([a-z0-9-]*\)".*/\1/p' infra/terraform/modules/workflow/variables.tf | sort)
++[[ "${#tf_steps[@]}" -gt 0 ]] || gate_fail 4 schemas "no stages found in infra/terraform/modules/workflow/variables.tf"
++for profile_dir in scripts/emr/stage-args/*/; do
++  [[ -d "${profile_dir}" ]] || continue
++  jq empty "${profile_dir}profile.json" || gate_fail 4 schemas "${profile_dir}profile.json is not valid JSON"
++  mapfile -t file_steps < <(find "${profile_dir}" -maxdepth 1 -name '*.json' ! -name profile.json -printf '%f\n' | sed 's/\.json$//' | sort)
++  [[ "${file_steps[*]}" == "${tf_steps[*]}" ]] || gate_fail 4 schemas "${profile_dir} holds ${file_steps[*]}; the state machine has ${tf_steps[*]}"
++  for step in "${tf_steps[@]}"; do
++    jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' "${profile_dir}${step}.json" > /dev/null \
++      || gate_fail 4 schemas "${profile_dir}${step}.json must be a non-empty JSON array of strings"
++  done
++  echo "stage arguments ok: ${profile_dir}"
++done
++gate_pass 4 schemas
++
++# ---- gate 5: sbt check ---------------------------------------------------------------------------------
++current_gate="5 sbt-check"
++sc_step "5/5 sbt-check" "sbt check (format, compile, tests, contract tests; this takes many minutes)"
++sc_set_sbt_runtime_dir
++timeout "${SCHOLARCHAIN_SBT_TIMEOUT_SECONDS:-5400}" sbt -batch check || gate_fail 5 sbt-check "sbt check"
++gate_pass 5 sbt-check
++
++final="PASS"
++write_record
++sc_pass "every gate passed"
+diff --git a/scripts/deploy.sh b/scripts/deploy.sh
+new file mode 100644
+index 0000000..78cd3ef
+--- /dev/null
++++ b/scripts/deploy.sh
+@@ -0,0 +1,350 @@
++#!/usr/bin/env bash
++# deploy.sh: deploy the approved commit. HUMAN USE ONLY, with the admin profile, in a plain shell.
++# It refuses inside an agent session and with the read-only profile. It never prompts.
++#
++# Usage:
++#   scripts/deploy.sh --plan-record NAME.record --approved-sha256 HEX64 [--package-record FILE]
++#                     [--out-dir DIR] [--smoke-health-only]
++#   scripts/deploy.sh --plan-record NAME.record --approved-sha256 HEX64 --no-push [--out-dir DIR]
++#
++# The approval mechanism (decision U4, the spec's "documented human-approval mechanism"): the human
++# reads the full plan printed by scripts/plan.sh, then types the plan file's sha256 as
++# --approved-sha256. Nothing else authorises an AWS write here.
++#
++# Refuses (exit 2, before anything changes) when: the tree is dirty; the plan record's commit is not
++# HEAD; the plan record says its tree was not clean (tree_infra_scripts or tree_all: plan with
++# scripts/plan.sh --require-clean, in every mode including --no-push); the approved sha256 differs from the plan file's actual sha256 (or the record's); the plan
++# file is newer than its record, or the record is older than SCHOLARCHAIN_MAX_PLAN_AGE_HOURS (default
++# 12); the package record is missing, dirty, or for another tag, or the local image is not the
++# packaged one; the caller's account does not match the bootstrap state bucket.
++#
++# Then, in order (deploy path (a): Terraform registers the task definition revisions, the signed plan
++# names the image tag):
++#   1 push the image, tagged by the commit, to each ECR repository (an existing tag is not pushed
++#     again: tags are immutable) and record the digests;
++#   2 `terraform apply` of the saved plan file, exactly that file, never a fresh apply;
++#   3 wait for the ECS services to be stable within a bound;
++#   4 record the image digests and the task definition revisions (before and after) in
++#     deploy-record.json;
++#   5 run scripts/smoke-test.sh --aws against the deployed API.
++# Two-step deploy (--no-push): the first apply of a stack creates the ECR repositories, so the images
++# cannot be pushed before it. Step one is a signed plan with --runtime off (no service exists yet):
++# deploy.sh --no-push applies only that saved plan. Step two is a second signed plan with --runtime on:
++# deploy.sh pushes the image, then applies it. --no-push is refused for a runtime-on plan.
++#
++# Required environment (names only; never printed):
++#   AWS_PROFILE                       must be scholarchain (the human's admin profile)
++#   SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (output of infra/terraform/bootstrap)
++#   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir and the package record's directory
++#                                     (default /tmp/scholarchain-records)
++#   SCHOLARCHAIN_MAX_PLAN_AGE_HOURS   default 12
++#   SCHOLARCHAIN_STABLE_TIMEOUT_SECONDS  bound of the service stability wait (default 900)
++#   SCHOLARCHAIN_TF_TIMEOUT_SECONDS   bound of each terraform call that reaches AWS: init, output and
++#                                     apply (default 7200)
++#   Prerequisites: git, terraform, aws CLI v2, docker, jq, sha256sum, timeout, curl.
++#
++# Output: OUT_DIR/deploy-record.json (also written on a failure after the first write, with the
++# failing step), and OUT_DIR/apply-PLANNAME.log (0600: the raw terraform apply output). The terminal
++# copy of the apply output has the account number masked as <account-id> (decision U2).
++# Markers: STEP, DEPLOY-RECORD, RESULT.
++# Exit codes: 0 PASS; 1 a step failed before any write; 2 REFUSED; 3 bad usage;
++#             4 FAILED after a write began (an image was pushed, the apply ran, or the wait failed:
++#             the state may have changed; read the record and the output);
++#             5 deployed and stable, but the smoke test failed.
++# Rollback: scripts/rollback.sh --deploy-record OUT_DIR/deploy-record.json points each ECS service back
++#           at the task definition revision this record shows as "before". It never runs Terraform.
++#           Afterwards, plan again with the earlier commit (so the image tag in the plan is the
++#           earlier tag) to bring Terraform back in line with the services.
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++env_dir="${repo_root}/infra/terraform/envs/course"
++readonly EXIT_WRITE_FAILED=4
++readonly EXIT_SMOKE_FAILED=5
++readonly IMAGE_REPO="scholarchain/services"
++
++plan_record=""
++approved_sha=""
++package_record=""
++out_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++no_push="no"
++smoke_health_only="no"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --plan-record)
++      [[ $# -ge 2 ]] || sc_usage_error "--plan-record needs a value"
++      plan_record="$2"
++      shift 2
++      ;;
++    --approved-sha256)
++      [[ $# -ge 2 ]] || sc_usage_error "--approved-sha256 needs a value"
++      approved_sha="$2"
++      shift 2
++      ;;
++    --package-record)
++      [[ $# -ge 2 ]] || sc_usage_error "--package-record needs a value"
++      package_record="$2"
++      shift 2
++      ;;
++    --out-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    --no-push)
++      no_push="yes"
++      shift
++      ;;
++    --smoke-health-only)
++      smoke_health_only="yes"
++      shift
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ -n "${plan_record}" ]] || sc_usage_error "--plan-record is required"
++[[ -n "${approved_sha}" ]] || sc_usage_error "--approved-sha256 is required"
++[[ -n "${package_record}" ]] || package_record="${out_dir}/package-record.json"
++
++# ---- state for the record ----------------------------------------------------------------------
++phase="preflight"
++writes_started="no"
++record_written="no"
++started_utc="$(sc_utc_now)"
++commit=""
++tag=""
++plan_name=""
++plan_sha=""
++images_json="[]"
++before_json="[]"
++after_json="[]"
++smoke_result="NOT-RUN"
++api_url=""
++cluster_name=""
++
++write_record() {
++  # write_record RESULT
++  sc_make_private_dir "${out_dir}"
++  jq -n --arg result "$1" --arg phase "${phase}" --arg commit "${commit}" --arg tag "${tag}" \
++    --arg plan "${plan_name}" --arg sha "${plan_sha}" --arg started "${started_utc}" --arg ended "$(sc_utc_now)" \
++    --argjson images "${images_json}" --argjson before "${before_json}" --argjson after "${after_json}" \
++    --arg smoke "${smoke_result}" --arg url "${api_url}" --arg cluster "${cluster_name}" \
++    '{schema: "deploy-record@1", result: $result, lastStep: $phase, commit: $commit, imageTag: $tag,
++      planName: $plan, approvedPlanSha256: $sha, startedUtc: $started, endedUtc: $ended,
++      images: $images, cluster: $cluster, services: {before: $before, after: $after},
++      apiUrl: $url, smoke: $smoke}' > "${out_dir}/deploy-record.json"
++  chmod 644 "${out_dir}/deploy-record.json"
++  record_written="yes"
++  echo "DEPLOY-RECORD ${out_dir}/deploy-record.json result=$1 lastStep=${phase}"
++}
++
++on_exit() {
++  local rc=$?
++  if [[ "${rc}" -ne 0 && "${writes_started}" == "yes" && "${record_written}" == "no" ]]; then
++    write_record "FAIL" || true
++  fi
++  exit "${rc}"
++}
++trap on_exit EXIT
++
++# ---- preflight ---------------------------------------------------------------------------------
++sc_step "1/8 preflight" "agent session, profile, tools, environment"
++sc_require_human_write
++[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
++sc_need_tool git terraform aws docker jq sha256sum timeout curl
++[[ "${approved_sha}" =~ ^[0-9a-f]{64}$ ]] || sc_refuse "--approved-sha256 must be 64 lower-case hex digits"
++[[ -f "${plan_record}" ]] || sc_refuse "plan record not found: ${plan_record}"
++
++sc_step "2/8 source tree" "a clean tree, and the record's commit is HEAD"
++[[ "$(sc_tree_state "${repo_root}")" == "clean" ]] || sc_refuse "the tree is dirty (tracked changes or untracked files): commit or clean it"
++commit="$(git -C "${repo_root}" rev-parse HEAD)"
++tag="${commit:0:12}"
++rec_commit="$(sc_record_value "${plan_record}" commit)"
++[[ "${rec_commit}" == "${commit}" ]] || sc_refuse "the plan record is for another commit than HEAD: plan again at HEAD"
++rec_tag="$(sc_record_value "${plan_record}" image_tag)"
++[[ "${rec_tag}" == "${tag}" ]] || sc_refuse "the plan names image tag ${rec_tag:-none}, not ${tag}"
++# A plan made on a dirty tree was built from code that no commit holds: it can never be deployed, even
++# when the tree is clean now (review finding 1). A record without these fields is refused as well.
++rec_tree_infra="$(sc_record_value "${plan_record}" tree_infra_scripts)"
++rec_tree_all="$(sc_record_value "${plan_record}" tree_all)"
++[[ "${rec_tree_infra}" == "clean" && "${rec_tree_all}" == "clean" ]] \
++  || sc_refuse "the plan record was made on a tree that was not clean (tree_infra_scripts=${rec_tree_infra:-missing}, tree_all=${rec_tree_all:-missing}): commit, then plan again with scripts/plan.sh --require-clean"
++
++sc_step "3/8 approval" "the approved sha256 must equal the plan file's"
++plan_name="$(sc_record_value "${plan_record}" name)"
++plan_file="$(sc_record_value "${plan_record}" plan_file)"
++rec_sha="$(sc_record_value "${plan_record}" plan_sha256)"
++runtime_on="$(sc_record_value "${plan_record}" runtime_enabled)"
++region="$(sc_record_value "${plan_record}" region)"
++[[ -f "${plan_file}" ]] || sc_refuse "the plan file named in the record does not exist"
++actual_sha="$(sc_sha256 "${plan_file}")"
++[[ "${actual_sha}" == "${rec_sha}" ]] || sc_refuse "the plan file's sha256 differs from the one in its record: the file was replaced after planning"
++[[ "${approved_sha}" == "${actual_sha}" ]] || sc_refuse "the approved sha256 differs from the plan file's actual sha256"
++plan_sha="${actual_sha}"
++plan_mtime="$(stat -c %Y "${plan_file}")"
++rec_mtime="$(stat -c %Y "${plan_record}")"
++[[ "${plan_mtime}" -le $((rec_mtime + 2)) ]] || sc_refuse "the plan file is newer than its record: it was written after the record"
++max_age_s=$((${SCHOLARCHAIN_MAX_PLAN_AGE_HOURS:-12} * 3600))
++[[ $(($(date +%s) - rec_mtime)) -le "${max_age_s}" ]] || sc_refuse "the plan record is older than SCHOLARCHAIN_MAX_PLAN_AGE_HOURS: plan again"
++printf 'plan=%s sha256=%s runtime_enabled=%s\n' "${plan_name}" "${plan_sha}" "${runtime_on}"
++if [[ "${no_push}" == "yes" && "${runtime_on}" == "true" ]]; then
++  sc_refuse "--no-push is only for a runtime-off plan (step one of the two-step deploy): a runtime-on plan needs its image pushed first"
++fi
++
++sc_step "4/8 package" "the package record and the local image"
++if [[ "${no_push}" == "no" ]]; then
++  [[ -f "${package_record}" ]] || sc_refuse "package record not found: ${package_record} (run scripts/package.sh)"
++  [[ "$(jq -r '.tree' "${package_record}")" == "clean" ]] || sc_refuse "the package record is labelled dirty"
++  [[ "$(jq -r '.tag' "${package_record}")" == "${tag}" ]] || sc_refuse "the package record is for another tag than ${tag}"
++  [[ "$(jq -r '.commit' "${package_record}")" == "${commit}" ]] || sc_refuse "the package record is for another commit"
++  want_id="$(jq -r '.image.localImageId' "${package_record}")"
++  have_id="$(docker image inspect --format '{{.Id}}' "${IMAGE_REPO}:${tag}" 2> /dev/null || true)"
++  [[ -n "${have_id}" && "${have_id}" == "${want_id}" ]] || sc_refuse "the local image ${IMAGE_REPO}:${tag} is missing or is not the packaged one"
++else
++  echo "skipped: --no-push"
++fi
++
++sc_step "5/8 account" "the caller must be in the bootstrap account"
++account_match="$(sc_account_matches_bootstrap)"
++echo "matches the bootstrap state bucket: ${account_match}"
++[[ "${account_match}" == "yes" ]] || sc_refuse "the caller's account does not match the bootstrap state bucket"
++
++init_out="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2>&1)" || {
++  printf '%s\n' "${init_out}" | sc_mask_registry >&2
++  sc_fail "terraform init failed"
++}
++
++# tf_output NAME: the JSON of one Terraform output (bounded; nothing is printed here).
++tf_output() { timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" output -json "$1" 2> /dev/null; }
++
++# services_state: JSON array of {key, name, revision, desired, running, rollout} for the services
++# in the Terraform outputs (null cluster or no service gives []).
++services_state() {
++  local cluster names_json names
++  cluster="$(tf_output ecs_cluster_name | jq -r '. // empty')" || cluster=""
++  names_json="$(tf_output ecs_service_names | jq -c '. // {}')" || names_json="{}"
++  names="$(jq -r 'to_entries[] | .value' <<< "${names_json}")"
++  if [[ -z "${cluster}" || -z "${names}" ]]; then
++    echo "[]"
++    return 0
++  fi
++  # shellcheck disable=SC2086 # the service names are plain words
++  sc_aws_read ecs describe-services --cluster "${cluster}" --services ${names} --output json \
++    | jq -c --argjson m "${names_json}" '[.services[] | . as $s
++        | {key: ($m | to_entries | map(select(.value == $s.serviceName)) | .[0].key // $s.serviceName),
++           name: $s.serviceName,
++           revision: ($s.taskDefinition | split("/") | last),
++           desired: $s.desiredCount, running: $s.runningCount,
++           rollout: ((($s.deployments // []) | map(select(.status == "PRIMARY")) | .[0].rolloutState) // "NONE")}]'
++}
++
++sc_step "6/8 before" "service revisions currently running (for rollback)"
++before_json="$(services_state)" || before_json="[]"
++jq -r '.[] | "service \(.key) revision=\(.revision) desired=\(.desired) running=\(.running)"' <<< "${before_json}"
++[[ "$(jq 'length' <<< "${before_json}")" -gt 0 ]] || echo "no ECS service exists yet (nothing to roll back to)"
++
++# ---- push images (first AWS write) ----------------------------------------------------------------
++sc_step "7/8 push-and-apply" "push images, then apply the saved plan"
++if [[ "${no_push}" == "no" ]]; then
++  phase="push"
++  urls_json="$(tf_output ecr_repository_urls | jq -c '. // {}')" || urls_json="{}"
++  [[ "$(jq 'length' <<< "${urls_json}")" -gt 0 ]] \
++    || sc_refuse "no ECR repository exists yet: do the two-step deploy (a runtime-off plan with --no-push first)"
++  first_url="$(jq -r 'to_entries[0].value' <<< "${urls_json}")"
++  registry_host="${first_url%%/*}"
++  writes_started="yes"
++  echo "ECR login (the registry host is not printed)"
++  { timeout 60 aws ecr get-login-password --region "${region}" | docker login --username AWS --password-stdin "${registry_host}" > /dev/null 2>&1; } \
++    || sc_fail "ECR login failed" "${EXIT_WRITE_FAILED}"
++  while IFS=$'\t' read -r key url; do
++    repo_name="${url#*/}"
++    ref="${url}:${tag}"
++    digest="$(timeout 60 aws ecr describe-images --region "${region}" --repository-name "${repo_name}" --image-ids "imageTag=${tag}" \
++      --query 'imageDetails[0].imageDigest' --output text 2> /dev/null || true)"
++    if [[ -n "${digest}" && "${digest}" != "None" ]]; then
++      echo "repository ${key}: tag ${tag} already present (tags are immutable); not pushed again"
++      pushed="no"
++    else
++      docker tag "${IMAGE_REPO}:${tag}" "${ref}"
++      echo "repository ${key}: pushing tag ${tag}"
++      push_rc=0
++      timeout 1800 docker push "${ref}" 2>&1 | sc_mask_registry || push_rc="${PIPESTATUS[0]}"
++      [[ "${push_rc}" -eq 0 ]] || sc_fail "docker push failed for repository ${key}" "${EXIT_WRITE_FAILED}"
++      digest="$(timeout 60 aws ecr describe-images --region "${region}" --repository-name "${repo_name}" --image-ids "imageTag=${tag}" \
++        --query 'imageDetails[0].imageDigest' --output text)" || sc_fail "could not read the pushed digest for ${key}" "${EXIT_WRITE_FAILED}"
++      pushed="yes"
++    fi
++    echo "image ${key} tag=${tag} digest=${digest}"
++    images_json="$(jq -c --arg k "${key}" --arg t "${tag}" --arg d "${digest}" --arg p "${pushed}" '. + [{repository: $k, tag: $t, digest: $d, pushedByThisRun: ($p == "yes")}]' <<< "${images_json}")"
++  done < <(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "${urls_json}")
++else
++  echo "images: skipped (--no-push)"
++fi
++
++phase="apply"
++writes_started="yes"
++echo "terraform apply of the saved plan ${plan_name} (sha256 ${plan_sha}; terminal copy has the account number masked)"
++# Re-hash right before the apply: the pushes above can take a long time (review finding 18).
++[[ "$(sc_sha256 "${plan_file}")" == "${plan_sha}" ]] \
++  || sc_fail "the plan file changed after it was approved (its sha256 no longer matches): nothing was applied" "${EXIT_WRITE_FAILED}"
++sc_make_private_dir "${out_dir}"
++apply_log="${out_dir}/apply-${plan_name}.log"
++: > "${apply_log}"
++chmod 600 "${apply_log}"
++apply_rc=0
++timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" apply -input=false -no-color "${plan_file}" 2>&1 \
++  | tee "${apply_log}" | sc_mask_registry || apply_rc="${PIPESTATUS[0]}"
++[[ "${apply_rc}" -eq 0 ]] \
++  || sc_fail "terraform apply of the saved plan failed (exit ${apply_rc}; 124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit): the state may have changed. Raw output: ${apply_log}" "${EXIT_WRITE_FAILED}"
++
++# ---- wait, record, smoke -------------------------------------------------------------------------
++sc_step "8/8 stable-record-smoke" "wait for the services, record revisions, smoke test"
++phase="wait"
++after_json="$(services_state)" || after_json="[]"
++cluster_name="$(tf_output ecs_cluster_name | jq -r '. // empty')" || cluster_name=""
++if [[ "$(jq 'length' <<< "${after_json}")" -gt 0 ]]; then
++  names="$(jq -r '.[].name' <<< "${after_json}" | tr '\n' ' ')"
++  # shellcheck disable=SC2086 # the service names are plain words
++  timeout "${SCHOLARCHAIN_STABLE_TIMEOUT_SECONDS:-900}" aws --cli-read-timeout 60 --cli-connect-timeout 10 ecs wait services-stable \
++    --cluster "${cluster_name}" --services ${names} \
++    || sc_fail "the ECS services did not become stable in time (the circuit breaker may have rolled back): read the service events" "${EXIT_WRITE_FAILED}"
++  after_json="$(services_state)"
++  jq -r '.[] | "service \(.key) revision=\(.revision) desired=\(.desired) running=\(.running) rollout=\(.rollout)"' <<< "${after_json}"
++else
++  echo "no ECS service in the state: nothing to wait for"
++fi
++
++api_url="$(tf_output api_endpoint | jq -r '. // empty')" || api_url=""
++
++phase="smoke"
++if [[ -n "${api_url}" ]]; then
++  smoke_args=(--aws "${api_url}" --out-dir "${out_dir}")
++  [[ "${smoke_health_only}" == "no" ]] || smoke_args+=(--health-only)
++  smoke_rc=0
++  bash "${script_dir}/smoke-test.sh" "${smoke_args[@]}" || smoke_rc=$?
++  if [[ "${smoke_rc}" -eq 0 ]]; then
++    if [[ "${smoke_health_only}" == "yes" ]]; then smoke_result="PASS-HEALTH-ONLY"; else smoke_result="PASS"; fi
++  else
++    smoke_result="FAIL"
++  fi
++else
++  smoke_result="NOT-APPLICABLE"
++  echo "no API endpoint in the state (runtime is off): smoke test not applicable"
++fi
++
++phase="done"
++if [[ "${smoke_result}" == "FAIL" ]]; then
++  write_record "DEPLOYED-SMOKE-FAILED"
++  sc_fail "deployed and stable, but the smoke test failed (see above). To go back: scripts/rollback.sh --deploy-record ${out_dir}/deploy-record.json" "${EXIT_SMOKE_FAILED}"
++fi
++write_record "PASS"
++sc_pass "deployed ${tag} with the approved plan ${plan_name}"
+diff --git a/scripts/emr/er-resolve.sh b/scripts/emr/er-resolve.sh
+new file mode 100644
+index 0000000..1e7c9af
+--- /dev/null
++++ b/scripts/emr/er-resolve.sh
+@@ -0,0 +1,276 @@
++#!/usr/bin/env bash
++# er-resolve.sh: run entity resolution (`resolve`) on the EMR primary node, on local paths. It is the
++# body of the entity-resolution EMR step, started through scripts/emr/fetch-and-run.sh and
++# command-runner.jar. It is not meant to be run by hand and an agent never runs it.
++#
++# Usage:
++#   er-resolve.sh --jar S3_URI --jar-sha256 HEX64 --source-prefix S3_URI --snapshot LABEL --run-seg SEGMENT
++#                 --jobs JOB_DIR[,JOB_DIR...] --out-s3 S3_URI [--max-seconds N] [--heap-mb N]
++#
++# Why it exists: entity resolution reads and writes only local paths (modules/entity-resolution/README.md,
++# "Commands": `resolve --chain-root <chain dir> [--out <dir>]`, `--chain-root` holds
++# `jNN-*/snapshot=*/run=*/`). The Hadoop jobs wrote to S3, so this wrapper
++#   1. copies the run directory <source-prefix>/<job>/snapshot=<snapshot>/run=<run-seg>/ of each job in
++#      --jobs from S3 to a chain directory on the node (the layout `--chain-root` expects, one run for
++#      each job, so nothing is ambiguous),
++#   2. runs `java -cp <er jar> org.scholarchain.entityresolution.cli.Main resolve --chain-root <chain>
++#      --out <local dir>` (no --run-id and no --adjudications: the run ID is derived from the policy and
++#      the chain run names, and no model is called),
++#   3. copies the output back to --out-s3, which must hold no object yet (nothing is overwritten), and
++#      checks that the object count and the byte total there equal the local ones.
++# No entity-resolution code is changed (decision A8). The ER jar is the assembly of
++# `entityResolution/assembly` (sbt packageJobs), copied from the artifacts bucket and checked against
++# the package record's sha256.
++#
++# Reads from S3 are retried (three tries, each under the remaining time). Writes are not retried: the
++# upload is one attempt (AWS_MAX_ATTEMPTS=1), and a failed upload leaves a partial prefix that the
++# next run refuses until the human clears it. The whole wrapper stops after --max-seconds (default 3300,
++# below the state machine's 3600 second per-step timeout).
++#
++# Memory: `resolve` holds the mention and work tables in memory (README: -Xmx8g for tier-main, -Xmx7g was
++# enough for tier-small). The default heap is 70 percent of the node's memory, printed at the start; the
++# wrapper refuses a --heap-mb above 85 percent. The step runs on the PRIMARY node, which also runs the
++# Hadoop daemons.
++#
++# Disk: the chain inputs are copied in full. The wrapper refuses when the free space of its work
++# directory is below the input size plus 1 GiB (a guard, not a measured need: the output of tier-small
++# was 2.1 GB).
++#
++# Output: STEP markers and RESULT: PASS or RESULT: FAIL on the last line. No bucket name or account
++# number is printed.
++# Exit codes: 0 PASS; 1 a step failed (copy, resolve exit code 1, the time limit, the upload check);
++#             2 REFUSED (bad arguments, a missing tool, a non-empty destination, too little disk or
++#             memory, or resolve's own refusal, exit code 2).
++# Rollback: the work directory is removed on exit. S3 holds a new prefix only; delete it by hand to rerun.
++#
++# Credentials and the agent refusal (decisions U1, review finding 9): this wrapper runs on the EMR node,
++# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and
++# that is legitimate: no profile is required or checked here. The wrapper refuses only inside an agent
++# session (CLAUDECODE set), because it writes to S3.
++
++set -euo pipefail
++
++if [[ -n "${CLAUDECODE:-}" ]]; then
++  echo "RESULT: REFUSED this wrapper runs on the EMR node: run it in a plain shell, not inside an agent session" >&2
++  exit 2
++fi
++
++readonly DEFAULT_MAX_SECONDS=3300
++readonly DISK_MARGIN_BYTES=1073741824
++jar_uri=""
++jar_sha=""
++source_prefix=""
++snapshot=""
++run_seg=""
++jobs_csv=""
++out_s3=""
++max_seconds="${DEFAULT_MAX_SECONDS}"
++heap_mb=""
++
++fail() {
++  printf 'RESULT: FAIL %s\n' "$1" >&2
++  exit "${2:-1}"
++}
++refuse() {
++  printf 'RESULT: REFUSED %s\n' "$1" >&2
++  exit 2
++}
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --jar)
++      [[ $# -ge 2 ]] || refuse "--jar needs a value"
++      jar_uri="$2"
++      shift 2
++      ;;
++    --jar-sha256)
++      [[ $# -ge 2 ]] || refuse "--jar-sha256 needs a value"
++      jar_sha="$2"
++      shift 2
++      ;;
++    --source-prefix)
++      [[ $# -ge 2 ]] || refuse "--source-prefix needs a value"
++      source_prefix="$2"
++      shift 2
++      ;;
++    --snapshot)
++      [[ $# -ge 2 ]] || refuse "--snapshot needs a value"
++      snapshot="$2"
++      shift 2
++      ;;
++    --run-seg)
++      [[ $# -ge 2 ]] || refuse "--run-seg needs a value"
++      run_seg="$2"
++      shift 2
++      ;;
++    --jobs)
++      [[ $# -ge 2 ]] || refuse "--jobs needs a value"
++      jobs_csv="$2"
++      shift 2
++      ;;
++    --out-s3)
++      [[ $# -ge 2 ]] || refuse "--out-s3 needs a value"
++      out_s3="$2"
++      shift 2
++      ;;
++    --max-seconds)
++      [[ $# -ge 2 ]] || refuse "--max-seconds needs a value"
++      max_seconds="$2"
++      shift 2
++      ;;
++    --heap-mb)
++      [[ $# -ge 2 ]] || refuse "--heap-mb needs a value"
++      heap_mb="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
++      exit 0
++      ;;
++    *) refuse "unknown argument: $1" ;;
++  esac
++done
++
++printf 'STEP 1/7 preflight: arguments, tools, memory\n'
++[[ "${jar_uri}" == s3://* && "${source_prefix}" == s3://* && "${out_s3}" == s3://* ]] || refuse "--jar, --source-prefix and --out-s3 must be s3:// URIs"
++[[ "${jar_sha}" =~ ^[0-9a-f]{64}$ ]] || refuse "--jar-sha256 must be 64 lower-case hex digits"
++[[ "${snapshot}" =~ ^[A-Za-z0-9._-]+$ ]] || refuse "--snapshot has characters outside letters, digits, dot, underscore, hyphen"
++[[ "${run_seg}" =~ ^sc-run-v1-[0-9a-f]{64}$ ]] || refuse "--run-seg must look like sc-run-v1-<64 hex digits>"
++[[ "${max_seconds}" =~ ^[0-9]+$ && "${max_seconds}" -ge 60 ]] || refuse "--max-seconds must be an integer of at least 60"
++[[ -n "${jobs_csv}" ]] || refuse "--jobs is required"
++IFS=',' read -r -a jobs <<< "${jobs_csv}"
++for job in "${jobs[@]}"; do
++  [[ "${job}" =~ ^j0[1-9]-[a-z0-9-]+$ ]] || refuse "a --jobs entry is not a Hadoop job directory name"
++done
++for tool in aws java timeout sha256sum mktemp df find awk; do
++  command -v "${tool}" > /dev/null 2>&1 || refuse "required tool not found: ${tool}"
++done
++mem_total_mb="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)"
++[[ -n "${mem_total_mb}" && "${mem_total_mb}" -gt 0 ]] || refuse "could not read the node's memory"
++if [[ -z "${heap_mb}" ]]; then
++  heap_mb=$((mem_total_mb * 70 / 100))
++fi
++[[ "${heap_mb}" =~ ^[0-9]+$ && "${heap_mb}" -ge 512 ]] || refuse "--heap-mb must be an integer of at least 512"
++[[ "${heap_mb}" -le $((mem_total_mb * 85 / 100)) ]] || refuse "--heap-mb ${heap_mb} is above 85 percent of the node's ${mem_total_mb} MB"
++printf 'node memory %s MB, java heap %s MB\n' "${mem_total_mb}" "${heap_mb}"
++
++deadline=$((SECONDS + max_seconds))
++left_s=0
++# check_time: sets left_s to the seconds that are left, and fails when none are.
++check_time() {
++  left_s=$((deadline - SECONDS))
++  [[ "${left_s}" -gt 0 ]] || fail "the ${max_seconds} second limit of the wrapper is used up"
++}
++# aws_read ARGS...: a read call, up to three tries, each under the time that is left.
++aws_read() {
++  local attempt rc=0
++  for attempt in 1 2 3; do
++    check_time
++    rc=0
++    timeout "${left_s}" aws --cli-read-timeout 60 --cli-connect-timeout 10 "$@" && return 0 || rc=$?
++    [[ "${attempt}" -lt 3 ]] && sleep $((attempt * 2))
++  done
++  return "${rc}"
++}
++# split_s3 URI: sets s3_bucket and s3_key (the key without a trailing slash).
++split_s3() {
++  local rest="${1#s3://}"
++  s3_bucket="${rest%%/*}"
++  s3_key="${rest#*/}"
++  s3_key="${s3_key%/}"
++  [[ -n "${s3_bucket}" && -n "${s3_key}" && "${rest}" == */* ]] || refuse "an s3:// URI needs a bucket and a key prefix"
++}
++# remote_totals URI: prints "<objects> <bytes>" of every object under the prefix URI/ (reads, retried).
++remote_totals() {
++  local listing
++  listing="$(aws_read s3 ls --recursive --summarize "$1/")" || return 1
++  awk '/Total Objects:/ {o = $3} /Total Size:/ {s = $3} END {printf "%d %d\n", o, s}' <<< "${listing}"
++}
++# local_totals DIR: prints "<files> <bytes>".
++local_totals() {
++  find "$1" -type f -printf '%s\n' | awk '{n++; s += $1} END {printf "%d %d\n", n, s}'
++}
++
++if [[ -d /mnt && -w /mnt ]]; then
++  work_dir="$(mktemp -d /mnt/scholarchain-er.XXXXXX)"
++else
++  work_dir="$(mktemp -d)"
++fi
++trap 'rm -rf "${work_dir}"' EXIT
++chain_dir="${work_dir}/chain"
++out_dir="${work_dir}/resolve-out"
++jar_file="${work_dir}/er.jar"
++mkdir -p "${chain_dir}"
++
++printf 'STEP 2/7 fetch: the entity-resolution jar, and its sha256 against the package record\n'
++aws_read s3 cp --only-show-errors "${jar_uri}" "${jar_file}" || fail "could not copy the jar after 3 tries"
++got_sha="$(sha256sum "${jar_file}" | cut -d' ' -f1)"
++[[ "${got_sha}" == "${jar_sha}" ]] || fail "the jar's sha256 differs from the package record: refusing to run it"
++
++printf 'STEP 3/7 destination: it must hold no object\n'
++split_s3 "${out_s3}"
++out_bucket="${s3_bucket}"
++out_key="${s3_key}"
++existing="$(aws_read s3api list-objects-v2 --bucket "${out_bucket}" --prefix "${out_key}/" --max-keys 1 --query KeyCount --output text)" \
++  || fail "could not list the destination"
++[[ "${existing}" == "0" ]] || refuse "the destination already holds objects: entity resolution never overwrites (delete it by hand to rerun)"
++
++printf 'STEP 4/7 inputs: sizes of the chain directories, then free disk\n'
++split_s3 "${source_prefix}"
++src_bucket="${s3_bucket}"
++src_key="${s3_key}"
++total_in_bytes=0
++declare -A want_objects=()
++declare -A want_bytes=()
++for job in "${jobs[@]}"; do
++  src="s3://${src_bucket}/${src_key}/${job}/snapshot=${snapshot}/run=${run_seg}"
++  totals="$(remote_totals "${src}")" || fail "could not list the run directory of ${job}"
++  read -r n b <<< "${totals}"
++  [[ "${n}" -gt 0 ]] || refuse "the run directory of ${job} holds no object (did the Hadoop step of that job succeed?)"
++  want_objects["${job}"]="${n}"
++  want_bytes["${job}"]="${b}"
++  total_in_bytes=$((total_in_bytes + b))
++  printf 'input %s objects=%s bytes=%s\n' "${job}" "${n}" "${b}"
++done
++free_bytes="$(df --output=avail -B1 "${work_dir}" | tail -n 1 | tr -d ' ')"
++printf 'chain input %s bytes, free disk %s bytes\n' "${total_in_bytes}" "${free_bytes}"
++[[ "${free_bytes}" -ge $((total_in_bytes + DISK_MARGIN_BYTES)) ]] || refuse "too little free disk for the chain input plus a 1 GiB margin"
++
++printf 'STEP 5/7 copy-in: S3 to the node\n'
++for job in "${jobs[@]}"; do
++  src="s3://${src_bucket}/${src_key}/${job}/snapshot=${snapshot}/run=${run_seg}"
++  dst="${chain_dir}/${job}/snapshot=${snapshot}/run=${run_seg}"
++  mkdir -p "${dst}"
++  aws_read s3 sync --only-show-errors "${src}/" "${dst}/" || fail "could not copy ${job} to the node"
++  read -r ln lb <<< "$(local_totals "${dst}")"
++  [[ "${ln}" == "${want_objects[${job}]}" && "${lb}" == "${want_bytes[${job}]}" ]] \
++    || fail "the copy of ${job} differs from S3 (files ${ln} of ${want_objects[${job}]}, bytes ${lb} of ${want_bytes[${job}]})"
++done
++
++printf 'STEP 6/7 resolve: org.scholarchain.entityresolution.cli.Main resolve (heap %s MB)\n' "${heap_mb}"
++rc=0
++check_time
++(
++  cd "${work_dir}"
++  timeout "${left_s}" java "-Xmx${heap_mb}m" -XX:+ExitOnOutOfMemoryError -cp "${jar_file}" \
++    org.scholarchain.entityresolution.cli.Main resolve --chain-root "${chain_dir}" --out "${out_dir}"
++) || rc=$?
++case "${rc}" in
++  0) ;;
++  2) fail "resolve refused its options or inputs (exit code 2)" 2 ;;
++  124) fail "resolve hit the time limit and was stopped" ;;
++  *) fail "resolve failed with exit code ${rc} (exit 137 or 3 can mean the heap was too small)" ;;
++esac
++[[ -d "${out_dir}/assignments" && -f "${out_dir}/summary.json" ]] || fail "the output has no assignments/ directory or summary.json"
++
++printf 'STEP 7/7 copy-out: the output to S3, then a count and byte check\n'
++read -r out_files out_bytes <<< "$(local_totals "${out_dir}")"
++printf 'output files=%s bytes=%s\n' "${out_files}" "${out_bytes}"
++check_time
++AWS_MAX_ATTEMPTS=1 timeout "${left_s}" aws --cli-read-timeout 60 --cli-connect-timeout 10 s3 sync --only-show-errors "${out_dir}/" "${out_s3%/}/" \
++  || fail "the upload failed: the destination may hold a partial copy (delete it by hand before a rerun)"
++totals="$(remote_totals "${out_s3%/}")" || fail "could not list the uploaded output"
++read -r rn rb <<< "${totals}"
++[[ "${rn}" == "${out_files}" && "${rb}" == "${out_bytes}" ]] \
++  || fail "the uploaded output differs from the local one (objects ${rn} of ${out_files}, bytes ${rb} of ${out_bytes})"
++printf 'RESULT: PASS entity resolution wrote %s objects (%s bytes) to the resolved prefix\n' "${rn}" "${rb}"
+diff --git a/scripts/emr/fetch-and-run.sh b/scripts/emr/fetch-and-run.sh
+new file mode 100644
+index 0000000..d15e393
+--- /dev/null
++++ b/scripts/emr/fetch-and-run.sh
+@@ -0,0 +1,45 @@
++#!/usr/bin/env bash
++# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.
++# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the
++# wrapper arguments of a step, so a step is:
++#   command-runner.jar  bash -c "<this text>" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>
++# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the
++# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after
++# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,
++# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and
++# runs it with bash. This text holds no secret, no account number and no bucket name.
++#
++# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.
++# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.
++#
++# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,
++# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and
++# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.
++
++set -euo pipefail
++if [ -n "${CLAUDECODE:-}" ]; then
++  echo "RESULT: REFUSED run on the EMR node, not inside an agent session" >&2
++  exit 2
++fi
++work_dir="$(mktemp -d)"
++trap 'rm -rf "${work_dir}"' EXIT
++uri="$1"
++want_sha="$2"
++shift 2
++echo "STEP 1/2 fetch: copying the wrapper from the artifacts bucket"
++tries=0
++until timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors "${uri}" "${work_dir}/wrapper.sh"; do
++  tries=$((tries + 1))
++  if [ "${tries}" -ge 3 ]; then
++    echo "RESULT: FAIL could not fetch the wrapper after 3 tries" >&2
++    exit 1
++  fi
++  sleep $((tries * 2))
++done
++got_sha="$(sha256sum "${work_dir}/wrapper.sh" | cut -d' ' -f1)"
++if [ "${got_sha}" != "${want_sha}" ]; then
++  echo "RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it" >&2
++  exit 1
++fi
++echo "STEP 2/2 run: the wrapper's sha256 matches"
++bash "${work_dir}/wrapper.sh" "$@"
+diff --git a/scripts/emr/hadoop-job.sh b/scripts/emr/hadoop-job.sh
+new file mode 100644
+index 0000000..280c81d
+--- /dev/null
++++ b/scripts/emr/hadoop-job.sh
+@@ -0,0 +1,123 @@
++#!/usr/bin/env bash
++# hadoop-job.sh: run one Hadoop MapReduce job of modules/hadoop on the EMR primary node. It is the
++# body of one EMR step, started through scripts/emr/fetch-and-run.sh and command-runner.jar. It is
++# not meant to be run by hand and an agent never runs it.
++#
++# Usage:
++#   hadoop-job.sh --jar S3_URI --jar-sha256 HEX64 --class MAIN_CLASS [--max-seconds N] -- JOB_ARGS...
++#
++# Why it exists: `hadoop jar` reads a local jar only (it does not read an s3:// URI), so the wrapper
++# copies the assembly jar from the artifacts bucket to the node, checks its sha256 against the
++# package record, and then runs the documented command of modules/hadoop/README.md ("EMR"):
++#   hadoop jar <jar> org.scholarchain.hadoop.<Job> <generic options> <job options>
++# JOB_ARGS are passed through unchanged, so `-D name=value` generic options (they go first) and the
++# job's own `--name value` options come from the stage-argument file and nowhere else. The jobs read
++# and write s3:// paths themselves (EMRFS). The wrapper adds no option of its own.
++#
++# Reads from S3 are retried (three tries, each under a timeout). Nothing is written to S3 here; the job
++# writes its own output below its --output-base. The job runs under `timeout` (default 3300 seconds,
++# a little below the 3600 seconds of the state machine's per-step timeout) so a runaway job is
++# killed on the node, not only abandoned by the state machine.
++#
++# Output: STEP markers, then RESULT: PASS or RESULT: FAIL on the last line. No bucket name, account
++# number or secret is printed by this script (the job prints its own paths in the step log).
++# Exit codes: 0 PASS; 1 a step failed (fetch, hash, the job's own exit code 1, the time limit);
++#             2 REFUSED (bad arguments, a missing tool, or the job's own refusal, exit code 2).
++# Rollback: the job writes a new run=<segment> directory below its output base and never overwrites
++# one; Hadoop refuses an existing output path. Nothing is deleted here.
++#
++# Credentials and the agent refusal (decisions U1, review finding 9): this wrapper runs on the EMR node,
++# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and
++# that is legitimate: no profile is required or checked here. The wrapper refuses only inside an agent
++# session (CLAUDECODE set), because it can write to S3 through the job.
++
++set -euo pipefail
++
++if [[ -n "${CLAUDECODE:-}" ]]; then
++  echo "RESULT: REFUSED this wrapper runs on the EMR node: run it in a plain shell, not inside an agent session" >&2
++  exit 2
++fi
++
++readonly DEFAULT_MAX_SECONDS=3300
++jar_uri=""
++jar_sha=""
++main_class=""
++max_seconds="${DEFAULT_MAX_SECONDS}"
++
++fail() {
++  printf 'RESULT: FAIL %s\n' "$1" >&2
++  exit "${2:-1}"
++}
++refuse() {
++  printf 'RESULT: REFUSED %s\n' "$1" >&2
++  exit 2
++}
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --jar)
++      [[ $# -ge 2 ]] || refuse "--jar needs a value"
++      jar_uri="$2"
++      shift 2
++      ;;
++    --jar-sha256)
++      [[ $# -ge 2 ]] || refuse "--jar-sha256 needs a value"
++      jar_sha="$2"
++      shift 2
++      ;;
++    --class)
++      [[ $# -ge 2 ]] || refuse "--class needs a value"
++      main_class="$2"
++      shift 2
++      ;;
++    --max-seconds)
++      [[ $# -ge 2 ]] || refuse "--max-seconds needs a value"
++      max_seconds="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
++      exit 0
++      ;;
++    --)
++      shift
++      break
++      ;;
++    *) refuse "unknown argument before --: $1" ;;
++  esac
++done
++
++printf 'STEP 1/4 preflight: arguments and tools\n'
++[[ "${jar_uri}" == s3://* ]] || refuse "--jar must be an s3:// URI"
++[[ "${jar_sha}" =~ ^[0-9a-f]{64}$ ]] || refuse "--jar-sha256 must be 64 lower-case hex digits"
++[[ "${main_class}" =~ ^org\.scholarchain\.hadoop\.[A-Za-z0-9]+$ ]] || refuse "--class must be an org.scholarchain.hadoop class"
++[[ "${max_seconds}" =~ ^[0-9]+$ && "${max_seconds}" -ge 60 ]] || refuse "--max-seconds must be an integer of at least 60"
++for tool in aws hadoop timeout sha256sum mktemp; do
++  command -v "${tool}" > /dev/null 2>&1 || refuse "required tool not found: ${tool}"
++done
++
++work_dir="$(mktemp -d)"
++trap 'rm -rf "${work_dir}"' EXIT
++jar_file="${work_dir}/job.jar"
++
++printf 'STEP 2/4 fetch: copying the job jar from the artifacts bucket\n'
++tries=0
++until timeout 300 aws --cli-read-timeout 60 --cli-connect-timeout 10 s3 cp --only-show-errors "${jar_uri}" "${jar_file}"; do
++  tries=$((tries + 1))
++  [[ "${tries}" -lt 3 ]] || fail "could not copy the jar after 3 tries"
++  sleep $((tries * 2))
++done
++
++printf 'STEP 3/4 verify: sha256 of the jar against the package record\n'
++got_sha="$(sha256sum "${jar_file}" | cut -d' ' -f1)"
++[[ "${got_sha}" == "${jar_sha}" ]] || fail "the jar's sha256 differs from the package record: refusing to run it"
++
++printf 'STEP 4/4 run: %s (limit %s seconds)\n' "${main_class}" "${max_seconds}"
++rc=0
++timeout "${max_seconds}" hadoop jar "${jar_file}" "${main_class}" "$@" || rc=$?
++case "${rc}" in
++  0) printf 'RESULT: PASS %s finished\n' "${main_class}" ;;
++  2) fail "${main_class} refused its options or inputs (exit code 2)" 2 ;;
++  124) fail "${main_class} hit the ${max_seconds} second limit and was stopped" ;;
++  *) fail "${main_class} failed with exit code ${rc}" ;;
++esac
+diff --git a/scripts/emr/stage-args/dblp-only/entity-resolution.json b/scripts/emr/stage-args/dblp-only/entity-resolution.json
+new file mode 100644
+index 0000000..5336696
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/entity-resolution.json
+@@ -0,0 +1,9 @@
++[
++  "@WRAPPER:er-resolve.sh@",
++  "--jar", "@JAR_ER@", "--jar-sha256", "@JAR_ER_SHA256@",
++  "--source-prefix", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-seg", "@RUN_SEG@",
++  "--jobs", "j01-dblp-extract,j04-exact-identifier-join,j05-blocking-key,j06-candidate-join,j07-publication-team",
++  "--out-s3", "s3://@BUCKET_CURATED@/@PREFIX_RESOLVED@/er-resolve/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j01-dblp-extract.json b/scripts/emr/stage-args/dblp-only/j01-dblp-extract.json
+new file mode 100644
+index 0000000..0a52016
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j01-dblp-extract.json
+@@ -0,0 +1,11 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.DblpExtractJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--input", "s3://@BUCKET_RAW@/@PREFIX_RAW@/dblp/@SNAPSHOT_DBLP@/subsets/@SLICE@/dblp-@SLICE@.xml.bz2",
++  "--input-snapshots", "@SNAPSHOT_DBLP@"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j02-source-normalize.json b/scripts/emr/stage-args/dblp-only/j02-source-normalize.json
+new file mode 100644
+index 0000000..2451161
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j02-source-normalize.json
+@@ -0,0 +1,5 @@
++[
++  "bash",
++  "-c",
++  "echo 'STEP 1/1 skip: the dblp-only profile has no enrichment inputs, so J02 does not run'; echo 'RESULT: PASS j02-source-normalize skipped by the profile'"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j03-exact-identifier-index.json b/scripts/emr/stage-args/dblp-only/j03-exact-identifier-index.json
+new file mode 100644
+index 0000000..fc618d9
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j03-exact-identifier-index.json
+@@ -0,0 +1,14 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.ExactIdentifierIndexJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--works", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works",
++  "--mentions", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions",
++  "--researchers", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/researchers",
++  "--non-person-homepages", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/non-person-homepages",
++  "--work-links", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/work-links"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j04-exact-identifier-join.json b/scripts/emr/stage-args/dblp-only/j04-exact-identifier-join.json
+new file mode 100644
+index 0000000..aef25c5
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j04-exact-identifier-join.json
+@@ -0,0 +1,10 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.ExactIdentifierJoinJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--index", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j03-exact-identifier-index/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/identifier-index"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j05-blocking-key.json b/scripts/emr/stage-args/dblp-only/j05-blocking-key.json
+new file mode 100644
+index 0000000..664a67b
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j05-blocking-key.json
+@@ -0,0 +1,13 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.BlockingKeyJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--mention-inputs", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/mention-blocking-inputs",
++  "--work-inputs", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/work-blocking-inputs",
++  "--venues", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/venues",
++  "--j04-output", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j04-exact-identifier-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j06-candidate-join.json b/scripts/emr/stage-args/dblp-only/j06-candidate-join.json
+new file mode 100644
+index 0000000..2638c70
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j06-candidate-join.json
+@@ -0,0 +1,10 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.CandidateJoinJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--j05-output", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j05-blocking-key/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j07-publication-team.json b/scripts/emr/stage-args/dblp-only/j07-publication-team.json
+new file mode 100644
+index 0000000..a72810c
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j07-publication-team.json
+@@ -0,0 +1,11 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.PublicationTeamJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--works", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works",
++  "--mentions", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j08-coauthor-pair-expansion.json b/scripts/emr/stage-args/dblp-only/j08-coauthor-pair-expansion.json
+new file mode 100644
+index 0000000..32d83f3
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j08-coauthor-pair-expansion.json
+@@ -0,0 +1,10 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.CoauthorPairExpansionJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--teams", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/publication-teams"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/j09-graph-candidate-export.json b/scripts/emr/stage-args/dblp-only/j09-graph-candidate-export.json
+new file mode 100644
+index 0000000..f91aed5
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/j09-graph-candidate-export.json
+@@ -0,0 +1,14 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.GraphCandidateExportJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--j01", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j04", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j04-exact-identifier-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j06", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j06-candidate-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j07", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j08", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j08-coauthor-pair-expansion/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/dblp-only/profile.json b/scripts/emr/stage-args/dblp-only/profile.json
+new file mode 100644
+index 0000000..9435f10
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/profile.json
+@@ -0,0 +1,5 @@
++{
++  "profile": "dblp-only",
++  "description": "A DBLP tier file alone, as modules/hadoop/scripts/run-tier-chain.sh runs it: J01, J03, J04, J07, J08, J05, J06, J09 with no enrichment input. The J02 step is a recorded no-op so the state machine keeps one step for each job. This is the profile of a small slice of real DBLP (Phase 14 AP7).",
++  "slices": null
++}
+diff --git a/scripts/emr/stage-args/dblp-only/spark.json b/scripts/emr/stage-args/dblp-only/spark.json
+new file mode 100644
+index 0000000..341c9ac
+--- /dev/null
++++ b/scripts/emr/stage-args/dblp-only/spark.json
+@@ -0,0 +1,25 @@
++[
++  "spark-submit",
++  "--deploy-mode", "cluster",
++  "--class", "org.scholarchain.spark.Main",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_AWS_REGION=@REGION@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAW=@BUCKET_RAW@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_CURATED=@BUCKET_CURATED@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_GRAPH=@BUCKET_GRAPH@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAG=@BUCKET_RAG@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_ARTIFACTS=@BUCKET_ARTIFACTS@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_LOGS=@BUCKET_LOGS@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_REPORTS=@BUCKET_REPORTS@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_VECTOR_BUCKET=@VECTOR_BUCKET@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_TABLE_PREFIX=@TABLE_PREFIX@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_ENDPOINT=not-used-by-the-spark-stage.invalid",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN=not-used-by-the-spark-stage",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_ANTHROPIC_SECRET_ID=not-used-by-the-spark-stage",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_VOYAGE_SECRET_ID=not-used-by-the-spark-stage",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_SPARK_CHECKPOINT_DIR=hdfs:///user/hadoop/scholarchain-checkpoints",
++  "@JAR_SPARK@",
++  "--j09", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j09-graph-candidate-export/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--er", "s3://@BUCKET_CURATED@/@PREFIX_RESOLVED@/er-resolve/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--out", "s3://@BUCKET_GRAPH@/@PREFIX_GRAPH@",
++  "--commit-sha", "@COMMIT@"
++]
+diff --git a/scripts/emr/stage-args/enriched/entity-resolution.json b/scripts/emr/stage-args/enriched/entity-resolution.json
+new file mode 100644
+index 0000000..f18ad6f
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/entity-resolution.json
+@@ -0,0 +1,9 @@
++[
++  "@WRAPPER:er-resolve.sh@",
++  "--jar", "@JAR_ER@", "--jar-sha256", "@JAR_ER_SHA256@",
++  "--source-prefix", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-seg", "@RUN_SEG@",
++  "--jobs", "j01-dblp-extract,j02-source-normalize,j04-exact-identifier-join,j05-blocking-key,j06-candidate-join,j07-publication-team",
++  "--out-s3", "s3://@BUCKET_CURATED@/@PREFIX_RESOLVED@/er-resolve/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/enriched/j01-dblp-extract.json b/scripts/emr/stage-args/enriched/j01-dblp-extract.json
+new file mode 100644
+index 0000000..0a52016
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j01-dblp-extract.json
+@@ -0,0 +1,11 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.DblpExtractJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--input", "s3://@BUCKET_RAW@/@PREFIX_RAW@/dblp/@SNAPSHOT_DBLP@/subsets/@SLICE@/dblp-@SLICE@.xml.bz2",
++  "--input-snapshots", "@SNAPSHOT_DBLP@"
++]
+diff --git a/scripts/emr/stage-args/enriched/j02-source-normalize.json b/scripts/emr/stage-args/enriched/j02-source-normalize.json
+new file mode 100644
+index 0000000..cf2f063
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j02-source-normalize.json
+@@ -0,0 +1,15 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.SourceNormalizeJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--openalex", "s3://@BUCKET_RAW@/@PREFIX_RAW@/openalex/openalex-api.tier-main.v1/works.jsonl.gz",
++  "--crossref", "s3://@BUCKET_RAW@/@PREFIX_RAW@/crossref/crossref-api.tier-main.v1/works.jsonl.gz",
++  "--orcid", "s3://@BUCKET_RAW@/@PREFIX_RAW@/orcid/orcid-public-api-v3.0.tier-main.v1/records.jsonl.gz",
++  "--snapshot-openalex", "openalex-api.tier-main.v1",
++  "--snapshot-crossref", "crossref-api.tier-main.v1",
++  "--snapshot-orcid", "orcid-public-api-v3.0.tier-main.v1"
++]
+diff --git a/scripts/emr/stage-args/enriched/j03-exact-identifier-index.json b/scripts/emr/stage-args/enriched/j03-exact-identifier-index.json
+new file mode 100644
+index 0000000..421db1b
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j03-exact-identifier-index.json
+@@ -0,0 +1,14 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.ExactIdentifierIndexJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--works", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works",
++  "--mentions", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions",
++  "--researchers", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/researchers,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/researchers",
++  "--non-person-homepages", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/non-person-homepages",
++  "--work-links", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/work-links,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/work-links"
++]
+diff --git a/scripts/emr/stage-args/enriched/j04-exact-identifier-join.json b/scripts/emr/stage-args/enriched/j04-exact-identifier-join.json
+new file mode 100644
+index 0000000..aef25c5
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j04-exact-identifier-join.json
+@@ -0,0 +1,10 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.ExactIdentifierJoinJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--index", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j03-exact-identifier-index/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/identifier-index"
++]
+diff --git a/scripts/emr/stage-args/enriched/j05-blocking-key.json b/scripts/emr/stage-args/enriched/j05-blocking-key.json
+new file mode 100644
+index 0000000..c851333
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j05-blocking-key.json
+@@ -0,0 +1,13 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.BlockingKeyJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--mention-inputs", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/mention-blocking-inputs",
++  "--work-inputs", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/work-blocking-inputs",
++  "--venues", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/venues,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/venues",
++  "--j04-output", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j04-exact-identifier-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/enriched/j06-candidate-join.json b/scripts/emr/stage-args/enriched/j06-candidate-join.json
+new file mode 100644
+index 0000000..2638c70
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j06-candidate-join.json
+@@ -0,0 +1,10 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.CandidateJoinJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--j05-output", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j05-blocking-key/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/enriched/j07-publication-team.json b/scripts/emr/stage-args/enriched/j07-publication-team.json
+new file mode 100644
+index 0000000..38f3cde
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j07-publication-team.json
+@@ -0,0 +1,11 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.PublicationTeamJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--works", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works",
++  "--mentions", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions,s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions"
++]
+diff --git a/scripts/emr/stage-args/enriched/j08-coauthor-pair-expansion.json b/scripts/emr/stage-args/enriched/j08-coauthor-pair-expansion.json
+new file mode 100644
+index 0000000..32d83f3
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j08-coauthor-pair-expansion.json
+@@ -0,0 +1,10 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.CoauthorPairExpansionJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--teams", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/publication-teams"
++]
+diff --git a/scripts/emr/stage-args/enriched/j09-graph-candidate-export.json b/scripts/emr/stage-args/enriched/j09-graph-candidate-export.json
+new file mode 100644
+index 0000000..dca8456
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/j09-graph-candidate-export.json
+@@ -0,0 +1,15 @@
++[
++  "@WRAPPER:hadoop-job.sh@",
++  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
++  "--class", "org.scholarchain.hadoop.GraphCandidateExportJob",
++  "--",
++  "--snapshot", "@SNAPSHOT_DBLP@",
++  "--run-id", "sc-run:v1:@RUN_HEX@",
++  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
++  "--j01", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j02", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j04", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j04-exact-identifier-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j06", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j06-candidate-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j07", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--j08", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j08-coauthor-pair-expansion/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
++]
+diff --git a/scripts/emr/stage-args/enriched/profile.json b/scripts/emr/stage-args/enriched/profile.json
+new file mode 100644
+index 0000000..e92e552
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/profile.json
+@@ -0,0 +1,5 @@
++{
++  "profile": "enriched",
++  "description": "The bounded integrated run of datasets/dataset-manifest.yaml: DBLP tier file plus the three fetched tier-main enrichment sources (OpenAlex, Crossref, ORCID), as modules/hadoop/scripts/run-tier-main-chain.sh runs them. The enrichment files hold the DOIs of tier-main only.",
++  "slices": ["tier-main"]
++}
+diff --git a/scripts/emr/stage-args/enriched/spark.json b/scripts/emr/stage-args/enriched/spark.json
+new file mode 100644
+index 0000000..341c9ac
+--- /dev/null
++++ b/scripts/emr/stage-args/enriched/spark.json
+@@ -0,0 +1,25 @@
++[
++  "spark-submit",
++  "--deploy-mode", "cluster",
++  "--class", "org.scholarchain.spark.Main",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_AWS_REGION=@REGION@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAW=@BUCKET_RAW@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_CURATED=@BUCKET_CURATED@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_GRAPH=@BUCKET_GRAPH@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAG=@BUCKET_RAG@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_ARTIFACTS=@BUCKET_ARTIFACTS@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_LOGS=@BUCKET_LOGS@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_REPORTS=@BUCKET_REPORTS@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_VECTOR_BUCKET=@VECTOR_BUCKET@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_TABLE_PREFIX=@TABLE_PREFIX@",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_ENDPOINT=not-used-by-the-spark-stage.invalid",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN=not-used-by-the-spark-stage",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_ANTHROPIC_SECRET_ID=not-used-by-the-spark-stage",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_VOYAGE_SECRET_ID=not-used-by-the-spark-stage",
++  "--conf", "spark.yarn.appMasterEnv.SCHOLARCHAIN_SPARK_CHECKPOINT_DIR=hdfs:///user/hadoop/scholarchain-checkpoints",
++  "@JAR_SPARK@",
++  "--j09", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j09-graph-candidate-export/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--er", "s3://@BUCKET_CURATED@/@PREFIX_RESOLVED@/er-resolve/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
++  "--out", "s3://@BUCKET_GRAPH@/@PREFIX_GRAPH@",
++  "--commit-sha", "@COMMIT@"
++]
+diff --git a/scripts/lib/common.sh b/scripts/lib/common.sh
+new file mode 100644
+index 0000000..dd60146
+--- /dev/null
++++ b/scripts/lib/common.sh
+@@ -0,0 +1,168 @@
++# shellcheck shell=bash
++# Shared helpers for scripts/*.sh. Sourced, never run. It prints nothing by itself.
++#
++# Conventions (decision U2), the same in every script:
++#   STEP n/N name: text     progress, greppable
++#   RESULT: PASS ...        success (exit 0)
++#   RESULT: FAIL ...        a step failed (exit 1, or a script-specific code above 2, documented in the script)
++#   RESULT: REFUSED ...     a precondition refused the run before anything changed (exit 2); a FAIL subtype
++# Exit codes: 0 pass, 1 failed, 2 refused, 3 bad usage. Codes from 4 up belong to one script and are
++# documented in its header.
++#
++# Nothing here prints a key, a secret value, the budget email or the account number. The account is
++# only ever named as "matches the bootstrap state bucket: yes|no".
++
++readonly SC_RO_PROFILE="scholarchain-ro"
++readonly SC_ADMIN_PROFILE="scholarchain"
++readonly SC_EXIT_FAIL=1
++readonly SC_EXIT_REFUSED=2
++readonly SC_EXIT_USAGE=3
++
++# Short timeouts for AWS calls, in seconds. Override only to lengthen.
++SC_AWS_READ_TIMEOUT="${SC_AWS_READ_TIMEOUT:-60}"
++SC_AWS_WRITE_TIMEOUT="${SC_AWS_WRITE_TIMEOUT:-300}"
++
++# Bound for one Terraform call that reaches AWS (init, plan, output, apply), in seconds. Generous on
++# purpose: an apply that creates Neptune, EMR and the runtime stack can take a long time. Override with
++# SCHOLARCHAIN_TF_TIMEOUT_SECONDS (a larger value only lengthens the wait; it never skips the bound).
++# shellcheck disable=SC2034 # used by the scripts that source this file
++SC_TF_TIMEOUT="${SCHOLARCHAIN_TF_TIMEOUT_SECONDS:-7200}"
++
++sc_step() { printf 'STEP %s: %s\n' "$1" "$2"; }
++sc_fail() {
++  printf 'RESULT: FAIL %s\n' "$1" >&2
++  exit "${2:-${SC_EXIT_FAIL}}"
++}
++sc_refuse() {
++  printf 'RESULT: REFUSED %s\n' "$1" >&2
++  exit "${SC_EXIT_REFUSED}"
++}
++sc_usage_error() {
++  printf 'RESULT: FAIL usage: %s\n' "$1" >&2
++  exit "${SC_EXIT_USAGE}"
++}
++sc_pass() { printf 'RESULT: PASS %s\n' "$1"; }
++
++# sc_usage FILE: print the leading comment block of FILE (up to the first blank line).
++sc_usage() {
++  sed -n '2,/^$/p' "$1" | sed 's/^# \{0,1\}//'
++}
++
++# sc_need_tool NAME...: refuse when a tool is missing (a documented prerequisite).
++sc_need_tool() {
++  local t
++  for t in "$@"; do
++    command -v "${t}" > /dev/null 2>&1 || sc_refuse "required tool not found: ${t}"
++  done
++}
++
++# sc_repo_root SCRIPT_PATH: the repository root, from a script in scripts/.
++sc_repo_root() {
++  (cd "$(dirname "$1")/.." && pwd)
++}
++
++# sc_tree_state ROOT: "clean" or "dirty". Untracked files count as dirty: they can change a build.
++sc_tree_state() {
++  if [[ -n "$(git -C "$1" status --porcelain)" ]]; then
++    echo "dirty"
++  else
++    echo "clean"
++  fi
++}
++
++sc_utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
++
++# sc_sha256 FILE: the hex digest only.
++sc_sha256() { sha256sum "$1" | cut -d' ' -f1; }
++
++# sc_require_human_write: the gate in front of every AWS-writing step (decision U1). An agent session
++# sets CLAUDECODE. The read-only profile can never write. Only the human's admin profile is accepted.
++sc_require_human_write() {
++  [[ -z "${CLAUDECODE:-}" ]] || sc_refuse "this script writes to AWS: run it in a plain shell, not inside an agent session"
++  [[ -n "${AWS_PROFILE:-}" ]] || sc_refuse "AWS_PROFILE is not set: the human's admin profile (${SC_ADMIN_PROFILE}) is needed"
++  [[ "${AWS_PROFILE}" != "${SC_RO_PROFILE}" ]] || sc_refuse "AWS_PROFILE is the read-only profile ${SC_RO_PROFILE}: write steps need the admin profile"
++  [[ "${AWS_PROFILE}" == "${SC_ADMIN_PROFILE}" ]] || sc_refuse "AWS_PROFILE must be ${SC_ADMIN_PROFILE} (the human's admin profile) for write steps"
++}
++
++# sc_aws_read ARGS...: a read call. Timeout, the CLI's own timeouts, and up to three tries with a
++# short pause (reads are safe to repeat). The output goes to stdout, errors to stderr.
++sc_aws_read() {
++  local attempt rc=0
++  for attempt in 1 2 3; do
++    rc=0
++    timeout "${SC_AWS_READ_TIMEOUT}" aws --cli-read-timeout 30 --cli-connect-timeout 10 "$@" && return 0 || rc=$?
++    [[ "${attempt}" -lt 3 ]] && sleep $((attempt * 2))
++  done
++  return "${rc}"
++}
++
++# sc_aws_write ARGS...: a write call. Exactly one attempt (the CLI's own retry is switched off), under a
++# timeout. Retrying a write is a human decision.
++sc_aws_write() {
++  AWS_MAX_ATTEMPTS=1 timeout "${SC_AWS_WRITE_TIMEOUT}" aws --cli-read-timeout 60 --cli-connect-timeout 10 "$@"
++}
++
++# sc_account_matches_bootstrap: prints "yes" or "no". The state bucket is named
++# scholarchain-tfstate-<account id> (infra/terraform/bootstrap), so the caller's account is compared
++# with its suffix. The number itself is never printed. Needs SCHOLARCHAIN_STATE_BUCKET.
++sc_account_matches_bootstrap() {
++  local acct
++  acct="$(sc_aws_read sts get-caller-identity --query Account --output text 2> /dev/null)" || {
++    echo "no"
++    return 0
++  }
++  if [[ -n "${acct}" && "${SCHOLARCHAIN_STATE_BUCKET:-}" == *"-${acct}" ]]; then
++    echo "yes"
++  else
++    echo "no"
++  fi
++}
++
++# sc_mask_registry: stdin to stdout, with ECR registry host names and bare account numbers hidden
++# (a 12-digit number bounded by non-alphanumerics, as in bucket names and ARNs, becomes <account-id>).
++# The account substitution runs twice, so two numbers separated by one character are both hidden.
++# Use it on every terminal copy of Terraform or AWS output; keep the raw text only in 0600 files.
++sc_mask_registry() {
++  sed -E 's#[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com#<registry>#g; s#(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)#\1<account-id>\2#g; s#(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)#\1<account-id>\2#g'
++}
++
++# sc_assert_no_account_id FILE...: fail (return 1) when a 12-digit number bounded by non-alphanumeric
++# characters remains. Hex digests are alphanumeric runs, so they do not match.
++sc_account_shape_re='(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)'
++sc_assert_no_account_id() {
++  local f
++  for f in "$@"; do
++    if grep -q -E "${sc_account_shape_re}" "${f}"; then
++      return 1
++    fi
++  done
++  return 0
++}
++
++# sc_make_private_dir DIR: create DIR (mode 0700) when missing, refuse a symlink or a directory owned
++# by another user, and chmod an existing one to 0700.
++sc_make_private_dir() {
++  local d="$1"
++  [[ ! -L "${d}" ]] || sc_refuse "${d} is a symbolic link"
++  mkdir -p "${d}"
++  [[ -O "${d}" ]] || sc_refuse "${d} is owned by another user"
++  chmod 700 "${d}"
++}
++
++# sc_set_sbt_runtime_dir: sbt in a sandbox needs XDG_RUNTIME_DIR. Set it only when it is unset and
++# /run/user/<uid> is missing.
++sc_set_sbt_runtime_dir() {
++  if [[ -z "${XDG_RUNTIME_DIR:-}" && ! -d "/run/user/$(id -u)" ]]; then
++    XDG_RUNTIME_DIR="/tmp/sbt-run-$(id -u)"
++    mkdir -p "${XDG_RUNTIME_DIR}"
++    chmod 700 "${XDG_RUNTIME_DIR}"
++    export XDG_RUNTIME_DIR
++  fi
++}
++
++# sc_record_value FILE KEY: the value of KEY in a key=value record (first match, exact key).
++sc_record_value() {
++  local line
++  line="$(grep -m1 -E "^$2=" "$1" || true)"
++  printf '%s' "${line#*=}"
++}
+diff --git a/scripts/package.sh b/scripts/package.sh
+new file mode 100644
+index 0000000..963a33f
+--- /dev/null
++++ b/scripts/package.sh
+@@ -0,0 +1,113 @@
++#!/usr/bin/env bash
++# package.sh: build the Hadoop, entity-resolution and Spark job jars and the service image locally,
++# and record their checksums (sha256) and the image tag. It builds only. It never pushes (pushing is part of deploy.sh) and it
++# makes no AWS call. An agent may run it.
++#
++# Usage:
++#   scripts/package.sh [--allow-dirty] [--out-dir DIR]
++#
++# What it does (decision U3):
++#   - tag = the first 12 characters of the commit SHA. A dirty tree (tracked changes or untracked files)
++#     is refused unless --allow-dirty is given, which labels the record "dirty" (deploy.sh refuses such
++#     a record).
++#   - `sbt packageJobs dockerLocal`: the Hadoop, entity-resolution and Spark assembly jars, and the service image
++#     scholarchain/services:local (project/docker/Dockerfile), then tags it scholarchain/services:<tag>.
++#   - writes package-record.json: commit, tag, tree state, jar paths with sha256, the image tag and
++#     the local image ID.
++#
++# Environment (names only):
++#   XDG_RUNTIME_DIR                   sbt needs it; set here only when unset and /run/user/<uid> is missing
++#   SCHOLARCHAIN_SBT_TIMEOUT_SECONDS  upper bound for the sbt run (default 3600)
++#   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
++#   Prerequisites: git, sbt, docker (running), jq, sha256sum, timeout.
++#
++# Output: OUT_DIR/package-record.json. Markers: STEP, PACKAGE-RECORD, RESULT.
++# Exit codes: 0 PASS; 1 a step failed (build, docker, record); 2 REFUSED (dirty tree, missing tool);
++#             3 bad usage.
++# Rollback: nothing outside the repository's target/ directories and the local Docker image store
++#           changes. Remove the local tag with `docker rmi scholarchain/services:<tag>`.
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++
++allow_dirty="no"
++out_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++readonly IMAGE_REPO="scholarchain/services"
++readonly IMAGE_LOCAL_TAG="${IMAGE_REPO}:local"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --allow-dirty)
++      allow_dirty="yes"
++      shift
++      ;;
++    --out-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++
++sc_step "1/5 preflight" "tools and source tree"
++sc_need_tool git sbt docker jq sha256sum timeout
++docker info > /dev/null 2>&1 || sc_refuse "docker is not running or not reachable"
++commit="$(git -C "${repo_root}" rev-parse HEAD)"
++tag="${commit:0:12}"
++tree="$(sc_tree_state "${repo_root}")"
++printf 'commit=%s tag=%s tree=%s\n' "${commit}" "${tag}" "${tree}"
++if [[ "${tree}" == "dirty" ]]; then
++  [[ "${allow_dirty}" == "yes" ]] || sc_refuse "the tree is dirty; commit first, or pass --allow-dirty (the record is then labelled dirty and deploy.sh refuses it)"
++  echo "WARNING: the tree is dirty; the record will say so"
++fi
++
++sc_step "2/5 sbt" "packageJobs and dockerLocal (this takes minutes)"
++sc_set_sbt_runtime_dir
++(cd "${repo_root}" && timeout "${SCHOLARCHAIN_SBT_TIMEOUT_SECONDS:-3600}" sbt -batch packageJobs dockerLocal) \
++  || sc_fail "sbt packageJobs dockerLocal failed"
++
++sc_step "3/5 jars" "locating the assembly jars and hashing them"
++find_one() {
++  # find_one DIR NAME: the one assembly jar DIR/scala-*/NAME (not the plain package jar).
++  local found
++  found="$(find "${repo_root}/$1" -maxdepth 3 -type f -name "$2" -path '*/scala-*/*' | sort)"
++  [[ -n "${found}" && "$(printf '%s\n' "${found}" | wc -l)" -eq 1 ]] || sc_fail "expected exactly one $2 under $1, found: ${found:-none}"
++  printf '%s' "${found}"
++}
++hadoop_jar="$(find_one modules/hadoop/target scholarchain-hadoop-0.1.0-SNAPSHOT.jar)"
++er_jar="$(find_one modules/entity-resolution/target scholarchain-entity-resolution-0.1.0-SNAPSHOT.jar)"
++spark_jar="$(find_one modules/spark/target scholarchain-spark-0.1.0-SNAPSHOT.jar)"
++jars_json="[]"
++for jar in "${hadoop_jar}" "${er_jar}" "${spark_jar}"; do
++  rel="${jar#"${repo_root}"/}"
++  digest="$(sc_sha256 "${jar}")"
++  bytes="$(stat -c %s "${jar}")"
++  printf 'jar %s sha256=%s bytes=%s\n' "${rel}" "${digest}" "${bytes}"
++  jars_json="$(jq -c --arg p "${rel}" --arg s "${digest}" --argjson b "${bytes}" '. + [{path: $p, sha256: $s, bytes: $b}]' <<< "${jars_json}")"
++done
++
++sc_step "4/5 image" "tagging the local image with the commit tag (no push)"
++image_id="$(docker image inspect --format '{{.Id}}' "${IMAGE_LOCAL_TAG}")" || sc_fail "local image ${IMAGE_LOCAL_TAG} not found after dockerLocal"
++docker tag "${IMAGE_LOCAL_TAG}" "${IMAGE_REPO}:${tag}"
++printf 'image %s:%s id=%s\n' "${IMAGE_REPO}" "${tag}" "${image_id}"
++
++sc_step "5/5 record" "writing package-record.json"
++sc_make_private_dir "${out_dir}"
++record="${out_dir}/package-record.json"
++jq -n \
++  --arg commit "${commit}" --arg tag "${tag}" --arg tree "${tree}" --arg created "$(sc_utc_now)" \
++  --argjson jars "${jars_json}" --arg repo "${IMAGE_REPO}" --arg id "${image_id}" \
++  '{schema: "package-record@1", commit: $commit, tag: $tag, tree: $tree, createdUtc: $created,
++    jars: $jars, image: {repository: $repo, tag: $tag, localImageId: $id}}' > "${record}"
++chmod 644 "${record}"
++echo "PACKAGE-RECORD ${record} tag=${tag} tree=${tree}"
++sc_pass "package record written (nothing was pushed)"
+diff --git a/scripts/rollback.sh b/scripts/rollback.sh
+new file mode 100644
+index 0000000..cc92f93
+--- /dev/null
++++ b/scripts/rollback.sh
+@@ -0,0 +1,146 @@
++#!/usr/bin/env bash
++# rollback.sh: point each ECS service back at a task definition revision recorded in an earlier
++# deploy-record.json, and wait for stability. HUMAN USE ONLY, with the admin profile, in a plain shell
++# (it refuses inside an agent session and with the read-only profile). It never prompts.
++#
++# Usage:
++#   scripts/rollback.sh --deploy-record FILE [--to before|after] [--out-dir DIR] [--list]
++#
++# --to before (default) targets the revision each service ran before that deploy; --to after targets
++# the revision that deploy created. --list only prints the revisions and checks them (read-only, no
++# write, no admin profile needed beyond a read profile).
++#
++# What it does, per service in the record: checks the target revision is ACTIVE, calls
++# `aws ecs update-service --task-definition FAMILY:REVISION` (one attempt), then waits for the services
++# to be stable within a bound, and writes rollback-record.json.
++# What it never does: run Terraform, deregister a task definition, change the desired count, push an
++# image, or delete anything. A service with no earlier revision in the record (it was created by that
++# deploy) is skipped with a message: take it down with the runtime toggle through Terraform instead.
++#
++# After a rollback the services no longer match the saved plan: Terraform shows the task definition as
++# drift. Plan again at the earlier commit (the image tag in the plan is then the earlier tag) and apply
++# that signed plan to bring Terraform back in line.
++#
++# Required environment (names only; never printed):
++#   AWS_PROFILE                       must be scholarchain (the human's admin profile); --list may use
++#                                     scholarchain-ro
++#   SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (account check)
++#   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
++#   SCHOLARCHAIN_STABLE_TIMEOUT_SECONDS  bound of the stability wait (default 900)
++#   Prerequisites: aws CLI v2, jq, timeout.
++#
++# Output: OUT_DIR/rollback-record.json. Markers: STEP, ROLLBACK-RECORD, RESULT.
++# Exit codes: 0 PASS; 1 a step failed before any write; 2 REFUSED; 3 bad usage;
++#             4 FAILED after an update was sent (read the record and the service events).
++# Rollback of the rollback: run this script with --to after against the same record.
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++readonly EXIT_WRITE_FAILED=4
++
++deploy_record=""
++target="before"
++out_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++list_only="no"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --deploy-record)
++      [[ $# -ge 2 ]] || sc_usage_error "--deploy-record needs a value"
++      deploy_record="$2"
++      shift 2
++      ;;
++    --to)
++      [[ $# -ge 2 ]] || sc_usage_error "--to needs before or after"
++      target="$2"
++      shift 2
++      ;;
++    --out-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    --list)
++      list_only="yes"
++      shift
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ -n "${deploy_record}" ]] || sc_usage_error "--deploy-record is required"
++[[ "${target}" == "before" || "${target}" == "after" ]] || sc_usage_error "--to must be before or after"
++
++sc_step "1/5 preflight" "profile, tools, record"
++sc_need_tool aws jq timeout
++if [[ "${list_only}" == "no" ]]; then
++  sc_require_human_write
++else
++  [[ -z "${CLAUDECODE:-}" || "${AWS_PROFILE:-}" == "${SC_RO_PROFILE}" ]] || sc_refuse "inside an agent session --list needs AWS_PROFILE=${SC_RO_PROFILE}"
++  [[ "${AWS_PROFILE:-}" == "${SC_RO_PROFILE}" || "${AWS_PROFILE:-}" == "${SC_ADMIN_PROFILE}" ]] || sc_refuse "AWS_PROFILE must be ${SC_RO_PROFILE} or ${SC_ADMIN_PROFILE}"
++fi
++[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
++[[ -f "${deploy_record}" ]] || sc_refuse "deploy record not found: ${deploy_record}"
++[[ "$(jq -r '.schema // empty' "${deploy_record}")" == "deploy-record@1" ]] || sc_refuse "not a deploy-record@1 file"
++cluster="$(jq -r '.cluster // empty' "${deploy_record}")"
++[[ -n "${cluster}" ]] || sc_refuse "the record names no ECS cluster (that deploy had no services)"
++account_match="$(sc_account_matches_bootstrap)"
++echo "matches the bootstrap state bucket: ${account_match}"
++[[ "${account_match}" == "yes" ]] || sc_refuse "the caller's account does not match the bootstrap state bucket"
++
++sc_step "2/5 targets" "revision each service goes back to (--to ${target})"
++targets="[]"
++while IFS=$'\t' read -r key name rev; do
++  if [[ -z "${rev}" || "${rev}" == "null" ]]; then
++    echo "service ${key}: no ${target} revision in the record; skipped"
++    continue
++  fi
++  status="$(sc_aws_read ecs describe-task-definition --task-definition "${rev}" --query 'taskDefinition.status' --output text)" \
++    || sc_fail "could not read task definition ${rev}"
++  [[ "${status}" == "ACTIVE" ]] || sc_refuse "task definition ${rev} is ${status}, not ACTIVE: ECS cannot start tasks from it"
++  echo "service ${key}: -> ${rev} (ACTIVE)"
++  targets="$(jq -c --arg k "${key}" --arg n "${name}" --arg r "${rev}" '. + [{key: $k, name: $n, revision: $r}]' <<< "${targets}")"
++done < <(jq -r --arg t "${target}" '.services[$t][] | [.key, .name, (.revision // "null")] | @tsv' "${deploy_record}")
++[[ "$(jq 'length' <<< "${targets}")" -gt 0 ]] || sc_refuse "no service has a ${target} revision in the record"
++
++if [[ "${list_only}" == "yes" ]]; then
++  sc_pass "listed ${target} revisions only; nothing was changed"
++  exit 0
++fi
++
++sc_step "3/5 update" "pointing the services at the recorded revisions (one attempt each)"
++rec_tmp="${out_dir}"
++sc_make_private_dir "${rec_tmp}"
++started="$(sc_utc_now)"
++while IFS=$'\t' read -r name rev; do
++  sc_aws_write ecs update-service --cluster "${cluster}" --service "${name}" --task-definition "${rev}" --query 'service.serviceName' --output text > /dev/null \
++    || sc_fail "update-service failed for ${name}; earlier services in this run may already have moved" "${EXIT_WRITE_FAILED}"
++  echo "updated ${name} -> ${rev}"
++done < <(jq -r '.[] | [.name, .revision] | @tsv' <<< "${targets}")
++
++sc_step "4/5 stable" "waiting for stability (bounded)"
++names="$(jq -r '.[].name' <<< "${targets}" | tr '\n' ' ')"
++# shellcheck disable=SC2086 # the service names are plain words
++timeout "${SCHOLARCHAIN_STABLE_TIMEOUT_SECONDS:-900}" aws --cli-read-timeout 60 --cli-connect-timeout 10 ecs wait services-stable \
++  --cluster "${cluster}" --services ${names} \
++  || sc_fail "the services did not become stable in time: read the service events" "${EXIT_WRITE_FAILED}"
++
++sc_step "5/5 verify-record" "reading the services back"
++# shellcheck disable=SC2086 # the service names are plain words
++verified="$(sc_aws_read ecs describe-services --cluster "${cluster}" --services ${names} --output json \
++  | jq -c '[.services[] | {name: .serviceName, revision: (.taskDefinition | split("/") | last), desired: .desiredCount, running: .runningCount}]')"
++mismatch="$(jq -r --argjson t "${targets}" '[.[] | . as $v | select(($t | map(select(.name == $v.name))[0].revision) != $v.revision) | .name] | join(",")' <<< "${verified}")"
++jq -n --arg started "${started}" --arg ended "$(sc_utc_now)" --arg src "$(basename "${deploy_record}")" --arg to "${target}" \
++  --argjson targets "${targets}" --argjson verified "${verified}" --arg mismatch "${mismatch}" \
++  '{schema: "rollback-record@1", startedUtc: $started, endedUtc: $ended, fromRecord: $src, to: $to,
++    targets: $targets, verified: $verified, mismatch: $mismatch}' > "${out_dir}/rollback-record.json"
++chmod 644 "${out_dir}/rollback-record.json"
++echo "ROLLBACK-RECORD ${out_dir}/rollback-record.json"
++[[ -z "${mismatch}" ]] || sc_fail "these services are not on the target revision: ${mismatch}" "${EXIT_WRITE_FAILED}"
++sc_pass "services point at the recorded ${target} revisions and are stable"
+diff --git a/scripts/run-bounded-pipeline.sh b/scripts/run-bounded-pipeline.sh
+new file mode 100644
+index 0000000..2eed0cd
+--- /dev/null
++++ b/scripts/run-bounded-pipeline.sh
+@@ -0,0 +1,537 @@
++#!/usr/bin/env bash
++# run-bounded-pipeline.sh: start the Step Functions batch pipeline on the running EMR cluster for one
++# bounded slice of the dataset, wait for it with a bounded timeout, and record the run. HUMAN USE ONLY,
++# with the admin profile, in a plain shell.
++#
++# Usage:
++#   scripts/run-bounded-pipeline.sh --profile NAME --slice SLICE [--run-label LABEL] [--package-record FILE]
++#                                   [--timeout-seconds N] [--poll-seconds N] [--stop-on-timeout] [--out-dir DIR]
++#   scripts/run-bounded-pipeline.sh --stage-args-dir DIR --slice SLICE [same options]
++#   scripts/run-bounded-pipeline.sh --upload-only [--package-record FILE] [--out-dir DIR]
++#
++# What the pipeline is (decision H2): one EMR step for each job, in the order of the state machine
++# (infra/terraform/modules/workflow, root output pipeline_stages):
++#   j01-dblp-extract, j02-source-normalize, j03-exact-identifier-index, j04-exact-identifier-join,
++#   j07-publication-team, j08-coauthor-pair-expansion, j05-blocking-key, j06-candidate-join,
++#   j09-graph-candidate-export (the Hadoop jobs of modules/hadoop/README.md), entity-resolution
++#   (modules/entity-resolution/README.md, on local paths through scripts/emr/er-resolve.sh), then spark
++#   (modules/spark/README.md, "EMR"). The loader (Neptune, DynamoDB, S3) is NOT a step: see NEXT-STEP.
++#
++# The stage arguments are JSON files, one for each step, named <step>.json, in the profile directory
++# scripts/emr/stage-args/<profile>/ (--profile) or in --stage-args-dir. Each file is an array of strings
++# that become the command-runner.jar arguments of its step. The profiles:
++#   enriched    DBLP tier file plus the three fetched tier-main enrichment sources (slice tier-main only)
++#   dblp-only   a DBLP tier file alone, any slice; the j02 step is a recorded no-op (Phase 14 AP7 uses this)
++# --slice names the DBLP tier file: s3://<raw bucket>/<raw prefix>/dblp/<dblp snapshot label>/subsets/<SLICE>/dblp-<SLICE>.xml.bz2
++# (datasets/dataset-manifest.yaml, s3_prefixes), for example tier-small or tier-main. Nothing in the
++# stage-argument files names a tier size.
++#
++# Placeholders in the strings are filled in memory only: @BUCKET_<PURPOSE>@ (RAW, CURATED, GRAPH, RAG,
++# ARTIFACTS, REPORTS, LOGS; the bucket names, which hold the account number and are never printed),
++# @PREFIX_RAW@, @PREFIX_HADOOP@, @PREFIX_RESOLVED@, @PREFIX_GRAPH@ (the storage prefixes of core's
++# scholarchain-defaults.conf, without slashes; the ECS tasks use the same ones), @SLICE@, @SNAPSHOT_DBLP@
++# (the DBLP snapshot label of the dataset manifest), @RUN_HEX@ and @RUN_SEG@ (the run: sha256 of the
++# commit, run label, slice, manifest values and the stage-argument files; run ID sc-run:v1:@RUN_HEX@, directory
++# segment sc-run-v1-@RUN_HEX@), @JAR_HADOOP@, @JAR_ER@, @JAR_SPARK@ and @JAR_HADOOP_SHA256@,
++# @JAR_ER_SHA256@ (the jars this script uploads to the artifacts bucket under jars/<tag>/), @VECTOR_BUCKET@,
++# @TABLE_PREFIX@, @COMMIT@, @COMMIT12@, @RUN_LABEL@ and @REGION@. A string that is exactly
++# @WRAPPER:<name>@ becomes the bootstrap of a wrapper step (bash -c scripts/emr/fetch-and-run.sh text,
++# the wrapper's S3 URI under wrappers/<tag>/ and its sha256): the node copies the wrapper, checks its
++# sha256 and runs it. A placeholder left unresolved is refused. Before the start, every raw input named
++# by --input, --openalex, --crossref or --orcid is checked to exist (head-object), and every snapshot
++# label named by --snapshot, --input-snapshots or --snapshot-<source> must appear verbatim in the dataset
++# manifest.
++#
++# --upload-only uploads the three jars and the two wrappers and stops (the "upload" of the Phase 14 AP7
++# sequence); a later run skips an object that is already there with the same size.
++#
++# The load into Neptune, DynamoDB and S3 is NOT a step here. It is the loader ECS task (storage
++# LoadMain), which needs the runtime toggle (Neptune, the ECS cluster) and is run by the human after
++# this script reports SUCCEEDED. The script prints the next step; infra/terraform/README.md has the
++# exact commands. A failed execution is recorded and never retried.
++#
++# Required environment (names only; never printed):
++#   AWS_PROFILE                       must be scholarchain (the human's admin profile)
++#   SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (output of infra/terraform/bootstrap)
++#   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir and the package record (default /tmp/scholarchain-records)
++#   SCHOLARCHAIN_TF_TIMEOUT_SECONDS   bound of each terraform call (init, output); default 7200
++#   AWS_REGION                        used only when terraform.tfvars names no region (no fixed fallback)
++#   Prerequisites: git, terraform, aws CLI v2, jq, sha256sum, timeout. The EMR cluster must be up
++#   (analytics_enabled on, applied with a signed plan) and WAITING or RUNNING, except for --upload-only.
++#
++# Output: OUT_DIR/pipeline-record.json (OUT_DIR/upload-record.json with --upload-only). Markers: STEP,
++# STATUS, PIPELINE-RECORD, UPLOAD-RECORD, NEXT-STEP, RESULT.
++# Exit codes: 0 PASS (execution SUCCEEDED, or the upload finished); 1 a step failed before the execution
++#             started; 2 REFUSED; 3 bad usage; 4 the execution ended FAILED, TIMED_OUT or ABORTED
++#             (recorded); 5 the wait timed out and the execution is still RUNNING (recorded; the EMR
++#             cluster keeps costing money: stop it with the command printed, or pass --stop-on-timeout).
++# Rollback: starting an execution writes only to the pipeline's own S3 output prefixes and the EMR
++#           cluster. Nothing is deleted. To stop a running execution:
++#           aws stepfunctions stop-execution --execution-arn <the ARN is not printed; use the console>
++#           or re-run with --stop-on-timeout. Outputs of a failed run stay for diagnosis; a rerun needs a
++#           new --run-label (the run ID, and so every output directory, changes with it).
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++env_dir="${repo_root}/infra/terraform/envs/course"
++manifest="${repo_root}/datasets/dataset-manifest.yaml"
++core_conf="${repo_root}/modules/core/src/main/resources/scholarchain-defaults.conf"
++emr_dir="${repo_root}/scripts/emr"
++readonly EXIT_EXEC_FAILED=4
++readonly EXIT_STILL_RUNNING=5
++readonly MAX_INPUT_BYTES=200000
++
++profile=""
++stage_args_dir=""
++slice=""
++upload_only="no"
++run_label=""
++package_record=""
++timeout_s=7200
++poll_s=30
++stop_on_timeout="no"
++out_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --profile)
++      [[ $# -ge 2 ]] || sc_usage_error "--profile needs a value"
++      profile="$2"
++      shift 2
++      ;;
++    --stage-args-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--stage-args-dir needs a value"
++      stage_args_dir="$2"
++      shift 2
++      ;;
++    --slice)
++      [[ $# -ge 2 ]] || sc_usage_error "--slice needs a value"
++      slice="$2"
++      shift 2
++      ;;
++    --upload-only)
++      upload_only="yes"
++      shift
++      ;;
++    --run-label)
++      [[ $# -ge 2 ]] || sc_usage_error "--run-label needs a value"
++      run_label="$2"
++      shift 2
++      ;;
++    --package-record)
++      [[ $# -ge 2 ]] || sc_usage_error "--package-record needs a value"
++      package_record="$2"
++      shift 2
++      ;;
++    --timeout-seconds)
++      [[ $# -ge 2 ]] || sc_usage_error "--timeout-seconds needs a value"
++      timeout_s="$2"
++      shift 2
++      ;;
++    --poll-seconds)
++      [[ $# -ge 2 ]] || sc_usage_error "--poll-seconds needs a value"
++      poll_s="$2"
++      shift 2
++      ;;
++    --stop-on-timeout)
++      stop_on_timeout="yes"
++      shift
++      ;;
++    --out-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++if [[ "${upload_only}" == "no" ]]; then
++  [[ -n "${profile}" || -n "${stage_args_dir}" ]] || sc_usage_error "--profile (or --stage-args-dir) is required"
++  [[ -z "${profile}" || -z "${stage_args_dir}" ]] || sc_usage_error "give --profile or --stage-args-dir, not both"
++  [[ -n "${slice}" ]] || sc_usage_error "--slice is required (for example tier-small or tier-main)"
++  [[ "${slice}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || sc_usage_error "--slice may contain only lower-case letters, digits and hyphens"
++  if [[ -n "${profile}" ]]; then
++    [[ "${profile}" =~ ^[a-z0-9-]+$ ]] || sc_usage_error "--profile may contain only lower-case letters, digits and hyphens"
++    stage_args_dir="${emr_dir}/stage-args/${profile}"
++  fi
++fi
++[[ "${timeout_s}" =~ ^[0-9]+$ && "${poll_s}" =~ ^[0-9]+$ && "${poll_s}" -ge 5 ]] || sc_usage_error "--timeout-seconds and --poll-seconds must be integers (poll at least 5)"
++[[ -n "${package_record}" ]] || package_record="${out_dir}/package-record.json"
++
++sc_step "1/8 preflight" "agent session, profile, tools, inputs"
++sc_require_human_write
++[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
++sc_need_tool git terraform aws jq sha256sum timeout
++[[ "$(sc_tree_state "${repo_root}")" == "clean" ]] || sc_refuse "the tree is dirty: commit or clean it (the record names the commit)"
++commit="$(git -C "${repo_root}" rev-parse HEAD)"
++tag="${commit:0:12}"
++[[ -n "${run_label}" ]] || run_label="bounded-${tag}-$(date -u +%Y%m%d)"
++[[ "${run_label}" =~ ^[A-Za-z0-9._-]+$ ]] || sc_usage_error "--run-label may contain only letters, digits, dot, underscore, hyphen"
++if [[ "${upload_only}" == "no" ]]; then
++  [[ -d "${stage_args_dir}" ]] || sc_refuse "stage-argument directory not found: ${stage_args_dir}"
++  if [[ -f "${stage_args_dir}/profile.json" ]]; then
++    jq -e '.slices == null or (.slices | type == "array")' "${stage_args_dir}/profile.json" > /dev/null || sc_refuse "profile.json is malformed"
++    if [[ "$(jq -c '.slices' "${stage_args_dir}/profile.json")" != "null" ]]; then
++      jq -e --arg s "${slice}" '.slices | index($s) != null' "${stage_args_dir}/profile.json" > /dev/null \
++        || sc_refuse "the profile does not allow slice ${slice} (it allows: $(jq -r '.slices | join(", ")' "${stage_args_dir}/profile.json"))"
++    fi
++  fi
++fi
++[[ -f "${package_record}" ]] || sc_refuse "package record not found: ${package_record} (run scripts/package.sh on a clean tree)"
++[[ "$(jq -r '.tree' "${package_record}")" == "clean" && "$(jq -r '.tag' "${package_record}")" == "${tag}" ]] \
++  || sc_refuse "the package record must be clean and for tag ${tag}"
++account_match="$(sc_account_matches_bootstrap)"
++echo "matches the bootstrap state bucket: ${account_match}"
++[[ "${account_match}" == "yes" ]] || sc_refuse "the caller's account does not match the bootstrap state bucket"
++
++sc_step "2/8 dataset" "snapshot of datasets/dataset-manifest.yaml and the storage prefixes"
++[[ -f "${manifest}" && -f "${core_conf}" ]] || sc_fail "missing ${manifest} or ${core_conf}"
++manifest_sha="$(sc_sha256 "${manifest}")"
++dblp_label="$(sed -n 's/^ *dblp_snapshot_label: *"\(.*\)" *$/\1/p' "${manifest}" | head -n 1)"
++tier_main_sha="$(sed -n 's/^ *tier_main_input_sha256: *"\([0-9a-f]\{64\}\)".*/\1/p' "${manifest}" | head -n 1)"
++[[ -n "${dblp_label}" ]] || sc_fail "no dblp_snapshot_label in the dataset manifest"
++printf 'manifest sha256=%s dblp_snapshot=%s tier_main_input_sha256=%s\n' "${manifest_sha}" "${dblp_label}" "${tier_main_sha:-none}"
++# prefix_of KEY: the storage prefix KEY of core's defaults (the prefixes { } block), without slashes.
++prefix_of() {
++  local p
++  p="$(sed -n '/^ *prefixes *{/,/^ *}/p' "${core_conf}" | sed -n "s/^ *$1 *= *\"\\(.*\\)\" *\$/\\1/p" | head -n 1)"
++  p="${p#/}"
++  p="${p%/}"
++  [[ -n "${p}" ]] || sc_fail "no storage prefix $1 in ${core_conf}"
++  printf '%s' "${p}"
++}
++prefix_raw="$(prefix_of raw)"
++prefix_hadoop="$(prefix_of hadoop)"
++prefix_resolved="$(prefix_of resolved)"
++prefix_graph="$(prefix_of graph)"
++printf 'prefixes raw=%s hadoop=%s resolved=%s graph=%s\n' "${prefix_raw}" "${prefix_hadoop}" "${prefix_resolved}" "${prefix_graph}"
++
++sc_step "3/8 terraform" "outputs: cluster, state machine, stages, buckets"
++init_out="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2>&1)" || {
++  printf '%s\n' "${init_out}" | sc_mask_registry >&2
++  sc_fail "terraform init failed"
++}
++tf_out() { timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" output -json "$1" 2> /dev/null | jq -c '. // empty'; }
++cluster_id="$(tf_out emr_cluster_id | jq -r '.')" || cluster_id=""
++state_machine="$(tf_out state_machine_arn | jq -r '.')" || state_machine=""
++buckets_json="$(tf_out bucket_names)" || buckets_json=""
++stages_json="$(tf_out pipeline_stages)" || stages_json=""
++vector_bucket="$(tf_out vector_bucket_name | jq -r '.')" || vector_bucket=""
++table_prefix="$(tf_out name_prefix | jq -r '.')" || table_prefix=""
++region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
++# No fixed Region fallback (review finding 19): the Region comes from terraform.tfvars or the environment.
++region="${region:-${AWS_REGION:-${AWS_DEFAULT_REGION:-}}}"
++[[ -n "${region}" ]] || sc_refuse "the Region is unknown: set region in infra/terraform/envs/course/terraform.tfvars, or AWS_REGION"
++[[ -n "${buckets_json}" ]] || sc_refuse "the state has no bucket outputs"
++if [[ "${upload_only}" == "no" ]]; then
++  [[ -n "${cluster_id}" ]] || sc_refuse "no EMR cluster in the state: apply a signed plan with analytics on first"
++  [[ -n "${state_machine}" && -n "${stages_json}" ]] || sc_refuse "the state has no state machine or pipeline_stages output (apply the signed plan of this commit first)"
++  [[ -n "${vector_bucket}" && -n "${table_prefix}" ]] || sc_refuse "the state has no vector_bucket_name or name_prefix output"
++  jq -e 'type == "array" and length > 0 and all(.[]; (.step | test("^[a-z0-9-]+$")) and (.args_key | test("^[A-Za-z0-9]+$")))' <<< "${stages_json}" > /dev/null \
++    || sc_refuse "pipeline_stages is malformed"
++  cluster_state="$(sc_aws_read emr describe-cluster --cluster-id "${cluster_id}" --query Cluster.Status.State --output text)" \
++    || sc_fail "could not read the EMR cluster state"
++  echo "EMR cluster state: ${cluster_state}"
++  [[ "${cluster_state}" == "WAITING" || "${cluster_state}" == "RUNNING" ]] || sc_refuse "the EMR cluster is ${cluster_state}, not WAITING or RUNNING"
++  # The files and the state machine's stage list must agree: a missing file, or a file no stage uses.
++  while IFS= read -r step; do
++    f="${stage_args_dir}/${step}.json"
++    [[ -f "${f}" ]] || sc_refuse "missing stage arguments file for step ${step}: ${f}"
++    jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' "${f}" > /dev/null \
++      || sc_refuse "${f} must be a non-empty JSON array of strings"
++  done < <(jq -r '.[].step' <<< "${stages_json}")
++  for f in "${stage_args_dir}"/*.json; do
++    base="$(basename "${f}" .json)"
++    [[ "${base}" == "profile" ]] && continue
++    jq -e --arg s "${base}" 'any(.[]; .step == $s)' <<< "${stages_json}" > /dev/null \
++      || sc_refuse "${f} is not a step of the state machine (steps: $(jq -r '[.[].step] | join(", ")' <<< "${stages_json}"))"
++  done
++fi
++
++sc_step "4/8 upload" "jars and wrappers to the artifacts bucket (skipped when already there with the same size)"
++artifacts_bucket="$(jq -r '.artifacts' <<< "${buckets_json}")"
++declare -A jar_uri=()
++declare -A jar_sha=()
++declare -A wrapper_uri=()
++declare -A wrapper_sha=()
++# upload_one SRC KEY LABEL SHA: copy SRC to the artifacts bucket under KEY unless the same size is there.
++upload_one() {
++  local src="$1" key="$2" label="$3" sha="$4" size_remote
++  size_remote="$(timeout 60 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3api head-object --bucket "${artifacts_bucket}" --key "${key}" --query ContentLength --output text 2> /dev/null || true)"
++  if [[ -n "${size_remote}" && "${size_remote}" == "$(stat -c %s "${src}")" ]]; then
++    echo "${label}: already in the artifacts bucket under ${key%/*}/ (same size); not uploaded"
++  else
++    sc_aws_write s3 cp --only-show-errors --metadata "sha256=${sha}" "${src}" "s3://${artifacts_bucket}/${key}" \
++      || sc_fail "upload of ${label} failed"
++    echo "${label}: uploaded to the artifacts bucket under ${key%/*}/"
++  fi
++}
++for pair in "hadoop:scholarchain-hadoop" "er:scholarchain-entity-resolution" "spark:scholarchain-spark"; do
++  kind="${pair%%:*}"
++  stem="${pair#*:}"
++  rel="$(jq -r --arg s "${stem}-0.1.0" '.jars[] | select(.path | contains($s)) | .path' "${package_record}" | head -n 1)"
++  want_sha="$(jq -r --arg s "${stem}-0.1.0" '.jars[] | select(.path | contains($s)) | .sha256' "${package_record}" | head -n 1)"
++  [[ -n "${rel}" && -f "${repo_root}/${rel}" ]] || sc_refuse "the package record lists no ${kind} jar on disk (package again with scripts/package.sh)"
++  [[ "$(sc_sha256 "${repo_root}/${rel}")" == "${want_sha}" ]] || sc_refuse "the ${kind} jar differs from the package record: package again"
++  key="jars/${tag}/$(basename "${rel}")"
++  upload_one "${repo_root}/${rel}" "${key}" "jar ${kind}" "${want_sha}"
++  jar_uri["${kind}"]="s3://${artifacts_bucket}/${key}"
++  jar_sha["${kind}"]="${want_sha}"
++done
++for name in hadoop-job.sh er-resolve.sh; do
++  src="${emr_dir}/${name}"
++  [[ -f "${src}" ]] || sc_fail "missing wrapper ${src}"
++  digest="$(sc_sha256 "${src}")"
++  key="wrappers/${tag}/${name}"
++  upload_one "${src}" "${key}" "wrapper ${name}" "${digest}"
++  wrapper_uri["${name}"]="s3://${artifacts_bucket}/${key}"
++  wrapper_sha["${name}"]="${digest}"
++done
++
++if [[ "${upload_only}" == "yes" ]]; then
++  sc_make_private_dir "${out_dir}"
++  upload_record="${out_dir}/upload-record.json"
++  jq -n --arg commit "${commit}" --arg tag "${tag}" --arg created "$(sc_utc_now)" \
++    --arg jh "${jar_sha[hadoop]}" --arg je "${jar_sha[er]}" --arg js "${jar_sha[spark]}" \
++    --arg wh "${wrapper_sha[hadoop-job.sh]}" --arg we "${wrapper_sha[er-resolve.sh]}" \
++    '{schema: "upload-record@1", commit: $commit, imageTag: $tag, createdUtc: $created,
++      jars: {hadoop: {sha256: $jh}, entityResolution: {sha256: $je}, spark: {sha256: $js}},
++      wrappers: {"hadoop-job.sh": {sha256: $wh}, "er-resolve.sh": {sha256: $we}}, keyPrefixes: ["jars/" + $tag + "/", "wrappers/" + $tag + "/"]}' > "${upload_record}"
++  chmod 644 "${upload_record}"
++  if ! sc_assert_no_account_id "${upload_record}"; then
++    rm -f "${upload_record}"
++    sc_fail "the record held a 12-digit account-shaped number and was removed"
++  fi
++  echo "UPLOAD-RECORD ${upload_record} tag=${tag}"
++  sc_pass "jars and wrappers are in the artifacts bucket (no execution was started)"
++  exit 0
++fi
++
++sc_step "5/8 input" "substituting placeholders in memory, checking the inputs, writing the execution input"
++work="$(mktemp -d)"
++trap 'rm -rf "${work}"' EXIT
++chmod 700 "${work}"
++mkdir -p "${work}/args"
++
++# The run: a hash of everything that decides the output, so the same inputs under the same label give the
++# same run ID and a new label gives a new one (Hadoop refuses an existing output path).
++stage_hashes="$(
++  while IFS= read -r step; do
++    printf '%s %s\n' "${step}" "$(sc_sha256 "${stage_args_dir}/${step}.json")"
++  done < <(jq -r '.[].step' <<< "${stages_json}")
++)"
++run_hex="$(printf 'sc-pipeline-run-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "${commit}" "${run_label}" "${slice}" "${dblp_label}" "${tier_main_sha:-none}" "${manifest_sha}" "${stage_hashes}" | sha256sum | cut -d' ' -f1)"
++run_seg="sc-run-v1-${run_hex}"
++echo "run ID sc-run:v1:${run_hex}"
++
++subst_pairs=()
++add_ph() { subst_pairs+=("$1" "$2"); }
++while IFS=$'\t' read -r k v; do
++  add_ph "BUCKET_${k^^}" "${v}"
++done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "${buckets_json}")
++add_ph PREFIX_RAW "${prefix_raw}"
++add_ph PREFIX_HADOOP "${prefix_hadoop}"
++add_ph PREFIX_RESOLVED "${prefix_resolved}"
++add_ph PREFIX_GRAPH "${prefix_graph}"
++add_ph SLICE "${slice}"
++add_ph SNAPSHOT_DBLP "${dblp_label}"
++add_ph RUN_HEX "${run_hex}"
++add_ph RUN_SEG "${run_seg}"
++add_ph JAR_HADOOP "${jar_uri[hadoop]}"
++add_ph JAR_HADOOP_SHA256 "${jar_sha[hadoop]}"
++add_ph JAR_ER "${jar_uri[er]}"
++add_ph JAR_ER_SHA256 "${jar_sha[er]}"
++add_ph JAR_SPARK "${jar_uri[spark]}"
++add_ph VECTOR_BUCKET "${vector_bucket}"
++add_ph TABLE_PREFIX "${table_prefix}"
++add_ph COMMIT "${commit}"
++add_ph COMMIT12 "${tag}"
++add_ph RUN_LABEL "${run_label}"
++add_ph REGION "${region}"
++subst="$(printf '%s\n' "${subst_pairs[@]}" | jq -Rn '[inputs] as $a | [range(0; $a | length; 2) | {key: ("@" + $a[.] + "@"), value: $a[. + 1]}]')"
++
++boot_file="${emr_dir}/fetch-and-run.sh"
++[[ -f "${boot_file}" ]] || sc_fail "missing ${boot_file}"
++boot_text="$(cat "${boot_file}")"
++boot_sha="$(sc_sha256 "${boot_file}")"
++wrapper_uris_json="$(jq -n --arg h "${wrapper_uri[hadoop-job.sh]}" --arg e "${wrapper_uri[er-resolve.sh]}" '{"hadoop-job.sh": $h, "er-resolve.sh": $e}')"
++wrapper_shas_json="$(jq -n --arg h "${wrapper_sha[hadoop-job.sh]}" --arg e "${wrapper_sha[er-resolve.sh]}" '{"hadoop-job.sh": $h, "er-resolve.sh": $e}')"
++
++# fill FILE: the array with every placeholder replaced (compact JSON).
++fill() {
++  jq -c --argjson m "${subst}" 'map(. as $s | reduce $m[] as $e ($s; split($e.key) | join($e.value)))' "$1"
++}
++# expand ARRAY_JSON: each @WRAPPER:<name>@ becomes the six arguments of a bootstrap.
++expand() {
++  jq -c --arg boot "${boot_text}" --argjson uris "${wrapper_uris_json}" --argjson shas "${wrapper_shas_json}" '
++    map(if test("^@WRAPPER:[A-Za-z0-9._-]+@$") then
++          (ltrimstr("@WRAPPER:") | rtrimstr("@")) as $n
++          | if $uris[$n] == null then error("unknown wrapper " + $n)
++            else ["bash", "-c", $boot, "emr-stage", $uris[$n], $shas[$n]] end
++        else [.] end) | add' <<< "$1"
++}
++
++outputs_json="{}"
++input_json="$(jq -nc --arg id "${cluster_id}" '{clusterId: $id}')"
++args_hashes="{}"
++declare -A seen_input=()
++while IFS=$'\t' read -r step args_key; do
++  filled="$(fill "${stage_args_dir}/${step}.json")" || sc_refuse "could not fill the placeholders of ${step}.json"
++  if grep -q -E '@[A-Z0-9_]+@' <<< "${filled}"; then
++    sc_refuse "${step}.json has a placeholder this script does not know (the supported ones are listed in the header)"
++  fi
++  expanded="$(expand "${filled}")" || sc_refuse "${step}.json names a wrapper this script does not upload"
++  printf '%s' "${expanded}" > "${work}/args/${step}.json"
++  input_json="$(jq -c --arg k "${args_key}" --slurpfile a "${work}/args/${step}.json" '. + {($k): $a[0]}' <<< "${input_json}")"
++  args_hashes="$(jq -c --arg k "${step}" --arg h "$(sc_sha256 "${stage_args_dir}/${step}.json")" '. + {($k): $h}' <<< "${args_hashes}")"
++  # Snapshot labels must be the manifest's, verbatim (provenance rule P4-3).
++  while IFS= read -r label; do
++    [[ -n "${label}" ]] || continue
++    grep -q -F -- "\"${label}\"" "${manifest}" || sc_refuse "${step}: the snapshot label ${label} is not in datasets/dataset-manifest.yaml"
++  done < <(jq -r '. as $a | [range(0; length - 1) | select($a[.] == "--snapshot" or $a[.] == "--input-snapshots" or $a[.] == "--snapshot-openalex" or $a[.] == "--snapshot-crossref" or $a[.] == "--snapshot-orcid") | $a[. + 1]] | .[]' <<< "${filled}")
++  # Raw inputs must exist before the cluster spends money on them.
++  while IFS= read -r uri; do
++    [[ -n "${uri}" && -z "${seen_input[${uri}]:-}" ]] || continue
++    seen_input["${uri}"]=1
++    rest="${uri#s3://}"
++    in_bucket="${rest%%/*}"
++    in_key="${rest#*/}"
++    in_size="$(sc_aws_read s3api head-object --bucket "${in_bucket}" --key "${in_key}" --query ContentLength --output text)" \
++      || sc_refuse "${step}: the input ${in_key} does not exist in its bucket (upload the raw files first; see datasets/dataset-manifest.yaml s3_prefixes)"
++    echo "input ok: ${in_key} (${in_size} bytes)"
++  done < <(jq -r '. as $a | [range(0; length - 1) | select($a[.] == "--input" or $a[.] == "--openalex" or $a[.] == "--crossref" or $a[.] == "--orcid") | $a[. + 1]] | .[] | select(startswith("s3://"))' <<< "${filled}")
++  # Output locations named by the arguments, with each bucket name replaced by <bucket:PURPOSE>.
++  outputs_json="$(jq -c --arg k "${step}" --argjson b "${buckets_json}" --argjson a "${filled}" '
++    def outs($a): [range(0; ($a | length) - 1) | select($a[.] == "--out" or $a[.] == "--output-base" or $a[.] == "--out-dir" or $a[.] == "--out-s3") | $a[. + 1]];
++    def mask: reduce ($b | to_entries[]) as $e (.; split($e.value) | join("<bucket:" + $e.key + ">"));
++    . + {($k): (outs($a) | map(mask))}' <<< "${outputs_json}")"
++  echo "stage ready: ${step} ($(jq 'length' <<< "${expanded}") arguments)"
++done < <(jq -r '.[] | [.step, .args_key] | @tsv' <<< "${stages_json}")
++printf '%s' "${input_json}" > "${work}/input.json"
++input_bytes="$(stat -c %s "${work}/input.json")"
++[[ "${input_bytes}" -le "${MAX_INPUT_BYTES}" ]] || sc_refuse "the execution input is ${input_bytes} bytes, above the ${MAX_INPUT_BYTES} byte bound (Step Functions allows 262144)"
++config_hash="$(jq -S -c . "${work}/input.json" | sha256sum | cut -d' ' -f1)"
++echo "configuration hash (sha256 of the canonical execution input) = ${config_hash}"
++
++sc_step "6/8 start" "starting the state machine execution"
++exec_name="pipeline-${tag}-$(date -u +%Y%m%dT%H%M%SZ)"
++started="$(sc_utc_now)"
++exec_arn="$(sc_aws_write stepfunctions start-execution --state-machine-arn "${state_machine}" --name "${exec_name}" \
++  --input "file://${work}/input.json" --query executionArn --output text)" || sc_fail "start-execution failed"
++echo "execution started: ${exec_name} (the ARN is not printed)"
++
++sc_step "7/8 wait" "polling every ${poll_s}s for at most ${timeout_s}s"
++deadline=$((SECONDS + timeout_s))
++final="RUNNING"
++while true; do
++  final="$(sc_aws_read stepfunctions describe-execution --execution-arn "${exec_arn}" --query status --output text)" || final="UNKNOWN"
++  echo "STATUS ${exec_name} ${final}"
++  [[ "${final}" != "RUNNING" && "${final}" != "UNKNOWN" ]] && break
++  if [[ "${SECONDS}" -ge "${deadline}" ]]; then break; fi
++  sleep "${poll_s}"
++done
++
++error_name=""
++cause=""
++if [[ "${final}" == "FAILED" || "${final}" == "TIMED_OUT" || "${final}" == "ABORTED" ]]; then
++  error_name="$(sc_aws_read stepfunctions describe-execution --execution-arn "${exec_arn}" --query error --output text 2> /dev/null | sc_mask_registry || true)"
++  cause="$(sc_aws_read stepfunctions describe-execution --execution-arn "${exec_arn}" --query cause --output text 2> /dev/null | head -c 300 | sc_mask_registry || true)"
++fi
++stopped="no"
++if [[ "${final}" == "RUNNING" && "${stop_on_timeout}" == "yes" ]]; then
++  sc_aws_write stepfunctions stop-execution --execution-arn "${exec_arn}" --cause "run-bounded-pipeline.sh timeout" > /dev/null && stopped="yes"
++fi
++ended="$(sc_utc_now)"
++
++sc_step "8/8 record" "writing pipeline-record.json"
++graph_prefixes="[]"
++if [[ "${final}" == "SUCCEEDED" ]]; then
++  graph_bucket="$(jq -r '.graph' <<< "${buckets_json}")"
++  graph_prefixes="$(sc_aws_read s3api list-objects-v2 --bucket "${graph_bucket}" --prefix "${prefix_graph}/" --delimiter "/" --query 'CommonPrefixes[].Prefix' --output json 2> /dev/null | jq -c '. // []')" || graph_prefixes="[]"
++fi
++# This execution's Spark graph run (review finding 11): a graph run prefix counts only when its
++# run-manifest.json (or export/load-manifest.json) was written at or after this execution started, less
++# a 120 s allowance for clock difference. Runs from earlier executions are in graphPrefixes only.
++run_ids_list=()
++if [[ "${final}" == "SUCCEEDED" ]]; then
++  cutoff_epoch=$(($(date -u -d "${started}" +%s) - 120))
++  graph_bucket="$(jq -r '.graph' <<< "${buckets_json}")"
++  while IFS= read -r pfx; do
++    [[ "${pfx}" == "${prefix_graph}/run="* ]] || continue
++    for leaf in "run-manifest.json" "export/load-manifest.json"; do
++      lm="$(timeout 60 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3api head-object --bucket "${graph_bucket}" --key "${pfx}${leaf}" \
++        --query LastModified --output text 2> /dev/null || true)"
++      [[ -n "${lm}" && "${lm}" != "None" ]] || continue
++      lm_epoch="$(date -u -d "${lm}" +%s 2> /dev/null || true)"
++      if [[ -n "${lm_epoch}" && "${lm_epoch}" -ge "${cutoff_epoch}" ]]; then
++        rid="${pfx#"${prefix_graph}"/run=}"
++        run_ids_list+=("${rid%/}")
++      fi
++      break
++    done
++  done < <(jq -r '.[]' <<< "${graph_prefixes}")
++  echo "Spark graph runs written by this execution: ${#run_ids_list[@]} (all graph run prefixes in the bucket: $(jq 'length' <<< "${graph_prefixes}"))"
++  [[ "${#run_ids_list[@]}" -eq 1 ]] || echo "WARNING: expected exactly one graph run from this execution: do not guess the run, read the Spark step output"
++fi
++run_ids="$({ if [[ "${#run_ids_list[@]}" -gt 0 ]]; then printf '%s\n' "${run_ids_list[@]}"; fi; } | jq -Rn -c '[inputs | select(length > 0)]')"
++sc_make_private_dir "${out_dir}"
++record="${out_dir}/pipeline-record.json"
++jq -n --arg commit "${commit}" --arg tag "${tag}" --arg label "${run_label}" --arg name "${exec_name}" \
++  --arg started "${started}" --arg ended "${ended}" --arg final "${final}" --arg err "${error_name}" --arg cause "${cause}" \
++  --arg stopped "${stopped}" --arg msha "${manifest_sha}" --arg dl "${dblp_label}" --arg tm "${tier_main_sha}" \
++  --arg ch "${config_hash}" --argjson out "${outputs_json}" --argjson runs "${run_ids}" --argjson gp "${graph_prefixes}" \
++  --argjson ah "${args_hashes}" --arg region "${region}" --arg slice "${slice}" \
++  --arg profile "${profile:-custom}" --arg runhex "${run_hex}" --arg bootsha "${boot_sha}" \
++  --argjson stages "${stages_json}" \
++  --arg jh "${jar_sha[hadoop]}" --arg je "${jar_sha[er]}" --arg js "${jar_sha[spark]}" \
++  --arg wh "${wrapper_sha[hadoop-job.sh]}" --arg we "${wrapper_sha[er-resolve.sh]}" \
++  '{schema: "pipeline-record@2", commit: $commit, imageTag: $tag, runLabel: $label, region: $region,
++    profile: $profile, slice: $slice, pipelineRunId: ("sc-run:v1:" + $runhex),
++    dataset: {manifestSha256: $msha, dblpSnapshotLabel: $dl, tierMainInputSha256: $tm},
++    stages: [$stages[] | .step],
++    executionName: $name, startedUtc: $started, endedUtc: $ended, finalState: $final,
++    stoppedByScript: ($stopped == "yes"), error: $err, cause: $cause,
++    configurationHash: $ch, stageArgumentFileSha256: $ah,
++    artifactSha256: {jarHadoop: $jh, jarEntityResolution: $je, jarSpark: $js,
++                     wrapperHadoopJob: $wh, wrapperErResolve: $we, bootstrapFetchAndRun: $bootsha},
++    outputPrefixes: $out, graphPrefixes: $gp, runIdsFound: $runs,
++    nextStep: "human: run the loader ECS task (storage LoadMain) with the runtime toggle on"}' > "${record}"
++chmod 644 "${record}"
++if ! sc_assert_no_account_id "${record}"; then
++  rm -f "${record}"
++  sc_fail "the record held a 12-digit account-shaped number and was removed: a bucket or ARN leaked into it" "${EXIT_EXEC_FAILED}"
++fi
++echo "PIPELINE-RECORD ${record} finalState=${final}"
++
++if [[ "${final}" == "SUCCEEDED" ]]; then
++  cat << 'EOF'
++NEXT-STEP (human): load the run into the stores. The exact commands are in infra/terraform/README.md,
++"Phase 14 AP7 command sequence" (steps after the pipeline).
++  1. Apply a signed runtime-on plan (scripts/plan.sh --runtime on, then scripts/deploy.sh), which creates
++     Neptune and the ECS cluster. The loader task definition is already registered by that apply.
++  2. Run the loader as a one-off Fargate task of the "loader" task definition with the command override
++       ["plan","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/export/load-manifest.json"]
++     first, then
++       ["load","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/export/load-manifest.json","--stores","s3,dynamodb,neptune"]
++     (modules/storage/README.md, "Loader command"). RUN_ID is the single entry of runIdsFound in
++     pipeline-record.json: the Spark graph run this execution wrote (not the pipelineRunId, which names
++     the Hadoop and entity-resolution outputs; graphPrefixes lists every graph run in the bucket).
++EOF
++  sc_pass "execution ${exec_name} SUCCEEDED"
++  exit 0
++fi
++if [[ "${final}" == "RUNNING" ]]; then
++  if [[ "${stopped}" == "yes" ]]; then
++    sc_fail "the wait timed out; the execution was stopped (--stop-on-timeout)" "${EXIT_STILL_RUNNING}"
++  fi
++  sc_fail "the wait timed out and the execution is still RUNNING; the EMR cluster keeps costing money: stop the execution in the console or re-run with --stop-on-timeout" "${EXIT_STILL_RUNNING}"
++fi
++sc_fail "execution ${exec_name} ended ${final} (recorded, not retried): ${error_name:-no error name}" "${EXIT_EXEC_FAILED}"
+diff --git a/scripts/run-experiment.sh b/scripts/run-experiment.sh
+new file mode 100644
+index 0000000..a43920b
+--- /dev/null
++++ b/scripts/run-experiment.sh
+@@ -0,0 +1,236 @@
++#!/usr/bin/env bash
++# run-experiment.sh: run one approved experiment manifest and record the run. HUMAN USE ONLY for a real
++# run (admin profile, plain shell); --check-only validates the manifest and Git state, calls no AWS,
++# and may run anywhere.
++#
++# Usage:
++#   scripts/run-experiment.sh --manifest experiments/manifests/NAME.json --approved-ceiling-usd N
++#                             [--results-dir DIR] [--upload-s3]
++#   scripts/run-experiment.sh --manifest experiments/manifests/NAME.json --check-only
++#
++# It runs ONLY a manifest that is committed and unchanged (decision U8): `git ls-files` lists it, no
++# staged or unstaged change touches it, and the whole tree is clean (so the commit it records is what
++# runs). Anything else is refused. The manifest schema is experiments/manifest.schema.json. The keys
++# this script reads (experiment-engineer writes the schema; these are the names to match):
++#   id                    string, [A-Za-z0-9._-]+
++#   purpose               string
++#   approvedCommit        the commit the manifest was approved at; must be HEAD or an ancestor of it
++#   limits.emrMinUnits, limits.emrMaxUnits, limits.ecsMaxTasks, limits.maxConcurrency   integers
++#   cost.estimateUsd, cost.hardCeilingUsd   numbers; the estimate may not exceed the ceiling
++#   durationCapSeconds    integer; the runner is killed when it passes (exit 124 is recorded)
++#   metrics               array of metric names the runner writes under <run folder>/metrics/
++#   outputPrefix          relative path ([A-Za-z0-9._/-]+, no ..) under the results directory
++#   runner                array: a tracked, unchanged .sh file under experiments/ or load-tests/, then its
++#                         arguments. It runs with SC_RUN_DIR (the new run folder), SC_EXPERIMENT_ID,
++#                         SC_DURATION_CAP_SECONDS, SC_MAX_CONCURRENCY, SC_ECS_MAX_TASKS, SC_EMR_MIN_UNITS,
++#                         SC_EMR_MAX_UNITS, SC_OUTPUT_PREFIX, SC_REGION and SC_COMMIT in its environment.
++# The cost approval: the human types --approved-ceiling-usd, which must be at least the manifest's
++# hard ceiling. Nothing else authorises the spend.
++#
++# Each run writes raw results to a NEW run folder, RESULTS_DIR/OUTPUT_PREFIX/run-<UTC>-<commit12>, created
++# with mkdir (never overwritten; an existing folder fails), plus run-record.json there: commit SHA,
++# Region, start and end times, limits, cost, exit status and the metric locations.
++#
++# Required environment (names only; never printed):
++#   AWS_PROFILE                       must be scholarchain for a real run (inherited by the runner)
++#   SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (account check)
++#   SCHOLARCHAIN_BUCKET_REPORTS       --upload-s3 only: the reports bucket
++#   SCHOLARCHAIN_EXPERIMENT_RESULTS_DIR  default for --results-dir (default /tmp/scholarchain-experiments)
++#   Prerequisites: git, jq, timeout; aws CLI v2 for --upload-s3 and the account check.
++#
++# Output: the run folder. Markers: STEP, RUN-RECORD, RESULT.
++# Exit codes: 0 PASS (runner exit 0); 1 a step failed; 2 REFUSED; 3 bad usage;
++#             4 the runner failed or hit the duration cap (the record says which; raw results stay).
++# Rollback: nothing outside the run folder (and the optional new S3 prefix) is written by this script.
++#           What the runner changes in AWS is the experiment's own load; this script changes no
++#           infrastructure. Stop a run with Ctrl-C (the runner is a child) or wait for the duration cap.
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++env_dir="${repo_root}/infra/terraform/envs/course"
++readonly EXIT_RUN_FAILED=4
++
++manifest=""
++approved_ceiling=""
++results_dir="${SCHOLARCHAIN_EXPERIMENT_RESULTS_DIR:-/tmp/scholarchain-experiments}"
++check_only="no"
++upload_s3="no"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --manifest)
++      [[ $# -ge 2 ]] || sc_usage_error "--manifest needs a value"
++      manifest="$2"
++      shift 2
++      ;;
++    --approved-ceiling-usd)
++      [[ $# -ge 2 ]] || sc_usage_error "--approved-ceiling-usd needs a value"
++      approved_ceiling="$2"
++      shift 2
++      ;;
++    --results-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--results-dir needs a value"
++      results_dir="$2"
++      shift 2
++      ;;
++    --check-only)
++      check_only="yes"
++      shift
++      ;;
++    --upload-s3)
++      upload_s3="yes"
++      shift
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ -n "${manifest}" ]] || sc_usage_error "--manifest is required"
++
++sc_step "1/6 preflight" "tools and the manifest path"
++sc_need_tool git jq timeout
++manifest_abs="$(cd "$(dirname "${manifest}")" 2> /dev/null && pwd)/$(basename "${manifest}")" || sc_refuse "manifest directory not found"
++[[ -f "${manifest_abs}" ]] || sc_refuse "manifest not found: ${manifest}"
++case "${manifest_abs}" in
++  "${repo_root}"/experiments/manifests/*.json) ;;
++  *) sc_refuse "the manifest must be experiments/manifests/*.json inside this repository" ;;
++esac
++manifest_rel="${manifest_abs#"${repo_root}"/}"
++
++sc_step "2/6 git" "the manifest is committed and unchanged; the tree is clean"
++git -C "${repo_root}" ls-files --error-unmatch -- "${manifest_rel}" > /dev/null 2>&1 || sc_refuse "the manifest is not tracked by Git (git ls-files does not list it)"
++git -C "${repo_root}" diff --quiet -- "${manifest_rel}" || sc_refuse "the manifest has unstaged changes"
++git -C "${repo_root}" diff --cached --quiet -- "${manifest_rel}" || sc_refuse "the manifest has staged changes"
++[[ "$(sc_tree_state "${repo_root}")" == "clean" ]] || sc_refuse "the tree is dirty (tracked changes or untracked files): commit or clean it"
++commit="$(git -C "${repo_root}" rev-parse HEAD)"
++
++sc_step "3/6 manifest" "required keys, limits, cost, approved commit"
++req() { jq -e "$1" "${manifest_abs}" > /dev/null 2>&1 || sc_refuse "manifest check failed: $2"; }
++req '.id | type == "string" and test("^[A-Za-z0-9._-]+$")' "id must be a string of letters, digits, dot, underscore, hyphen"
++req '.purpose | type == "string" and length > 0' "purpose must be a non-empty string"
++req '.approvedCommit | type == "string" and test("^[0-9a-f]{7,40}$")' "approvedCommit must be a hex commit"
++req '[.limits.emrMinUnits, .limits.emrMaxUnits, .limits.ecsMaxTasks, .limits.maxConcurrency] | all(type == "number" and . >= 0 and . == floor)' "limits.emrMinUnits, emrMaxUnits, ecsMaxTasks and maxConcurrency must be non-negative integers"
++req '.limits.emrMinUnits <= .limits.emrMaxUnits' "limits.emrMinUnits must not exceed limits.emrMaxUnits"
++req '[.cost.estimateUsd, .cost.hardCeilingUsd] | all(type == "number" and . >= 0)' "cost.estimateUsd and cost.hardCeilingUsd must be numbers"
++req '.cost.estimateUsd <= .cost.hardCeilingUsd' "cost.estimateUsd must not exceed cost.hardCeilingUsd"
++req '.durationCapSeconds | type == "number" and . > 0 and . == floor' "durationCapSeconds must be a positive integer"
++req '.metrics | type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+$"))' "metrics must be an array of metric names"
++req '.outputPrefix | type == "string" and test("^[A-Za-z0-9._/-]+$") and (test("\\.\\.") | not) and (startswith("/") | not)' "outputPrefix must be a relative path with no .."
++req '.runner | type == "array" and length > 0 and all(.[]; type == "string")' "runner must be a non-empty array of strings"
++exp_id="$(jq -r '.id' "${manifest_abs}")"
++approved_commit="$(jq -r '.approvedCommit' "${manifest_abs}")"
++git -C "${repo_root}" merge-base --is-ancestor "${approved_commit}" "${commit}" 2> /dev/null \
++  || sc_refuse "approvedCommit ${approved_commit} is not HEAD or an ancestor of it"
++runner_rel="$(jq -r '.runner[0]' "${manifest_abs}")"
++case "${runner_rel}" in
++  experiments/*.sh | load-tests/*.sh) ;;
++  *) sc_refuse "runner[0] must be a .sh file under experiments/ or load-tests/" ;;
++esac
++[[ "${runner_rel}" != *..* ]] || sc_refuse "runner[0] must not contain .."
++git -C "${repo_root}" ls-files --error-unmatch -- "${runner_rel}" > /dev/null 2>&1 || sc_refuse "the runner is not tracked by Git"
++git -C "${repo_root}" diff --quiet -- "${runner_rel}" || sc_refuse "the runner has unstaged changes"
++cap_s="$(jq -r '.durationCapSeconds' "${manifest_abs}")"
++ceiling="$(jq -r '.cost.hardCeilingUsd' "${manifest_abs}")"
++printf 'experiment=%s approvedCommit=%s HEAD=%s costEstimateUsd=%s costHardCeilingUsd=%s durationCapSeconds=%s\n' \
++  "${exp_id}" "${approved_commit}" "${commit:0:12}" "$(jq -r '.cost.estimateUsd' "${manifest_abs}")" "${ceiling}" "${cap_s}"
++
++if [[ "${check_only}" == "yes" ]]; then
++  sc_pass "manifest ${manifest_rel} is committed, unchanged and valid (--check-only: nothing was run)"
++  exit 0
++fi
++
++sc_step "4/6 approval" "agent session, profile, cost ceiling, account"
++sc_require_human_write
++[[ -n "${approved_ceiling}" ]] || sc_refuse "--approved-ceiling-usd is required: the human states the spend they approve"
++[[ "${approved_ceiling}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || sc_usage_error "--approved-ceiling-usd must be a number"
++jq -n -e --argjson a "${approved_ceiling}" --argjson c "${ceiling}" '$a >= $c' > /dev/null \
++  || sc_refuse "the approved ceiling (${approved_ceiling}) is below the manifest's hard cost ceiling (${ceiling})"
++[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
++sc_need_tool aws
++account_match="$(sc_account_matches_bootstrap)"
++echo "matches the bootstrap state bucket: ${account_match}"
++[[ "${account_match}" == "yes" ]] || sc_refuse "the caller's account does not match the bootstrap state bucket"
++if [[ "${upload_s3}" == "yes" ]]; then
++  [[ -n "${SCHOLARCHAIN_BUCKET_REPORTS:-}" ]] || sc_refuse "--upload-s3 needs SCHOLARCHAIN_BUCKET_REPORTS"
++fi
++region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
++# No fixed Region fallback (review finding 19): terraform.tfvars, else the environment, else refuse.
++region="${region:-${AWS_REGION:-${AWS_DEFAULT_REGION:-}}}"
++[[ -n "${region}" ]] || sc_refuse "the Region is unknown: set region in infra/terraform/envs/course/terraform.tfvars, or AWS_REGION"
++
++sc_step "5/6 run" "a new run folder, then the runner under the duration cap"
++output_prefix="$(jq -r '.outputPrefix' "${manifest_abs}")"
++run_name="run-$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:12}"
++parent="${results_dir}/${output_prefix}"
++mkdir -p "${parent}"
++run_dir="${parent}/${run_name}"
++mkdir "${run_dir}" || sc_fail "the run folder already exists or cannot be created: results are never overwritten"
++mkdir "${run_dir}/metrics"
++started="$(sc_utc_now)"
++mapfile -t runner_cmd < <(jq -r '.runner[]' "${manifest_abs}")
++runner_cmd[0]="${repo_root}/${runner_cmd[0]}"
++run_rc=0
++(
++  cd "${repo_root}"
++  SC_RUN_DIR="${run_dir}" SC_EXPERIMENT_ID="${exp_id}" SC_DURATION_CAP_SECONDS="${cap_s}" \
++    SC_MAX_CONCURRENCY="$(jq -r '.limits.maxConcurrency' "${manifest_abs}")" SC_ECS_MAX_TASKS="$(jq -r '.limits.ecsMaxTasks' "${manifest_abs}")" \
++    SC_EMR_MIN_UNITS="$(jq -r '.limits.emrMinUnits' "${manifest_abs}")" SC_EMR_MAX_UNITS="$(jq -r '.limits.emrMaxUnits' "${manifest_abs}")" \
++    SC_OUTPUT_PREFIX="${output_prefix}" SC_REGION="${region}" SC_COMMIT="${commit}" \
++    timeout --signal=TERM --kill-after=30 "${cap_s}" bash "${runner_cmd[@]}"
++) > "${run_dir}/runner.log" 2>&1 || run_rc=$?
++ended="$(sc_utc_now)"
++if [[ "${run_rc}" -eq 0 ]]; then
++  run_state="COMPLETED"
++elif [[ "${run_rc}" -eq 124 ]]; then
++  run_state="DURATION-CAP"
++else
++  run_state="RUNNER-FAILED"
++fi
++echo "runner finished: ${run_state} (exit ${run_rc}) after the cap of ${cap_s}s at most"
++
++sc_step "6/6 record" "run-record.json with the metric locations"
++metric_locations="$(jq -c --arg dir "${run_dir}/metrics" '[.metrics[] | {name: ., path: ($dir + "/" + .)}]' "${manifest_abs}")"
++present="[]"
++for entry in "${run_dir}"/metrics/*; do
++  [[ -e "${entry}" ]] || continue
++  present="$(jq -c --arg n "$(basename "${entry}")" '. + [$n]' <<< "${present}")"
++done
++metric_locations="$(jq -c --argjson p "${present}" 'map(. + {present: (.name as $n | any($p[]; . == $n or startswith($n + ".")))})' <<< "${metric_locations}")"
++s3_location=""
++if [[ "${upload_s3}" == "yes" ]]; then
++  s3_key="experiments/${output_prefix}/${run_name}"
++  existing="$(sc_aws_read s3api list-objects-v2 --bucket "${SCHOLARCHAIN_BUCKET_REPORTS}" --prefix "${s3_key}/" --max-items 1 --query 'Contents[0].Key' --output text 2> /dev/null || true)"
++  if [[ -n "${existing}" && "${existing}" != "None" ]]; then
++    sc_fail "the S3 prefix for this run already holds objects: never overwritten" "${EXIT_RUN_FAILED}"
++  fi
++  s3_location="<bucket:reports>/${s3_key}/"
++fi
++jq -n --arg id "${exp_id}" --arg manifest "${manifest_rel}" --arg msha "$(sc_sha256 "${manifest_abs}")" --arg commit "${commit}" \
++  --arg approved "${approved_commit}" --arg region "${region}" --arg started "${started}" --arg ended "${ended}" \
++  --arg state "${run_state}" --argjson rc "${run_rc}" --argjson limits "$(jq -c '.limits' "${manifest_abs}")" \
++  --argjson cost "$(jq -c '.cost' "${manifest_abs}")" --argjson cap "${cap_s}" --arg approvedCeiling "${approved_ceiling}" \
++  --arg dir "${run_dir}" --argjson metrics "${metric_locations}" --arg s3 "${s3_location}" \
++  '{schema: "run-record@1", experimentId: $id, manifest: $manifest, manifestSha256: $msha, commit: $commit,
++    approvedCommit: $approved, region: $region, startedUtc: $started, endedUtc: $ended, state: $state,
++    runnerExitCode: $rc, limits: $limits, cost: $cost, approvedCeilingUsd: ($approvedCeiling | tonumber),
++    durationCapSeconds: $cap, runFolder: $dir, runnerLog: ($dir + "/runner.log"), metricLocations: $metrics,
++    s3Location: $s3}' > "${run_dir}/run-record.json"
++echo "RUN-RECORD ${run_dir}/run-record.json state=${run_state}"
++
++if [[ "${upload_s3}" == "yes" ]]; then
++  SC_AWS_WRITE_TIMEOUT=900 sc_aws_write s3 cp --recursive --only-show-errors "${run_dir}" "s3://${SCHOLARCHAIN_BUCKET_REPORTS}/${s3_key}/" \
++    || sc_fail "S3 upload of the run folder failed (the local folder is intact)" "${EXIT_RUN_FAILED}"
++  echo "uploaded to ${s3_location}"
++fi
++
++if [[ "${run_state}" != "COMPLETED" ]]; then
++  sc_fail "the run ended ${run_state} (recorded; raw results stay in the run folder)" "${EXIT_RUN_FAILED}"
++fi
++sc_pass "experiment ${exp_id} completed; run folder ${run_name}"
+diff --git a/scripts/smoke-test.sh b/scripts/smoke-test.sh
+new file mode 100644
+index 0000000..6e4aed2
+--- /dev/null
++++ b/scripts/smoke-test.sh
+@@ -0,0 +1,238 @@
++#!/usr/bin/env bash
++# smoke-test.sh: check a running ScholarChain service end to end with a small bounded workload.
++#
++# Usage:
++#   scripts/smoke-test.sh --local URL [--health-only] [--question TEXT] [--out-dir DIR]
++#   scripts/smoke-test.sh --aws URL   [--health-only] [--question TEXT] [--out-dir DIR]
++#
++# Modes (decision U6):
++#   --local URL  URL is http://127.0.0.1[:PORT] (anything else is refused): ServiceMain with the fixture
++#                fakes (`ServiceMain --store fixture`, auth mode local). An agent may run it. The default
++#                question is the recorded fixture question, so it needs no model call.
++#   --aws URL    URL is the https execute-api invoke URL of the deployed API. Requests are SigV4-signed
++#                with `curl --aws-sigv4` (service execute-api, Region from the host name). Credentials
++#                come from `aws configure export-credentials` (profile AWS_PROFILE) and reach curl only
++#                through `-K -` on standard input: never a command line, never output, never a file.
++#                The signing identity needs execute-api:Invoke on this API. The default question
++#                spends model credits (one call), so it is the human's run.
++#
++# Checks, in order (each prints SMOKE-CHECK n name PASS|FAIL):
++#   1 healthz            GET /healthz is 200
++#   2 readyz             GET /readyz is 200
++#   3 query              POST /v1/query (sync) returns an answer with at least one VERIFIED claim that
++#                        cites evidence (a 202 is followed to the job result within a bounded wait)
++#   4 evidence           GET /v1/evidence/{id} is 200 for the first cited evidence ID
++#   5 idempotency        the same body and Idempotency-Key sent again returns Idempotent-Replayed: true
++#   6 invalid-json       POST /v1/query with a body that is not JSON is 400 INVALID_JSON with a trace ID
++# --health-only runs checks 1, 2 and 6 only (no model call): for a deploy before any data is loaded.
++# Response bodies are never printed: only status codes, error codes and the request and trace IDs.
++#
++# Environment (names only):
++#   AWS_PROFILE                       --aws only: the profile that signs (not printed). Must not be an
++#                                     agent-session profile for a deployed API: run it as the human.
++#   SCHOLARCHAIN_SMOKE_QUESTION       default question for --aws (overridden by --question)
++#   SCHOLARCHAIN_SMOKE_QUERY_WAIT_SECONDS  bound for following a 202 job (default 90)
++#   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
++#   Prerequisites: curl 7.75 or newer (--aws-sigv4), jq, and for --aws the aws CLI v2.
++#
++# Output: OUT_DIR/smoke-record.json. Markers: STEP, SMOKE-CHECK, SMOKE-RECORD, RESULT.
++# Exit codes: 0 PASS (every check passed); 1 a check failed; 2 REFUSED (bad URL, missing tool or
++#             credentials); 3 bad usage.
++# Rollback: none needed. It sends reads, one query and one idempotent replay (it writes an audit record
++#           and a session row to the service's own tables, as any query does).
++
++set -euo pipefail
++
++script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++# shellcheck source=scripts/lib/common.sh
++source "${script_dir}/lib/common.sh"
++repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
++
++mode=""
++base_url=""
++health_only="no"
++question=""
++out_dir="${SCHOLARCHAIN_RECORDS_DIR:-/tmp/scholarchain-records}"
++query_wait="${SCHOLARCHAIN_SMOKE_QUERY_WAIT_SECONDS:-90}"
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --local | --aws)
++      [[ $# -ge 2 ]] || sc_usage_error "$1 needs a URL"
++      [[ -z "${mode}" ]] || sc_usage_error "give one of --local and --aws"
++      mode="${1#--}"
++      base_url="${2%/}"
++      shift 2
++      ;;
++    --health-only)
++      health_only="yes"
++      shift
++      ;;
++    --question)
++      [[ $# -ge 2 ]] || sc_usage_error "--question needs a value"
++      question="$2"
++      shift 2
++      ;;
++    --out-dir)
++      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
++      out_dir="$2"
++      shift 2
++      ;;
++    -h | --help)
++      sc_usage "${BASH_SOURCE[0]}"
++      exit 0
++      ;;
++    *) sc_usage_error "unknown argument: $1" ;;
++  esac
++done
++[[ -n "${mode}" ]] || sc_usage_error "give --local URL or --aws URL"
++
++sc_step "1/3 preflight" "mode=${mode} health_only=${health_only}"
++sc_need_tool curl jq
++sigv4_region=""
++case "${mode}" in
++  local)
++    re_local='^http://127\.0\.0\.1(:[0-9]{1,5})?$'
++    [[ "${base_url}" =~ ${re_local} ]] || sc_refuse "--local accepts only http://127.0.0.1[:PORT] (curl goes to 127.0.0.1 only)"
++    [[ -n "${question}" ]] || question="Who are Alice Archer's direct coauthors?"
++    ;;
++  aws)
++    re_aws='^https://[a-z0-9]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com$'
++    [[ "${base_url}" =~ ${re_aws} ]] || sc_refuse "--aws accepts only https://<api-id>.execute-api.<region>.amazonaws.com"
++    sigv4_region="${BASH_REMATCH[1]}"
++    sc_need_tool aws
++    [[ -n "${AWS_PROFILE:-}" ]] || sc_refuse "AWS_PROFILE is not set: --aws needs a profile with execute-api:Invoke on this API"
++    default_aws_question="Who are Radu Timofte's strongest coauthors?"
++    [[ -n "${question}" ]] || question="${SCHOLARCHAIN_SMOKE_QUESTION:-${default_aws_question}}"
++    ;;
++  *) sc_usage_error "internal: unknown mode" ;;
++esac
++
++work="$(mktemp -d)"
++trap 'rm -rf "${work}"' EXIT
++
++# Credentials for --aws, as curl config lines held only in this shell's memory. The lines reach curl
++# on standard input (`-K -`) through a pipe from printf, a builtin, so no process lists them.
++creds_conf=""
++if [[ "${mode}" == "aws" ]]; then
++  creds_json="$(timeout 30 aws --cli-read-timeout 20 --cli-connect-timeout 10 configure export-credentials --format process 2> /dev/null)" \
++    || sc_refuse "could not export credentials for the active profile"
++  creds_conf="$(jq -r '"user = \"\(.AccessKeyId):\(.SecretAccessKey)\"", (if (.SessionToken // "") != "" then "header = \"x-amz-security-token: \(.SessionToken)\"" else empty end)' <<< "${creds_json}")" \
++    || sc_refuse "the exported credentials were not in the expected form"
++  unset creds_json
++  [[ -n "${creds_conf}" ]] || sc_refuse "no credentials were exported"
++fi
++
++# request METHOD PATH [BODY_FILE [IDEMPOTENCY_KEY]]: sets status, resp_headers, resp_body.
++status=""
++resp_headers="${work}/headers"
++resp_body="${work}/body"
++request() {
++  local method="$1" path="$2" body_file="${3:-}" idem="${4:-}"
++  local args=(-s -S --max-time 90 --connect-timeout 10 -X "${method}" -D "${resp_headers}" -o "${resp_body}" -w '%{http_code}')
++  [[ -z "${body_file}" ]] || args+=(-H 'Content-Type: application/json' --data-binary "@${body_file}")
++  [[ -z "${idem}" ]] || args+=(-H "Idempotency-Key: ${idem}")
++  if [[ "${mode}" == "aws" ]]; then
++    args+=(--aws-sigv4 "aws:amz:${sigv4_region}:execute-api" -K -)
++    status="$(printf '%s\n' "${creds_conf}" | curl "${args[@]}" "${base_url}${path}")" || status="000"
++  else
++    status="$(curl "${args[@]}" "${base_url}${path}")" || status="000"
++  fi
++}
++header_value() { grep -i -m1 "^$1:" "${resp_headers}" | sed -E 's/^[^:]*:[[:space:]]*//; s/\r$//' || true; }
++
++failures=0
++checks_json="[]"
++record_check() {
++  # record_check N NAME PASS|FAIL DETAIL
++  printf 'SMOKE-CHECK %s %s %s %s\n' "$1" "$2" "$3" "$4"
++  checks_json="$(jq -c --argjson n "$1" --arg name "$2" --arg r "$3" --arg d "$4" '. + [{n: $n, name: $name, result: $r, detail: $d}]' <<< "${checks_json}")"
++  [[ "$3" != "FAIL" ]] || failures=$((failures + 1))
++}
++
++sc_step "2/3 checks" "against ${mode} service (response bodies are not printed)"
++
++# 1 and 2: health and readiness.
++request GET /healthz
++if [[ "${status}" == "200" ]]; then record_check 1 healthz PASS "status=200"; else record_check 1 healthz FAIL "status=${status}"; fi
++request GET /readyz
++if [[ "${status}" == "200" ]]; then record_check 2 readyz PASS "status=200"; else record_check 2 readyz FAIL "status=${status} reason=$(jq -r '.reasons // .reason // "unknown" | tostring' "${resp_body}" 2> /dev/null | head -c 200)"; fi
++
++evidence_id=""
++if [[ "${health_only}" == "no" ]]; then
++  # 3: one sync query.
++  jq -n --arg q "${question}" --arg m "${mode}" \
++    'if $m == "local" then {question: $q, mode: "sync", constraints: {operations: ["DIRECT_COAUTHORS"]}} else {question: $q, mode: "sync"} end' > "${work}/query.json"
++  idem_key="smoke-$(date -u +%Y%m%dT%H%M%SZ)-$$"
++  request POST /v1/query "${work}/query.json" "${idem_key}"
++  query_status="${status}"
++  if [[ "${query_status}" == "202" ]]; then
++    job_id="$(jq -r '.jobId // empty' "${resp_body}")"
++    if [[ -n "${job_id}" ]]; then
++      job_path="/v1/jobs/${job_id//:/%3A}/result"
++      deadline=$((SECONDS + query_wait))
++      while [[ "${SECONDS}" -lt "${deadline}" ]]; do
++        sleep 5
++        request GET "${job_path}"
++        [[ "${status}" == "200" ]] && break
++      done
++      query_status="${status}"
++    fi
++  fi
++  if [[ "${query_status}" == "200" ]] \
++    && jq -e '(.answer // .) | (.claims // []) | map(select(.status == "VERIFIED" and ((.evidenceIds // []) | length) > 0)) | length > 0' "${resp_body}" > /dev/null 2>&1; then
++    evidence_id="$(jq -r '(.answer // .) | .claims | map(select(.status == "VERIFIED" and ((.evidenceIds // []) | length) > 0)) | .[0].evidenceIds[0]' "${resp_body}")"
++    answer_status="$(jq -r '(.answer // .) | .answerStatus // "unknown"' "${resp_body}")"
++    record_check 3 query PASS "status=200 answerStatus=${answer_status} requestId=$(header_value x-request-id) traceId=$(header_value x-trace-id)"
++  else
++    record_check 3 query FAIL "status=${query_status} (needs 200 with a VERIFIED claim that cites evidence) requestId=$(header_value x-request-id)"
++  fi
++
++  # 4: evidence for one cited claim.
++  if [[ -n "${evidence_id}" ]]; then
++    request GET "/v1/evidence/${evidence_id//:/%3A}"
++    if [[ "${status}" == "200" ]]; then record_check 4 evidence PASS "status=200"; else record_check 4 evidence FAIL "status=${status}"; fi
++  else
++    record_check 4 evidence FAIL "no cited evidence ID from check 3"
++  fi
++
++  # 5: the same key and body again.
++  request POST /v1/query "${work}/query.json" "${idem_key}"
++  replayed="$(header_value idempotent-replayed)"
++  if [[ "${replayed,,}" == "true" && ( "${status}" == "200" || "${status}" == "202" ) ]]; then
++    record_check 5 idempotency PASS "status=${status} Idempotent-Replayed=true"
++  else
++    record_check 5 idempotency FAIL "status=${status} Idempotent-Replayed=${replayed:-absent}"
++  fi
++else
++  record_check 3 query SKIP "health-only"
++  record_check 4 evidence SKIP "health-only"
++  record_check 5 idempotency SKIP "health-only"
++fi
++
++# 6: the error path.
++printf '%s' '{"question": ' > "${work}/bad.json"
++request POST /v1/query "${work}/bad.json"
++err_code="$(jq -r '.error.code // empty' "${resp_body}" 2> /dev/null || true)"
++err_trace="$(jq -r '.error.traceId // empty' "${resp_body}" 2> /dev/null || true)"
++if [[ "${status}" == "400" && "${err_code}" == "INVALID_JSON" && -n "${err_trace}" ]]; then
++  record_check 6 invalid-json PASS "status=400 code=INVALID_JSON traceId=${err_trace}"
++else
++  record_check 6 invalid-json FAIL "status=${status} code=${err_code:-none} traceId=${err_trace:-none}"
++fi
++
++sc_step "3/3 record" "writing smoke-record.json"
++sc_make_private_dir "${out_dir}"
++record="${out_dir}/smoke-record.json"
++if [[ "${failures}" -eq 0 ]]; then overall="PASS"; else overall="FAIL"; fi
++# The URL host of --aws names the API ID only (no account number).
++jq -n --arg mode "${mode}" --arg url "${base_url}" --arg commit "$(git -C "${repo_root}" rev-parse HEAD)" \
++  --arg ts "$(sc_utc_now)" --arg ho "${health_only}" --arg overall "${overall}" --argjson checks "${checks_json}" \
++  '{schema: "smoke-record@1", mode: $mode, url: $url, commit: $commit, createdUtc: $ts, healthOnly: ($ho == "yes"), result: $overall, checks: $checks}' > "${record}"
++chmod 644 "${record}"
++echo "SMOKE-RECORD ${record} result=${overall}"
++
++if [[ "${failures}" -ne 0 ]]; then
++  sc_fail "${failures} smoke check(s) failed"
++fi
++sc_pass "all smoke checks passed"

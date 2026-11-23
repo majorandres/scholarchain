@@ -1,0 +1,1469 @@
+diff --git a/modules/storage/README.md b/modules/storage/README.md
+index dc03e21..72fb325 100644
+--- a/modules/storage/README.md
++++ b/modules/storage/README.md
+@@ -36,7 +36,11 @@ the real export yet), plus the index of the EntityLinkCache table file.
+ 
+ - `plan` checks `schemaVersion == 2`, that only CSV and JSONL files under `export/` are listed, then streams every
+   file and compares its rows, bytes and sha256 with the manifest. It prints per store what would be written and
+-  writes nothing (it opens no store). Exit 2 on any problem.
++  writes nothing (it opens no store). Exit 2 on any problem. On a LOCAL manifest it needs no `SCHOLARCHAIN_*`
++  variable at all (G11, phase 13): the `--fake` placeholders fill what the environment lacks, and a variable
++  that is set still wins (a malformed one is refused). On an `s3://` manifest it needs the full environment, as
++  `load` does, because it opens the AWS object store. `plan-chunks` and `load` always need the environment (or
++  `--fake`).
+ - `load` runs, in this order, stopping at the first failed stage: (1) S3 evidence objects, (2) ArtifactRegistry,
+   then EntityLinkCache, (3) Neptune vertices, then edges, (4) verification, (5) a `load#run` ledger record. A
+   second load of the same run skips every stage whose ledger record is SUCCEEDED and writes nothing. A stage whose
+@@ -61,9 +65,24 @@ Repair 01 (wave R1) rules of the loader:
+   ledger is read with one page of `storage.load.ledgerPageSize`; more records than that refuses the stage.
+ - A manifest with `allInvariantsHold` not `true`, or a non-zero `invariantFailures` value, is refused by `plan` and
+   `load`. Before each `StartLoaderJob` the files under the prefix must equal the manifest's files by name and size.
+-- The ledger stage is created before `StartLoaderJob` and carries the loader run ID (`loadMainId`); the Neptune load
+-  ID is added when the stage ends. A start that finds another loader's record refuses the stage, a finish that does
+-  not move a RUNNING record fails it.
++- The ledger stage is created before `StartLoaderJob` and carries the loader run ID (`loadMainId`). The Neptune load
++  ID is added to the RUNNING record the moment `StartLoaderJob` returns (`RunLedger.annotate`, a conditional update
++  on `status = RUNNING`; G15), so a stage that is cut off still names its job. If the ID cannot be recorded, the job
++  is not awaited and the stage message carries the ID. A start that finds another loader's record refuses the stage,
++  a finish that does not move a RUNNING record fails it.
++- `--reload` is refused for a Neptune job stage while the latest attempt (RUNNING or FAILED) has a recorded
++  Neptune load ID whose job is queued or in progress, or cannot be asked (G15, fail closed). A bounded wait or a
++  failed status call closes the stage FAILED while the job may live on, so FAILED is checked too. A job that
++  Neptune reports finished does not block. A RUNNING attempt with no load ID (cut off before the ID was recorded)
++  cannot be checked, so it is refused as well. That is a human decision: check the Neptune loader status (for
++  example `aws neptunedata list-loader-jobs --profile scholarchain-ro`), and when no job is queued or in
++  progress run again with `--reload --confirm-no-neptune-job` (also on `load-chunks`). The flag lifts only the
++  no-load-ID refusal, never one for a recorded load ID. No record is deleted. The
++  `LOAD_*` status strings Neptune returns are as the author knows them (unverified here).
++- The ER guard record (`table#EntityLinkCache` / `er-run`) follows the LATEST load: a first load moves it from
++  RUNNING, a reload moves it from SUCCEEDED or FAILED to the new result (`RunLedger.restate`, conditional on the
++  status that was read; the old error is cleared). `er_run_id` never changes. A guard that cannot be updated is
++  printed as a WARNING, never dropped.
+ - Rejected entity links: at most `storage.load.rejectListCap` lines, then `{"truncated":true,"omitted":N}`, in
+   `<reports prefix>run=<id>/rejected-entity-links-<stage>.jsonl` (create-only, never read first). Any reject fails
+   the stage and the ER guard. Chunks of `storage.load.entityLinkChunkSize`; verification sample
+@@ -197,10 +216,16 @@ trait EmbeddingPort {
+ final case class EmbeddingResult(vectors: IndexedSeq[IndexedSeq[Float]], modelVersion: String,
+                                  tokens: Long, attempts: Int)
+ sealed trait EmbeddingFailure { httpStatus: Option[Int]; attempts: Int; reason: String; isTransient: Boolean }
+-EmbeddingFailure.Transient(httpStatus, attempts, reason)   // 429, 5xx, timeout, I/O after the port's retries
+-EmbeddingFailure.Permanent(httpStatus, attempts, reason)   // other 4xx, count or dimension mismatch
++EmbeddingFailure.Transient(httpStatus, attempts, reason, billedTokens = 0)   // 429, 5xx, timeout, I/O after the port's retries
++EmbeddingFailure.Permanent(httpStatus, attempts, reason, billedTokens = 0)   // other 4xx, count or dimension mismatch
++EmbeddingFailure.TokenCapReached(billed, cap)   // the port refused to send: a token-cap stop, not a call, not a failure
+ ```
+ 
++`billedTokens` is what the provider billed for a failed call (a 2xx answer the port could not use). The queue adds
++it to the token cap and to `EmbedCounts.unusableTokens` (ledger count `unusableTokens`; `tokens + unusableTokens` is
++the total billed). `TokenCapReached` makes the queue record the stop reason `token cap reached: <billed> of <cap>
++billed tokens`, count the batch's units `notReached`, and take the refused call back out of `calls` (V-H17).
++
+ Vectors are in input order. `modelVersion` is the one-string version (`voyage-4-lite@1024:float:v1`); the queue
+ refuses vectors whose version is not `embedding.modelVersion`. `tokens` is Voyage's `usage.total_tokens`.
+ `attempts` is the HTTP attempts made (1 = no retry); the ledger records `attempts - 1` as `retries`. The port
+@@ -263,21 +288,28 @@ already in flight finish, so the tokens can pass the cap by at most one call per
+ stops embedding after `maxConsecutiveFailures` failures in a row (a wrong key would fail every batch). A failure
+ is a failed embedding call, or a vector lookup, text write or vector put that still failed after its retries.
+ The value is the configuration key `embedding.maxConsecutiveFailures` (default 3 in core); `EmbedOptions` has no
+-default, so the caller (rag's `EmbedMain`) passes it. A storage failure is not a `RejectedVector`:
+-`VectorPutResult.failed` lists the keys whose lookup or put failed, `getMetadata` throws, and the queue counts
+-each in `failures`, so the run is not ok and exits 1. A `RejectedVector` stays for data problems only (an invalid
+-vector, a reused key, a duplicate key). After a stop the remaining batches are still read, skipped and
+-rejected as usual, and their units that needed embedding are counted `notReached`.
+-
+-Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected` or `notReached`
+-(`units == written + skipped + rejected + notReached`, checked at the end of the run). `EmbedCounts` also has
+-`rendered, embedded, tokens, retries, failures, textsWritten, textsSkipped`. A malformed line counts as one unit,
+-rejected, under the pseudo-index `(malformed)`.
++default, so the caller (rag's `EmbedMain`) passes it. The failures are applied to the in-a-row count in BATCH
++ORDER, in `commit` (the lookup, then the embedding call, then the store writes), so with
++`embedding.maxConcurrency = 2` a success in a later batch cannot erase an earlier failure, and a failure of a later
++batch cannot be erased by an earlier success (V-H17). After a stop the remaining batches are still read, skipped
++and their units that needed embedding are counted `notReached`.
++
++The one rule for rejects and failures (V-H17). A REJECT is a data problem with the unit: a bad line, a refused
++render, an invalid vector, a reused key, a duplicate key, a text conflict. It is counted in `rejected` and listed in
++the reject file. A FAILURE is a problem of a service or a store: an embedding call, a vector lookup, a text write or
++a vector put that still failed after its retries. The operation is counted in `failures` (one per operation), the
++units it hit in `failedUnits`, and the reason is in the ledger error text. A failed unit is never `rejected` and is
++never in the reject file, so the run is not ok and exits 1. A rerun embeds it, because nothing of it was stored.
++
++Accounting. Every input unit ends in exactly one of `written`, `skipped`, `rejected`, `failedUnits` or `notReached`
++(`units == written + skipped + rejected + failedUnits + notReached`, checked at the end of the run). `EmbedCounts`
++also has `rendered, embedded, tokens, unusableTokens, retries, failures, textsWritten, textsSkipped, calls`. A
++malformed line counts as one unit, rejected, under the pseudo-index `(malformed)`.
+ 
+ RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<batchNo>` (5 digits, for example
+ `embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
+-tokens, retries, failures, textsWritten, textsSkipped, calls` (`calls` is the embedding, that is Voyage, call count
+-of the batch or run), attributes `index, batchNo, embeddingModel,
++tokens, retries, failures, textsWritten, textsSkipped, calls, failedUnits, unusableTokens` (`calls` is the
++embedding, that is Voyage, call count of the batch or run), attributes `index, batchNo, embeddingModel,
+ templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
+ (unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
+ is `embed#run` with the same counts plus `batches` (input batches of up to `embedding.batchSize` units of one
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala b/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
+index 9081311..dc912b6 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/DynamoPorts.scala
+@@ -145,6 +145,28 @@ trait RunLedger {
+       attributes: Map[String, String] = Map.empty
+   ): FinishResult
+ 
++  /** Adds attributes to a RUNNING record, under the condition `status = RUNNING`, and changes
++    * nothing else. It is how the Neptune load ID is recorded the moment the job starts (G15), so a
++    * stage that is stopped half way still names its job. A record that is not RUNNING is
++    * [[FinishResult.IllegalTransition]].
++    */
++  def annotate(runId: String, stage: String, attributes: Map[String, String]): FinishResult
++
++  /** Moves a record from the TERMINAL status `expected` to the terminal status `status`, under the
++    * condition `status = expected`, with the new counts and error. It is for records that follow
++    * the latest of several attempts, such as the EntityLinkCache guard (G15): never for a stage.
++    * `error = None` clears the error. [[FinishResult.IllegalTransition]] when the record is absent
++    * or its status is not `expected`.
++    */
++  def restate(
++      runId: String,
++      stage: String,
++      expected: RunStatus,
++      status: RunStatus,
++      counts: Map[String, Long],
++      error: Option[String]
++  ): FinishResult
++
+   def get(runId: String, stage: String): Option[LedgerRecord]
+ 
+   /** Every stage of one run, in stage order. */
+@@ -181,7 +203,7 @@ object RunLedgerItems {
+     item.collect {
+       case (k, Attr.N(v)) if k.startsWith(CountPrefix) => k.drop(CountPrefix.length) -> v
+     },
+-    Items.str(item, "error")
++    Items.str(item, "error").filter(_.nonEmpty)
+   )
+ 
+   def requireNames(names: Iterable[String]): Unit =
+@@ -241,6 +263,50 @@ final class TableRunLedger(table: ItemTable, clock: () => Instant) extends RunLe
+     }
+   }
+ 
++  def annotate(runId: String, stage: String, attributes: Map[String, String]): FinishResult = {
++    RunLedgerItems.requireNames(attributes.keys)
++    if (attributes.isEmpty) throw new MalformedItem("annotate needs at least one attribute")
++    val set: Item = attributes.map { case (k, v) =>
++      (RunLedgerItems.AttrPrefix + k) -> (Attr.S(v): Attr)
++    }
++    updateWhen(runId, stage, RunStatus.Running, set)
++  }
++
++  def restate(
++      runId: String,
++      stage: String,
++      expected: RunStatus,
++      status: RunStatus,
++      counts: Map[String, Long],
++      error: Option[String]
++  ): FinishResult = {
++    if (!expected.isTerminal || !status.isTerminal)
++      throw new MalformedItem("restate moves a terminal status to a terminal status")
++    RunLedgerItems.requireNames(counts.keys)
++    // an empty error text means "no error": fromItem reads it back as None
++    val set: Item = Map[String, Attr](
++      "status" -> Attr.S(status.wire),
++      "finished_at" -> Attr.S(clock().toString),
++      "error" -> Attr.S(error.getOrElse(""))
++    ) ++ counts.map { case (k, v) => (RunLedgerItems.CountPrefix + k) -> (Attr.N(v): Attr) }
++    updateWhen(runId, stage, expected, set)
++  }
++
++  private def updateWhen(
++      runId: String,
++      stage: String,
++      expected: RunStatus,
++      set: Item
++  ): FinishResult = {
++    val key = Key(runId, stage)
++    table.update(key, set, Map("status" -> Attr.S(expected.wire))) match {
++      case UpdateOutcome.Updated =>
++        FinishResult.Finished(RunLedgerItems.fromItem(table.get(key).getOrElse(Map.empty)))
++      case UpdateOutcome.ConditionFailed(current) =>
++        FinishResult.IllegalTransition(current.map(RunLedgerItems.fromItem))
++    }
++  }
++
+   def get(runId: String, stage: String): Option[LedgerRecord] =
+     table.get(Key(runId, stage)).map(RunLedgerItems.fromItem)
+ 
+@@ -374,15 +440,31 @@ object EntityLinkCacheGuard {
+         else GuardDecision.Refused(owner)
+     }
+ 
++  /** The record follows the LATEST load (G15): a first load moves it from RUNNING, a reload moves
++    * it from whatever the earlier load left (SUCCEEDED or FAILED) to the new result. The
++    * `er_run_id` is never changed, only the status, the counts and the error.
++    */
++  private def settle(
++      ledger: RunLedger,
++      ledgerRunId: String,
++      status: RunStatus,
++      counts: Map[String, Long],
++      error: Option[String]
++  ): FinishResult =
++    ledger.finish(ledgerRunId, Stage, status, counts, error) match {
++      case FinishResult.IllegalTransition(Some(current)) if current.status.isTerminal =>
++        ledger.restate(ledgerRunId, Stage, current.status, status, counts, error)
++      case other => other
++    }
++
+   def complete(
+       ledger: RunLedger,
+       counts: Map[String, Long],
+       ledgerRunId: String = LedgerRunId
+-  ): FinishResult =
+-    ledger.finish(ledgerRunId, Stage, RunStatus.Succeeded, counts, None)
++  ): FinishResult = settle(ledger, ledgerRunId, RunStatus.Succeeded, counts, None)
+ 
+   def fail(ledger: RunLedger, error: String, ledgerRunId: String = LedgerRunId): FinishResult =
+-    ledger.finish(ledgerRunId, Stage, RunStatus.Failed, Map.empty, Some(error))
++    settle(ledger, ledgerRunId, RunStatus.Failed, Map.empty, Some(error))
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala b/modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala
+index 6411620..7069bd7 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/Embedding.scala
+@@ -47,6 +47,12 @@ sealed trait EmbeddingFailure {
+   def reason: String
+   def isTransient: Boolean
+ 
++  /** Tokens the provider billed for this failed call (a 2xx answer the port could not use, such as
++    * a wrong dimension). 0 when nothing was billed. The queue adds it to the token cap and to
++    * `EmbedCounts.unusableTokens`.
++    */
++  def billedTokens: Long
++
+   /** One safe line for the RunLedger and the reject file: kind, status, attempts, reason. */
+   def describe: String =
+     (if (isTransient) "transient" else "permanent") + " embedding failure" +
+@@ -55,14 +61,35 @@ sealed trait EmbeddingFailure {
+ }
+ 
+ object EmbeddingFailure {
+-  final case class Transient(httpStatus: Option[Int], attempts: Int, reason: String)
+-      extends EmbeddingFailure {
++  final case class Transient(
++      httpStatus: Option[Int],
++      attempts: Int,
++      reason: String,
++      billedTokens: Long = 0L
++  ) extends EmbeddingFailure {
+     def isTransient: Boolean = true
+   }
+ 
+-  final case class Permanent(httpStatus: Option[Int], attempts: Int, reason: String)
+-      extends EmbeddingFailure {
++  final case class Permanent(
++      httpStatus: Option[Int],
++      attempts: Int,
++      reason: String,
++      billedTokens: Long = 0L
++  ) extends EmbeddingFailure {
++    def isTransient: Boolean = false
++  }
++
++  /** The port refused to send the call because the token cap is reached (`billed` of `cap`). No
++    * request was sent, so it is not a call and not a failure: the queue records a token-cap stop
++    * and counts the batch's units as not reached. `billed` is the tokens billed so far by the port,
++    * unusable answers included; the queue does not add it again.
++    */
++  final case class TokenCapReached(billed: Long, cap: Long) extends EmbeddingFailure {
++    def httpStatus: Option[Int] = None
++    def attempts: Int = 1
++    def reason: String = "token cap reached: " + billed + " of " + cap + " billed tokens"
+     def isTransient: Boolean = false
++    def billedTokens: Long = 0L
+   }
+ }
+ 
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala b/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
+index 2315ff0..5ccdeb6 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
+@@ -18,18 +18,30 @@ import scala.util.control.NonFatal
+ final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
+ 
+ /** Counts of the embedding run. Every input unit ends in exactly one of `written`, `skipped`,
+-  * `rejected` or `notReached`, so `units == written + skipped + rejected + notReached`.
++  * `rejected`, `failedUnits` or `notReached`, so `units == written + skipped + rejected +
++  * failedUnits + notReached`.
++  *
++  * The one rule (V-H17): a REJECT is a data problem with the unit (a bad line, a refused render, an
++  * invalid vector, a reused key, a duplicate key, a text conflict). It is in `rejected` and in the
++  * reject file. A FAILURE is a problem of a service or a store (an embedding call, a vector lookup,
++  * a text write or a vector put that failed after its retries). The operation is counted in
++  * `failures`, the units it hit are counted in `failedUnits`, and the reason is in the ledger error
++  * text. A failed unit is never in `rejected` and never in the reject file. A rerun embeds it,
++  * since nothing of it was stored.
+   *   - rendered: units the renderer accepted.
+   *   - embedded: texts that came back from the embedding service as vectors.
+   *   - textsWritten, textsSkipped: text objects written to ordinary S3, or already there with the
+   *     same sha256.
+   *   - retries: HTTP retries reported by the embedding port (store and object retries are inside
+   *     those adapters and are not visible here).
+-  *   - failures: embedding calls that failed, plus lookups, text writes and vector puts that failed
+-  *     after the retries (a store failure, never a reject; the units it hit are also counted as
+-  *     `rejected`, with the reason in the reject file).
++  *   - failures: operations that failed (see above): embedding calls, lookups, text writes and
++  *     vector puts. One per failed operation, not per unit.
++  *   - failedUnits: units that a failed operation hit.
+   *   - calls: embedding calls sent to the port (the Voyage call count). A retry inside the port is
+   *     not a call; it is in `retries`.
++  *   - unusableTokens: tokens the provider billed for answers the queue could not use (reported by
++  *     the port in [[EmbeddingFailure.billedTokens]]). They are not in `tokens`, they count toward
++  *     the token cap, and the total billed is `tokens + unusableTokens`.
+   */
+ final case class EmbedCounts(
+     units: Long = 0,
+@@ -44,7 +56,9 @@ final case class EmbedCounts(
+     failures: Long = 0,
+     textsWritten: Long = 0,
+     textsSkipped: Long = 0,
+-    calls: Long = 0
++    calls: Long = 0,
++    failedUnits: Long = 0,
++    unusableTokens: Long = 0
+ ) {
+   def +(o: EmbedCounts): EmbedCounts = EmbedCounts(
+     units + o.units,
+@@ -59,10 +73,12 @@ final case class EmbedCounts(
+     failures + o.failures,
+     textsWritten + o.textsWritten,
+     textsSkipped + o.textsSkipped,
+-    calls + o.calls
++    calls + o.calls,
++    failedUnits + o.failedUnits,
++    unusableTokens + o.unusableTokens
+   )
+ 
+-  def accounted: Boolean = units == written + skipped + rejected + notReached
++  def accounted: Boolean = units == written + skipped + rejected + failedUnits + notReached
+ 
+   /** The `c#` counts of a RunLedger record. */
+   def toLedger: Map[String, Long] = Map(
+@@ -78,7 +94,9 @@ final case class EmbedCounts(
+     "failures" -> failures,
+     "textsWritten" -> textsWritten,
+     "textsSkipped" -> textsSkipped,
+-    "calls" -> calls
++    "calls" -> calls,
++    "failedUnits" -> failedUnits,
++    "unusableTokens" -> unusableTokens
+   )
+ 
+   def line: String = toLedger.toList.map { case (k, v) => k + "=" + v }.sorted.mkString(" ")
+@@ -210,6 +228,13 @@ final class EmbeddingQueue(
+     var toEmbed: List[Cand] = Nil
+     var embedded: Embedded = NothingToEmbed
+     var storageFailed: Boolean = false
++
++    /** Failure events found before `commit` (the lookup, the embedding call). `commit` applies them
++      * to the in-a-row count in batch order (V-H17), so the order does not depend on how a group
++      * was processed.
++      */
++    var pendingLookupFailure: Option[String] = None
++    var pendingCallFailure: Option[String] = None
+     val errors: ListBuffer[String] = ListBuffer.empty
+     val templateVersions: mutable.TreeSet[String] = mutable.TreeSet.empty
+   }
+@@ -291,19 +316,37 @@ final class EmbeddingQueue(
+ 
+     private def className(e: Throwable): String = e.getClass.getSimpleName
+ 
++    /** `n` units that a failed operation hit. They are not rejects and not in the reject file. */
++    private def failUnits(job: Job, n: Int): Unit =
++      job.counts = job.counts.copy(failedUnits = job.counts.failedUnits + n)
++
+     /** A lookup, text write or vector put that failed after the retries. It is a failure, counts
+-      * toward `maxConsecutiveFailures` and makes the run not ok (V-H13). The units stay accounted
+-      * as rejects with the reason, so the counts add up.
++      * toward `maxConsecutiveFailures` and makes the run not ok (V-H13). The units it hit are
++      * counted with [[failUnits]], not as rejects. The in-a-row count changes here, except for the
++      * lookup, which `commit` applies in batch order (`deferStreak`).
+       */
+-    private def storageFailure(job: Job, what: String): Unit = {
++    private def storageFailure(job: Job, what: String, deferStreak: Boolean = false): Unit = {
+       job.counts = job.counts.copy(failures = job.counts.failures + 1)
+       job.errors += what
+       job.storageFailed = true
++      if (deferStreak) job.pendingLookupFailure = Some(what)
++      else storageStreak(what)
++    }
++
++    private def storageStreak(what: String): Unit = {
+       consecutiveFailures += 1
+       if (consecutiveFailures >= opts.maxConsecutiveFailures)
+         setStop(s"$consecutiveFailures operations failed in a row; the last was: $what")
+     }
+ 
++    private def callStreak(description: String): Unit = {
++      consecutiveFailures += 1
++      if (consecutiveFailures >= opts.maxConsecutiveFailures)
++        setStop(
++          s"$consecutiveFailures embedding calls failed in a row; the last was: $description"
++        )
++    }
++
+     // ------------------------------------------------------------------ input
+ 
+     private def accept(item: Either[BadUnitLine, SemanticUnitRecord]): Unit = item match {
+@@ -386,13 +429,13 @@ final class EmbeddingQueue(
+           try Some(vectors.getMetadata(job.index, cands.map(_.key).toList))
+           catch {
+             case NonFatal(e) =>
+-              storageFailure(job, "vector lookup failed (" + className(e) + ")")
++              storageFailure(job, "vector lookup failed (" + className(e) + ")", deferStreak = true)
+               None
+           }
+         val toEmbed = ListBuffer.empty[Cand]
+         cands.foreach { c =>
+           existing match {
+-            case None     => reject(job, c.key, "vector lookup failed, so the key was not checked")
++            case None     => failUnits(job, 1) // the key was not checked: a failure, not a reject
+             case Some(ex) =>
+               ex.get(c.key) match {
+                 case None =>
+@@ -480,20 +523,29 @@ final class EmbeddingQueue(
+       }
+ 
+     private def handleResult(job: Job, res: Either[EmbeddingFailure, EmbeddingResult]): Unit = {
++      // The in-a-row count is applied in `commit`, in batch order, so a later batch of the group
++      // cannot be reset by an earlier one, or the other way round (V-H17).
+       def failed(f: EmbeddingFailure): Unit = {
++        // tokens billed for an answer that could not be used count toward the cap
++        tokens.addAndGet(f.billedTokens)
+         job.counts = job.counts.copy(
+           failures = job.counts.failures + 1,
+-          retries = job.counts.retries + math.max(0, f.attempts - 1)
++          retries = job.counts.retries + math.max(0, f.attempts - 1),
++          unusableTokens = job.counts.unusableTokens + f.billedTokens
+         )
+         job.errors += f.describe
+         job.embedded = CallFailed(f.describe)
+-        consecutiveFailures += 1
+-        if (consecutiveFailures >= opts.maxConsecutiveFailures)
+-          setStop(
+-            s"$consecutiveFailures embedding calls failed in a row; the last was: ${f.describe}"
+-          )
++        job.pendingCallFailure = Some(f.describe)
+       }
+       res match {
++        case Left(cap: EmbeddingFailure.TokenCapReached) =>
++          // the port sent nothing: not a call, not a failure, a token-cap stop
++          job.counts = job.counts.copy(
++            calls = job.counts.calls - 1,
++            notReached = job.counts.notReached + job.toEmbed.size
++          )
++          job.embedded = NotSent
++          setStop(cap.reason)
+         case Left(f)  => failed(f)
+         case Right(r) =>
+           // billed tokens count toward the cap even when the answer is unusable
+@@ -546,12 +598,16 @@ final class EmbeddingQueue(
+       )
+ 
+     private def commit(job: Job): Unit = {
++      // The failure events of the batch, in batch order: the lookup first (it ran first), then
++      // the embedding call, then the store writes (inside writeTextsAndVectors).
++      job.pendingLookupFailure.foreach(storageStreak)
+       job.embedded match {
+         case Got(vecs) =>
+           writeTextsAndVectors(job, vecs)
+           if (!job.storageFailed) consecutiveFailures = 0
+         case CallFailed(description) =>
+-          job.toEmbed.foreach(c => reject(job, c.key, "embedding failed: " + description))
++          failUnits(job, job.toEmbed.size)
++          job.pendingCallFailure.foreach(callStreak)
+         case NotSent | NothingToEmbed => ()
+       }
+       val c = job.counts
+@@ -599,7 +655,7 @@ final class EmbeddingQueue(
+         catch {
+           case NonFatal(e) =>
+             storageFailure(job, "text object write failed (" + className(e) + ")")
+-            reject(job, c.key, "text object write failed (" + className(e) + ")")
++            failUnits(job, 1)
+         }
+       }
+       // 2. then the vectors
+@@ -634,12 +690,12 @@ final class EmbeddingQueue(
+           res.replaced.foreach(r => reject(job, r.key, "unexpected replace by the queue"))
+           if (res.failed.nonEmpty) {
+             storageFailure(job, "vector store failed for " + res.failed.size + " unit(s)")
+-            res.failed.foreach(r => reject(job, r.key, r.reason))
++            failUnits(job, res.failed.size)
+           }
+         } catch {
+           case NonFatal(e) =>
+             storageFailure(job, "vector put failed (" + className(e) + ")")
+-            records.foreach(r => reject(job, r.key, "vector put failed (" + className(e) + ")"))
++            failUnits(job, records.size)
+         }
+       }
+     }
+@@ -736,7 +792,7 @@ final class EmbeddingQueue(
+             case Left(p)   => problems += p; None
+           }
+       if (!total.accounted)
+-        problems += ("accounting mismatch: units " + total.units + " are not written + skipped + rejected + notReached")
++        problems += ("accounting mismatch: units " + total.units + " are not written + skipped + rejected + failedUnits + notReached")
+       val outcome = EmbedOutcome(
+         opts.runId,
+         runStage,
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala b/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+index f7feda5..4819309 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+@@ -24,7 +24,9 @@ import scala.util.control.NonFatal
+   * }}}
+   *
+   * `plan` validates the manifest (schemaVersion, then the rows, bytes and sha256 of every file) and
+-  * prints what each store would get. It writes nothing, and it does not open any store.
++  * prints what each store would get. It writes nothing, and it does not open any store. On a local
++  * manifest it needs no `SCHOLARCHAIN_*` variable (G11); on an `s3://` manifest it needs the full
++  * environment, as `load` does.
+   *
+   * `load` runs, in this order: (1) S3 evidence objects, (2) ArtifactRegistry and EntityLinkCache,
+   * (3) Neptune vertices then edges, (4) verification, (5) the RunLedger record. A second load of
+@@ -53,6 +55,7 @@ object LoadMain {
+     "SCHOLARCHAIN_VECTOR_BUCKET" -> "fake-vectors",
+     "SCHOLARCHAIN_TABLE_PREFIX" -> "fake",
+     "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "fake.neptune.invalid",
++    // fixed on purpose: a placeholder that names no real account (000000000000), like the rest
+     "SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN" -> "arn:aws:iam::000000000000:role/fake-load-role",
+     "SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID" -> "fake-synthesis-model",
+     "SCHOLARCHAIN_ANTHROPIC_SECRET_ID" -> "fake/anthropic",
+@@ -75,7 +78,7 @@ object LoadMain {
+ 
+   private def parse(args: List[String]): (String, Map[String, String], Set[String]) = {
+     val valued = Set("--manifest", "--stores", "--fake", "--er", "--sample", "--seed")
+-    val flags = Set("--reload")
++    val flags = Set("--reload", "--confirm-no-neptune-job")
+     args match {
+       case Nil         => throw new Usage("missing command: plan or load")
+       case cmd :: rest =>
+@@ -119,7 +122,12 @@ object LoadMain {
+       ) throw new Usage("plan-chunks takes only --manifest and --fake")
+       if (cmd == "load-chunks" && opts.keys.exists(k => k != "--manifest" && k != "--fake"))
+         throw new Usage("load-chunks takes only --manifest, --fake and --reload")
+-      val cfg = adjust(configFor(environment, fakeDir.isDefined))
++      // G11: `plan` on a local manifest reads files only and opens no store, so it needs no
++      // SCHOLARCHAIN_* variable: the placeholders of --fake fill what the environment lacks, and a
++      // variable that is set still wins. An s3:// manifest opens the AWS object store, so it keeps
++      // the full environment (and fails closed without it).
++      val planLocal = cmd == "plan" && !manifest.startsWith("s3://")
++      val cfg = adjust(configFor(environment, fakeDir.isDefined || planLocal))
+       cmd match {
+         case "plan-chunks" =>
+           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(planEnv(cfg, manifest))
+@@ -127,7 +135,13 @@ object LoadMain {
+         case "load-chunks" =>
+           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
+           new LoadService(env, out)
+-            .loadChunks(ChunkLoadOptions(manifest, flags.contains("--reload")))
++            .loadChunks(
++              ChunkLoadOptions(
++                manifest,
++                flags.contains("--reload"),
++                flags.contains("--confirm-no-neptune-job")
++              )
++            )
+             .exitCode
+         case "plan" =>
+           // plan reads files only. A throw-away environment over an empty in-memory object store
+@@ -154,7 +168,8 @@ object LoadMain {
+                 flags.contains("--reload"),
+                 opts.get("--er"),
+                 sample,
+-                opts.get("--seed").map(_.toLong)
++                opts.get("--seed").map(_.toLong),
++                flags.contains("--confirm-no-neptune-job")
+               )
+             )
+             .exitCode
+@@ -164,13 +179,13 @@ object LoadMain {
+         out("error: " + u.getMessage)
+         out("usage: LoadMain plan --manifest <uri|path> [--er <dir>]")
+         out(
+-          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload] [--er <dir>] [--sample <n>] [--seed <n>]"
++          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload [--confirm-no-neptune-job]] [--er <dir>] [--sample <n>] [--seed <n>]"
+         )
+         out(
+           "       LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
+         )
+         out(
+-          "       LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload]"
++          "       LoadMain load-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>] [--reload [--confirm-no-neptune-job]]"
+         )
+         2
+       case e: MalformedItem =>
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala b/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+index 1bcb6a2..7dba465 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+@@ -49,7 +49,11 @@ object LoadStages {
+   * (`embedding-load-manifest.json`), and `reload`, which redoes the stages of a set whose latest
+   * attempt FAILED (every write is idempotent).
+   */
+-final case class ChunkLoadOptions(manifest: String, reload: Boolean)
++final case class ChunkLoadOptions(
++    manifest: String,
++    reload: Boolean,
++    confirmNoNeptuneJob: Boolean = false
++)
+ 
+ final case class LoadOptions(
+     manifest: String,
+@@ -57,7 +61,8 @@ final case class LoadOptions(
+     reload: Boolean,
+     er: Option[String],
+     sample: Int,
+-    seed: Option[Long]
++    seed: Option[Long],
++    confirmNoNeptuneJob: Boolean = false
+ )
+ 
+ /** How one stage ended. `Skipped` means the RunLedger already has it SUCCEEDED and nothing was
+@@ -380,7 +385,7 @@ final class LoadService(
+     val runBase = LoadStages.chunks(m.set, "run")
+ 
+     def job(base: String, kind: GraphLoadKind, dir: String, entries: List[ManifestEntry]) =
+-      resolve(m.runId, base, opts.reload) match {
++      resolveJob(m.runId, base, opts.reload, runner, opts.confirmNoNeptuneJob) match {
+         case SkipStage =>
+           StageResult(
+             base,
+@@ -604,6 +609,27 @@ final class LoadService(
+       }
+     } catch { case e: LedgerPageFull => RefuseStage(e.getMessage) }
+ 
++  /** [[resolve]] for a Neptune load job. A `--reload` over a latest attempt (RUNNING or FAILED)
++    * whose Neptune job has not finished, or cannot be checked, is refused (G15), so no second job
++    * queues behind it. `confirm` is the human's `--confirm-no-neptune-job`, which lifts only the
++    * refusal of a RUNNING attempt that has no load ID.
++    */
++  private def resolveJob(
++      runId: String,
++      base: String,
++      reload: Boolean,
++      runner: NeptuneLoadRunner,
++      confirm: Boolean
++  ): Plan = {
++    val plan = resolve(runId, base, reload)
++    plan match {
++      case RunStage(_) if reload =>
++        val latest = existing(runId, base).sortBy(r => attemptNumber(base, r.stage)).lastOption
++        latest.flatMap(runner.reloadBlock(_, confirm)).map(RefuseStage(_)).getOrElse(plan)
++      case _ => plan
++    }
++  }
++
+   /** Creates the ledger stage, runs `body`, records the end. An exception becomes a FAILED stage.
+     * The stage goes on only when this process started it ([[LedgerStart.refusal]]), and a finish
+     * that did not move a RUNNING record makes the stage FAILED, never LOADED.
+@@ -833,6 +859,12 @@ final class LoadService(
+       } finally in.close()
+     }
+ 
++  /** A guard record that could not follow the load is printed, never dropped (G15). */
++  private def guardProblem(r: FinishResult): Unit =
++    LedgerStart
++      .finishProblem(r, EntityLinkCacheGuard.LedgerRunId + "/" + EntityLinkCacheGuard.Stage)
++      .foreach(p => out("WARNING the EntityLinkCache guard was not updated: " + p))
++
+   private def entityLinks(
+       m: LoadManifest,
+       root: String,
+@@ -916,7 +948,7 @@ final class LoadService(
+               "rejectsOmitted" -> omitted
+             )
+             if (rejected == 0) {
+-              EntityLinkCacheGuard.complete(ledger, counts)
++              guardProblem(EntityLinkCacheGuard.complete(ledger, counts))
+               (counts, None)
+             } else {
+               // Any reject fails the stage. The reject file is create-only (If-None-Match: *),
+@@ -950,7 +982,7 @@ final class LoadService(
+                       ": " + e.getMessage
+                 }
+               val message = s"$rejected assignment(s) rejected. $fileNote"
+-              EntityLinkCacheGuard.fail(ledger, message.take(1000))
++              guardProblem(EntityLinkCacheGuard.fail(ledger, message.take(1000)))
+               (counts, Some(message))
+             }
+         }
+@@ -971,7 +1003,7 @@ final class LoadService(
+     val out = ListBuffer.empty[StageResult]
+ 
+     def job(base: String, kind: GraphLoadKind, dir: String): StageResult =
+-      resolve(m.runId, base, opts.reload) match {
++      resolveJob(m.runId, base, opts.reload, runner, opts.confirmNoNeptuneJob) match {
+         case SkipStage =>
+           StageResult(
+             base,
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala b/modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala
+index 9b2bddf..4368219 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/NeptuneLoading.scala
+@@ -123,6 +123,47 @@ final class NeptuneLoadRunner(
+ 
+   private def clip(s: String): String = if (s.length <= 1000) s else s.take(1000) + "..."
+ 
++  /** `Some(reason)` when `--reload` must not start another job over `latest`, the latest attempt of
++    * a load stage (G15). An attempt that recorded a Neptune load ID, RUNNING or FAILED (a bounded
++    * wait or a failed status call closes the stage FAILED while the job may live on), blocks the
++    * reload while Neptune reports that job queued or in progress, because a second job would queue
++    * behind it (`queueRequest`). It also blocks when Neptune cannot be asked (fail closed). A job
++    * Neptune reports as finished does not block. A RUNNING attempt with no load ID (the ID was
++    * never recorded) cannot be checked, so it blocks too, unless the human confirms with
++    * `--confirm-no-neptune-job` after checking the Neptune loader status (a dead loader would
++    * otherwise block forever). A SUCCEEDED attempt, and a FAILED one with no load ID (the start
++    * itself failed), never block.
++    */
++  def reloadBlock(latest: LedgerRecord, confirmNoNeptuneJob: Boolean = false): Option[String] =
++    latest.attributes.get("loadId") match {
++      case Some(_) if latest.status == RunStatus.Succeeded => None
++      case Some(loadId)                                    =>
++        val state =
++          try Right(loader.status(loadId).state)
++          catch { case NonFatal(e) => Left("GetLoaderJobStatus failed: " + e.getMessage) }
++        val why = state match {
++          case Left(msg)                                                => Some(msg)
++          case Right(GraphLoadState.Queued | GraphLoadState.InProgress) =>
++            Some("it is still running")
++          case Right(_) => None
++        }
++        why.map(w =>
++          "the earlier attempt " + latest.stage + " is " + latest.status.wire +
++            " and its Neptune load " + loadId + " is not known to be finished (" + w +
++            "). --reload is refused while a load job runs." +
++            " Wait for the job, or check it in Neptune, then run again."
++        )
++      case None if latest.status == RunStatus.Running && !confirmNoNeptuneJob =>
++        Some(
++          "the earlier attempt " + latest.stage + " is RUNNING and recorded no load ID, so its" +
++            " Neptune job cannot be checked. --reload is refused. Check the Neptune loader" +
++            " status (the loader jobs list of the cluster, for example `aws neptunedata" +
++            " list-loader-jobs --profile scholarchain-ro`). When no job is queued or in" +
++            " progress, run again with --confirm-no-neptune-job (a human decision)."
++        )
++      case None => None
++    }
++
+   /** The ledger stage is created BEFORE `StartLoaderJob` (a job that Neptune runs is then never
+     * unrecorded). The stage goes on only when this process started it: a created record, or an
+     * existing RUNNING record that carries `owner` (a lost response that was retried). Anything else
+@@ -174,13 +215,24 @@ final class NeptuneLoadRunner(
+     LedgerStart.refusal(ledger.start(runId, stage, base), stage, owner) match {
+       case Some(reason) => NeptuneJobOutcome(stage, None, ok = false, 0, Some(reason))
+       case None         =>
+-        val started =
++        val startedJob: Either[String, String] =
+           try Right(loader.startLoad(GraphLoadRequest(kind, sourceUri)))
+           catch { case NonFatal(e) => Left("StartLoaderJob failed: " + e.getMessage) }
++        // the load ID is written down the moment the job exists (G15), not only when the stage
++        // ends: a stage that is stopped half way (a deploy, an OOM) still names its job
++        val started: Either[String, (String, Option[String])] = startedJob.map { id =>
++          id -> LedgerStart.finishProblem(ledger.annotate(runId, stage, Map("loadId" -> id)), stage)
++        }
+         started match {
+           case Left(msg) =>
+             close(RunStatus.Failed, Map.empty, Some(msg), None, 0, ok = false, Some(msg))
+-          case Right(loadId) =>
++          case Right((loadId, Some(problem))) =>
++            // the job runs in Neptune, but its ID could not be written down: do not wait for it
++            // blind. The message carries the ID so the human can find the job.
++            val msg = "load " + loadId + " was started but its ID could not be recorded (" +
++              problem + "); it was not waited for"
++            NeptuneJobOutcome(stage, Some(loadId), ok = false, 0, Some(msg))
++          case Right((loadId, None)) =>
+             var waited = 0
+             var last: Either[String, GraphLoadStatus] = Left("never polled")
+             var done = false
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
+index 40898dd..2a4e134 100644
+--- a/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
+@@ -15,8 +15,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     val c = o.counts
+     assertEquals(
+       c.units,
+-      c.written + c.skipped + c.rejected + c.notReached,
+-      "every unit ends in exactly one of written, skipped, rejected, not reached"
++      c.written + c.skipped + c.rejected + c.failedUnits + c.notReached,
++      "every unit ends in exactly one of written, skipped, rejected, failed, not reached"
+     )
+     o.perIndex.values.foreach(p => assert(p.accounted, p.line))
+   }
+@@ -217,7 +217,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     val first = fx.run(broken, units)
+     accounted(first)
+     assertEquals(first.counts.written, 2L)
+-    assertEquals(first.counts.rejected, 2L)
++    assertEquals(first.counts.failedUnits, 2L)
++    assertEquals(first.counts.rejected, 0L)
+     assertEquals(first.counts.failures, 1L)
+     assert(!first.ok)
+     assertEquals(stored(fx, "R3"), None)
+@@ -301,7 +302,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     accounted(o)
+     assertEquals(port.calls, 2)
+     assertEquals(o.counts.failures, 2L)
+-    assertEquals(o.counts.rejected, 4L)
++    assertEquals(o.counts.failedUnits, 4L)
++    assertEquals(o.counts.rejected, 0L)
+     assertEquals(o.counts.notReached, 4L)
+     assert(
+       o.stopReason.exists(_.contains("2 embedding calls failed in a row")),
+@@ -357,13 +359,127 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
+     accounted(o)
+     assertEquals(o.counts.written, 0L)
+-    assertEquals(o.counts.rejected, 2L, "the units are still accounted, with a reason")
++    assertEquals(o.counts.rejected, 0L, "a store failure is not a reject (V-H17 rule)")
++    assertEquals(o.counts.failedUnits, 2L, "the units are accounted as failed units")
+     assertEquals(o.counts.failures, 1L, "one failed put call")
+     assert(!o.ok)
+     assertEquals(o.exitCode, 1)
+-    assert(fx.rejectLines().forall(_("reason").str.contains("non-transient failure in put")))
+-    assert(!fx.rejectLines().exists(_.toString.contains("Profile of")))
++    assertEquals(fx.rejectLines(), Nil, "failed units are not written to the reject file")
++    assertEquals(o.rejectedUri, None)
+     assertEquals(o.chunkSet, None)
++    val b1 = fx.stages()(EmbeddingQueue.batchStage(fx.researcherIndex, 1))
++    assertEquals(b1.counts("failedUnits"), 2L)
++    assertEquals(b1.counts("rejected"), 0L)
++    assert(b1.error.exists(_.contains("vector store failed")), b1.error.toString)
++  }
++
++  test("a vector lookup failure and an embedding failure are failed units, never rejects") {
++    final class DeadGet extends fake.InMemoryVectorBackend {
++      override def getVectors(index: String, keys: Seq[String]): Map[String, VectorMetadata] =
++        throw new java.io.IOException("down")
++    }
++    val fx = new EmbedFixture(batchSize = 2, maxConcurrency = 1, inner = new DeadGet)
++    val o = fx.run(fx.newPort(), researchers(List("R1", "R2")))
++    accounted(o)
++    assertEquals(o.counts.failedUnits, 2L)
++    assertEquals(o.counts.rejected, 0L)
++    assertEquals(fx.rejectLines(), Nil)
++
++    val fx2 = new EmbedFixture(batchSize = 2, maxConcurrency = 1)
++    val port = fx2.newPort()
++    port.failWhen(_ => true, EmbeddingFailure.Transient(Some(503), 2, "server error"))
++    val o2 = fx2.run(port, researchers(List("R1", "R2")))
++    accounted(o2)
++    assertEquals(o2.counts.failedUnits, 2L)
++    assertEquals(o2.counts.rejected, 0L)
++    assertEquals(o2.counts.failures, 1L)
++    assertEquals(fx2.rejectLines(), Nil)
++  }
++
++  test("a data reject beside a store failure keeps both counts and only the reject is listed") {
++    final class FailingPut extends fake.InMemoryVectorBackend {
++      override def putVectors(index: String, batch: Seq[VectorRecord]): Unit =
++        throw new java.io.IOException("down")
++    }
++    val fx = new EmbedFixture(batchSize = 3, maxConcurrency = 1, inner = new FailingPut)
++    // R2 renders to nothing, so it is a data reject. R1 and R3 meet the failing store.
++    val render: EmbeddingQueue.Renderer =
++      rec => if (rec.unit.entityId == "R2") Left("no data") else defaultRender(rec)
++    val o = fx.run(fx.newPort(), researchers(List("R1", "R2", "R3")), render)
++    accounted(o)
++    assertEquals(o.counts.rejected, 1L)
++    assertEquals(o.counts.failedUnits, 2L)
++    assertEquals(fx.rejectLines().map(_("key").str), List(keyOf("R2")))
++  }
++
++  test("max concurrency 2: failures are counted in batch order, S F, F F, S S stops at the third") {
++    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 2)
++    val port = fx.newPort()
++    // batch order: R1 S, R2 F, R3 F, R4 F, R5 S, R6 S. Decided by text, not by call number,
++    // because two calls of a group race for their numbers.
++    port.respond = (_, ts) =>
++      if (ts.exists(t => List("R2", "R3", "R4").exists(id => t.contains(id))))
++        Some(Left(EmbeddingFailure.Transient(Some(503), 1, "server error")))
++      else None
++    val o = fx.run(port, researchers((1 to 6).map("R" + _)), maxConsecutiveFailures = 3)
++    accounted(o)
++    assertEquals(o.counts.failures, 3L, "R2, R3 and R4 failed in a row")
++    assert(
++      o.stopReason.exists(_.startsWith("3 embedding calls failed in a row")),
++      "the streak R2 R3 R4 reaches 3 in batch order: " + o.stopReason
++    )
++    assertEquals(o.counts.written, 1L, "R1")
++    assertEquals(o.counts.failedUnits, 3L)
++    assertEquals(o.counts.notReached, 2L, "R5 and R6 are not embedded after the stop")
++    assertEquals(o.counts.calls, 4L)
++    assertEquals(o.exitCode, 1)
++  }
++
++  test("max concurrency 2: a success in the middle of a group resets only what came before it") {
++    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 2)
++    val port = fx.newPort()
++    // batch order F S F F S F F: the longest streak is 2, so limit 3 never stops the run
++    val failing = Set("R1", "R3", "R4", "R6", "R7")
++    port.respond = (_, ts) =>
++      if (ts.exists(t => failing.exists(id => t.contains("Profile of " + id + ","))))
++        Some(Left(EmbeddingFailure.Transient(Some(503), 1, "server error")))
++      else None
++    val o = fx.run(port, researchers((1 to 7).map("R" + _)), maxConsecutiveFailures = 3)
++    accounted(o)
++    assertEquals(o.stopReason, None)
++    assertEquals(o.counts.failures, 5L)
++    assertEquals(o.counts.written, 2L)
++  }
++
++  test("a failed call that was billed adds its tokens to the cap and to unusableTokens") {
++    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 1, maxTokens = 100L)
++    val port = fx.newPort()
++    port.respond = (_, _) =>
++      Some(Left(EmbeddingFailure.Permanent(None, 1, "dimension mismatch", billedTokens = 60L)))
++    val o = fx.run(port, researchers(List("R1", "R2", "R3", "R4")), maxConsecutiveFailures = 10)
++    accounted(o)
++    assertEquals(o.counts.unusableTokens, 120L, "two calls, 60 billed each, then the cap holds")
++    assertEquals(o.counts.tokens, 0L)
++    assertEquals(o.counts.calls, 2L)
++    assert(o.stopReason.exists(_.startsWith("token cap reached")), o.stopReason.toString)
++    assertEquals(o.counts.notReached, 2L)
++    assertEquals(fx.stages()(EmbeddingQueue.RunStage).counts("unusableTokens"), 120L)
++  }
++
++  test("a TokenCapReached refusal is a token-cap stop: not a call, not a failure") {
++    val fx = new EmbedFixture(batchSize = 1, maxConcurrency = 1)
++    val port = fx.newPort()
++    port.respond =
++      (n, _) => if (n >= 2) Some(Left(EmbeddingFailure.TokenCapReached(500L, 400L))) else None
++    val o = fx.run(port, researchers(List("R1", "R2", "R3")), maxConsecutiveFailures = 1)
++    accounted(o)
++    assertEquals(o.counts.failures, 0L, "a refusal is not a failed call")
++    assertEquals(o.counts.failedUnits, 0L)
++    assertEquals(o.counts.calls, 1L, "the refused call was never sent")
++    assertEquals(o.counts.written, 1L)
++    assertEquals(o.counts.notReached, 2L)
++    assertEquals(o.stopReason, Some("token cap reached: 500 of 400 billed tokens"))
++    assertEquals(o.exitCode, 1)
+   }
+ 
+   test("consecutive put failures stop the run before every batch is embedded") {
+@@ -377,7 +493,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     accounted(o)
+     assertEquals(port.calls, 2, "4 batches, the run stopped after 2 failed puts")
+     assertEquals(o.counts.failures, 2L)
+-    assertEquals(o.counts.rejected, 4L)
++    assertEquals(o.counts.failedUnits, 4L)
++    assertEquals(o.counts.rejected, 0L)
+     assertEquals(o.counts.notReached, 4L)
+     assertEquals(o.counts.calls, 2L)
+     assert(o.stopReason.exists(_.contains("2 operations failed in a row")), o.stopReason.toString)
+@@ -526,7 +643,13 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     assertEquals(o.counts.failures, 1L)
+     assertEquals(o.counts.written, 0L)
+     assertEquals(o.counts.tokens, 10L, "billed tokens count even for an unusable answer")
+-    assert(fx.rejectLines().head("reason").str.contains("vector count differs"))
++    assertEquals(o.counts.failedUnits, 2L)
++    assertEquals(fx.rejectLines(), Nil)
++    assert(
++      fx.stages()(EmbeddingQueue.batchStage(fx.researcherIndex, 1))
++        .error
++        .exists(_.contains("vector count differs"))
++    )
+ 
+     val fx2 = new EmbedFixture(batchSize = 2)
+     val port2 = fx2.newPort()
+@@ -535,7 +658,13 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     )
+     val o2 = fx2.run(port2, researchers(List("R1", "R2")))
+     assertEquals(o2.counts.written, 0L)
+-    assert(fx2.rejectLines().head("reason").str.contains("model version differs"))
++    assertEquals(fx2.rejectLines(), Nil)
++    assert(
++      fx2
++        .stages()(EmbeddingQueue.batchStage(fx2.researcherIndex, 1))
++        .error
++        .exists(_.contains("model version differs"))
++    )
+   }
+ 
+   test("a port that throws is a permanent failure and its message is not recorded") {
+@@ -571,14 +700,15 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     assertEquals(b2.status, RunStatus.Failed)
+     assertEquals(b2.counts("retries"), 4L)
+     assertEquals(b2.counts("failures"), 1L)
+-    assertEquals(b2.counts("rejected"), 2L)
++    assertEquals(b2.counts("failedUnits"), 2L)
++    assertEquals(b2.counts("rejected"), 0L)
+     assertEquals(
+       b2.error,
+       Some("transient embedding failure, http 503, 5 attempt(s): server error")
+     )
+     assertEquals(st("embed#run").counts("retries"), 6L)
+     assertEquals(o.counts.retries, 6L)
+-    assert(fx.rejectLines().exists(_("reason").str.startsWith("embedding failed: transient")))
++    assertEquals(fx.rejectLines(), Nil, "an embedding failure is not a reject (V-H17)")
+   }
+ 
+   test("no text and no vector key appears in a log line, a ledger value or a problem") {
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala
+index beccbd9..ab5b7a2 100644
+--- a/modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/RepairR1Spec.scala
+@@ -85,6 +85,16 @@ class RepairR1Spec extends munit.FunSuite {
+       onFinish(inner, runId, stage)
+       inner.finish(runId, stage, status, counts, error, attributes)
+     }
++    def annotate(runId: String, stage: String, attributes: Map[String, String]): FinishResult =
++      inner.annotate(runId, stage, attributes)
++    def restate(
++        runId: String,
++        stage: String,
++        expected: RunStatus,
++        status: RunStatus,
++        counts: Map[String, Long],
++        error: Option[String]
++    ): FinishResult = inner.restate(runId, stage, expected, status, counts, error)
+     def get(runId: String, stage: String): Option[LedgerRecord] = inner.get(runId, stage)
+     def stages(runId: String, limit: Int): List[LedgerRecord] = inner.stages(runId, limit)
+   }
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/Phase13LoaderSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/Phase13LoaderSpec.scala
+new file mode 100644
+index 0000000..cdfa56f
+--- /dev/null
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/Phase13LoaderSpec.scala
+@@ -0,0 +1,424 @@
++package org.scholarchain.storage
++
++import org.scholarchain.core.{ConfigLoader, ScholarChainConfig}
++import org.scholarchain.storage.fake.InMemoryItemTable
++
++import java.nio.file.{Files, Path}
++import java.time.Instant
++import scala.collection.mutable.ListBuffer
++
++/** Phase 13, wave 1: the Phase 7 re-review minors (decision G15). Each test fails without the
++  * change: the load ID is recorded when the job starts, `--reload` refuses while a Neptune job
++  * runs, and the EntityLinkCache guard record follows the latest reload.
++  */
++class Phase13LoaderSpec extends munit.FunSuite {
++
++  private val cfg: ScholarChainConfig = ConfigLoader.load(LoadMain.FakeEnv).toOption.get
++  private def tmp(): Path = Files.createTempDirectory("phase13-loader-")
++  private def fixture() =
++    FixtureExport.write(tmp(), FixtureExport.DefaultRun, FixtureExport.DefaultEr)
++
++  private def ledger() = new TableRunLedger(
++    new InMemoryItemTable(TableSchemas.RunLedger, 25),
++    () => Instant.parse("2026-11-22T12:00:00Z")
++  )
++
++  private def options(fx: FixtureExport, stores: String, reload: Boolean = false) =
++    LoadOptions(fx.manifestPath.toString, stores.split(",").toSet, reload, None, 200, None)
++
++  private def guardRecord(env: LoadEnv): LedgerRecord =
++    env.ports.runLedger.get(EntityLinkCacheGuard.LedgerRunId, EntityLinkCacheGuard.Stage).get
++
++  // ------------------------------------------------------------------ the load ID at start
++
++  test("G15: the load ID is in the ledger while the job runs, before the first poll") {
++    val led = ledger()
++    var seenAtPoll: Option[String] = None
++    var statusAtPoll: Option[RunStatus] = None
++    val loader = new GraphLoader {
++      def startLoad(request: GraphLoadRequest): String = "L-77"
++      def status(loadId: String): GraphLoadStatus = {
++        val rec = led.get("run-1", "load#neptune#vertices")
++        seenAtPoll = rec.flatMap(_.attributes.get("loadId"))
++        statusAtPoll = rec.map(_.status)
++        GraphLoadStatus(loadId, GraphLoadState.Succeeded, 3, 0, 0, Nil)
++      }
++    }
++    val runner = new NeptuneLoadRunner(
++      loader,
++      new org.scholarchain.storage.fake.InMemoryGraph(4),
++      led,
++      Sleeper.Real,
++      1,
++      1
++    )
++    assert(runner.runJob("run-1", "load#neptune#vertices", GraphLoadKind.Vertices, "s3://b/k/").ok)
++    assertEquals(statusAtPoll, Some(RunStatus.Running))
++    assertEquals(seenAtPoll, Some("L-77"))
++  }
++
++  /** An error that `NonFatal` lets through, as a stopped process would. */
++  private final class Stopped extends scala.util.control.ControlThrowable
++
++  test("G15: a job that is cut off half way still has its load ID in the record") {
++    val led = ledger()
++    val loader = new GraphLoader {
++      def startLoad(request: GraphLoadRequest): String = "L-78"
++      // the loader process is gone: a fatal error that the runner does not catch
++      def status(loadId: String): GraphLoadStatus = throw new Stopped
++    }
++    val runner = new NeptuneLoadRunner(
++      loader,
++      new org.scholarchain.storage.fake.InMemoryGraph(4),
++      led,
++      Sleeper.Real,
++      1,
++      1
++    )
++    var cut = false
++    try runner.runJob("run-1", "load#neptune#vertices", GraphLoadKind.Vertices, "s3://b/k/")
++    catch { case _: Stopped => cut = true }
++    assert(cut, "the runner was cut off")
++    val rec = led.get("run-1", "load#neptune#vertices").get
++    assertEquals(rec.status, RunStatus.Running)
++    assertEquals(rec.attributes.get("loadId"), Some("L-78"))
++  }
++
++  test(
++    "G15: a load ID that cannot be recorded is reported with the ID and the job is not awaited"
++  ) {
++    val led = ledger()
++    var polls = 0
++    val loader = new GraphLoader {
++      def startLoad(request: GraphLoadRequest): String = {
++        // another process finishes the stage between the start request and the annotation
++        led.finish("run-1", "s", RunStatus.Failed, Map.empty, Some("taken over"))
++        "L-79"
++      }
++      def status(loadId: String): GraphLoadStatus = {
++        polls += 1
++        GraphLoadStatus(loadId, GraphLoadState.Succeeded, 1, 0, 0, Nil)
++      }
++    }
++    val runner = new NeptuneLoadRunner(
++      loader,
++      new org.scholarchain.storage.fake.InMemoryGraph(4),
++      led,
++      Sleeper.Real,
++      1,
++      1
++    )
++    val o = runner.runJob("run-1", "s", GraphLoadKind.Vertices, "s3://b/k/")
++    assert(!o.ok)
++    assertEquals(o.loadId, Some("L-79"))
++    assert(o.message.exists(m => m.contains("L-79") && m.contains("could not be recorded")), o)
++    assertEquals(polls, 0)
++  }
++
++  // ------------------------------------------------------------------ reload while a job runs
++
++  /** A loader whose jobs report `states(loadId)`, and that counts the jobs it is asked to start. */
++  private final class Watching(states: Map[String, GraphLoadState], delegate: GraphLoader)
++      extends GraphLoader {
++    var starts = 0
++    var asked: List[String] = Nil
++    def startLoad(request: GraphLoadRequest): String = { starts += 1; delegate.startLoad(request) }
++    def status(loadId: String): GraphLoadStatus = {
++      asked = asked :+ loadId
++      states.get(loadId) match {
++        case Some(s) => GraphLoadStatus(loadId, s, 1, 0, 0, Nil)
++        case None    => delegate.status(loadId)
++      }
++    }
++  }
++
++  /** The graph run guard needs the DatasetSnapshot of the run, so first a real load of the run. */
++  private def loadedOnce(): (FixtureExport, Path, LoadEnv) = {
++    val fx = fixture()
++    val dir = tmp()
++    val env = LoadMain.fakeEnv(cfg, dir)
++    val first = new LoadService(env, _ => ()).load(options(fx, "neptune"))
++    assert(first.ok, first.toString)
++    (fx, dir, env)
++  }
++
++  test("G15: --reload is refused while the earlier Neptune job is still running") {
++    val (fx, dir, env0) = loadedOnce()
++    // an earlier attempt that is still RUNNING, with its load ID, started by another loader run
++    val led = env0.ports.runLedger
++    led.start(fx.runId, "load#neptune#vertices#attempt2", Map(LedgerStart.OwnerAttr -> "gone"))
++    led.annotate(fx.runId, "load#neptune#vertices#attempt2", Map("loadId" -> "L-RUN"))
++    val watching = new Watching(Map("L-RUN" -> GraphLoadState.InProgress), env0.graphLoader)
++    val env = LoadMain.fakeEnv(cfg, dir).copy(graphLoader = watching)
++    val out = ListBuffer.empty[String]
++    val res = new LoadService(env, out += _).load(options(fx, "neptune", reload = true))
++    val v = res.stages.find(_.stage == "load#neptune#vertices").get
++    assertEquals(v.status, StageStatus.Refused)
++    assert(
++      v.message.exists(m =>
++        m.contains("L-RUN") && m.contains("still running") && m.contains("--reload is refused")
++      ),
++      v.toString
++    )
++    assertEquals(watching.starts, 0, "no second job was started")
++    assertEquals(res.exitCode, 1)
++    // nothing was added to the ledger for the refused stage
++    assertEquals(led.get(fx.runId, "load#neptune#vertices#attempt3"), None)
++  }
++
++  test("G15: --reload is refused when Neptune cannot say whether the earlier job runs") {
++    val (fx, dir, env0) = loadedOnce()
++    val led = env0.ports.runLedger
++    led.start(fx.runId, "load#neptune#vertices#attempt2", Map(LedgerStart.OwnerAttr -> "gone"))
++    led.annotate(fx.runId, "load#neptune#vertices#attempt2", Map("loadId" -> "L-X"))
++    final class Broken extends GraphLoader {
++      var starts = 0
++      def startLoad(request: GraphLoadRequest): String = { starts += 1; "never" }
++      def status(loadId: String): GraphLoadStatus = throw new java.io.IOException("endpoint down")
++    }
++    val broken = new Broken
++    val env = LoadMain.fakeEnv(cfg, dir).copy(graphLoader = broken)
++    val res = new LoadService(env, _ => ()).load(options(fx, "neptune", reload = true))
++    assertEquals(
++      res.stages.find(_.stage == "load#neptune#vertices").get.status,
++      StageStatus.Refused
++    )
++    assertEquals(broken.starts, 0)
++  }
++
++  private def reloadRefused(
++      stateOf: Map[String, GraphLoadState],
++      status: RunStatus,
++      loadId: Option[String],
++      confirm: Boolean = false
++  ): (StageResult, Watching, FixtureExport) = {
++    val (fx, dir, env0) = loadedOnce()
++    val led = env0.ports.runLedger
++    val stage = "load#neptune#vertices#attempt2"
++    led.start(fx.runId, stage, Map(LedgerStart.OwnerAttr -> "gone"))
++    loadId.foreach(id => led.annotate(fx.runId, stage, Map("loadId" -> id)))
++    if (status != RunStatus.Running)
++      led.finish(fx.runId, stage, status, Map.empty, Some("closed"), Map.empty)
++    val watching = new Watching(stateOf, env0.graphLoader)
++    val env = LoadMain.fakeEnv(cfg, dir).copy(graphLoader = watching)
++    val res = new LoadService(env, _ => ()).load(options(fx, "neptune", reload = true))
++    (res.stages.find(_.stage.startsWith("load#neptune#vertices")).get, watching, fx)
++  }
++
++  test("G15 case 1/2: a FAILED attempt whose Neptune job still runs refuses --reload") {
++    for (state <- List(GraphLoadState.InProgress, GraphLoadState.Queued)) {
++      val (v, w, _) =
++        reloadRefused(Map("L-SLOW" -> state), RunStatus.Failed, Some("L-SLOW"))
++      assertEquals(v.status, StageStatus.Refused, v.toString)
++      assert(v.message.exists(_.contains("L-SLOW")), v.toString)
++      assertEquals(w.starts, 0)
++    }
++  }
++
++  test("G15 case 2: a FAILED attempt whose job status cannot be asked refuses --reload") {
++    val (fx, dir, env0) = loadedOnce()
++    val led = env0.ports.runLedger
++    led.start(fx.runId, "load#neptune#vertices#attempt2", Map(LedgerStart.OwnerAttr -> "gone"))
++    led.finish(
++      fx.runId,
++      "load#neptune#vertices#attempt2",
++      RunStatus.Failed,
++      Map.empty,
++      Some("GetLoaderJobStatus failed"),
++      Map("loadId" -> "L-Q")
++    )
++    final class Broken extends GraphLoader {
++      var starts = 0
++      def startLoad(request: GraphLoadRequest): String = { starts += 1; "never" }
++      def status(loadId: String): GraphLoadStatus = throw new java.io.IOException("down")
++    }
++    val broken = new Broken
++    val env = LoadMain.fakeEnv(cfg, dir).copy(graphLoader = broken)
++    val res = new LoadService(env, _ => ()).load(options(fx, "neptune", reload = true))
++    assertEquals(
++      res.stages.find(_.stage.startsWith("load#neptune#vertices")).get.status,
++      StageStatus.Refused
++    )
++    assertEquals(broken.starts, 0)
++  }
++
++  test("G15 case 1/2: a FAILED attempt whose job Neptune reports finished does not block") {
++    val (v, w, _) = reloadRefused(
++      Map("L-F" -> GraphLoadState.Failed("bad")),
++      RunStatus.Failed,
++      Some("L-F")
++    )
++    assertEquals(v.status, StageStatus.Loaded, v.toString)
++    assert(w.asked.contains("L-F"))
++  }
++
++  test("G15 case 3: a RUNNING attempt with no load ID refuses --reload, and names the way out") {
++    val (v, w, _) = reloadRefused(Map.empty, RunStatus.Running, None)
++    assertEquals(v.status, StageStatus.Refused, v.toString)
++    assert(
++      v.message.exists(m => m.contains("no load ID") && m.contains("--confirm-no-neptune-job")),
++      v.toString
++    )
++    assertEquals(w.starts, 0)
++  }
++
++  test("G15: --reload goes on when the earlier job has finished") {
++    val (fx, dir, env0) = loadedOnce()
++    val led = env0.ports.runLedger
++    // attempt 2: RUNNING, Neptune says the job finished (the loader died after it)
++    led.start(fx.runId, "load#neptune#vertices#attempt2", Map(LedgerStart.OwnerAttr -> "gone"))
++    led.annotate(fx.runId, "load#neptune#vertices#attempt2", Map("loadId" -> "L-DONE"))
++    val watching = new Watching(Map("L-DONE" -> GraphLoadState.Succeeded), env0.graphLoader)
++    val env = LoadMain.fakeEnv(cfg, dir).copy(graphLoader = watching)
++    val res = new LoadService(env, _ => ()).load(options(fx, "neptune", reload = true))
++    assert(res.ok, res.toString)
++    assert(watching.asked.contains("L-DONE"))
++    assert(watching.starts >= 1)
++
++    // a RUNNING attempt with no load ID cannot be checked: only the human's confirmation goes on
++    val (fx2, dir2, env2) = loadedOnce()
++    env2.ports.runLedger
++      .start(fx2.runId, "load#neptune#vertices#attempt2", Map(LedgerStart.OwnerAttr -> "gone"))
++    val res2 = new LoadService(LoadMain.fakeEnv(cfg, dir2), _ => ())
++      .load(options(fx2, "neptune", reload = true).copy(confirmNoNeptuneJob = true))
++    assert(res2.ok, res2.toString)
++  }
++
++  test("G15 case 3: the confirmation does not override a recorded load ID that still runs") {
++    val (fx, dir, env0) = loadedOnce()
++    val led = env0.ports.runLedger
++    led.start(fx.runId, "load#neptune#vertices#attempt2", Map(LedgerStart.OwnerAttr -> "gone"))
++    led.annotate(fx.runId, "load#neptune#vertices#attempt2", Map("loadId" -> "L-LIVE"))
++    val watching = new Watching(Map("L-LIVE" -> GraphLoadState.InProgress), env0.graphLoader)
++    val env = LoadMain.fakeEnv(cfg, dir).copy(graphLoader = watching)
++    val res = new LoadService(env, _ => ())
++      .load(options(fx, "neptune", reload = true).copy(confirmNoNeptuneJob = true))
++    assertEquals(
++      res.stages.find(_.stage == "load#neptune#vertices").get.status,
++      StageStatus.Refused
++    )
++    assertEquals(watching.starts, 0)
++  }
++
++  test("G15 case 3: LoadMain parses --confirm-no-neptune-job") {
++    val out = ListBuffer.empty[String]
++    LoadMain.run(List("load", "--confirm-no-neptune-job"), Map.empty, out += _)
++    assert(!out.exists(_.contains("unknown or incomplete option")), out.toString)
++  }
++
++  // ------------------------------------------------------------------ the guard follows the reload
++
++  private def addBadAssignments(fx: FixtureExport): Path = {
++    val bad = fx.erDir.resolve("assignments").resolve("zz-bad.jsonl")
++    Files.writeString(bad, "bad line 1\n")
++    bad
++  }
++
++  test(
++    "G15: a first load with a reject leaves the guard FAILED; a clean reload makes it SUCCEEDED"
++  ) {
++    val fx = fixture()
++    val bad = addBadAssignments(fx)
++    val dir = tmp()
++    val first = new LoadService(LoadMain.fakeEnv(cfg, dir), _ => ()).load(options(fx, "dynamodb"))
++    assert(!first.ok)
++    assertEquals(guardRecord(LoadMain.fakeEnv(cfg, dir)).status, RunStatus.Failed)
++
++    Files.delete(bad) // the input is fixed
++    val out = ListBuffer.empty[String]
++    val again = new LoadService(LoadMain.fakeEnv(cfg, dir), out += _)
++      .load(options(fx, "dynamodb", reload = true))
++    assert(again.ok, again.toString + out)
++    val g = guardRecord(LoadMain.fakeEnv(cfg, dir))
++    assertEquals(g.status, RunStatus.Succeeded)
++    assertEquals(g.error, None, "the old error is cleared")
++    assert(!out.exists(_.contains("WARNING")), out.toString)
++  }
++
++  test("G15: a clean first load, then a reload with a reject: the guard is FAILED") {
++    val fx = fixture()
++    val dir = tmp()
++    val first = new LoadService(LoadMain.fakeEnv(cfg, dir), _ => ()).load(options(fx, "dynamodb"))
++    assert(first.ok, first.toString)
++    assertEquals(guardRecord(LoadMain.fakeEnv(cfg, dir)).status, RunStatus.Succeeded)
++
++    addBadAssignments(fx)
++    val again = new LoadService(LoadMain.fakeEnv(cfg, dir), _ => ())
++      .load(options(fx, "dynamodb", reload = true))
++    assert(!again.ok)
++    val g = guardRecord(LoadMain.fakeEnv(cfg, dir))
++    assertEquals(g.status, RunStatus.Failed)
++    assert(g.error.exists(_.contains("rejected")), g.toString)
++    // the ER run of the guard is untouched
++    assertEquals(g.attributes("er_run_id"), FixtureExport.DefaultEr)
++  }
++
++  // ------------------------------------------------------------------ G11: plan needs no environment
++
++  test("G11: plan on a local manifest needs no SCHOLARCHAIN_* variable") {
++    val fx = fixture()
++    val lines = ListBuffer.empty[String]
++    val code = LoadMain.run(
++      List("plan", "--manifest", fx.manifestPath.toString),
++      Map.empty,
++      lines += _
++    )
++    assertEquals(code, 0, lines.mkString("\n"))
++    assert(lines.exists(_.startsWith("manifest ok")), lines.toString)
++  }
++
++  test("G11: a variable that is set still wins over the placeholder, and a bad one is refused") {
++    val fx = fixture()
++    val lines = ListBuffer.empty[String]
++    val code = LoadMain.run(
++      List("plan", "--manifest", fx.manifestPath.toString),
++      Map("SCHOLARCHAIN_EMBEDDING_DIMENSION" -> "not-a-number"),
++      lines += _
++    )
++    assertEquals(code, 2, lines.mkString("\n"))
++    assert(lines.exists(_.contains("configuration:")), lines.toString)
++  }
++
++  test("G11: plan on an s3:// manifest still needs the real environment, and opens no client") {
++    val lines = ListBuffer.empty[String]
++    val code = LoadMain.run(
++      List("plan", "--manifest", "s3://some-bucket/run/load-manifest.json"),
++      Map.empty,
++      lines += _
++    )
++    assertEquals(code, 2, lines.mkString("\n"))
++    assert(lines.exists(_.contains("configuration:")), lines.toString)
++  }
++
++  test("G15: restate and annotate move only the records they are allowed to") {
++    val led = ledger()
++    led.start("r", "s", Map("a" -> "1"))
++    // restate needs a terminal record in the expected status
++    assert(
++      led.restate("r", "s", RunStatus.Succeeded, RunStatus.Failed, Map.empty, Some("e")) match {
++        case FinishResult.IllegalTransition(Some(c)) => c.status == RunStatus.Running
++        case _                                       => false
++      }
++    )
++    led.finish("r", "s", RunStatus.Failed, Map("n" -> 1L), Some("first"))
++    // annotate needs a RUNNING record
++    assert(
++      led.annotate("r", "s", Map("loadId" -> "L")).isInstanceOf[FinishResult.IllegalTransition]
++    )
++    assertEquals(led.get("r", "s").get.attributes, Map("a" -> "1"))
++    // the wrong expected status changes nothing
++    assert(
++      led
++        .restate("r", "s", RunStatus.Succeeded, RunStatus.Failed, Map.empty, None)
++        .isInstanceOf[FinishResult.IllegalTransition]
++    )
++    assertEquals(led.get("r", "s").get.error, Some("first"))
++    // the right one moves it and clears the error
++    led.restate("r", "s", RunStatus.Failed, RunStatus.Succeeded, Map("n" -> 2L), None)
++    val rec = led.get("r", "s").get
++    assertEquals((rec.status, rec.error, rec.counts("n")), (RunStatus.Succeeded, None, 2L))
++    intercept[MalformedItem](
++      led.restate("r", "s", RunStatus.Running, RunStatus.Failed, Map.empty, None)
++    )
++  }
++}
