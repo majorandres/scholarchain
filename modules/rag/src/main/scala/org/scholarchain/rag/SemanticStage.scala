@@ -22,13 +22,16 @@ sealed trait SemanticOutcome
 object SemanticOutcome {
 
   /** `queryTokens` are the embedding tokens of the question, `failedIndexes` the indexes that could
-    * not be searched.
+    * not be searched. `staleExcluded` counts the hits left out because their embedding model or
+    * template version is not the current one (Phase 11, D3). It is in a second parameter list so
+    * that the three-field pattern `Retrieved(ctx, tokens, failed)` keeps matching.
     */
   final case class Retrieved(
       context: SemanticContext,
       queryTokens: Long,
       failedIndexes: Int
-  ) extends SemanticOutcome
+  )(val staleExcluded: Int = 0)
+      extends SemanticOutcome
   final case class Skipped(reason: String) extends SemanticOutcome
 }
 
@@ -83,6 +86,16 @@ final class SemanticRetrieval(
     ).distinct
   }
 
+  /** A hit is current when its `embeddingModel` equals the model version of the question's own
+    * embedding and its `templateVersion` equals the current version of its document type
+    * (`Templates.versions`). Missing metadata is not current: it cannot be shown to be.
+    */
+  private def isCurrent(h: VectorHit, queryModel: String): Boolean = {
+    val m = h.metadata
+    m.embeddingModel.contains(queryModel) &&
+    m.documentType.flatMap(Templates.versions.get).exists(v => m.templateVersion.contains(v))
+  }
+
   def retrieve(question: String, runId: String): SemanticOutcome =
     (embedder, vectors, objects) match {
       case (Some(e), Some(v), Some(o)) =>
@@ -104,12 +117,18 @@ final class SemanticRetrieval(
                     Nil
                 }
               }
-              val best = hits
+              // Phase 11, D3: similarity across two embedding spaces is meaningless, and an old
+              // template renders another text. A hit is current only when its embedding model is the
+              // question's own and its template version is the current one of its document type.
+              // Stale hits are left out before the cut, so the cut still takes current hits, and
+              // they are counted.
+              val (current, stale) = hits.partition(h => isCurrent(h, r.modelVersion))
+              val best = current
                 .sortBy(h => (h.distance, h.key))
                 .take(limits.maxCandidates * 2)
                 .map(h => SemanticHit.from(h, 1.0 - h.distance.toDouble))
               val ctx = new SemanticContextBuilder(o, cfg.rag.semanticContext.maxChars).build(best)
-              SemanticOutcome.Retrieved(ctx, r.tokens, failed)
+              SemanticOutcome.Retrieved(ctx, r.tokens, failed)(stale.size)
           }
         catch {
           case NonFatal(ex) =>

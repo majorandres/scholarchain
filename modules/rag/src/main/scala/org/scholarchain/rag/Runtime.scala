@@ -286,10 +286,18 @@ final class Runtime(deps: RuntimeDeps) {
     )
     val sem = timer.time("semantic")(deps.semantic.retrieve(question, s.runId))
     val (semDrafts, skipped, hits, tokens) = sem match {
-      case SemanticOutcome.Retrieved(ctx, tk, failed) =>
+      case rt @ SemanticOutcome.Retrieved(ctx, tk, failed) =>
+        val notes = List(
+          if (failed > 0) Some(failed.toString + " index search(es) failed") else None,
+          if (rt.staleExcluded > 0)
+            Some(
+              rt.staleExcluded.toString + " vector(s) of another embedding model or template version left out"
+            )
+          else None
+        ).flatten
         (
           deps.semantic.drafts(ctx),
-          if (failed > 0) Some(failed.toString + " index search(es) failed") else None,
+          if (notes.isEmpty) None else Some(notes.mkString("; ")),
           ctx.entries.map(_.hit),
           tk
         )

@@ -161,6 +161,15 @@ and fetches each text from ordinary S3 through the `ObjectStore` port.
 - An entry whose text cannot be fetched (`missing`, `fetch-failed`, `bad-uri`) or whose sha256 is
   not `textHash` (`hash-mismatch`, the text is not shown) stays in the context with that
   `textStatus`. Nothing is dropped silently. A fetch error never carries its message.
+- Stale vectors (Phase 11, D3): `SemanticRetrieval.retrieve` keeps a hit only when its
+  `embeddingModel` equals the `modelVersion` of the question's own embedding result and its
+  `templateVersion` equals `Templates.versions(documentType)`. A hit with no model, no document
+  type or no template version is not current either. The filter runs after the per-index queries
+  and before the cut to `2 * maxCandidates`, so the cut still takes current hits. Left-out hits
+  are counted in `SemanticOutcome.Retrieved.staleExcluded` (a second parameter list, so the
+  three-field pattern still matches), and `Runtime` adds the count to the semantic limits note
+  (`semanticSkipped`). A query-side metadata filter was not used: the model to match is known only
+  per question, and filtering after retrieval also lets the run filter stay the only filter.
 - Fetched text is untrusted: control characters other than the line break become spaces, and `<<<`
   and `>>>` are broken so the text cannot end its own block.
 - `toJson` gives the JSON form, validated in tests against
