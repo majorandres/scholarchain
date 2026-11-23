@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-f-failure-recovery",
+  "title": "Experiment F: worker termination and idempotent recovery",
+  "purpose": "One safe failure: start one embedding job (run-task, a small units file of about 200 chunks), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.15 (see costBasis); hard ceiling $1.00.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 0,
+    "emrMaxUnits": 0,
+    "ecsMaxTasks": 1,
+    "maxConcurrency": 1
+  },
+  "cost": {
+    "estimateUsd": 0.15,
+    "hardCeilingUsd": 1.0
+  },
+  "costBasis": [
+    "Runtime toggle: $0.168 per hour (README cost table). Window 0.5 h: $0.084.",
+    "Worker task: $0.012 per hour, two runs of at most 10 minutes: under $0.01.",
+    "Voyage embeddings (ASSUMPTION, price not confirmed): 200 chunks x 250 tokens = 50,000 tokens at $0.18 per million = $0.009 per run; the resumed run re-embeds at most the unwritten part. Two runs: $0.02.",
+    "Estimate: $0.084 + $0.01 + $0.02 = $0.114, rounded up to $0.15 for logs and S3 requests.",
+    "Hard ceiling $1.00: far above anything one stopped and one resumed 200-chunk job can cost; the duration cap is 30 minutes."
+  ],
+  "durationCapSeconds": 1800,
+  "metrics": [
+    "context.json",
+    "queue-metrics-note.txt",
+    "task-launch.jsonl",
+    "task-samples.jsonl",
+    "stop-task.json",
+    "task-final.json",
+    "worker-logs.json"
+  ],
+  "outputPrefix": "exp-f-failure-recovery",
+  "runner": ["experiments/runners/failure-recovery.sh", "--stop-after-seconds", "60", "--sample-seconds", "10"],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "A small units file taken from the graph run loaded in Phase 14; the URI is supplied in SCHOLARCHAIN_EMBED_UNITS_URI and recorded in context.json."
+  },
+  "configuration": {
+    "failure": "ecs stop-task on the first embedding task, 60 seconds after it reaches RUNNING (or at the first progress line, whichever is later, within 180 s)",
+    "recovery": "the same job, the same units file, started again after the first task is STOPPED",
+    "chunks": 200,
+    "samplingIntervalSeconds": 10,
+    "safety": "only the experiment's own task is stopped; no delete, no scale change, no data repair"
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "A signed runtime-on plan applied; the first embedding job already proven in Phase 14 (G15 and V-H17 items closed)",
+    "A units file of about 200 chunks",
+    "SCHOLARCHAIN_WORKER_TASK_DEF must be the worker (embedding job) task definition, not worker-service",
+    "The spec's poison-message and dead-letter evidence is not obtainable: no module consumes the embedding-work queue (decision H1 known gap)"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_ECS_CLUSTER",
+    "SCHOLARCHAIN_WORKER_TASK_DEF",
+    "SCHOLARCHAIN_WORKER_CONTAINER",
+    "SCHOLARCHAIN_APP_SUBNETS",
+    "SCHOLARCHAIN_WORKER_SECURITY_GROUP",
+    "SCHOLARCHAIN_WORKER_LOG_GROUP",
+    "SCHOLARCHAIN_EMBED_UNITS_URI"
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-b-burst",
+  "title": "Experiment B: Hadoop and Spark burst under EMR managed scaling",
+  "purpose": "Run a larger input with EMR managed scaling allowed 2 to 4 units, and record requested, provisioned and released capacity over time, to try to show a scale-out and a scale-in (not guaranteed: whether the load makes managed scaling add nodes is a result, not an assumption). The input is profile dblp-only on slice tier-main (DBLP 2023-2024, 101,934 works measured, about 1.8 times tier-small of experiment A), through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-main. Input choice, recorded: the dblp-only profile accepts any tier slice and the enriched profile only tier-main, so the larger input is a slice change, run DBLP-only so that A and B differ in size and scaling limits and not in the enrichment sources. tier-large (394,713 works) was not chosen: about 7 times tier-small, it would not fit the 2.5 h duration cap and the $3.00 ceiling on at most 5 m5.large nodes. A higher partition count was not chosen: the committed stage files pass no --reducers or --shuffle-partitions (configuration defaults), and changing them is the infra-engineer's file. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap on tier-main as well, so it may fail with an out-of-memory exit; a failure is a recorded result. Cost: about 2 h at an average of about $0.65 per hour is about $1.30; hard ceiling $3.00 (see costBasis).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 2,
+    "emrMaxUnits": 4,
+    "ecsMaxTasks": 0,
+    "maxConcurrency": 1
+  },
+  "cost": {
+    "estimateUsd": 1.3,
+    "hardCeilingUsd": 3.0
+  },
+  "costBasis": [
+    "Prices: infra/terraform/README.md cost table. 3 nodes (1 primary, 2 core) $0.47 per hour all-in; at the 5-node cap (1 primary plus 4) EMR $0.60 + EBS 5 x $0.02 + NAT $0.05 = $0.75 per hour.",
+    "Assumption: a burst run takes about 2 hours and averages between the two rates, about $0.65 per hour (not yet measured).",
+    "Estimate: 2 h x $0.65 = $1.30.",
+    "Hard ceiling $3.00 is 4 hours at the cap rate of $0.75; the duration cap is 2.5 h, so the cap alone costs at most 2.5 x $0.75 = $1.88.",
+    "Real cost is read from Cost Explorer after the run."
+  ],
+  "durationCapSeconds": 9000,
+  "metrics": [
+    "context.json",
+    "scaling-policy-before.json",
+    "scaling-policy-after.json",
+    "pipeline",
+    "emr-capacity-samples.jsonl",
+    "emr-steps.json",
+    "emr-cloudwatch.json",
+    "cost-inputs.json"
+  ],
+  "outputPrefix": "exp-b-burst",
+  "runner": ["experiments/runners/emr-pipeline.sh", "burst", "--profile", "dblp-only", "--slice", "tier-main"],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The DBLP snapshot named there, slice tier-main (larger than the tier-small of experiment A); the runner records the sha256 of that file and the pipeline record holds the snapshot label and input checksum."
+  },
+  "configuration": {
+    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-main --run-label <experiment id, commit12, UTC time>",
+    "profile": "dblp-only",
+    "slice": "tier-main",
+    "inputChoice": "Larger input by slice (tier-main, 101,934 works) with the DBLP-only profile; tier-large and a higher partition count are not used, see purpose.",
+    "emrScaling": "minimum 2, maximum 4 units, the Terraform default; the runner refuses a live policy with a maximum above 4, and with SCHOLARCHAIN_EXP_SET_SCALING=yes it applies exactly 2 to 4",
+    "samplingIntervalSeconds": 30,
+    "scaleEvidence": "capacity samples every 30 s plus the EMR CloudWatch metrics; the policy is not restored afterwards (saved before and after)"
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "OPEN HUMAN DECISION: ER primary-node heap (infra report RISKS 1). The entity-resolution step needs about 7 to 8 GB of heap on tier-main, and the primary node is an m5.large with 8 GiB. A bigger primary node is an expensive scale change that needs a cost estimate and approval; without it the step may fail and the run records that",
+    "The DBLP tier-main file uploaded to the raw bucket, the jars and wrappers uploaded (run-bounded-pipeline.sh --upload-only), a signed analytics-on plan applied, and a clean package record for HEAD",
+    "Run after experiment A, on the same cluster if it is still up (idle auto-termination is 30 minutes)"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_EMR_CLUSTER_ID",
+    "SCHOLARCHAIN_PACKAGE_RECORD",
+    "SCHOLARCHAIN_EXP_SET_SCALING"
+  ]
+}

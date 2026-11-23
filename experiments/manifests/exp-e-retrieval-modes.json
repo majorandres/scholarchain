@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-e-retrieval-modes",
+  "title": "Experiment E: graph-only, vector-only and fused retrieval",
+  "purpose": "Send the same 12 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the new optional retrievalMode body field, at concurrency 2, and record per-request latency and status per mode. For each request the load client also records the answer status and the claim count read from the response (never the body), so that answer quality can be compared per mode; fuller comparison uses the audit records exported for the window. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.53 (see costBasis); hard ceiling $2.00.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 0,
+    "emrMaxUnits": 0,
+    "ecsMaxTasks": 2,
+    "maxConcurrency": 2
+  },
+  "cost": {
+    "estimateUsd": 0.53,
+    "hardCeilingUsd": 2.0
+  },
+  "costBasis": [
+    "Requests: 12 questions x 4 repeats x 3 modes = 144.",
+    "LLM cost per query (ASSUMPTION, Phase 9 final report): typical $0.0025, worst case $0.0075 (derivation in exp-d-query-load.json). Typical 144 x $0.0025 = $0.36; worst case 144 x $0.0075 = $1.08. Graph-only and vector-only answers use less context, so this is conservative.",
+    "Infrastructure: runtime toggle without sustained load $0.168 per hour (Neptune $0.093 + api $0.025 + NAT $0.05). Window 1 h: $0.17.",
+    "Estimate: $0.36 + $0.17 = $0.53.",
+    "Hard ceiling $2.00: worst-case LLM $1.08 + 2 h of infrastructure at $0.17 = $0.34 is $1.42, plus margin."
+  ],
+  "durationCapSeconds": 3600,
+  "metrics": [
+    "context.json",
+    "load-fused",
+    "load-graph",
+    "load-vector"
+  ],
+  "outputPrefix": "exp-e-retrieval-modes",
+  "runner": [
+    "load-tests/retrieval-modes.sh",
+    "--modes", "fused,graph,vector",
+    "--questions-file", "load-tests/questions-default.txt",
+    "--repeats", "4",
+    "--concurrency", "2",
+    "--request-timeout", "90"
+  ],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The bounded snapshot loaded in Phase 14."
+  },
+  "configuration": {
+    "modes": ["fused", "graph", "vector"],
+    "questions": 12,
+    "repeatsPerQuestion": 4,
+    "concurrency": 2,
+    "requestBody": "POST /v1/query, mode sync, retrievalMode set explicitly for every request (fused included), a distinct Idempotency-Key per request",
+    "openSearch": "not implemented, no fourth mode"
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "Phase 14: signed runtime-on deploy, loaded stores, filled secrets, a passing smoke test, and embedded vectors with the current model ID (Phase 11 G5)",
+    "The retrievalMode field of Phase 13 wave 1 deployed in the image",
+    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_API_URL"
+  ]
+}

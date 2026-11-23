@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "experiment-manifest@1",
+  "title": "ScholarChain experiment manifest (decision U8)",
+  "description": "One approved experiment. scripts/run-experiment.sh reads exactly: id, purpose, approvedCommit, limits.{emrMinUnits,emrMaxUnits,ecsMaxTasks,maxConcurrency}, cost.{estimateUsd,hardCeilingUsd}, durationCapSeconds, metrics, outputPrefix, runner. The other keys are recorded by committing the manifest (run-record.json holds the manifest sha256). Validated by experiments/scripts/validate_manifests.py, which implements only the keywords used here.",
+  "x-totalHardCeilingUsd": 25,
+  "x-approvedCommitPlaceholder": "0000000000000000000000000000000000000000",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "purpose", "approvedCommit", "limits", "cost", "durationCapSeconds", "metrics", "outputPrefix", "runner"],
+  "properties": {
+    "schemaVersion": {"const": "experiment-manifest@1"},
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+$",
+      "description": "Also the manifest file name without .json."
+    },
+    "title": {"type": "string", "minLength": 1},
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What it measures, its open dependencies, and the cost arithmetic."
+    },
+    "approvedCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$",
+      "description": "The commit this manifest was approved at; run-experiment.sh requires HEAD or an ancestor. The committed value is the placeholder (forty zeros): the human commits the phase, then runs experiments/scripts/set-approved-commit.sh SHA and commits that change. A placeholder is never an ancestor, so run-experiment.sh refuses it."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emrMinUnits", "emrMaxUnits", "ecsMaxTasks", "maxConcurrency"],
+      "properties": {
+        "emrMinUnits": {"type": "integer", "minimum": 0},
+        "emrMaxUnits": {"type": "integer", "minimum": 0},
+        "ecsMaxTasks": {"type": "integer", "minimum": 0},
+        "maxConcurrency": {"type": "integer", "minimum": 0}
+      }
+    },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estimateUsd", "hardCeilingUsd"],
+      "properties": {
+        "estimateUsd": {"type": "number", "minimum": 0},
+        "hardCeilingUsd": {"type": "number", "minimum": 0}
+      }
+    },
+    "costBasis": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "The cost arithmetic, one line per term."
+    },
+    "durationCapSeconds": {"type": "integer", "minimum": 1},
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+      "description": "Names of files or folders the runner writes under <run folder>/metrics/. A file may carry an extension."
+    },
+    "outputPrefix": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]+$"
+    },
+    "runner": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"},
+      "description": "A tracked .sh file under experiments/ or load-tests/, then its arguments."
+    },
+    "datasetSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest"],
+      "properties": {
+        "manifest": {"type": "string", "minLength": 1},
+        "note": {"type": "string"}
+      },
+      "description": "Where the dataset snapshot is fixed. The runner records the sha256 of that file in metrics/context.json."
+    },
+    "configuration": {
+      "type": "object",
+      "description": "Experiment settings (levels, modes, counts). Free-form; the runner arguments carry the same values."
+    },
+    "region": {
+      "type": "string",
+      "description": "Informational. The Region of a run comes from SC_REGION and is recorded in run-record.json."
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "Open items that must be closed before a real run."
+    },
+    "requiredEnvironment": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+      "description": "Names (never values) of the environment variables the runner needs beyond the SC_* variables."
+    }
+  }
+}

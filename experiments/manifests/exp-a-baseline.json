@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-a-baseline",
+  "title": "Experiment A: Hadoop and Spark baseline at minimum EMR capacity",
+  "purpose": "Run the bounded slice (profile dblp-only, slice tier-small: DBLP 2024, 56,345 works measured, the DBLP-only scalability tier of datasets/dataset-manifest.yaml, and the slice of Phase 14 AP7) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark) with EMR managed scaling held at the minimum (2 units, 2 core nodes). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small. Records input and output records, task counts, duration, shuffle, failures and estimated cost. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap, so it may fail with an out-of-memory exit; a failure is a recorded result, and the runner does not resize the node. Cost: about 1.5 h of the analytics toggle at about $0.47 per hour is about $0.71; hard ceiling $2.00 (see costBasis).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 2,
+    "emrMaxUnits": 2,
+    "ecsMaxTasks": 0,
+    "maxConcurrency": 1
+  },
+  "cost": {
+    "estimateUsd": 0.71,
+    "hardCeilingUsd": 2.0
+  },
+  "costBasis": [
+    "Prices: infra/terraform/README.md cost table (EMR 3 x m5.large $0.36 per hour, EBS 3 x $0.02 per hour, NAT $0.05 per hour): $0.47 per hour all-in.",
+    "Assumption: the bounded pipeline takes about 1.5 hours (not yet measured; no pipeline has run on EMR).",
+    "Estimate: 1.5 h x $0.47 = $0.705, rounded to $0.71.",
+    "Hard ceiling $2.00 is about 4.25 hours at the baseline rate; the duration cap (2 h) plus start-up and idle auto-termination (30 min) stays below it.",
+    "Real cost is read from Cost Explorer after the run; this estimate is not a measurement."
+  ],
+  "durationCapSeconds": 7200,
+  "metrics": [
+    "context.json",
+    "scaling-policy-before.json",
+    "scaling-policy-after.json",
+    "pipeline",
+    "emr-capacity-samples.jsonl",
+    "emr-steps.json",
+    "emr-cloudwatch.json",
+    "cost-inputs.json"
+  ],
+  "outputPrefix": "exp-a-baseline",
+  "runner": ["experiments/runners/emr-pipeline.sh", "baseline", "--profile", "dblp-only", "--slice", "tier-small"],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The bounded snapshot named there; the runner records the sha256 of that file and the pipeline record holds the snapshot label and the input checksum."
+  },
+  "configuration": {
+    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small --run-label <experiment id, commit12, UTC time>",
+    "profile": "dblp-only",
+    "slice": "tier-small",
+    "inputChoice": "The smallest tier of the dataset manifest, DBLP only, which is also the Phase 14 AP7 slice; the j02 step is a recorded no-op in this profile.",
+    "emrScaling": "minimum 2, maximum 2 units; the runner reads the live policy and refuses if it differs, unless SCHOLARCHAIN_EXP_SET_SCALING=yes (then it applies exactly these limits and saves the policy before and after)",
+    "samplingIntervalSeconds": 30
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "OPEN HUMAN DECISION: ER primary-node heap (infra report RISKS 1). The entity-resolution step needs about 7 to 8 GB of heap on tier-small, and the primary node is an m5.large with 8 GiB. Choose a bigger primary node (an expensive scale change that needs a cost estimate) or accept that the step may fail; there is no smaller slice than tier-small",
+    "The DBLP tier-small file uploaded to the raw bucket, the jars and wrappers uploaded (run-bounded-pipeline.sh --upload-only), a signed analytics-on plan applied, and a clean package record for HEAD (scripts/package.sh)",
+    "Human decision: the runner may change the live EMR managed-scaling policy (an AWS write outside Terraform) when SCHOLARCHAIN_EXP_SET_SCALING=yes"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_EMR_CLUSTER_ID",
+    "SCHOLARCHAIN_PACKAGE_RECORD",
+    "SCHOLARCHAIN_EXP_SET_SCALING"
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-d-query-load",
+  "title": "Experiment D: query load at 1, 10, 50 and 100 concurrent clients",
+  "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10, 50 and 100 concurrent clients, 120 s per level with a per-level request cap, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Concurrency levels are the spec's 1, 10, 50 and 100 and fit the budget; no level was lowered. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Cost: about $1.95 (see costBasis); hard ceiling $5.50.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 0,
+    "emrMaxUnits": 0,
+    "ecsMaxTasks": 2,
+    "maxConcurrency": 100
+  },
+  "cost": {
+    "estimateUsd": 1.95,
+    "hardCeilingUsd": 5.5
+  },
+  "costBasis": [
+    "Requests: per-level caps 20, 60, 200 and 300 at concurrency 1, 10, 50 and 100 = 580 requests at most.",
+    "LLM cost per query (ASSUMPTION from the Phase 9 final report): claude-haiku-5-5 at $0.10 per M input and $0.50 per M output tokens; the recording averaged $0.0764 / 52 = $0.0015 per question and ask on r4 $0.024 / 10 = $0.0024; budget llm.maxTokensPerQuery 50,000, worst recorded question about 43k tokens, so worst case about 35k input + 8k output = $0.0035 + $0.0041 = $0.0076, rounded to $0.0075.",
+    "Typical LLM: 580 x $0.0025 = $1.45. Worst case: 580 x $0.0075 = $4.35. Voyage query embeddings: 580 x about $0.00002 = $0.01.",
+    "Infrastructure (README cost table): runtime toggle with the Neptune T4g surcharge under load: $0.093 + $0.30 + api task $0.025 + NAT $0.05 = $0.468 per hour; a second api task adds $0.025. Window 1 h: $0.49.",
+    "Estimate: $1.45 + $0.01 + $0.49 = $1.95.",
+    "Hard ceiling $5.50: worst-case LLM $4.35 + 2 h of infrastructure at $0.52 = $1.04, which is $5.39."
+  ],
+  "durationCapSeconds": 3600,
+  "metrics": [
+    "context.json",
+    "load-c1",
+    "load-c10",
+    "load-c50",
+    "load-c100",
+    "ecs-service-samples.jsonl",
+    "cloudwatch-window.json"
+  ],
+  "outputPrefix": "exp-d-query-load",
+  "runner": [
+    "load-tests/query-load.sh",
+    "--levels", "1,10,50,100",
+    "--stage-seconds", "120",
+    "--max-requests", "20,60,200,300",
+    "--request-timeout", "90"
+  ],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The bounded snapshot loaded in Phase 14; the graph run ID is the one the loader recorded."
+  },
+  "configuration": {
+    "levels": [1, 10, 50, 100],
+    "stageSeconds": 120,
+    "maxRequestsPerLevel": [20, 60, 200, 300],
+    "requestBody": "POST /v1/query, mode sync, retrievalMode omitted (fused), a distinct Idempotency-Key per request, questions from load-tests/questions-default.txt",
+    "client": "load-tests/load-client.sh --aws URL, SigV4 through curl, credentials only on standard input",
+    "apiMaxTasks": 2
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "Phase 14: signed runtime-on deploy, loaded stores, filled Anthropic and Voyage secrets, a passing smoke test",
+    "Human confirmation that the model-provider rate limits allow 100 concurrent clients (a 429 or timeout is recorded as a result)",
+    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_API_URL",
+    "SCHOLARCHAIN_ECS_CLUSTER",
+    "SCHOLARCHAIN_ECS_API_SERVICE",
+    "SCHOLARCHAIN_API_ID",
+    "SCHOLARCHAIN_NEPTUNE_CLUSTER_ID",
+    "SCHOLARCHAIN_DYNAMODB_TABLES"
+  ]
+}
