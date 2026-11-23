@@ -23,7 +23,15 @@ import scala.util.control.NonFatal
  *     older record); Some(None) is JSON null (the model stated no type); Some(Some(t)) is the type
  *     the model wrote before the validator may have downgraded the claim;
  *   - scoreComponents: additive in Phase 10 (S11), absent in Phase 9 records, and omitted by the
- *     writer when None.
+ *     writer when None;
+ *   - requestId, traceId, retrievalMode: additive in Phase 13 (Phase 10 M5, experiment E), written
+ *     after scoreComponents, in that order. requestId and traceId are omitted when None.
+ *     retrievalMode is omitted when None or when it is the default `fused`, so a record of a
+ *     default query is byte for byte what it was before; a record that carries `"fused"` reads as
+ *     Some(Fused) and writes back without the key.
+ *
+ * The schema version stays `rag-audit@1`: all three fields are optional and additive, an older
+ * record reads and writes back unchanged, and an older reader ignores unknown keys.
  */
 
 /** A prompt or schema file used: name, version, file name and its sha256. */
@@ -171,7 +179,10 @@ final case class RagAuditRecord(
     abstention: Option[AuditAbstention],
     responseId: String,
     answerSha256: String,
-    scoreComponents: Option[List[AuditPlanScores]]
+    scoreComponents: Option[List[AuditPlanScores]],
+    requestId: Option[String] = None,
+    traceId: Option[String] = None,
+    retrievalMode: Option[RetrievalMode] = None
 )
 
 object RagAuditRecord {
@@ -243,8 +254,9 @@ object RagAuditRecord {
   /** The JSON object, keys in this order: auditVersion, queryId, createdAt, questionSha256,
     * questionChars, plans, resolvedResearcherIds, [nameResolution], [limitations], run, bundleId,
     * evidence, truncation, prompts, schemas, models, calls, tokens, latencyMs, semantic,
-    * verification, answerStatus, abstention, responseId, answerSha256, [scoreComponents]. Keys in
-    * brackets are written only when the record has them. `droppedByType` is sorted by key.
+    * verification, answerStatus, abstention, responseId, answerSha256, [scoreComponents],
+    * [requestId], [traceId], [retrievalMode] (omitted when `fused`). Keys in brackets are written
+    * only when the record has them. `droppedByType` is sorted by key.
     */
   def toJson(r: RagAuditRecord): ujson.Obj = {
     val fields = ListBuffer.empty[(String, ujson.Value)]
@@ -352,6 +364,11 @@ object RagAuditRecord {
     fields += "answerSha256" -> str(r.answerSha256)
     r.scoreComponents.foreach { ps =>
       fields += "scoreComponents" -> ujson.Arr.from(ps.map(scoresJson))
+    }
+    r.requestId.foreach(x => fields += "requestId" -> str(x))
+    r.traceId.foreach(x => fields += "traceId" -> str(x))
+    r.retrievalMode.filterNot(_ == RetrievalMode.Default).foreach { m =>
+      fields += "retrievalMode" -> str(m.wire)
     }
     ujson.Obj.from(fields.toList)
   }
@@ -612,7 +629,12 @@ object RagAuditRecord {
           responseId = str(m, p, "responseId"),
           answerSha256 = str(m, p, "answerSha256"),
           scoreComponents =
-            m.get("scoreComponents").map(_ => list(m, p, "scoreComponents")(readScores))
+            m.get("scoreComponents").map(_ => list(m, p, "scoreComponents")(readScores)),
+          requestId = m.get("requestId").map(v => asStr(v, p + ".requestId")),
+          traceId = m.get("traceId").map(v => asStr(v, p + ".traceId")),
+          retrievalMode = m.get("retrievalMode").map { v =>
+            wireOf(RetrievalMode, asStr(v, p + ".retrievalMode"), p + ".retrievalMode")
+          }
         )
       )
     } catch {
@@ -657,6 +679,8 @@ object RagAuditRecord {
           ) ++
           p.ranked.flatMap(x => Checks.positive("scoreComponents.rank", x.rank))
       },
+      r.requestId.toList.flatMap(x => Checks.nonEmpty("requestId", x)),
+      r.traceId.toList.flatMap(x => Checks.nonEmpty("traceId", x)),
       Checks.nonEmpty("createdAt", r.createdAt)
     )
   }

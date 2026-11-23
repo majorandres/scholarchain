@@ -155,6 +155,44 @@ object QueryConstraints {
     )
 }
 
+/** Which retrievals a query uses (Phase 13, experiment E). Wire strings: `fused` (graph and
+  * semantic retrieval, the default), `graph` (graph retrieval only), `vector` (semantic retrieval
+  * only). It is the optional top-level `retrievalMode` field of the `POST /v1/query` body, beside
+  * `constraints`, not a constraint. Read it with [[RetrievalMode.fromJson]] or
+  * [[RetrievalMode.parse]].
+  */
+sealed trait RetrievalMode extends WireValue
+object RetrievalMode extends WireEnum[RetrievalMode]("RetrievalMode") {
+  case object Fused extends RetrievalMode { val wire = "fused" }
+  case object Graph extends RetrievalMode { val wire = "graph" }
+  case object Vector extends RetrievalMode { val wire = "vector" }
+
+  protected def members: List[RetrievalMode] = List(Fused, Graph, Vector)
+
+  /** The mode when the caller sends none. The audit record omits it. */
+  val Default: RetrievalMode = Fused
+
+  /** The violation text for any refused value. It never repeats the caller's text. */
+  val Violation: String = "retrievalMode must be one of: fused, graph, vector"
+
+  /** Exact, case-sensitive parse of a wire string. */
+  def parse(s: String): Either[String, RetrievalMode] =
+    fromWire(s) match {
+      case Some(m) => Right(m)
+      case None    => Left(Violation)
+    }
+
+  /** Reads the body's `retrievalMode` value: absent or `null` is [[Default]], a string goes to
+    * [[parse]], anything else is refused with [[Violation]].
+    */
+  def fromJson(v: Option[ujson.Value]): Either[String, RetrievalMode] =
+    v match {
+      case None | Some(ujson.Null) => Right(Default)
+      case Some(s: ujson.Str)      => parse(s.value)
+      case Some(_)                 => Left(Violation)
+    }
+}
+
 /** State of an asynchronous job (Phase 10, S3). Wire strings: QUEUED, RUNNING, SUCCEEDED, FAILED.
   */
 sealed trait JobState extends WireValue {
