@@ -4,26 +4,45 @@
 #
 # Usage:
 #   scripts/plan.sh [--analytics on|off] [--runtime on|off] [--name NAME]
-#                   [--out-dir DIR] [--require-clean]
+#                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.large|m5.xlarge]
+#
+# --require-clean: refuse when the tree has uncommitted or untracked changes (infra, scripts or anywhere). A plan that is meant to be
+#   deployed MUST be made with it: scripts/deploy.sh refuses any plan record whose tree_infra_scripts or
+#   tree_all is not "clean". Without the option plan.sh is for review only.
+# --emr-primary-type TYPE: the EMR primary node type, passed as -var master_instance_type and written to
+#   the record (emr_primary_instance_type) and to the PLAN-SUMMARY. Default m5.large (decision J1:
+#   m5.xlarge for the Phase 14 AP7 run). Only m5.large and m5.xlarge pass the Terraform validation.
 #
 # Required environment (names only; values are never printed):
 #   AWS_PROFILE                 must be scholarchain-ro (read-only)
 #   SCHOLARCHAIN_STATE_BUCKET   name of the state bucket (output of infra/terraform/bootstrap)
 #   TF_VAR_budget_email         budget alert email (needed by the configuration; never printed)
+# Optional: SCHOLARCHAIN_TF_TIMEOUT_SECONDS bounds terraform init and plan (default 7200).
 #
-# Output (in --out-dir, default /tmp/scholarchain-plans):
-#   NAME.tfplan   the plan file (the .tfplan suffix is ignored by Git)
+# The terminal copy of the init and plan output has the 12-digit account number masked as <account-id>
+# (and ECR registry hosts as <registry>). NAME.txt keeps the raw text, in a 0600 file.
+#
+# The image tag of the runtime task definitions is the first 12 characters of HEAD, passed as
+# -var image_tag, so the signed plan names the tag that scripts/deploy.sh pushes (deploy path (a)).
+#
+# Output (in --out-dir, default /tmp/scholarchain-plans; the directory is made owner-only, existing
+# files of the same name are chmod 600, and a directory owned by another user is refused):
+#   NAME.tfplan   the plan file (the .tfplan suffix is ignored by Git; it holds sensitive values)
 #   NAME.txt      the full plan text
-#   NAME.record   git SHA, tree state, toggles, counts and the sha256 of NAME.tfplan
+#   NAME.record   key=value record: commit, tree state, toggles, image tag, counts, sha256 of NAME.tfplan
 #
-# Greppable markers: lines starting with STEP, PLAN-SUMMARY, PLAN-CHECKSUM, RESULT.
+# Greppable markers: STEP, PLAN-SUMMARY, PLAN-CHECKSUM, RESULT.
+# Exit codes: 0 PASS (exit 0 or 2 of terraform plan: no changes, or changes); 1 a step failed;
+#             2 REFUSED (wrong profile, missing variable or tool, dirty tree with --require-clean,
+#             out-dir owned by another user); 3 bad usage.
+# Rollback: none needed. Nothing in AWS or in the state changes (the plan is made with -lock=false).
 
 set -euo pipefail
 
-readonly READ_ONLY_PROFILE="scholarchain-ro"
-
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd "${script_dir}/.." && pwd)"
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+repo_root="$(sc_repo_root "${BASH_SOURCE[0]}")"
 env_dir="${repo_root}/infra/terraform/envs/course"
 
 analytics="off"
@@ -31,36 +50,27 @@ runtime="off"
 name=""
 out_dir="/tmp/scholarchain-plans"
 require_clean="no"
-
-step() { printf 'STEP %s: %s\n' "$1" "$2"; }
-fail() {
-  printf 'RESULT: FAIL %s\n' "$1" >&2
-  exit 1
-}
-
-usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
-}
+emr_primary_type="m5.large"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --analytics)
-      [[ $# -ge 2 ]] || fail "--analytics needs on or off"
+      [[ $# -ge 2 ]] || sc_usage_error "--analytics needs on or off"
       analytics="$2"
       shift 2
       ;;
     --runtime)
-      [[ $# -ge 2 ]] || fail "--runtime needs on or off"
+      [[ $# -ge 2 ]] || sc_usage_error "--runtime needs on or off"
       runtime="$2"
       shift 2
       ;;
     --name)
-      [[ $# -ge 2 ]] || fail "--name needs a value"
+      [[ $# -ge 2 ]] || sc_usage_error "--name needs a value"
       name="$2"
       shift 2
       ;;
     --out-dir)
-      [[ $# -ge 2 ]] || fail "--out-dir needs a value"
+      [[ $# -ge 2 ]] || sc_usage_error "--out-dir needs a value"
       out_dir="$2"
       shift 2
       ;;
@@ -68,74 +78,92 @@ while [[ $# -gt 0 ]]; do
       require_clean="yes"
       shift
       ;;
+    --emr-primary-type)
+      [[ $# -ge 2 ]] || sc_usage_error "--emr-primary-type needs m5.large or m5.xlarge"
+      emr_primary_type="$2"
+      shift 2
+      ;;
     -h | --help)
-      usage
+      sc_usage "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
-      fail "unknown argument: $1"
+      sc_usage_error "unknown argument: $1"
       ;;
   esac
 done
 
 for toggle in "${analytics}" "${runtime}"; do
-  [[ "${toggle}" == "on" || "${toggle}" == "off" ]] || fail "toggle values must be on or off"
+  [[ "${toggle}" == "on" || "${toggle}" == "off" ]] || sc_usage_error "toggle values must be on or off"
 done
 analytics_tf="false"
 runtime_tf="false"
+[[ "${emr_primary_type}" == "m5.large" || "${emr_primary_type}" == "m5.xlarge" ]] \
+  || sc_usage_error "--emr-primary-type must be m5.large or m5.xlarge"
 if [[ "${analytics}" == "on" ]]; then analytics_tf="true"; fi
 if [[ "${runtime}" == "on" ]]; then runtime_tf="true"; fi
 if [[ -z "${name}" ]]; then
   name="course-analytics-${analytics}-runtime-${runtime}"
 fi
-[[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || fail "--name may contain only letters, digits, dot, underscore, hyphen"
+[[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || sc_usage_error "--name may contain only letters, digits, dot, underscore, hyphen"
 
-step "1/6 preflight" "checking profile, environment and tools"
-[[ "${AWS_PROFILE:-}" == "${READ_ONLY_PROFILE}" ]] || fail "AWS_PROFILE must be ${READ_ONLY_PROFILE}"
-[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || fail "SCHOLARCHAIN_STATE_BUCKET is not set"
-[[ -n "${TF_VAR_budget_email:-}" ]] || fail "TF_VAR_budget_email is not set"
-command -v terraform > /dev/null || fail "terraform not found"
-command -v sha256sum > /dev/null || fail "sha256sum not found"
-command -v git > /dev/null || fail "git not found"
-[[ -d "${env_dir}" ]] || fail "missing ${env_dir}"
+sc_step "1/6 preflight" "checking profile, environment and tools"
+[[ "${AWS_PROFILE:-}" == "${SC_RO_PROFILE}" ]] || sc_refuse "AWS_PROFILE must be ${SC_RO_PROFILE}"
+[[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || sc_refuse "SCHOLARCHAIN_STATE_BUCKET is not set"
+[[ -n "${TF_VAR_budget_email:-}" ]] || sc_refuse "TF_VAR_budget_email is not set"
+sc_need_tool terraform sha256sum git
+[[ -d "${env_dir}" ]] || sc_fail "missing ${env_dir}"
 
-step "2/6 source tree" "recording the commit and tree state"
+sc_step "2/6 source tree" "recording the commit and tree state"
 git_sha="$(git -C "${repo_root}" rev-parse HEAD)"
+image_tag="${git_sha:0:12}"
 if [[ -n "$(git -C "${repo_root}" status --porcelain -- infra scripts)" ]]; then
   tree_state="dirty"
 else
   tree_state="clean"
 fi
-printf 'commit=%s tree(infra,scripts)=%s\n' "${git_sha}" "${tree_state}"
-if [[ "${require_clean}" == "yes" && "${tree_state}" != "clean" ]]; then
-  fail "infra or scripts have uncommitted changes and --require-clean was given"
+tree_all="$(sc_tree_state "${repo_root}")"
+printf 'commit=%s image_tag=%s tree(infra,scripts)=%s tree(all)=%s\n' "${git_sha}" "${image_tag}" "${tree_state}" "${tree_all}"
+if [[ "${require_clean}" == "yes" && ( "${tree_state}" != "clean" || "${tree_all}" != "clean" ) ]]; then
+  sc_refuse "the tree has uncommitted or untracked changes (infra,scripts=${tree_state}, all=${tree_all}) and --require-clean was given: deploy.sh would refuse this plan"
 fi
 
 # A .tfplan holds sensitive values and the account ID in clear: owner-only files and directory.
 umask 077
-mkdir -p "${out_dir}"
+sc_make_private_dir "${out_dir}"
 plan_file="${out_dir}/${name}.tfplan"
 text_file="${out_dir}/${name}.txt"
 record_file="${out_dir}/${name}.record"
+# Files left by an earlier run keep their old mode when they are overwritten: tighten them now.
+for existing in "${plan_file}" "${text_file}" "${record_file}"; do
+  if [[ -e "${existing}" ]]; then
+    [[ -O "${existing}" ]] || sc_refuse "${existing} is owned by another user"
+    chmod 600 "${existing}"
+  fi
+done
 
-step "3/6 init" "terraform init against the S3 backend (read-only profile)"
-terraform -chdir="${env_dir}" init -input=false -reconfigure \
-  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}"
+sc_step "3/6 init" "terraform init against the S3 backend (read-only profile)"
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure \
+  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2> >(sc_mask_registry >&2) | sc_mask_registry
 
-step "4/6 validate" "terraform validate"
+sc_step "4/6 validate" "terraform validate"
 terraform -chdir="${env_dir}" validate
 
-step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} (-lock=false, full output follows)"
+sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} (-lock=false, full output follows, account number masked)"
 plan_rc=0
-terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
+# The raw text goes to NAME.txt (0600); the terminal copy is masked.
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
   -var "analytics_enabled=${analytics_tf}" \
   -var "runtime_enabled=${runtime_tf}" \
-  -out="${plan_file}" | tee "${text_file}" || plan_rc="${PIPESTATUS[0]}"
+  -var "image_tag=${image_tag}" \
+  -var "master_instance_type=${emr_primary_type}" \
+  -out="${plan_file}" 2> >(sc_mask_registry >&2) | tee "${text_file}" | sc_mask_registry || plan_rc="${PIPESTATUS[0]}"
 if [[ "${plan_rc}" != "0" && "${plan_rc}" != "2" ]]; then
-  fail "terraform plan failed with exit code ${plan_rc}"
+  sc_fail "terraform plan failed with exit code ${plan_rc} (124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit)"
 fi
+chmod 600 "${plan_file}" "${text_file}"
 
-step "6/6 summary" "counts, replacements, IAM, cost, checksum"
+sc_step "6/6 summary" "counts, replacements, IAM, cost, checksum"
 checksum="$(sha256sum "${plan_file}" | cut -d' ' -f1)"
 
 if grep -q '^Plan: ' "${text_file}"; then
@@ -148,7 +176,7 @@ stateful_re='aws_s3_bucket\.|aws_s3vectors_|aws_dynamodb_table\.|aws_neptune_clu
 cost_re='aws_nat_gateway|aws_eip\.|aws_emr_cluster|aws_neptune_cluster_instance|aws_neptune_cluster\.|aws_ecs_service|aws_vpc_endpoint\.interface|aws_apigatewayv2_vpc_link|aws_cloudwatch_dashboard'
 
 echo "PLAN-SUMMARY ${counts}"
-echo "PLAN-SUMMARY replacements (must be explained):"
+echo "PLAN-SUMMARY replacements (must be explained; an ECS task definition replaced for a new image tag or environment is the normal path of a deploy):"
 grep -E '# .* must be replaced|# .* will be replaced' "${text_file}" || echo "  none"
 echo "PLAN-SUMMARY destroyed resources (must be explained):"
 grep -E '# .* will be destroyed' "${text_file}" || echo "  none"
@@ -160,14 +188,28 @@ echo "PLAN-SUMMARY high-cost resources in the plan:"
 { grep -E '^  # ' "${text_file}" | grep -E "${cost_re}"; } || echo "  none"
 echo "PLAN-CHECKSUM sha256=${checksum} file=${plan_file}"
 
+account_match="$(sc_account_matches_bootstrap)"
+region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
+region="${region:-default}"
+echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
+echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
+
 {
   echo "name=${name}"
   echo "commit=${git_sha}"
+  echo "image_tag=${image_tag}"
   echo "tree_infra_scripts=${tree_state}"
+  echo "tree_all=${tree_all}"
   echo "analytics_enabled=${analytics_tf}"
   echo "runtime_enabled=${runtime_tf}"
+  echo "emr_primary_instance_type=${emr_primary_type}"
+  echo "region=${region}"
+  echo "account_matches_bootstrap=${account_match}"
   echo "${counts}"
+  echo "plan_file=${plan_file}"
   echo "plan_sha256=${checksum}"
+  echo "created_utc=$(sc_utc_now)"
 } > "${record_file}"
+chmod 600 "${record_file}"
 
-printf 'RESULT: OK plan recorded in %s (exit code %s: 0 no changes, 2 changes)\n' "${record_file}" "${plan_rc}"
+printf 'RESULT: PASS plan recorded in %s (terraform plan exit code %s: 0 no changes, 2 changes)\n' "${record_file}" "${plan_rc}"

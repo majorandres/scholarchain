@@ -17,11 +17,45 @@ terraform {
 
 locals {
   # An api service that sets no port gets var.api_port, the same value the network module opens in
-  # the security groups and the VPC link rule.
+  # the security groups and the VPC link rule. The image tag is the service's own, or the one root
+  # tag (a Git SHA prefix that scripts/plan.sh sets from the commit).
   services = {
     for k, s in var.services : k => merge(s, {
-      port = s.role == "api" && s.port == null ? var.api_port : s.port
+      port      = s.role == "api" && s.port == null ? var.api_port : s.port
+      image_tag = coalesce(s.image_tag, var.image_tag)
     })
+  }
+
+  # The api listens on the same port the gateway, the VPC link and the security groups use
+  # (services.http.port equals api_port), and trusts the caller header only in gateway mode.
+  # A service's own environment wins over these.
+  role_environment = {
+    for k, s in local.services : k => {
+      for ek, ev in {
+        SCHOLARCHAIN_SERVICES_AUTH_MODE = "gateway"
+        SCHOLARCHAIN_SERVICES_HTTP_PORT = tostring(s.port)
+      } : ek => ev if s.role == "api"
+    }
+  }
+
+  # Per-service container fields that exist only when the service sets them. Each candidate is null
+  # when unset, and the filter drops nulls, so no null key reaches the container definition JSON and
+  # no conditional has to unify two object types.
+  optional_container_fields = {
+    for k, s in local.services : k => {
+      for fk, fv in {
+        command    = s.command
+        entryPoint = s.entry_point != null ? s.entry_point : (s.main_class == null ? null : concat(var.java_command, [s.main_class]))
+        healthCheck = s.health_check_path == null || s.port == null ? null : {
+          # The image is Alpine: busybox wget is there, curl is not.
+          command     = ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:${s.port}${s.health_check_path} || exit 1"]
+          interval    = 30
+          timeout     = 5
+          retries     = 3
+          startPeriod = var.health_check_start_period_seconds
+        }
+      } : fk => fv if fv != null
+    }
   }
 
   running_services = { for k, s in local.services : k => s if s.is_service }
@@ -56,35 +90,44 @@ resource "aws_ecs_task_definition" "this" {
     cpu_architecture        = var.cpu_architecture
   }
 
+  # Keep replaced revisions ACTIVE: scripts/rollback.sh points a service back at an earlier revision,
+  # and ECS refuses an INACTIVE one. (Revisions cost nothing.)
+  skip_destroy = true
+
   container_definitions = jsonencode([
-    {
-      name      = each.key
-      image     = "${var.ecr_repository_urls[coalesce(each.value.repository, each.value.role)]}:${each.value.image_tag}"
-      essential = true
-      portMappings = each.value.port == null ? [] : [{
-        containerPort = each.value.port
-        protocol      = "tcp"
-      }]
-      environment = [for k, v in merge(var.common_environment, each.value.environment) : { name = k, value = v }]
-      secrets = [for env_name, secret_name in each.value.secrets : {
-        name      = env_name
-        valueFrom = var.secret_arns[secret_name]
-      }]
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = "${var.log_group_prefix}/${each.value.role}"
-          "awslogs-region"        = var.region
-          "awslogs-stream-prefix" = each.key
+    merge(
+      {
+        name      = each.key
+        image     = "${var.ecr_repository_urls[coalesce(each.value.repository, each.value.role)]}:${each.value.image_tag}"
+        essential = true
+        portMappings = each.value.port == null ? [] : [{
+          containerPort = each.value.port
+          protocol      = "tcp"
+        }]
+        environment = [for k, v in merge(var.common_environment, local.role_environment[each.key], each.value.environment) : { name = k, value = v }]
+        # Secret values are injected by the execution role at task start (ECS "secrets"). The
+        # application reads ANTHROPIC_API_KEY and VOYAGE_API_KEY from its environment and never
+        # calls Secrets Manager, so the task roles hold no GetSecretValue.
+        secrets = [for env_name, secret_name in each.value.secrets : {
+          name      = env_name
+          valueFrom = var.secret_arns[secret_name]
+        }]
+        # The services write JSON lines to stdout; awslogs ships them to the role's log group.
+        logConfiguration = {
+          logDriver = "awslogs"
+          options = {
+            "awslogs-group"         = "${var.log_group_prefix}/${each.value.role}"
+            "awslogs-region"        = var.region
+            "awslogs-stream-prefix" = each.key
+          }
         }
-      }
-    }
+      },
+      local.optional_container_fields[each.key],
+    )
   ])
 
-  lifecycle {
-    # A deployment registers new revisions (image tagged by Git SHA).
-    ignore_changes = [container_definitions]
-  }
+  # No ignore_changes: the task definition is a Terraform resource. A new image tag or a changed
+  # environment is a new revision named in the signed plan (deploy path (a), see the README).
 }
 
 # ---- Internal service discovery --------------------------------------------------------------
@@ -147,8 +190,10 @@ resource "aws_ecs_service" "this" {
   }
 
   lifecycle {
-    # Deployments move the task definition and the count; autoscaling moves the count.
-    ignore_changes = [task_definition, desired_count]
+    # Terraform sets the task definition and the initial count. Autoscaling moves the count
+    # afterwards, so only the count is ignored. scripts/rollback.sh moves the task definition
+    # outside Terraform; the next plan then shows that drift for the human to reconcile.
+    ignore_changes = [desired_count]
   }
 }
 
@@ -241,6 +286,13 @@ resource "aws_apigatewayv2_integration" "ingress" {
   connection_type    = "VPC_LINK"
   connection_id      = aws_apigatewayv2_vpc_link.this.id
   integration_uri    = aws_service_discovery_service.this[var.ingress_service].arn
+
+  # The service trusts x-scholarchain-caller only in gateway mode (services.auth.mode). Overwrite
+  # the header with the authenticated IAM identity, so a client cannot choose its own caller (the
+  # idempotency scope). With an assumed role, userArn includes the session name.
+  request_parameters = {
+    "overwrite:header.x-scholarchain-caller" = "$context.identity.userArn"
+  }
 
   lifecycle {
     # The VPC link and the api security group rules use var.api_port. An ingress service on another

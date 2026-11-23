@@ -1,0 +1,15 @@
+[
+  "@WRAPPER:hadoop-job.sh@",
+  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
+  "--class", "org.scholarchain.hadoop.SourceNormalizeJob",
+  "--",
+  "--snapshot", "@SNAPSHOT_DBLP@",
+  "--run-id", "sc-run:v1:@RUN_HEX@",
+  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
+  "--openalex", "s3://@BUCKET_RAW@/@PREFIX_RAW@/openalex/openalex-api.tier-main.v1/works.jsonl.gz",
+  "--crossref", "s3://@BUCKET_RAW@/@PREFIX_RAW@/crossref/crossref-api.tier-main.v1/works.jsonl.gz",
+  "--orcid", "s3://@BUCKET_RAW@/@PREFIX_RAW@/orcid/orcid-public-api-v3.0.tier-main.v1/records.jsonl.gz",
+  "--snapshot-openalex", "openalex-api.tier-main.v1",
+  "--snapshot-crossref", "crossref-api.tier-main.v1",
+  "--snapshot-orcid", "orcid-public-api-v3.0.tier-main.v1"
+]

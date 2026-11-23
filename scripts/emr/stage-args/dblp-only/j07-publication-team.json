@@ -1,0 +1,11 @@
+[
+  "@WRAPPER:hadoop-job.sh@",
+  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
+  "--class", "org.scholarchain.hadoop.PublicationTeamJob",
+  "--",
+  "--snapshot", "@SNAPSHOT_DBLP@",
+  "--run-id", "sc-run:v1:@RUN_HEX@",
+  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
+  "--works", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/works",
+  "--mentions", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@/author-mentions"
+]

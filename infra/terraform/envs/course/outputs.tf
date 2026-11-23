@@ -26,6 +26,21 @@ output "state_machine_arn" {
   value = module.workflow.state_machine_arn
 }
 
+output "pipeline_stages" {
+  description = "The EMR pipeline stages in order. scripts/run-bounded-pipeline.sh reads the step names and args keys from here."
+  value       = module.workflow.stages
+}
+
+output "app_subnet_ids" {
+  description = "Private application subnet IDs (the loader and embedding run-task commands use them)."
+  value       = module.network.app_subnet_ids
+}
+
+output "security_group_ids" {
+  description = "Security group IDs by role (the loader and embedding run-task commands use the loader and worker groups)."
+  value       = module.network.security_group_ids
+}
+
 output "secret_arns" {
   description = "ARNs of the empty Secrets Manager containers the human fills with the CLI."
   value       = module.iam.secret_arns
@@ -51,6 +66,26 @@ output "emr_cluster_id" {
 output "neptune_endpoint" {
   description = "Null while runtime_enabled is false."
   value       = var.runtime_enabled ? module.neptune[0].cluster_endpoint : null
+}
+
+output "name_prefix" {
+  description = "Resource name prefix (tables are <prefix>-<logical name>)."
+  value       = module.foundation.name_prefix
+}
+
+output "image_tag" {
+  description = "Image tag the runtime task definitions use (set by scripts/plan.sh from the commit)."
+  value       = var.image_tag
+}
+
+output "ecs_cluster_name" {
+  description = "Null while runtime_enabled is false."
+  value       = var.runtime_enabled ? module.runtime_compute[0].cluster_name : null
+}
+
+output "ecs_service_names" {
+  description = "ECS service names by key. Null while runtime_enabled is false."
+  value       = var.runtime_enabled ? module.runtime_compute[0].service_names : null
 }
 
 output "api_endpoint" {

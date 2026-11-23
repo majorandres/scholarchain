@@ -26,12 +26,16 @@ locals {
   api_secret_arns    = [for n in var.api_secret_names : local.secret_arns[n] if contains(keys(local.secret_arns), n)]
   worker_secret_arns = [for n in var.worker_secret_names : local.secret_arns[n] if contains(keys(local.secret_arns), n)]
 
-  all_table_arns = values(var.table_arns)
-  all_table_and_index_arns = flatten([
-    for arn in local.all_table_arns : [arn, "${arn}/index/*"]
-  ])
+  # The task execution role injects the values of every secret a task definition names (ECS
+  # "secrets"). The application never calls Secrets Manager, so no task role reads a secret.
+  execution_secret_arns = distinct(concat(local.api_secret_arns, local.worker_secret_arns))
 
-  api_writable_table_arns    = [for k in var.api_writable_tables : var.table_arns[k] if contains(keys(var.table_arns), k)]
+  api_readable_table_arns = [for k in var.api_readable_tables : var.table_arns[k] if contains(keys(var.table_arns), k)]
+  api_readable_table_and_index_arns = flatten([
+    for arn in local.api_readable_table_arns : [arn, "${arn}/index/*"]
+  ])
+  api_put_table_arns         = [for k in var.api_put_tables : var.table_arns[k] if contains(keys(var.table_arns), k)]
+  api_update_table_arns      = [for k in var.api_update_tables : var.table_arns[k] if contains(keys(var.table_arns), k)]
   worker_writable_table_arns = [for k in var.worker_writable_tables : var.table_arns[k] if contains(keys(var.table_arns), k)]
   loader_writable_table_arns = [for k in var.loader_writable_tables : var.table_arns[k] if contains(keys(var.table_arns), k)]
 
@@ -110,12 +114,12 @@ data "aws_iam_policy_document" "ecs_execution" {
   }
 
   dynamic "statement" {
-    for_each = length(local.api_secret_arns) > 0 ? [1] : []
+    for_each = length(local.execution_secret_arns) > 0 ? [1] : []
 
     content {
       sid       = "InjectSecrets"
       actions   = ["secretsmanager:GetSecretValue"]
-      resources = local.api_secret_arns
+      resources = local.execution_secret_arns
     }
   }
 }
@@ -141,19 +145,36 @@ data "aws_iam_policy_document" "api" {
     resources = [var.bucket_arns["rag"], var.bucket_arns["curated"]]
   }
 
-  statement {
-    sid       = "ReadTables"
-    actions   = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"]
-    resources = local.all_table_and_index_arns
+  # Only the two runtime tables (QuerySession, EvidenceBundle by default), never the batch-load tables.
+  dynamic "statement" {
+    for_each = length(local.api_readable_table_arns) > 0 ? [1] : []
+
+    content {
+      sid       = "ReadRuntimeTables"
+      actions   = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"]
+      resources = local.api_readable_table_and_index_arns
+    }
+  }
+
+  # QuerySession (jobs, idempotency records, audit summary): PutItem and UpdateItem.
+  # EvidenceBundle (audit records, evidence items): PutItem only. No delete anywhere.
+  dynamic "statement" {
+    for_each = length(local.api_put_table_arns) > 0 ? [1] : []
+
+    content {
+      sid       = "PutAuditAndSession"
+      actions   = ["dynamodb:PutItem"]
+      resources = local.api_put_table_arns
+    }
   }
 
   dynamic "statement" {
-    for_each = length(local.api_writable_table_arns) > 0 ? [1] : []
+    for_each = length(local.api_update_table_arns) > 0 ? [1] : []
 
     content {
-      sid       = "WriteAuditAndSession"
-      actions   = ["dynamodb:PutItem", "dynamodb:UpdateItem"]
-      resources = local.api_writable_table_arns
+      sid       = "UpdateSession"
+      actions   = ["dynamodb:UpdateItem"]
+      resources = local.api_update_table_arns
     }
   }
 
@@ -173,15 +194,8 @@ data "aws_iam_policy_document" "api" {
     resources = local.queue_arns
   }
 
-  dynamic "statement" {
-    for_each = length(local.api_secret_arns) > 0 ? [1] : []
-
-    content {
-      sid       = "ReadModelProviderSecrets"
-      actions   = ["secretsmanager:GetSecretValue"]
-      resources = local.api_secret_arns
-    }
-  }
+  # No secretsmanager:GetSecretValue here: the application reads its model-provider keys from the
+  # environment that ECS fills from Secrets Manager at task start (the execution role does that).
 
   statement {
     sid       = "PublishMetrics"
@@ -248,15 +262,52 @@ data "aws_iam_policy_document" "worker" {
     }
   }
 
-  dynamic "statement" {
-    for_each = length(local.worker_secret_arns) > 0 ? [1] : []
+  # The embedding job (rag EmbedMain, Phase 8 V-H5 / S2). Text objects: create-only under
+  # semantic-context/ in the rag bucket. Chunk manifests and CSV files: create-only under
+  # graph/run=*/embedding/ in the graph bucket. Reject lists: the reports prefix. It reads its
+  # input units under graph/run=*/export/. No delete anywhere; IAM itself does not stop an
+  # overwrite under a prefix it may write (the code writes create-only, If-None-Match).
+  statement {
+    sid       = "WriteSemanticContextText"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.bucket_arns["rag"]}/${var.embedding_job_prefixes.rag}*"]
+  }
 
-    content {
-      sid       = "ReadEmbeddingProviderSecret"
-      actions   = ["secretsmanager:GetSecretValue"]
-      resources = local.worker_secret_arns
+  statement {
+    sid       = "WriteEmbeddingChunkFiles"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.bucket_arns["graph"]}/${var.embedding_job_prefixes.graph_embedding}*"]
+  }
+
+  statement {
+    sid     = "ReadEmbeddingInputsAndChunkFiles"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${var.bucket_arns["graph"]}/${var.embedding_job_prefixes.graph_export}*",
+      "${var.bucket_arns["graph"]}/${var.embedding_job_prefixes.graph_embedding}*",
+    ]
+  }
+
+  statement {
+    sid       = "ListEmbeddingInputs"
+    actions   = ["s3:ListBucket"]
+    resources = [var.bucket_arns["graph"]]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = [var.embedding_job_prefixes.graph_export, "${var.embedding_job_prefixes.graph_export}*", var.embedding_job_prefixes.graph_embedding, "${var.embedding_job_prefixes.graph_embedding}*"]
     }
   }
+
+  statement {
+    sid       = "ReadWriteReportsPrefix"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${var.bucket_arns["reports"]}/${var.embedding_job_prefixes.reports}*"]
+  }
+
+  # No secretsmanager:GetSecretValue: VOYAGE_API_KEY reaches the task as an environment variable
+  # (ECS "secrets", injected by the execution role).
 
   statement {
     sid       = "PublishMetrics"

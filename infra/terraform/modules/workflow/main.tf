@@ -1,6 +1,7 @@
-# Workflow: one Step Functions state machine for the batch pipeline (Hadoop, entity resolution,
-# Spark as EMR steps, run in order, each with a timeout and a failure path). A state machine costs
-# nothing while idle. Execution logs record errors only and never the execution data.
+# Workflow: one Step Functions state machine for the batch pipeline (one EMR step for each Hadoop
+# job J01 to J09, then entity resolution, then Spark, run in order, each with a timeout and a
+# failure path). A state machine costs nothing while idle. Execution logs record errors only and
+# never the execution data.
 
 terraform {
   required_version = ">= 1.11.0, < 2.0.0"
@@ -31,8 +32,8 @@ locals {
           }
         }
       }
-      ResultPath     = "$.${s.step}Result"
-      TimeoutSeconds = var.step_timeout_seconds
+      ResultPath     = "$.${s.args_key}Result"
+      TimeoutSeconds = coalesce(s.timeout_seconds, var.step_timeout_seconds)
       Catch = [{
         ErrorEquals = ["States.ALL"]
         ResultPath  = "$.error"

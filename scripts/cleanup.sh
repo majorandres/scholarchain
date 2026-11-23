@@ -17,7 +17,14 @@
 #
 # Default cleanup (--yes-destroy-course alone) DELETES every hourly and costly resource and the
 # regenerable buckets (raw, curated, graph, rag, artifacts, with their contents), and KEEPS the
-# evidence: the reports and logs buckets with all their objects, and the state bucket.
+# evidence buckets: the reports and logs buckets, and the state bucket. The kept buckets still
+# expire objects by their lifecycle rules (logs: objects after 30 days; reports: noncurrent versions
+# after 30 days), so copy the evidence you need first with scripts/archive-evidence.sh.
+#
+# Greppable markers and exit codes (decision U2): STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK,
+# RESULT: PASS|FAIL|REFUSED. Exit 0 PASS; 1 FAIL (a step failed); 2 REFUSED (no mode, wrong profile,
+# inside an agent session, an archive check or a plan check refused, nothing was changed).
+# Rollback: none. A destroy is final; the evidence buckets and the state bucket are kept.
 #
 # How the evidence is kept without a Terraform state command: the root configuration creates the
 # reports and logs buckets in their own module instance, module.data_lake_evidence. Every Terraform
@@ -57,6 +64,10 @@
 #    refuses it if it would destroy anything in the evidence module (default mode).
 #
 # Greppable markers: lines starting with STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK, RESULT.
+#
+# The terminal copy of every plan and apply output, and of the bucket names, has the account number
+# masked as <account-id>. The raw plan text is kept in the 0600 files of --out-dir.
+# SCHOLARCHAIN_TF_TIMEOUT_SECONDS (default 7200) bounds each Terraform call that reaches AWS.
 
 set -euo pipefail
 
@@ -67,9 +78,15 @@ readonly EVIDENCE_MODULE="module.data_lake_evidence"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 env_dir="${repo_root}/infra/terraform/envs/course"
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+# From common.sh: sc_mask_registry hides the 12-digit account number and ECR registry hosts in every
+# terminal copy of Terraform output (decision U2); the raw text stays only in the 0600 files of out_dir.
+# SC_TF_TIMEOUT (SCHOLARCHAIN_TF_TIMEOUT_SECONDS, default 7200) bounds each Terraform call.
 
 mode=""
 delete_evidence="no"
+archive_checked="no"
 archive_location=""
 archive_manifest=""
 out_dir="/tmp/scholarchain-cleanup"
@@ -184,11 +201,13 @@ if [[ "${mode}" == "destroy" ]]; then
   [[ "${AWS_PROFILE:-}" == "${ADMIN_PROFILE}" ]] || refuse "destroy needs AWS_PROFILE=${ADMIN_PROFILE} (the human's admin profile)"
   if [[ "${delete_evidence}" == "yes" ]]; then
     check_archive
+    archive_checked="yes"
   fi
 else
   [[ "${AWS_PROFILE:-}" == "${READ_ONLY_PROFILE}" || "${AWS_PROFILE:-}" == "${ADMIN_PROFILE}" ]] || fail "AWS_PROFILE must be ${READ_ONLY_PROFILE} or ${ADMIN_PROFILE}"
   if [[ "${delete_evidence}" == "yes" && -n "${archive_manifest}${archive_location}" ]]; then
     check_archive
+    archive_checked="yes"
   fi
 fi
 
@@ -209,11 +228,11 @@ destroy_plan_file="${out_dir}/destroy.tfplan"
 destroy_text_file="${out_dir}/destroy-plan.txt"
 
 step "2/9 init" "terraform init against the S3 backend"
-terraform -chdir="${env_dir}" init -input=false -reconfigure \
-  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}"
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reconfigure \
+  -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}" 2> >(sc_mask_registry >&2) | sc_mask_registry
 
 step "3/9 inventory-before" "every resource in the course state"
-terraform -chdir="${env_dir}" state list > "${before_file}"
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state list > "${before_file}"
 cat "${before_file}"
 printf 'INVENTORY before: %s entries, saved to %s\n' "$(wc -l < "${before_file}")" "${before_file}"
 [[ -s "${before_file}" ]] || fail "the course state is empty: nothing to clean up"
@@ -240,12 +259,16 @@ printf 'DELETE total: %s resources (listing saved to %s)\n' "$(wc -l < "${delete
 printf 'KEEP total: %s resources (listing saved to %s)\n' "$(wc -l < "${keep_file}")" "${keep_file}"
 echo "RETAINED: the state bucket (infra/terraform/bootstrap) is not part of this state and is always kept"
 if [[ "${delete_evidence}" == "yes" ]]; then
-  echo "DELETE evidence buckets (reports and logs) with all their objects and versions: archive checked above"
+  if [[ "${archive_checked}" == "yes" ]]; then
+    echo "DELETE evidence buckets (reports and logs) with all their objects and versions: archive checked above"
+  else
+    echo "DELETE evidence buckets (reports and logs) with all their objects and versions: NO archive check ran (list mode without --archive-location and --archive-manifest); a real run would REFUSE unless both are given and pass"
+  fi
 else
-  echo "KEEP evidence buckets (reports and logs) and every object in them"
+  echo "KEEP evidence buckets (reports and logs): the buckets stay, and so do their objects, except what the lifecycle rules expire (logs bucket: objects after 30 days; reports bucket: noncurrent versions after 30 days; both are module defaults). Copy the evidence you need into docs/agent-runs with scripts/archive-evidence.sh before then"
 fi
-echo "Bucket names (from the state outputs):"
-terraform -chdir="${env_dir}" output -json bucket_names || echo "  (outputs not available)"
+echo "Bucket names (from the state outputs, account number masked):"
+{ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" output -json bucket_names | sc_mask_registry; } || echo "  (outputs not available)"
 
 # Toggle values currently in the state, so the change plan never adds or removes hourly resources.
 analytics_tf="false"
@@ -286,8 +309,8 @@ plan_counts() {
 }
 
 step "5/9 change-plan" "saved plan of the changes before the destroy (full output follows)"
-terraform -chdir="${env_dir}" plan -input=false -no-color ${lock_arg[@]+"${lock_arg[@]}"} \
-  "${tf_vars[@]}" "${targets[@]}" -out="${change_plan_file}" | tee "${change_text_file}"
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -no-color ${lock_arg[@]+"${lock_arg[@]}"} \
+  "${tf_vars[@]}" "${targets[@]}" -out="${change_plan_file}" 2> >(sc_mask_registry >&2) | tee "${change_text_file}" | sc_mask_registry
 counts="$(plan_counts "${change_text_file}")" || fail "could not read the plan summary of ${change_text_file}"
 read -r n_add n_change n_destroy <<< "${counts}"
 printf 'PRECHECK change plan: %s to add, %s to change, %s to destroy\n' "${n_add}" "${n_change}" "${n_destroy}"
@@ -299,12 +322,12 @@ fi
 
 if [[ "${mode}" == "list" ]]; then
   step "6/9 destroy-plan" "what a destroy would remove (full output follows, nothing is applied)"
-  terraform -chdir="${env_dir}" plan -destroy -input=false -no-color -lock=false \
-    "${tf_vars[@]}" "${targets[@]}" | tee "${destroy_text_file}"
+  timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -destroy -input=false -no-color -lock=false \
+    "${tf_vars[@]}" "${targets[@]}" 2> >(sc_mask_registry >&2) | tee "${destroy_text_file}" | sc_mask_registry
   if [[ "${change_ok}" == "no" ]]; then
-    printf 'RESULT: OK list only, nothing was changed. A real run would REFUSE at the change plan (see PRECHECK above). Inventory in %s\n' "${before_file}"
+    printf 'RESULT: PASS list only, nothing was changed. A real run would REFUSE at the change plan (see PRECHECK above). Inventory in %s\n' "${before_file}"
   else
-    printf 'RESULT: OK list only, nothing was changed (inventory in %s, listing in %s and %s)\n' "${before_file}" "${delete_file}" "${keep_file}"
+    printf 'RESULT: PASS list only, nothing was changed (inventory in %s, listing in %s and %s)\n' "${before_file}" "${delete_file}" "${keep_file}"
   fi
   exit 0
 fi
@@ -313,14 +336,15 @@ fi
 
 if [[ "${n_change}" != "0" ]]; then
   step "6/9 apply-change-plan" "applying exactly the saved plan ${change_plan_file} (in-place updates only)"
-  terraform -chdir="${env_dir}" apply -input=false "${change_plan_file}"
+  timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" apply -input=false -no-color "${change_plan_file}" 2>&1 \
+    | tee "${out_dir}/apply-change.log" | sc_mask_registry
 else
   step "6/9 apply-change-plan" "skipped: the change plan has no changes"
 fi
 
 step "7/9 destroy-plan" "saved destroy plan (full output follows)"
-terraform -chdir="${env_dir}" plan -destroy -input=false -no-color \
-  "${tf_vars[@]}" "${targets[@]}" -out="${destroy_plan_file}" | tee "${destroy_text_file}"
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -destroy -input=false -no-color \
+  "${tf_vars[@]}" "${targets[@]}" -out="${destroy_plan_file}" 2> >(sc_mask_registry >&2) | tee "${destroy_text_file}" | sc_mask_registry
 if [[ "${delete_evidence}" == "no" ]] && grep -q -E '^ *# module\.data_lake_evidence\..* (will be destroyed|must be replaced|will be replaced)' "${destroy_text_file}"; then
   refuse "the destroy plan would destroy or replace something in ${EVIDENCE_MODULE}; the evidence would not be kept. Nothing was destroyed. Read ${destroy_text_file}"
 fi
@@ -329,14 +353,15 @@ if grep -q -E 'must be replaced|will be replaced' "${destroy_text_file}"; then
 fi
 
 step "8/9 destroy" "applying exactly the saved destroy plan ${destroy_plan_file}"
-terraform -chdir="${env_dir}" apply -input=false "${destroy_plan_file}"
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" apply -input=false -no-color "${destroy_plan_file}" 2>&1 \
+  | tee "${out_dir}/apply-destroy.log" | sc_mask_registry
 
 step "9/9 inventory-after" "what remains in the course state"
-terraform -chdir="${env_dir}" state list > "${after_file}" || true
+timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state list > "${after_file}" || true
 cat "${after_file}"
 printf 'INVENTORY after: %s entries, saved to %s\n' "$(wc -l < "${after_file}")" "${after_file}"
 echo "RETAINED: the state bucket (infra/terraform/bootstrap)"
 if [[ "${delete_evidence}" == "no" ]]; then
-  echo "RETAINED: the reports and logs buckets with all their objects (${EVIDENCE_MODULE} stays in the course state)"
+  echo "RETAINED: the reports and logs buckets (${EVIDENCE_MODULE} stays in the course state). Their objects stay until the lifecycle rules expire them: logs after 30 days, noncurrent reports versions after 30 days"
 fi
-printf 'RESULT: OK cleanup finished, inventories in %s\n' "${out_dir}"
+printf 'RESULT: PASS cleanup finished, inventories in %s\n' "${out_dir}"

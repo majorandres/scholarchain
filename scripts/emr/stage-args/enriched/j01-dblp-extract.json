@@ -1,0 +1,11 @@
+[
+  "@WRAPPER:hadoop-job.sh@",
+  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
+  "--class", "org.scholarchain.hadoop.DblpExtractJob",
+  "--",
+  "--snapshot", "@SNAPSHOT_DBLP@",
+  "--run-id", "sc-run:v1:@RUN_HEX@",
+  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
+  "--input", "s3://@BUCKET_RAW@/@PREFIX_RAW@/dblp/@SNAPSHOT_DBLP@/subsets/@SLICE@/dblp-@SLICE@.xml.bz2",
+  "--input-snapshots", "@SNAPSHOT_DBLP@"
+]

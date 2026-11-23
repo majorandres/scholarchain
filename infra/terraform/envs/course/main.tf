@@ -193,6 +193,7 @@ module "emr" {
   instance_profile_arn      = module.iam.emr_instance_profile_arn
   log_bucket_name           = local.bucket_names["logs"]
   log_prefix                = local.emr_log_prefix
+  master_instance_type      = var.master_instance_type
 }
 
 # ---- runtime_enabled: Neptune, ECS, ingress --------------------------------------------------
@@ -232,6 +233,18 @@ locals {
       SCHOLARCHAIN_BUCKET_LOGS      = local.bucket_names["logs"]
       SCHOLARCHAIN_BUCKET_REPORTS   = local.bucket_names["reports"]
     },
+    {
+      # Phase 13 (G13). The dimension is the one the S3 Vectors indexes were created with, so the
+      # application's preflight cannot disagree with Terraform. The secret IDs name the containers
+      # (ARNs, no values); the application requires them (llm.anthropicSecretId and
+      # embedding.voyageSecretId) but reads the key values from ANTHROPIC_API_KEY and
+      # VOYAGE_API_KEY, which ECS injects.
+      SCHOLARCHAIN_EMBEDDING_DIMENSION = tostring(var.vector_dimension)
+      SCHOLARCHAIN_ANTHROPIC_SECRET_ID = module.iam.secret_arns[var.anthropic_secret_name]
+      SCHOLARCHAIN_VOYAGE_SECRET_ID    = module.iam.secret_arns[var.voyage_secret_name]
+    },
+    var.synthesis_model_id == null ? {} : { SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID = var.synthesis_model_id },
+    var.embedding_model_id == null ? {} : { SCHOLARCHAIN_EMBEDDING_MODEL_ID = var.embedding_model_id },
     { for k, url in module.messaging.queue_urls : "SCHOLARCHAIN_QUEUE_URL_${upper(replace(k, "-", "_"))}" => url },
     var.runtime_enabled ? {
       SCHOLARCHAIN_NEPTUNE_ENDPOINT      = module.neptune[0].cluster_endpoint
@@ -259,6 +272,7 @@ module "runtime_compute" {
   queue_names         = module.messaging.queue_names
   services            = var.services
   api_port            = var.api_port
+  image_tag           = var.image_tag
 
   cpu_scaling_target_percent       = var.cpu_scaling_target_percent
   cpu_scale_in_cooldown_seconds    = var.cpu_scale_in_cooldown_seconds

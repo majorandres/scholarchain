@@ -1,0 +1,15 @@
+[
+  "@WRAPPER:hadoop-job.sh@",
+  "--jar", "@JAR_HADOOP@", "--jar-sha256", "@JAR_HADOOP_SHA256@",
+  "--class", "org.scholarchain.hadoop.GraphCandidateExportJob",
+  "--",
+  "--snapshot", "@SNAPSHOT_DBLP@",
+  "--run-id", "sc-run:v1:@RUN_HEX@",
+  "--output-base", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
+  "--j01", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j01-dblp-extract/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
+  "--j02", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j02-source-normalize/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
+  "--j04", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j04-exact-identifier-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
+  "--j06", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j06-candidate-join/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
+  "--j07", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j07-publication-team/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@",
+  "--j08", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@/j08-coauthor-pair-expansion/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
+]

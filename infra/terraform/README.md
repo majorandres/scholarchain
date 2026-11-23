@@ -1,8 +1,9 @@
 # ScholarChain infrastructure (Terraform)
 
-Phase 12, wave 1. One environment, `course`, in us-east-1 (decision T2). This directory only
-*describes* infrastructure. Nothing here has been applied. Only the human applies, with the admin
-profile, in a separate terminal.
+One environment, `course`, in us-east-1 (decision T2). This directory only *describes*
+infrastructure. Only the human applies, with the admin profile, in a plain shell (never inside an
+agent session). Phase 13 added the scripts that plan, deploy and check it; see "Scripts and the
+human-approval mechanism" below.
 
 ## Layout
 
@@ -28,7 +29,8 @@ infra/terraform/
   envs/
     course/             S3 backend, two toggles, every module
     emulator/           local state, emulator-supported modules only (T14)
-scripts/                plan.sh, cleanup.sh, emulator-check.sh (T13)
+scripts/                check, package, plan, deploy, rollback, smoke-test, run-bounded-pipeline,
+                        run-experiment, archive-evidence, cleanup, emulator-check (all *.sh), lib/common.sh
 ```
 
 The spec's 13 areas map onto the modules like this. Foundation: `foundation`. Network: `network`.
@@ -83,8 +85,8 @@ Both default to `false` in `variables.tf` and in `envs/course/terraform.tfvars`.
 | State | What exists |
 |---|---|
 | Both off | Buckets, DynamoDB tables, the S3 Vectors bucket and 5 indexes, ECR, SQS, Step Functions, log groups, dashboard and alarms, IAM, 2 empty Secrets Manager containers, the budget, the CloudTrail trail, and the free network parts (VPC, subnets, route tables, gateway endpoints, security groups). **No NAT gateway.** |
-| `analytics_enabled = true` | The EMR cluster (1 primary and 2 core, `m5.large`, on demand; managed scaling may add up to 4 core and task nodes, never counting the primary, so the cap is 1 primary plus 4 scaled nodes; idle auto-termination after 30 minutes). Also the NAT gateway. |
-| `runtime_enabled = true` | Neptune (one `db.t4g.medium` instance), the ECS cluster, services and task definitions, Cloud Map, the API Gateway HTTP API and VPC link. Also the NAT gateway. |
+| `analytics_enabled = true` | The EMR cluster (1 primary and 2 core, `m5.large`, on demand; managed scaling's `maximum_capacity_units` of 4 is the total of core and task nodes, so it may add 2 beyond the 2 core nodes, and the cap is 1 primary plus 4 nodes; idle auto-termination after 30 minutes). Also the NAT gateway. |
+| `runtime_enabled = true` | Neptune (one `db.t4g.medium` instance), the ECS cluster, the `api` service, the `worker-service` (desired 0, queue-scaled, see "Embedding workers") and the four task definitions (api, worker, worker-service, loader), Cloud Map, the API Gateway HTTP API and VPC link. Also the NAT gateway. |
 | Either on | One NAT gateway and its Elastic IP: `nat_enabled = analytics_enabled || runtime_enabled`. |
 
 The human turns a toggle on for a run window and off right after. Neptune is torn down after each
@@ -95,10 +97,12 @@ pass **both** toggles on the command line so one run never flips the other by ac
 
 ## Cost table (decision T2)
 
-The ceiling is $25 for everything, including usage paid by credits. Prices are my estimates for
-us-east-1 on-demand from memory, with no web access in this run: **the human must verify them
-against the AWS pricing pages before applying** (ASSUMPTION). Daily figures are 24 hours. A run
-window of N hours costs about N times the hourly figure.
+The ceiling is $25 for everything, including usage paid by credits. **Only the Neptune
+`db.t4g.medium` price below is confirmed**: the human confirmed it on 2026-11-22 from the AWS Price
+List API (standard storage $0.093 per hour; I/O-Optimized would be $0.125, and this configuration sets
+no `storage_type`, so it is standard). Every other unit price is still my estimate for us-east-1
+on-demand and is not confirmed (I-6); the real cost is measured from Cost Explorer after each run.
+Daily figures are 24 hours. A run window of N hours costs about N times the hourly figure.
 
 | Resource | Unit price | Toggles off, per day | Only `analytics_enabled`, per day | Only `runtime_enabled`, per day | Both on, per day |
 |---|---|---|---|---|---|
@@ -113,28 +117,31 @@ window of N hours costs about N times the hourly figure.
 | IAM, KMS (none created), VPC, subnets, security groups, S3 and DynamoDB gateway endpoints | free | $0.00 | $0.00 | $0.00 | $0.00 |
 | Budgets (1), CloudTrail (1 trail, first management-event copy) | free | $0.00 | $0.00 | $0.00 | $0.00 |
 | NAT gateway, 1, plus its Elastic IP | $0.045 per hour plus $0.005 per hour for the public IPv4, plus $0.045 per GB processed | $0.00 (not created) | $1.20 | $1.20 | $1.20 (shared) |
-| EMR: 3 `m5.large` nodes (1 primary, 2 core) | per node: EC2 $0.096 per hour plus EMR fee $0.024 per hour, so $0.36 per hour for the cluster. The managed-scaling cap excludes the primary: 1 primary plus up to 4 scaled nodes is 5 nodes, $0.60 per hour ($14.40 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $8.64 if left running 24 hours (about $0.42 per hour all-in with the NAT) | $0.00 | $8.64 |
-| Neptune `db.t4g.medium` (pick) | $0.076 per hour; storage $0.10 per GB-month; I/O $0.20 per M | $0.00 | $0.00 | $1.82 | $1.82 |
+| EMR: 3 `m5.large` nodes (1 primary, 2 core) | per node: EC2 $0.096 per hour plus EMR fee $0.024 per hour, so $0.36 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $0.60 per hour ($14.40 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $8.64 if left running 24 hours; about $0.47 per hour all-in with the NAT ($0.36 + $0.05) and EBS (3 x $0.02) | $0.00 | $8.64 |
+| EMR with an `m5.xlarge` primary node (decision J1, the AP7 override `plan.sh --emr-primary-type m5.xlarge`; prices from memory, to be confirmed like the rest) | the primary node costs EC2 $0.192 plus EMR fee $0.048 per hour, so $0.24 per hour instead of $0.12: **+$0.12 per hour**. The cluster is then $0.48 per hour (primary $0.24, two `m5.large` core nodes $0.24), about $0.59 per hour all-in with the NAT and EBS; at the 5-node cap $0.72 per hour | $0.00 | +$2.88 if left running 24 hours (about $11.8 in all with the NAT and EBS); an AP7 window of a few hours adds well under $1 | $0.00 | n/a |
+| Neptune `db.t4g.medium` (pick, price confirmed 2026-11-22) | $0.093 per hour, standard storage ($0.125 per hour if I/O-Optimized, not used); storage $0.10 per GB-month; I/O $0.20 per M. **Plus the T4g unlimited surcharge** when CPU stays above the baseline: $0.15 per vCPU-hour, up to $0.30 per hour for the 2 vCPUs, so up to $0.393 per hour under sustained load (experiment D) | $0.00 | $0.00 | $2.23 (up to $9.43 under sustained load for 24 hours) | $2.23 |
 | Neptune serverless at 1 NCU minimum (not picked) | $0.1608 per NCU-hour | n/a | n/a | $3.86 | n/a |
-| ECS Fargate: api 0.5 vCPU 1 GB, worker 0.25 vCPU 0.5 GB, 1 task each | vCPU $0.04048 per hour, GB $0.004445 per hour: $0.037 per hour for both | $0.00 | $0.00 | $0.89 (up to $1.78 at max 2 each) | $0.89 |
+| ECS Fargate: api 0.5 vCPU 1 GB, 1 task (the api service starts with 1 and may scale to 2); the worker and the loader are one-off tasks, billed only while a run lasts; the `worker-service` runs 0 tasks and at most 2 idle ones (about $0.012 per hour each) while a scaling test runs | vCPU $0.04048 per hour, GB $0.004445 per hour: $0.025 per hour for one api task, $0.037 per hour with a worker task running | $0.00 | $0.00 | $0.60 for the api (up to $1.20 at max 2); about $0.89 while a worker task also runs all day | $0.60 |
 | API Gateway HTTP API and VPC link | $1.00 per M requests; no hourly VPC link charge | $0.00 | $0.00 | about $0.00 | about $0.00 |
 | Cloud Map namespace (private hosted zone) and 1 registered instance | about $0.50 and about $1.00 per month | $0.00 | $0.00 | about $0.05 | about $0.05 |
 | Interface VPC endpoints | none by default; $0.01 per AZ-hour each (about $0.48 per day per endpoint in 2 AZs) plus $0.01 per GB | $0.00 | $0.00 | $0.00 | $0.00 |
-| **Total (typical)** | | **about $0.04** | **about $9.9** (EMR 24 hours); about $0.42 per run hour | **about $4.0** (up to about $4.9) | **about $12.7**; a 4-hour window of both is about $2.1 |
+| **Total (typical)** | | **about $0.04** | **about $9.9** (EMR 24 hours, with the NAT; about $0.47 per run hour with EBS) | **about $4.1** (up to about $4.7 with 2 api tasks) | **about $12.8**; a 4-hour window of both is about $2.1, and about $3.3 if Neptune runs at the full surcharge |
 
-Reading the table against the $25 ceiling: one 4-hour window with both toggles on is about $2.1, so
-the budget allows a handful of windows. Leaving EMR on for 24 hours costs about $9.9 (about $16
-with the NAT and EBS if it scaled to the 5-node cap the whole day), which is why it self-terminates after 30
-idle minutes and why the toggle goes off right after the run. The NAT
-gateway is the largest always-possible hourly item once anything is on, and it is created only
-while a toggle is on.
+Reading the table against the $25 ceiling: one 4-hour window with both toggles on is about $2.1
+(EMR $0.36, NAT $0.05, Neptune $0.093 and one api task $0.025 per hour, about $0.53 per hour), so the
+budget allows a handful of windows. Experiment D (sustained load) can add the T4g surcharge, up to
+$0.30 per hour on top. Leaving EMR on for 24 hours costs about $9.9. If it scaled to the 5-node cap the
+whole day it would cost $14.40 for EMR, $1.20 for the NAT and $2.40 for EBS (5 x $0.02 x 24), $18.00
+in all, which is why it self-terminates after 30 idle minutes and why the toggle goes off right after
+the run. The NAT gateway is the largest always-possible hourly item once anything is on, and it is
+created only while a toggle is on.
 
 ### Neptune: provisioned versus serverless (decision T11)
 
 | Option | Hourly | Per day | Notes |
 |---|---|---|---|
-| Provisioned `db.t4g.medium`, 1 instance, no replica | $0.076 | $1.82 | Smallest class orderable for engine 1.4.8.1 in us-east-1 (checked with a read-only `describe-orderable-db-instance-options`). Burstable CPU. |
-| Serverless, 1 NCU minimum | $0.1608 | $3.86 | Scales to a 4 NCU cap, but the minimum alone costs twice the provisioned instance. |
+| Provisioned `db.t4g.medium`, 1 instance, no replica | $0.093 (confirmed 2026-11-22; plus up to $0.30 per hour of T4g surcharge above the CPU baseline) | $2.23 | Smallest class orderable for engine 1.4.8.1 in us-east-1 (checked with a read-only `describe-orderable-db-instance-options`). Burstable CPU. |
+| Serverless, 1 NCU minimum | $0.1608 (not re-confirmed) | $3.86 | Scales to a 4 NCU cap, but the minimum alone costs more than the provisioned instance (about 1.7 times at $0.093). |
 
 **Pick: provisioned `db.t4g.medium`.** It is the cheapest configuration the bounded runtime can
 use. `capacity_mode = "serverless"` is implemented in the module and can be selected through the
@@ -184,11 +191,41 @@ hour (about $0.54 per day) plus LCUs, and gives only HTTP unless a domain and an
 added, which would break the TLS-everywhere rule.
 
 The default services are one consolidated `api` (query, graph retrieval, vector retrieval, ranking,
-synthesis and verification as modules, max 2 tasks) and one SQS-fed `worker` (max 2 tasks, scaled on
-queue depth), plus a `loader` task definition run on demand. `desired_count` and `min_count` default
-to 0: the images do not exist until Phase 13's `deploy.sh` pushes them, which then registers the
-task definition revision and sets the count. Terraform ignores `task_definition`, `desired_count`
-and `container_definitions` afterwards. Phase 10 replaces the map with the real list.
+synthesis and verification as modules; starts with 1 task, at most 2), the queue-scaled
+`worker-service` (see "Embedding workers"), and two task definitions run on demand, never as
+services: the `worker` (the embedding job, rag `EmbedMain`) and the `loader` (the store and Neptune
+loader, storage `LoadMain`). The one application image holds every main class; a task definition
+picks its class with `main_class`, and the human passes the arguments as a `run-task` command
+override. The `api` runs `["--store","aws"]` with
+`SCHOLARCHAIN_SERVICES_AUTH_MODE=gateway` and `SCHOLARCHAIN_SERVICES_HTTP_PORT` equal to `api_port`
+(8080, which equals `services.http.port` in `modules/core`: one value feeds the container port, the
+security groups, the VPC link and the application's port). Its container health check is
+`GET /healthz` (busybox `wget`, local); readiness is `/readyz`. Stdout is JSON lines, shipped by the
+`awslogs` driver to the role's log group. There is no environment variable for the request read
+timeout (`requestReadTimeoutMs` keeps its default; Phase 11 G7).
+
+Two options are recorded and **not changed** (Phase 10 S2, S3): the three route groups stay in the one
+`api` service (splitting is `ServiceMain --groups`, a configuration change, not a code change), and
+there is no SQS query queue (the asynchronous path runs in-process and its state is durable in the
+QuerySession table, so any task can answer `GET /v1/jobs/{jobId}`).
+
+**Caller identity at the gateway.** The `$default` route is `AWS_IAM`. The `api` integration has a
+parameter mapping `overwrite:header.x-scholarchain-caller` = `$context.identity.userArn`, so the
+service always sees the authenticated identity and a client cannot choose its own caller (the
+idempotency scope). With an assumed role, `userArn` includes the session name, so idempotency keys are
+per session. **Unverified**: the `overwrite:header.` key syntax and the `$context.identity.userArn`
+variable are from AWS's HTTP API parameter-mapping documentation as I recall it; the Terraform
+documentation search was not available and the provider schema only confirms that the integration
+accepts `request_parameters` (`terraform validate` passes). The first smoke run (`smoke-test.sh --aws`)
+proves it: without the header the service answers 401 on `/v1/*`.
+
+Ports and tuning come from root variables, so later phases change values, not structure. `api_port`
+(default 8080) feeds the api service's container port (when its entry sets none), the api security
+group and the VPC link rule; a services entry with a different ingress port is refused at plan time.
+`neptune_port` (default 8182) feeds the Neptune cluster and the security group rules. Scaling targets
+and cooldowns (`cpu_scaling_target_percent`, `queue_scaling_target_messages`, the four
+`*_cooldown_seconds`) and alarm thresholds, periods and evaluation periods (`cpu_alarm_*`,
+`dlq_alarm_*`) are root variables whose defaults are the values the stack was designed with.
 
 Ports and tuning come from root variables, so later phases change values, not structure. `api_port`
 (default 8080) feeds the api service's container port (when its entry sets none), the api security
@@ -214,7 +251,8 @@ only carries the AWS-managed EMR synchronization rule name that the `.sync` inte
 ## IAM
 
 Separate roles for runtime and deployment: `ecs-execution` (pull images, write logs, inject the two
-secrets), `api` (read-only runtime reader), `worker` (SQS consumer), `loader` (writes the stores),
+secrets), `api` (the runtime reader; it writes only the QuerySession and EvidenceBundle tables),
+`worker` (the embedding job; the idle `worker-service` runs under the same role), `loader` (writes the stores),
 `emr-service`, `emr-ec2` (project buckets only), `sfn` (EMR steps), and `deployment` (assumed by the
 human; pushes images, updates services, starts the state machine; it does not run Terraform).
 Resource scoping is by ARN wherever the API supports it. Wildcard resources remain only where AWS
@@ -233,8 +271,344 @@ no write on `EvidenceBundle` or `QuerySession`, which only the `api` writes (`lo
 in the `iam` module). Whether the EMR instance role needs further actions after the first real run is
 unverified (ASSUMPTION), as is the exact content of that managed policy.
 
+Phase 13 changes, all least privilege and scoped to the named tables and prefixes:
+
+- **api tables.** Read (`GetItem`, `BatchGetItem`, `Query`, with indexes) only on `QuerySession` and
+  `EvidenceBundle` (`api_readable_tables`); `PutItem` on both (`api_put_tables`); `UpdateItem` on
+  `QuerySession` only (`api_update_tables`, the code makes it conditional on `expires_at`). No delete,
+  and no access to the batch-load tables. The `loader_writable_tables` variable has a `validation` that
+  refuses `EvidenceBundle` and `QuerySession`.
+- **No task role reads a secret.** The application reads `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY` from
+  its environment and never calls Secrets Manager (`grep` of `modules/*/src/main` finds no SDK call).
+  So the task-definition `secrets` injection is the path in use, and the `GetSecretValue` statements on
+  the `api` and `worker` task roles were removed. Only `ecs-execution` may read the two secrets, to
+  inject them at task start.
+- **Embedding job (worker task role), Phase 8 S2.** `s3:PutObject` under `semantic-context/` in the rag
+  bucket; `s3:PutObject` under `graph/run=*/embedding/` in the graph bucket (chunk manifests and CSV
+  files; `GetObject` there too, for the create-only comparison); `s3:GetObject` under
+  `graph/run=*/export/` (its input units) with `s3:ListBucket` limited to those two prefixes;
+  `GetObject` and `PutObject` under `reports/` in the reports bucket (reject lists). No delete. IAM does
+  not stop an overwrite under a prefix a role may write; the code writes create-only (`If-None-Match`).
+  The role already had the S3 Vectors write and the `RunLedger` and `ArtifactRegistry` tables.
+- **Left as before, unused by the code (review item):** `sqs:SendMessage` on the api role and
+  `cloudwatch:PutMetricData` (namespace-conditioned) on the api and worker roles.
+- **Model access.** `llm.provider` is `anthropic` (Bedrock quotas are 0 on this account), so the model
+  call is outbound HTTPS to Anthropic and Voyage through the NAT (the api, worker and loader security
+  groups allow egress 443). No Bedrock permission is granted.
+
 Secrets: `scholarchain/anthropic-api-key` and `scholarchain/voyage-api-key` are created empty. The
-human puts values; tasks receive them by ARN through the task definition `secrets` field.
+human puts values; tasks receive them as environment variables through the task definition `secrets`
+field (by ARN).
+
+## Container settings (Phase 7 G13)
+
+The task environment (`locals.common_environment` in `envs/course/main.tf`) names the buckets, the
+vector bucket, the table prefix, the queue URLs, the Neptune endpoint, port and load role (runtime on),
+and, new in Phase 13: `SCHOLARCHAIN_EMBEDDING_DIMENSION` (always `vector_dimension`, so the application's
+preflight cannot disagree with the S3 Vectors indexes), `SCHOLARCHAIN_ANTHROPIC_SECRET_ID` and
+`SCHOLARCHAIN_VOYAGE_SECRET_ID` (the secret ARNs; the application requires them as configuration but
+reads the key values from the injected environment variables). The synthesis and embedding model IDs
+have defaults in `modules/core` (`claude-haiku-5-5`, `voyage-4-lite`), so Terraform sets them only
+when a root variable is given: `synthesis_model_id` (`SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID`) and
+`embedding_model_id` (`SCHOLARCHAIN_EMBEDDING_MODEL_ID`), both `null` by default.
+
+## Scripts and the human-approval mechanism (decisions U1 to U11)
+
+The scripts under `scripts/` are the authoritative interface; no GitHub Actions workflow exists (U11).
+Run them with `bash scripts/NAME.sh` (they are committed without the executable bit). Every script
+prints `STEP`, one record marker, and `RESULT: PASS|FAIL|REFUSED`, has a `--help`, uses `set -euo
+pipefail`, never prompts, wraps every AWS call in a timeout, retries only reads, and never prints a
+key, a secret value, the budget email or the account number (records say `matches the bootstrap state
+bucket: yes|no`). The terminal copy of Terraform output (the plan text of `plan.sh` and `cleanup.sh`,
+the apply output and the outputs block of `deploy.sh` and `cleanup.sh`) goes through a masking filter
+that shows a 12-digit account number as `<account-id>` and an ECR registry host as `<registry>`; the raw
+text is kept only in the 0600 files (`NAME.txt`, `apply-NAME.log`, the cleanup out-dir). Every
+Terraform call that reaches AWS runs under `timeout`, bounded by `SCHOLARCHAIN_TF_TIMEOUT_SECONDS`
+(default 7200: an apply that creates Neptune and EMR can take a long time).
+
+| Script | Who runs it | Writes to AWS? | Record |
+|---|---|---|---|
+| `check.sh` | anyone (agent or human) | no | `check-record.json` |
+| `package.sh` | anyone | no (local build and local image tag; never pushes) | `package-record.json` |
+| `plan.sh` | the human (needs `TF_VAR_budget_email`), `scholarchain-ro` | no | `NAME.record`, `NAME.txt`, `NAME.tfplan` |
+| `deploy.sh` | **the human only**, `AWS_PROFILE=scholarchain` | yes | `deploy-record.json` |
+| `rollback.sh` | **the human only**, `AWS_PROFILE=scholarchain` | yes (ECS service update only) | `rollback-record.json` |
+| `smoke-test.sh --local` | anyone | no | `smoke-record.json` |
+| `smoke-test.sh --aws` | the human (spends model credits) | no (it calls the API) | `smoke-record.json` |
+| `run-bounded-pipeline.sh` | **the human only** | yes (jar and wrapper upload, state machine execution) | `pipeline-record.json`, `upload-record.json` (`--upload-only`) |
+| `run-experiment.sh` | **the human only** (`--check-only` anyone) | yes | `run-record.json` in the run folder |
+| `archive-evidence.sh` | **the human only** (it writes `docs/agent-runs`) | reads; `--s3-copy` writes | `archive-record.json` |
+| `cleanup.sh` | **the human only** (`--list-only` may use `scholarchain-ro`) | yes | inventories |
+
+Every AWS-writing script refuses when `CLAUDECODE` is set (an agent session) and with the
+`scholarchain-ro` profile, and requires `AWS_PROFILE=scholarchain`. Exit codes: 0 PASS, 1 FAIL, 2
+REFUSED (a FAIL subtype: a precondition refused the run before anything changed), 3 bad usage; codes
+from 4 up are per script and documented in each header.
+
+**The approval mechanism (U4).** `plan.sh` prints the full plan and its sha256. The human reads it
+(counts, replacements, IAM changes, high-cost resources, stateful replacements) and types the sha256
+as `--approved-sha256` to `deploy.sh`. **A plan that is meant to be deployed is made with
+`plan.sh --require-clean`.** `plan.sh` without it is for review only: it records `tree_infra_scripts`
+and `tree_all`, and `deploy.sh` refuses any plan record whose value is not `clean`, in every mode
+(`--no-push` too), even when the tree is clean at deploy time (the plan was built from code no commit
+holds). `deploy.sh` refuses unless: the tree is clean; the plan record says the plan was made on a
+clean tree; the plan
+record's commit is HEAD (and its image tag is HEAD's first 12 characters); the approved sha256 equals
+the plan file's actual sha256 and the record's; the plan file is not newer than its record and the
+record is not older than 12 hours; the package record is clean, for this tag, and the local image is
+the packaged one; the caller's account matches the bootstrap state bucket. Then, in order: push the
+image, re-hash the plan file and refuse on a mismatch, `terraform apply` of that saved plan file (never a fresh apply), wait for the services to be
+stable, write `deploy-record.json` (image digests, task definition revisions before and after), and run
+`smoke-test.sh --aws`. Nothing else in `deploy.sh` writes to AWS.
+
+**Deploy path (a): Terraform registers the revision.** `aws_ecs_task_definition` has no
+`ignore_changes`; its image is `<ecr repository>:<image_tag>`, `image_tag` is a root variable, and
+`plan.sh` always passes `-var image_tag=<first 12 characters of HEAD>`. So the signed plan names the
+tag (the `image_tag` output), and a change to the image or to the task environment is a new task
+definition revision in the plan (shown as "must be replaced": that is expected for a task definition and
+is not a stateful resource). **What the plan text does not show:** `container_definitions` of a task
+definition reads `(known after apply)` in the plan text, because the environment holds values that
+exist only after the apply (the Neptune endpoint, for example). So the signed plan does not name the
+task environment in readable form. Integrity holds anyway: `deploy.sh` applies only the saved plan
+file whose sha256 the human typed, and the file is built from the committed Terraform. To see the
+environment, read the committed `modules/runtime_compute`; to check it after the apply, read the
+task definition revision in `deploy-record.json` and `aws ecs describe-task-definition`. (No
+plan-visible hash output was added: it would be unknown at plan time too.) The service follows the new revision, with the deployment circuit breaker and rollback
+turned on. Only `desired_count` is ignored (autoscaling owns it; the api starts at 1). Replaced
+revisions stay ACTIVE (`skip_destroy`), so `rollback.sh` can point back at one. **How a change to the
+task environment reaches a running service:** edit Terraform, commit, run `plan.sh --runtime on`, read
+the plan (a task definition replaced and the service updated in place), sign it, `deploy.sh`. There is
+no other path. (Rejected: `deploy.sh` registering revisions itself, because an unsigned write would
+then sit outside the plan.)
+
+**Two-step deploy (the ECR repositories must exist before an image can be pushed).** The first apply
+of a stack creates the repositories, so a runtime-on plan cannot push first. Step one: `plan.sh
+--runtime off`, then `deploy.sh --plan-record ... --approved-sha256 ... --no-push` (applies that signed
+plan only; refused for a runtime-on plan). Step two: package, `plan.sh --runtime on` (a second signed
+plan), then `deploy.sh` (push, apply, wait, smoke). Both applies are of signed plans; there is never an
+unsigned apply. A deploy before any data is loaded passes `--smoke-health-only` (health, readiness and
+the error path; no model call), and the full `smoke-test.sh --aws` runs after the load (decision J8).
+
+**The rollback (`rollback.sh`).** It points each ECS service at the revision the deploy record shows as
+`before` (or `after`), checks it is ACTIVE, waits for stability, verifies, and records. It never runs
+Terraform, never changes the count and never deletes anything. Terraform then shows the task definition
+as drift: plan again at the earlier commit and apply that signed plan.
+
+**The pipeline and the load (decision A.10, H2).** `run-bounded-pipeline.sh` starts the Step Functions
+pipeline (eleven EMR steps, one for each job; see "The EMR pipeline") with the stage arguments of a
+committed profile under `scripts/emr/stage-args/` and a `--slice`, polls with a bound, and records the
+commit, the dataset snapshot, the slice, the configuration hash, the output prefixes and the final
+state. It does **not** start the loader. The load is the `loader` ECS task (`LoadMain`), which needs
+Neptune and the ECS cluster (`runtime_enabled`), a different toggle from the EMR cluster, and its cost:
+the script prints the next human step instead, and "Phase 14 AP7 command sequence" has the exact
+commands (a `run-task` with `["plan", ...]` then `["load", ...]`). The state machine therefore has no
+load stage. The `RunLedger` and `EvidenceBundle` rows that grading needs are exported by
+`archive-evidence.sh --export-dynamodb` (decision I-15 note 5), before `cleanup.sh`.
+
+**The AWS smoke test identity.** `smoke-test.sh --aws` signs with the credentials of the active
+`AWS_PROFILE` (read through `aws configure export-credentials` and handed to curl on standard input
+only). The human's admin profile `scholarchain` signs it, and an administrator is assumed to hold
+`execute-api:Invoke` already (not checked: reading the profile's policies is outside what I may do).
+No IAM change is made for it. `scholarchain-ro` is not known to hold
+`execute-api:Invoke` on this API (the grant, if wanted, is `execute-api:Invoke` on
+`arn:aws:execute-api:<region>:<account>:<api id>/*`, which needs a Terraform change reviewed at the
+gate).
+
+## The EMR pipeline (decision H2)
+
+One Step Functions state machine (`modules/workflow`) submits one EMR step for each job, in this order
+(the order of `modules/hadoop/scripts/run-tier-main-chain.sh`, then entity resolution, then Spark). Each
+step runs through `command-runner.jar`, has the per-step timeout (`step_timeout_seconds`, 3600 seconds,
+a stage may set `timeout_seconds`) and the same failure path (`ActionOnFailure` `CANCEL_AND_WAIT`, and a
+`Catch` that ends the execution in `PipelineFailed`). The stage list is the `stages` variable; the root
+output `pipeline_stages` hands it to `run-bounded-pipeline.sh`, which refuses when a stage has no
+argument file or a file has no stage. `check.sh` gate 4 checks the same against the variable's default.
+
+| # | Step name | Runs | Main arguments (full text: `scripts/emr/stage-args/<profile>/<step>.json`) |
+|---|---|---|---|
+| 1 | `j01-dblp-extract` | `hadoop-job.sh`, class `DblpExtractJob` | `--input` the DBLP tier file of the slice, `--input-snapshots` the DBLP label |
+| 2 | `j02-source-normalize` | `hadoop-job.sh`, `SourceNormalizeJob` (profile `enriched`); a recorded no-op in `dblp-only` | `--openalex`, `--crossref`, `--orcid` and their three labels |
+| 3 | `j03-exact-identifier-index` | `hadoop-job.sh`, `ExactIdentifierIndexJob` | `--works`, `--mentions`, `--researchers`, `--non-person-homepages`, `--work-links` (J01, and J02 when it ran) |
+| 4 | `j04-exact-identifier-join` | `hadoop-job.sh`, `ExactIdentifierJoinJob` | `--index` the J03 `identifier-index` |
+| 5 | `j07-publication-team` | `hadoop-job.sh`, `PublicationTeamJob` | `--works`, `--mentions` |
+| 6 | `j08-coauthor-pair-expansion` | `hadoop-job.sh`, `CoauthorPairExpansionJob` | `--teams` the J07 `publication-teams` |
+| 7 | `j05-blocking-key` | `hadoop-job.sh`, `BlockingKeyJob` | `--mention-inputs`, `--work-inputs` (J07), `--venues`, `--j04-output` |
+| 8 | `j06-candidate-join` | `hadoop-job.sh`, `CandidateJoinJob` | `--j05-output` |
+| 9 | `j09-graph-candidate-export` | `hadoop-job.sh`, `GraphCandidateExportJob` | `--j01`, `--j02` (enriched only), `--j04`, `--j06`, `--j07`, `--j08` |
+| 10 | `entity-resolution` | `er-resolve.sh` | `--source-prefix`, `--jobs` (the J01, J02, J04, J05, J06, J07 run directories), `--out-s3` |
+| 11 | `spark` | `spark-submit --deploy-mode cluster --class org.scholarchain.spark.Main` | `--j09`, `--er`, `--out`, `--commit-sha`, and the `SCHOLARCHAIN_*` driver environment |
+
+Every Hadoop step also passes `--snapshot` (the DBLP snapshot label), `--run-id sc-run:v1:<64 hex>` and
+`--output-base s3://<curated bucket>/<hadoop prefix>`, as the local drivers do, so a job's output is
+`<base>/<job>/snapshot=<snapshot>/run=sc-run-v1-<64 hex>/`. No option is invented: each is in the
+module README or in the local chain script that the argument file mirrors. Not passed, so the
+configured defaults hold: `--reducers`, `--max-team-size`, `--max-block-size`, `--shuffle-partitions`.
+
+**Profiles and the slice.** The snapshot is a parameter, never a path in a file: `--slice` names the
+DBLP tier file (`s3://<raw>/<raw prefix>/dblp/<dblp label>/subsets/<slice>/dblp-<slice>.xml.bz2`, the
+layout of `datasets/dataset-manifest.yaml`). Profile `dblp-only` runs any slice with no enrichment (Phase
+14 AP7 starts here). Profile `enriched` adds the three tier-main enrichment files and is allowed for the
+slice `tier-main` only, because those files hold the DOIs of tier-main. The script checks that every raw
+input exists before it starts the execution, and that every snapshot label in the arguments is in the
+dataset manifest verbatim.
+
+**How the wrappers reach the node.** `run-bounded-pipeline.sh` uploads the three jars and the two wrappers
+(`scripts/emr/hadoop-job.sh`, `scripts/emr/er-resolve.sh`) to the artifacts bucket under
+`jars/<tag>/` and `wrappers/<tag>/` (tag = the first 12 characters of the commit; the tree must be clean).
+A wrapper step is `bash -c <text of scripts/emr/fetch-and-run.sh> emr-stage <wrapper uri> <wrapper sha256>
+<wrapper arguments>`: the node copies the wrapper (a read, retried three times, each under a timeout),
+checks its sha256 against the file at the commit, and runs it. `hadoop-job.sh` copies the Hadoop jar
+(`hadoop jar` reads local jars only), checks its sha256 against the package record, and runs
+`hadoop jar <jar> org.scholarchain.hadoop.<Job> <arguments>`; the job reads and writes `s3://` itself.
+
+**Entity resolution reads only local paths (decision A8: no code change).** `er-resolve.sh` copies the
+run directory of each listed job from S3 into a chain directory in `/mnt` (or the temporary directory) in
+the layout `--chain-root` expects, checks the object count and byte total of every copy, runs
+`java -cp <er jar> org.scholarchain.entityresolution.cli.Main resolve --chain-root <dir> --out <dir>` (no
+`--run-id`, no `--adjudications`, no model call), refuses a destination prefix that already holds
+objects, copies the output back to `s3://<curated>/<resolved prefix>/er-resolve/snapshot=<s>/run=<seg>/`
+and checks the count and bytes there. Spark's `--er` is that prefix. The ER assembly jar
+(`entityResolution/assembly`, built by `sbt packageJobs`, about 78 MiB) is uploaded beside the other two.
+
+**Timeouts and retries.** Every AWS call in the scripts and wrappers runs under `timeout` with the CLI's
+read and connect timeouts. Only reads are retried (three tries). The wrapper's own limit is 3300 seconds
+(below the 3600 second step timeout), so a runaway job is killed on the node. The copy of the ER output
+back to S3 is one attempt: a failed copy leaves a partial prefix that a rerun refuses until the human
+deletes it.
+
+**The Spark stage.** `ConfigLoader` requires the full `SCHOLARCHAIN_*` set although this stage uses
+none of the Neptune and secret values (`modules/spark/README.md`, "Local run"). The argument file passes
+region, the seven bucket names, the vector bucket, the table prefix and the checkpoint directory
+(`hdfs:///user/hadoop/scholarchain-checkpoints`) as `spark.yarn.appMasterEnv.*` for the driver, and
+passes the literal `not-used-by-the-spark-stage` (the endpoint ends in `.invalid`) for the Neptune
+endpoint, the Neptune load role and the two secret IDs, so no account number or secret reference is in
+an EMR step. This relies on `ConfigLoader.validate` checking only that these values are non-empty
+(read from `Configuration.scala`, not run).
+
+**IAM: no change.** The EMR instance role already reads the artifacts, raw and curated buckets,
+lists every project bucket and writes the curated, graph and reports buckets, which is all the
+wrappers need (`modules/iam`, `emr_ec2`). The state machine's role is unchanged.
+
+## Embedding workers (decision H1)
+
+The embedding job is the `worker` task definition (rag `EmbedMain`), run once as a one-off task: this is
+how real embedding runs, with its own secret (`VOYAGE_API_KEY`) and the token cap and ledger of
+`EmbedMain`:
+
+```text
+aws ecs run-task --cluster <cluster> --launch-type FARGATE --task-definition <name prefix>-worker \
+  --network-configuration "awsvpcConfiguration={subnets=[<app subnets>],securityGroups=[<worker group>],assignPublicIp=DISABLED}" \
+  --overrides '{"containerOverrides":[{"name":"worker","command":["run","--units","s3://<units file>"]}]}'
+```
+
+The queue-scaled service is a separate entry, `worker-service`, as Phase 12 accepted it: desired 0,
+`min_count` 0, `max_count` 2 (the cost cap), target tracking on the `embedding-work` queue's
+`ApproximateNumberOfMessagesVisible` with the existing variables `queue_scaling_target_messages` (10),
+`queue_scale_out_cooldown_seconds` (60) and `queue_scale_in_cooldown_seconds` (300). It is created only
+when `runtime_enabled` is on, with no task running.
+
+**What a scaled-out task does (choice (ii): it never calls Voyage).** A `worker-service` task runs
+`sh -c "echo ...; sleep 1800"` from the same image and the same worker task role. It has no
+`VOYAGE_API_KEY` (no secret is injected into this task definition), it does not start the application
+jar, and a variable validation refuses a queue-scaled service that sets a secret or runs
+`main_class`. So it cannot embed a vector or make a Voyage call, whatever the queue holds; the bound on
+vectors is the one of the real embedding run (the token cap, the units file and the run ledger of the
+one-off task), and a scaled-out task adds none.
+
+**What happens when the task exits.** A service keeps its desired count, so ECS starts a replacement
+each time a task exits. The hold makes that a restart every 30 minutes at most for each task, not a
+tight loop; there are never more than 2 tasks (`max_count`), each billed Fargate time of about $0.012
+per hour (0.25 vCPU and 0.5 GB at the unit prices of the cost table, an estimate) while it runs.
+Scale-in to 0 comes from the policy once the queue falls below the target (after the 300 second
+cooldown). An idle SQS queue stops reporting its metrics after a while, and target tracking does not
+scale in on missing data, so run the test while the queue is active, and if a task is still running when
+you are done, set the count to 0 yourself (`aws ecs update-service --desired-count 0`, an AWS write for
+the human; Terraform ignores `desired_count`).
+
+**Known gap.** No module consumes the queue (a search of `modules/*/src/main` for `ReceiveMessage` or an
+SQS client finds nothing). So Phase 15 experiment C is a scaling-policy test only: seed the queue,
+watch the service scale out toward 2, purge the queue, watch it scale in. Queue depth and task count are
+measured; **drain time is not measured**, because nothing drains the queue.
+
+## Phase 14 AP7 command sequence
+
+AP7 runs the pipeline on a small slice of real DBLP (profile `dblp-only`, slice `tier-small`, the
+smallest tier of the manifest: change `SLICE` if AP7 names another) and then loads the result. Run
+everything in a plain shell, from the repository root, on a clean committed tree. It assumes the
+toggles-off stack, the ECR repositories and the two secret values exist (see "Human steps" 1 to 6).
+Names only: `SCHOLARCHAIN_STATE_BUCKET` and `TF_VAR_budget_email` must be exported (neither is printed).
+Every plan is made with `--require-clean` on a committed tree (`deploy.sh` refuses a plan made on a dirty
+tree). The EMR primary node is an `m5.xlarge` for AP7 (decision J1, slice size kept; about $0.12 per hour
+more, see the cost table). Smoke tests (decision J8, which amends J3): step 6 deploys with
+`--smoke-health-only`, because no data exists before the loader runs in step 7; step 8, the full
+`smoke-test.sh --aws` after the load, is the Phase 14 smoke gate.
+
+```text
+# 0. parameters
+export SLICE=tier-small
+export RUN_LABEL=ap7-${SLICE}-1          # a rerun needs a new label
+
+# 1. package (jars, including the entity-resolution assembly, and the image; no AWS call)
+bash scripts/package.sh
+
+# 2. EMR on: a signed analytics-on, runtime-off plan, then apply exactly that plan
+AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics on --runtime off --name ap7-analytics-on --require-clean \
+  --emr-primary-type m5.xlarge
+#    read the plan (the account number is masked on screen; the raw text is /tmp/scholarchain-plans/ap7-analytics-on.txt), then:
+AWS_PROFILE=scholarchain bash scripts/deploy.sh --plan-record /tmp/scholarchain-plans/ap7-analytics-on.record \
+  --approved-sha256 <sha256 that plan.sh printed> --no-push
+
+# 3. put the slice's DBLP file in the raw bucket (once; the file is cut by datasets/scripts/make_dblp_subsets.py)
+RAW="$(terraform -chdir=infra/terraform/envs/course output -json bucket_names | jq -r .raw)"
+AWS_PROFILE=scholarchain aws s3 cp \
+  "datasets/raw/dblp/2026-11-01/subsets/${SLICE}/dblp-${SLICE}.xml.bz2" \
+  "s3://${RAW}/raw/dblp/dblp.xml.2026-11-01/subsets/${SLICE}/dblp-${SLICE}.xml.bz2"
+
+# 4. upload the three jars and the two wrappers to the artifacts bucket
+AWS_PROFILE=scholarchain bash scripts/run-bounded-pipeline.sh --upload-only
+
+# 5. start the pipeline on the slice (eleven EMR steps; waits at most 2 hours; stop it with --stop-on-timeout)
+AWS_PROFILE=scholarchain bash scripts/run-bounded-pipeline.sh --profile dblp-only --slice "${SLICE}" --run-label "${RUN_LABEL}"
+#    the record is /tmp/scholarchain-records/pipeline-record.json; runIdsFound holds the one Spark graph run
+#    that this execution wrote (graphPrefixes lists every graph run in the bucket, for reference)
+
+# 6. runtime on: Neptune, the ECS cluster and the API (a second signed plan, then push and apply).
+#    --smoke-health-only: no data is loaded yet (decision J8); step 8 is the full smoke gate.
+#    Planning with analytics off removes the EMR cluster; the primary type is irrelevant then.
+AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics off --runtime on --name ap7-runtime-on --require-clean
+AWS_PROFILE=scholarchain bash scripts/deploy.sh --plan-record /tmp/scholarchain-plans/ap7-runtime-on.record \
+  --approved-sha256 <sha256 that plan.sh printed> --smoke-health-only
+
+# 7. the loader step: plan, then load, as one-off Fargate tasks of the loader task definition
+cd infra/terraform/envs/course
+CLUSTER="$(terraform output -raw ecs_cluster_name)"
+FAMILY="$(terraform output -raw name_prefix)-loader"
+SUBNETS="$(terraform output -json app_subnet_ids | jq -r 'join(",")')"
+SG="$(terraform output -json security_group_ids | jq -r .loader)"
+GRAPH="$(terraform output -json bucket_names | jq -r .graph)"
+cd ../../../..
+GRAPH_RUN="<the single entry of runIdsFound in pipeline-record.json>"   # looks like sc-run-v1-<64 hex>; if it holds none or several, stop and read the Spark step output
+MANIFEST="s3://${GRAPH}/graph/run=${GRAPH_RUN}/export/load-manifest.json"
+OV_PLAN="$(jq -nc --arg m "${MANIFEST}" '{containerOverrides:[{name:"loader",command:["plan","--manifest",$m]}]}')"
+OV_LOAD="$(jq -nc --arg m "${MANIFEST}" '{containerOverrides:[{name:"loader",command:["load","--manifest",$m,"--stores","s3,dynamodb,neptune"]}]}')"
+for OV in "${OV_PLAN}" "${OV_LOAD}"; do
+  TASK="$(AWS_PROFILE=scholarchain aws ecs run-task --cluster "${CLUSTER}" --launch-type FARGATE --task-definition "${FAMILY}" \
+    --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS}],securityGroups=[${SG}],assignPublicIp=DISABLED}" \
+    --overrides "${OV}" --query 'tasks[0].taskArn' --output text)"
+  AWS_PROFILE=scholarchain timeout 3600 aws ecs wait tasks-stopped --cluster "${CLUSTER}" --tasks "${TASK}"
+  CODE="$(AWS_PROFILE=scholarchain aws ecs describe-tasks --cluster "${CLUSTER}" --tasks "${TASK}" --query 'tasks[0].containers[0].exitCode' --output text)"
+  echo "loader exit code ${CODE}"; [ "${CODE}" = "0" ] || break      # stop after a failed plan
+done
+
+# 8. the Phase 14 smoke gate: the full smoke test with the data loaded (one model call; decision J8)
+AWS_PROFILE=scholarchain bash scripts/smoke-test.sh --aws "$(terraform -chdir=infra/terraform/envs/course output -raw api_endpoint)"
+```
+
+Expect and check: step 5 fails fast with a REFUSED result if the raw file is missing, the profile does not
+allow the slice, or the cluster is not up. The entity-resolution step needs a large heap (see "Known
+limits"): AP7 already uses the `m5.xlarge` primary node (decision J1). If it still ends with an
+out-of-memory exit, the slice is too big: the choice is then a smaller slice (dataset-engineer). After
+step 8, plan and deploy the toggles-off plan (Human steps 7).
 
 ## Cleanup (decision I-8, item 1)
 
@@ -244,7 +618,7 @@ It prints what it will delete and what it keeps before it changes anything.
 | Command | Effect |
 |---|---|
 | `--list-only` | Inventory, the DELETE and KEEP listing, the change plan and the destroy plan. Changes nothing. |
-| `--yes-destroy-course` | Deletes every hourly and costly resource and the regenerable buckets (raw, curated, graph, rag, artifacts). **Keeps the `reports` and `logs` buckets with all their objects, and the state bucket.** |
+| `--yes-destroy-course` | Deletes every hourly and costly resource and the regenerable buckets (raw, curated, graph, rag, artifacts). **Keeps the `reports` and `logs` buckets, and the state bucket.** The kept buckets still expire objects by their lifecycle rules: logs after 30 days, noncurrent reports versions after 30 days. Run `scripts/archive-evidence.sh` first (it also exports the `RunLedger` and `EvidenceBundle` rows). |
 | `--yes-destroy-course --delete-evidence-buckets --archive-location TEXT --archive-manifest FILE` | Also deletes the reports and logs buckets. Refuses unless the archive check passes. |
 
 How the evidence is kept: the root creates `reports` and `logs` in their own module instance,
@@ -344,8 +718,9 @@ scripts/emulator-check.sh
 - **Deployment role trusts the account (decision I-4).** The `deployment` role's trust policy names
   the account, so any principal in the account that is allowed `sts:AssumeRole` can assume it. This is
   accepted for a single-user course account. code-reviewer checks it in wave 3.
-- **Prices are estimates (decision I-6).** The cost table is from memory. The real cost is measured
-  from Cost Explorer and the budget after each run, before and after credits.
+- **Prices are mostly estimates (decision I-6).** Only the Neptune `db.t4g.medium` figure is confirmed
+  (2026-11-22, AWS Price List API). The rest of the cost table is still my estimate. The real cost is
+  measured from Cost Explorer and the budget after each run, before and after credits.
 - **EMR encryption gap (decision I-7).** EMR in-transit encryption and at-rest encryption of local
   disks stay off (decision T5: no customer key).
 - **Versioning stays on 4 buckets (decision I-10).** raw, rag, artifacts and reports are versioned.
@@ -356,10 +731,31 @@ scripts/emulator-check.sh
 - **CloudTrail is free only if it is the account's only trail (decision I-9, item 16).** Logs expire
   after 30 days. The human checks with `aws cloudtrail describe-trails --profile scholarchain-ro`
   that no other trail exists before applying.
-- **The api task role can read its secrets at runtime (decision I-9, item 12, deferred).** Phase 10
-  decides how the application reads secrets and may remove that grant.
-- `scripts/plan.sh` sets `umask 077`, so the plan files in its out-dir are owner-only.
-  `scripts/emulator-check.sh --apply` refuses inside an agent session.
+- **Task roles hold no secret read (decision I-9, item 12, closed in Phase 13).** The application reads
+  its keys from injected environment variables, so only the execution role may read the two secrets.
+- `scripts/plan.sh` sets `umask 077`, makes its out-dir owner-only, chmods existing output files of the
+  same name to 600, and refuses an out-dir owned by another user. `scripts/emulator-check.sh --apply`
+  refuses inside an agent session.
+- **Unverified until the first apply (Phase 14):** the API Gateway parameter mapping (see "Ingress"),
+  the container health check (`wget` in the Alpine image), `ecs:RunTask` of the `loader` and `worker`
+  task definitions with a `main_class` entry point, and the Neptune templates on live Neptune.
+- **The EMR pipeline is written but has never run (decision H2).** The step arguments, the two
+  wrappers and the entity-resolution assembly exist (see "The EMR pipeline"), and nothing has run them
+  on a cluster. Unverified until the first run (Phase 14 AP7): `hadoop jar` of the assembly jar on the
+  node (class-path clashes with EMR's own jars are possible), the `spark.yarn.appMasterEnv.*`
+  environment reaching the Spark driver, the placeholder values for the Neptune and secret settings
+  that `ConfigLoader` requires but the Spark stage does not use, `aws` and `java` on the primary node's
+  path for the `hadoop` user, and the `/mnt` work directory.
+- **Entity resolution runs on the primary node and needs a large heap.** `resolve` holds the mention
+  and work tables in memory: the entity-resolution README gives `-Xmx8g` for tier-main and `-Xmx7g`
+  was enough for tier-small. The primary node is an `m5.large` (8 GiB) that also runs the Hadoop
+  daemons, and the wrapper refuses a heap above 85 percent of the node's memory (default 70 percent,
+  about 5.6 GB). A slice as large as tier-small may therefore fail with an out-of-memory exit (exit code
+  3, reported). **Decided (J1): the AP7 run uses an `m5.xlarge` primary node (16 GiB, about 11 GB
+  default heap), slice size kept.** The root variable `master_instance_type` (default `m5.large`,
+  allowlist `m5.large` and `m5.xlarge`) is set through `scripts/plan.sh --emr-primary-type m5.xlarge`,
+  which records it in `NAME.record` (`emr_primary_instance_type`) and in the PLAN-SUMMARY. It costs about
+  $0.12 per hour more (cost table). The Terraform default is unchanged.
 
 ## Security scans (decision T15)
 
@@ -388,36 +784,46 @@ All commands run from a plain shell, not inside an agent session.
 3. **Initialise the course stack.** `export TF_VAR_budget_email=<your address>` (never put it in a
    file), then `cd infra/terraform/envs/course` and
    `terraform init -backend-config="bucket=${SCHOLARCHAIN_STATE_BUCKET}"`.
-4. **Plan with the read-only profile.** `AWS_PROFILE=scholarchain-ro scripts/plan.sh` (toggles off),
+4. **Plan with the read-only profile.** `AWS_PROFILE=scholarchain-ro bash scripts/plan.sh` (toggles off),
    then again with `--analytics on --runtime on`. Review the counts, IAM changes, replacements,
    high-cost resources and checksum. code-reviewer must also review the security-relevant changes.
-5. **Apply (admin profile, toggles off first).**
-   `AWS_PROFILE=scholarchain terraform apply -var analytics_enabled=false -var runtime_enabled=false`
+   These plans are for review only. A plan you mean to deploy is made on a committed tree with
+   `--require-clean` (`deploy.sh` refuses any plan record made on a dirty tree), and the AP7 plan adds
+   `--emr-primary-type m5.xlarge` (J1).
+5. **Apply a signed plan (admin profile, toggles off first), never a fresh apply.** Package first on a
+   clean tree (`bash scripts/package.sh`), then
+   `AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --require-clean`, then
+   `AWS_PROFILE=scholarchain bash scripts/deploy.sh --plan-record /tmp/scholarchain-plans/course-analytics-off-runtime-off.record --approved-sha256 <the sha256 plan.sh printed> --no-push`
+   (the toggles-off plan creates the ECR repositories; see "Two-step deploy"). A later runtime-on
+   deploy is the same command without `--no-push`.
 6. **Put the secret values** (admin profile; read each value silently, never put it in a file):
    `read -rs V; aws secretsmanager put-secret-value --secret-id scholarchain/anthropic-api-key --secret-string "$V"`
    and the same for `scholarchain/voyage-api-key`.
-7. **Run window.** Apply with a toggle on, run the work, then apply with both off:
-   `terraform apply -var analytics_enabled=true -var runtime_enabled=false`
+7. **Run window.** Plan with the toggle on (`scripts/plan.sh --analytics on --runtime off --require-clean`;
+   the Phase 14 AP7 sequence above is the exact list), sign and deploy it, run the work (`run-bounded-pipeline.sh`, the loader, `smoke-test.sh --aws`,
+   `run-experiment.sh`), then plan and deploy the toggles-off plan. Use the scripts, not a hand-typed
+   `terraform apply`.
 8. **Cleanup (end of the course).** `scripts/cleanup.sh --list-only`, review, then
    `AWS_PROFILE=scholarchain scripts/cleanup.sh --yes-destroy-course`. The reports and logs buckets
    and the state bucket are kept. Deleting the evidence buckets is a separate, archive-gated run (see
    "Cleanup").
 
 The scripts are committed without the executable bit (the infra-engineer cannot set it). Run them
-with `bash scripts/plan.sh ...` or `chmod +x scripts/*.sh` once.
+with `bash scripts/NAME.sh ...` or `chmod +x scripts/*.sh` once. A clean checkout runs `bash
+scripts/check.sh` after the prerequisites in its header are installed.
 
 ## Assumptions and open items
 
-- Prices, the emulator's per-module support, and the EMR managed policy's content are from memory or
-  assumed and need human confirmation (see above).
+- Prices (except Neptune), the emulator's per-module support, and the EMR managed policy's content are
+  from memory or assumed and need human confirmation (see above).
 - The application's configuration contract (`modules/core`) names a single `dataBucket` plus
   prefixes, while this stack creates seven purpose buckets (spec: "buckets or prefixes"). The tasks
   get one environment variable per bucket (`SCHOLARCHAIN_BUCKET_{RAW,CURATED,GRAPH,RAG,ARTIFACTS,LOGS,REPORTS}`),
   plus `SCHOLARCHAIN_VECTOR_BUCKET`, `SCHOLARCHAIN_TABLE_PREFIX`, `SCHOLARCHAIN_AWS_REGION` and, when
   the runtime is enabled, `SCHOLARCHAIN_NEPTUNE_ENDPOINT`, `SCHOLARCHAIN_NEPTUNE_PORT` and
   `SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN` (Phase 7 names; `SCHOLARCHAIN_DATA_BUCKET` and
-  `SCHOLARCHAIN_DYNAMODB_TABLE_*` are gone). The model IDs, the embedding dimension and the secret IDs
-  the application requires are not set by Terraform yet (open item).
+  `SCHOLARCHAIN_DYNAMODB_TABLE_*` are gone). The embedding dimension, the secret IDs and the optional
+  model IDs are set since Phase 13 (see "Container settings").
 - DynamoDB table keys, queue names, service shapes and environment variable names are assumptions
   taken from the spec, held in variables so Phases 7 to 10 change values, not structure.
 - `expiration_date` is `2026-12-31` in the tfvars files; adjust it to the real course end date.

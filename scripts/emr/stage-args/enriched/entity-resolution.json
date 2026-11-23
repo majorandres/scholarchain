@@ -1,0 +1,9 @@
+[
+  "@WRAPPER:er-resolve.sh@",
+  "--jar", "@JAR_ER@", "--jar-sha256", "@JAR_ER_SHA256@",
+  "--source-prefix", "s3://@BUCKET_CURATED@/@PREFIX_HADOOP@",
+  "--snapshot", "@SNAPSHOT_DBLP@",
+  "--run-seg", "@RUN_SEG@",
+  "--jobs", "j01-dblp-extract,j02-source-normalize,j04-exact-identifier-join,j05-blocking-key,j06-candidate-join,j07-publication-team",
+  "--out-s3", "s3://@BUCKET_CURATED@/@PREFIX_RESOLVED@/er-resolve/snapshot=@SNAPSHOT_DBLP@/run=@RUN_SEG@"
+]

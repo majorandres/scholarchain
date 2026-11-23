@@ -89,6 +89,41 @@ variable "vector_dimension" {
   default     = 1024
 }
 
+variable "image_tag" {
+  description = "Image tag of the runtime services: the first 12 characters of the commit SHA. scripts/plan.sh sets it from HEAD, so the signed plan names the tag that scripts/deploy.sh pushes. \"bootstrap\" (the default) names no real image."
+  type        = string
+  default     = "bootstrap"
+
+  validation {
+    condition     = can(regex("^(bootstrap|[0-9a-f]{12})$", var.image_tag))
+    error_message = "image_tag must be bootstrap or the first 12 hex characters of a commit SHA."
+  }
+}
+
+variable "synthesis_model_id" {
+  description = "Answer-synthesis and query-planner model ID (SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID). Null keeps the application default in modules/core scholarchain-defaults.conf."
+  type        = string
+  default     = null
+}
+
+variable "embedding_model_id" {
+  description = "Embedding model ID (SCHOLARCHAIN_EMBEDDING_MODEL_ID). Null keeps the application default in modules/core scholarchain-defaults.conf. The dimension always follows vector_dimension."
+  type        = string
+  default     = null
+}
+
+variable "anthropic_secret_name" {
+  description = "Name of the Secrets Manager container that holds the Anthropic API key (a key of the iam module's secret_arns). Its ARN is passed as SCHOLARCHAIN_ANTHROPIC_SECRET_ID. The value reaches the task through ECS secrets."
+  type        = string
+  default     = "scholarchain/anthropic-api-key"
+}
+
+variable "voyage_secret_name" {
+  description = "Name of the Secrets Manager container that holds the Voyage API key (a key of the iam module's secret_arns). Its ARN is passed as SCHOLARCHAIN_VOYAGE_SECRET_ID."
+  type        = string
+  default     = "scholarchain/voyage-api-key"
+}
+
 variable "neptune_capacity_mode" {
   description = "provisioned (db.t4g.medium, the pick) or serverless (minimum capacity). See the cost comparison in the README."
   type        = string
@@ -96,7 +131,7 @@ variable "neptune_capacity_mode" {
 }
 
 variable "services" {
-  description = "Runtime services map. Null uses the runtime_compute module's default (api, worker, loader). Phase 10 sets the real list."
+  description = "Runtime services map. Null uses the runtime_compute module's default (api, worker, worker-service, loader): the worker is the embedding job (a task definition, run once), worker-service is the queue-scaled service of decision H1."
   type        = any
   default     = null
 }
@@ -191,6 +226,17 @@ variable "deployment_trusted_principal_arns" {
   description = "Principals allowed to assume the deployment role. Empty means the account root."
   type        = list(string)
   default     = []
+}
+
+variable "master_instance_type" {
+  description = "Instance type of the single EMR primary node (analytics_enabled only). The default is the Phase 12 value. m5.xlarge (about 0.096 USD per hour more than m5.large) gives the entity-resolution driver a larger heap (decision J1). Set it through scripts/plan.sh --emr-primary-type so the plan record shows it."
+  type        = string
+  default     = "m5.large"
+
+  validation {
+    condition     = contains(["m5.large", "m5.xlarge"], var.master_instance_type)
+    error_message = "master_instance_type must be m5.large or m5.xlarge (an allowlist: a larger type is a cost change that needs approval)."
+  }
 }
 
 variable "interface_endpoints" {

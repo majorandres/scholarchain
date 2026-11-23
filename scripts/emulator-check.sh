@@ -21,7 +21,11 @@
 #   AWS_DISABLE_HOST_PREFIX_INJECTION set to true by this script
 #   AWS_PROFILE must NOT be set to a scholarchain profile.
 #
-# Greppable markers: lines starting with STEP, RESULT.
+# Greppable markers: lines starting with STEP, RESULT (RESULT: PASS|FAIL|REFUSED).
+# Exit codes: 0 PASS; 1 FAIL (a step failed, or an unknown argument); 2 REFUSED (wrong endpoint,
+# profile, account or Region, missing variable, or --apply inside an agent session; nothing changed).
+# Rollback: the emulator keeps state in memory only; stopping it discards everything. No real account
+# is reachable (the account check refuses anything but 000000000000).
 
 set -euo pipefail
 
@@ -52,7 +56,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h | --help)
-      sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -125,4 +129,4 @@ else
   step "6/6 apply" "skipped (pass --apply to apply to the emulator)"
 fi
 
-echo "RESULT: OK emulator check finished"
+echo "RESULT: PASS emulator check finished"

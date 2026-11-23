@@ -62,13 +62,13 @@ variable "secret_names" {
 }
 
 variable "api_secret_names" {
-  description = "Secret names the api task and the task execution role may read."
+  description = "Secret names the api task definition injects. Only the task execution role may read them (ECS injects the value at task start); no task role can."
   type        = set(string)
   default     = ["scholarchain/anthropic-api-key", "scholarchain/voyage-api-key"]
 }
 
 variable "worker_secret_names" {
-  description = "Secret names the worker task may read."
+  description = "Secret names the worker task definition injects. Only the task execution role may read them; no task role can."
   type        = set(string)
   default     = ["scholarchain/voyage-api-key"]
 }
@@ -85,10 +85,40 @@ variable "secret_recovery_window_days" {
   default     = 7
 }
 
-variable "api_writable_tables" {
-  description = "Tables the api task may write (audit and session records)."
+variable "api_readable_tables" {
+  description = "Tables the api task may read (GetItem, BatchGetItem, Query, with their indexes)."
   type        = set(string)
   default     = ["QuerySession", "EvidenceBundle"]
+}
+
+variable "api_put_tables" {
+  description = "Tables the api task may PutItem into: QuerySession (jobs, idempotency, audit summary) and EvidenceBundle (audit records, evidence items)."
+  type        = set(string)
+  default     = ["QuerySession", "EvidenceBundle"]
+}
+
+variable "api_update_tables" {
+  description = "Tables the api task may UpdateItem (conditional on expires_at in the code): QuerySession only. EvidenceBundle is create-only."
+  type        = set(string)
+  default     = ["QuerySession"]
+}
+
+variable "embedding_job_prefixes" {
+  description = "Object-key prefixes of the embedding job (worker task role): rag text objects (PutObject, bucket rag), chunk manifests and CSV files (PutObject and GetObject, bucket graph), its input units (GetObject, bucket graph), and the reports prefix (GetObject and PutObject, bucket reports). The graph prefixes may hold * for the run ID."
+  type = object({
+    rag             = optional(string, "semantic-context/")
+    graph_embedding = optional(string, "graph/run=*/embedding/")
+    graph_export    = optional(string, "graph/run=*/export/")
+    reports         = optional(string, "reports/")
+  })
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for p in values(var.embedding_job_prefixes) : endswith(p, "/") && !startswith(p, "/")
+    ])
+    error_message = "Each embedding job prefix must end with / and must not start with /."
+  }
 }
 
 variable "worker_writable_tables" {
@@ -101,6 +131,11 @@ variable "loader_writable_tables" {
   description = "Tables the loader task may read and write: the batch-load bookkeeping tables. The runtime audit tables (EvidenceBundle, QuerySession) are deliberately absent."
   type        = set(string)
   default     = ["RunLedger", "EntityLinkCache", "ArtifactRegistry"]
+
+  validation {
+    condition     = alltrue([for t in var.loader_writable_tables : !contains(["EvidenceBundle", "QuerySession"], t)])
+    error_message = "loader_writable_tables must not contain EvidenceBundle or QuerySession: only the api writes the runtime audit tables."
+  }
 }
 
 variable "loader_write_prefixes" {
