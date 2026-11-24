@@ -72,8 +72,9 @@ object MethodLimits {
       "clique unless include-oversize-pairs is set (see oversizeWorks).",
     "Edges are unweighted, and coreness is per window and not comparable across windows without " +
       "the inclusion rule.",
-    "Peeling runs one set of Spark jobs per round, so a long chain of low-degree nodes needs many " +
-      "rounds."
+    "The h-index iteration runs one set of Spark jobs per round and its worst case is a number " +
+      "of rounds proportional to the longest chain of low-degree nodes (O(n), for example a " +
+      "path). The number of rounds on real collaboration graphs is not yet measured."
   )
 
   val Paths: List[String] = List(

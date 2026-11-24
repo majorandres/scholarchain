@@ -418,7 +418,7 @@ object RunManifestWriter {
         "limits" -> strings(MethodLimits.Bridges)
       ),
       "kcore" -> obj(
-        "method" -> ujson.Str("iterative degree pruning, checkpointed each round"),
+        "method" -> ujson.Str(KCoreJob.MethodText),
         "checkpointDir" -> ujson.Str(ctx.checkpointDir),
         "limits" -> strings(MethodLimits.KCore)
       ),

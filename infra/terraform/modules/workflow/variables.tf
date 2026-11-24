@@ -48,7 +48,7 @@ variable "stages" {
     { state = "J06CandidateJoin", step = "j06-candidate-join", args_key = "j06CandidateJoinArgs" },
     { state = "J09GraphCandidateExport", step = "j09-graph-candidate-export", args_key = "j09GraphCandidateExportArgs" },
     { state = "EntityResolutionStage", step = "entity-resolution", args_key = "entityResolutionArgs" },
-    { state = "SparkStage", step = "spark", args_key = "sparkArgs" },
+    { state = "SparkStage", step = "spark", args_key = "sparkArgs", timeout_seconds = 9000 },
   ]
 
   validation {

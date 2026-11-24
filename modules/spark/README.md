@@ -21,7 +21,10 @@ session test use the session that `Main` builds; each is marked "(repair-02)".
 
 Spark never reparses raw data. Every input has an explicit schema in `Schemas` derived from the core
 record of the same name, and `RunSpec` checks each schema against the JSON the core record writes. The
-readers use `FAILFAST`, so a malformed line fails the job instead of vanishing.
+readers use `FAILFAST`, so a malformed line fails the job instead of vanishing. The J09
+`_export-manifest.json` decides which datasets exist: a listed dataset with records 0 loads as an empty frame
+with the dataset's schema, one with records > 0 and a missing path is an error naming the path, and a dataset
+the manifest does not list is an error (K21).
 
 The run ID is `sc-run:v1:<sha256>` of: the Spark graph and metric version labels, the J09 run ID and the
 sha256 of its export manifest, the ER run ID and policy version, the adjudication cache sha256, and the
@@ -318,18 +321,21 @@ Limits:
 
 ### Job 8 (k-core)
 
-Coreness by iterative degree pruning (peeling). For k = 1, 2, 3, ... repeat "count each remaining node's
-neighbours among the remaining nodes, remove every node with fewer than k, and give it coreness k - 1"
-until a round removes nothing, then go to k + 1. A node with no coauthor has coreness 0. All windows run
-in the same loop. Each round's remaining-node table and result table are reliably checkpointed
-(`Dataset.checkpoint`) into `cfg.spark.checkpointDir/run=<run>` (`job8.rounds` counts the rounds).
-The directed edge table is restricted to the edges between remaining nodes after each removal round, so
-a degree is one aggregate over that table and a late round costs in proportion to the remaining graph.
-The result table is merged with `coalesce` (no shuffle) to `spark.sql.shuffle.partitions` partitions after
-each round. Both were found on the real run (wave 3): without them a round joined the whole edge set (about
-12 s per round) and the result table's partition count grew by one round's partitions every round (9600
-tasks by round 48). They change cost only; the coreness values are the same as before (the fixture tests
-check them against the hand values).
+Coreness by the distributed h-index iteration (decision K22; it replaced level-by-level peeling: on EMR run 6
+(dblp-only tier-small) peeling ran at about one round per minute and was cancelled by the stage timeout
+after about 9 rounds; the phase-06 local tier-main runs needed 438 peeling rounds). Every node starts with its degree
+(0 without a coauthor). Each round sets every node's value to the h-index of its neighbours' values (the
+largest h such that h neighbours have a value of at least h) until a round changes nothing. Values never
+increase and the fixed point is exactly the coreness, so the values equal the peeling values (the fixture
+tests check them against the hand values, and a test compares both methods on a graph of disjoint cliques).
+All windows run in the same loop. The value table is reliably checkpointed (`Dataset.checkpoint`) once per
+round into `cfg.spark.checkpointDir/run=<run>`. `job8.rounds` is the degree pass plus every h-index sweep,
+including the final sweep that changes nothing. The driver holds only one count per round. Worst case the
+rounds grow with the longest chain of low-degree nodes (O(n), a path needs about n/2); the number of
+rounds on real collaboration graphs is not yet measured. Each round logs one driver line (round number and
+changed-row count). A node's neighbour values are collected into one array on one
+executor, so a single node's degree must fit in executor memory. The previous peeling version is kept as
+`PeelingOracle.corenessByPeeling` in the test tree, as a test oracle only.
 
 Limits:
 - Edges are unweighted.
@@ -337,8 +343,8 @@ Limits:
   coreness of at least n - 1. Coreness says "inside a dense subgraph", and that subgraph can be a single
   paper.
 - Coreness is per window and not comparable across windows without the inclusion rule.
-- Peeling by rounds is one set of Spark jobs per round. A long chain of low-degree nodes needs many
-  rounds. This is the cost of the method.
+- The iteration is one set of Spark jobs per round. A long chain of low-degree nodes needs many
+  rounds (worst case about n/2, for a path). This is the cost of the method.
 
 ### Job 9 (temporal comparison, S6)
 
@@ -562,7 +568,7 @@ default). Adaptive query execution is on (Spark 3.5 default), so small shuffles 
 | label propagation (job 6) | per step: join of the directed edges with the labels (shuffle on `window`, `dst`), `union` with the node's own label, aggregate on (`window`, `nodeId`, `label`), aggregate on (`window`, `nodeId`), checkpoint, one join of old and new labels for the change count. The loop runs twice, once per scope, so the resolved scope doubles the steps (on a smaller graph) | (`window`, `nodeId`) |
 | community tables (job 6) | per scope: two joins of the edges with the membership, aggregates on (`window`, community) | (`window`, `nodeA`/`nodeB`) |
 | bridges (job 7) | one join of the directed edges with the membership, one aggregate on (`window`, `src`, community), one on (`window`, `src`) | (`window`, `nodeId`) |
-| k-core (job 8) | per round: two joins of the directed edges with the remaining nodes, aggregate on (`window`, `src`), left join with the remaining nodes, checkpoints of the remaining nodes and of the result | (`window`, `nodeId`) |
+| k-core (job 8) | once: a degree aggregate. Per round: join of the directed edges with the value table, `collect_list` and h-index per (`window`, `src`), left join with the value table, one checkpoint of the values | (`window`, `nodeId`) |
 | BFS (job 5) | per hop: join of the frontier with the adjacency on `node = src` (the big shuffle), aggregate on (`root`, `node`), anti-join against visited on (`root`, `node`), checkpoint | (`root`, `node`) |
 | pair selection (job 5) | sort with `limit` on the hash (a top-k, no full sort) twice; cross join of the pool of at most `benchmark.poolSize` (64) nodes, at most 4096 rows | none |
 | path rebuild (job 5) | one join of the pair rows with the parent table per hop of the longest path | (`root`, `node`) |

@@ -421,8 +421,8 @@ gate).
 
 One Step Functions state machine (`modules/workflow`) submits one EMR step for each job, in this order
 (the order of `modules/hadoop/scripts/run-tier-main-chain.sh`, then entity resolution, then Spark). Each
-step runs through `command-runner.jar`, has the per-step timeout (`step_timeout_seconds`, 3600 seconds,
-a stage may set `timeout_seconds`) and the same failure path (`ActionOnFailure` `CANCEL_AND_WAIT`, and a
+step runs through `command-runner.jar`, has the per-step timeout (`step_timeout_seconds`, 3600 seconds;
+a stage may set `timeout_seconds`, and the `spark` stage sets 9000 seconds, decisions K22 and K24; a 9000 second spark stage needs `run-bounded-pipeline.sh --timeout-seconds` above its default of 7200, and the human uses 10800) and the same failure path (`ActionOnFailure` `CANCEL_AND_WAIT`, and a
 `Catch` that ends the execution in `PipelineFailed`). The stage list is the `stages` variable; the root
 output `pipeline_stages` hands it to `run-bounded-pipeline.sh`, which refuses when a stage has no
 argument file or a file has no stage. `check.sh` gate 4 checks the same against the variable's default.
@@ -439,13 +439,15 @@ argument file or a file has no stage. `check.sh` gate 4 checks the same against 
 | 8 | `j06-candidate-join` | `hadoop-job.sh`, `CandidateJoinJob` | `--j05-output` |
 | 9 | `j09-graph-candidate-export` | `hadoop-job.sh`, `GraphCandidateExportJob` | `--j01`, `--j02` (enriched only), `--j04`, `--j06`, `--j07`, `--j08` |
 | 10 | `entity-resolution` | `er-resolve.sh` | `--source-prefix`, `--jobs` (the J01, J02, J04, J05, J06, J07 run directories), `--out-s3` |
-| 11 | `spark` | `spark-submit --deploy-mode cluster --class org.scholarchain.spark.Main` | `--j09`, `--er`, `--out`, `--commit-sha`, and the `SCHOLARCHAIN_*` driver environment |
+| 11 | `spark` | `spark-submit --deploy-mode cluster --class org.scholarchain.spark.Main` | `--j09`, `--er`, `--out`, `--commit-sha`, `--shuffle-partitions 64` (profile `dblp-only` only, decision K22), and the `SCHOLARCHAIN_*` driver environment |
 
 Every Hadoop step also passes `--snapshot` (the DBLP snapshot label), `--run-id sc-run:v1:<64 hex>` and
 `--output-base s3://<curated bucket>/<hadoop prefix>`, as the local drivers do, so a job's output is
 `<base>/<job>/snapshot=<snapshot>/run=sc-run-v1-<64 hex>/`. No option is invented: each is in the
 module README or in the local chain script that the argument file mirrors. Not passed, so the
-configured defaults hold: `--reducers`, `--max-team-size`, `--max-block-size`, `--shuffle-partitions`.
+configured defaults hold: `--reducers`, `--max-team-size`, `--max-block-size`, and, in profile `enriched`,
+the Spark `--shuffle-partitions`. Profile `dblp-only` passes `--shuffle-partitions 64` to the `spark` stage
+(decision K22).
 
 **Profiles and the slice.** The snapshot is a parameter, never a path in a file: `--slice` names the
 DBLP tier file (`s3://<raw>/<raw prefix>/dblp/<dblp label>/subsets/<slice>/dblp-<slice>.xml.bz2`, the

@@ -4,91 +4,120 @@ import org.apache.spark.sql.functions._
 import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.storage.StorageLevel
 
-/** Coreness of every node, and the number of peeling rounds the loop ran. */
+/** Coreness of every node, and the number of rounds the loop ran: the degree pass plus every
+  * h-index sweep, including the final sweep that changes nothing.
+  */
 final case class CorenessRun(coreness: DataFrame, rounds: Int, maxK: Int)
 
-/** Job 8: coreness by iterative degree pruning (S4).
+/** Job 8: coreness by the distributed h-index iteration (S4; Montresor et al. 2013, Lu et al.
+  * 2016).
   *
   * The k-core of a graph is its largest subgraph in which every node has at least k neighbours
   * inside the subgraph. The coreness of a node is the largest k for which the node is in the
-  * k-core. Method (peeling): for k = 1, 2, 3, ... repeat "count each remaining node's neighbours
-  * among the remaining nodes, remove every node with fewer than k, and give it coreness k - 1"
-  * until a round removes nothing, then go to the next k. A node removed at level k has coreness k - 1.
-  * A node with no coauthor has coreness 0.
+  * k-core. Method: every node starts with its degree as its value (0 without a coauthor). Each
+  * round replaces every node's value by the h-index of its neighbours' values (the largest h such
+  * that h neighbours have a value of at least h). Values never increase, and the iteration stops
+  * when a round changes nothing; the fixed point is exactly the coreness. The same values as
+  * level-by-level peeling, in far fewer rounds, because every node updates in every round instead
+  * of one level k at a time. (Decision K22: on EMR run 6, dblp-only tier-small, peeling ran at
+  * about one round per minute and was cancelled by the stage timeout after about 9 rounds; the
+  * phase-06 local tier-main runs needed 438 peeling rounds.)
   *
-  * All windows run in the same loop (the window is part of every key). Each round is one join, one
-  * aggregate and one count on the driver, and the remaining-node table and the result table are
-  * reliably checkpointed each round into `cfg.spark.checkpointDir/run=<run>`, so the lineage does
-  * not grow with the rounds. The driver never holds the graph.
+  * `job8.rounds` counts the degree pass (round 1) plus every h-index sweep, including the last
+  * sweep that changes nothing. Each sweep is one join, one aggregate and one count on the driver,
+  * and the value table is reliably checkpointed once per sweep into
+  * `cfg.spark.checkpointDir/run=<run>`, so the lineage does not grow. All windows run in the same
+  * loop (the window is part of every key). The driver holds only the loop counters and one count
+  * per sweep, never the edge list or the node list.
   *
-  * Parameters: none beyond the windows and the checkpoint directory. The number of rounds is the
-  * sum over k of the rounds needed at each level; it is reported (`job8.rounds`).
+  * Parameters: none beyond the windows and the checkpoint directory.
+  *
+  * Round bound, honestly: the iteration is exact but its worst case is O(n) rounds, for example a
+  * path whose degrees must propagate inward from the ends one step per round (peeling needs about
+  * as many there). The rounds follow how far a node's degree is from its coreness, not the number
+  * of distinct k. The round count on real collaboration graphs is not yet measured. One driver line
+  * per round (round number, changed-row count) is printed to stdout; there is no round cap.
   *
   * Limits: (1) edges are unweighted: the joint publication count is ignored, so two researchers
   * with one shared paper count like two with twenty. (2) A paper with n authors gives every pair of
   * them an edge, so one large team makes an n-clique and raises coreness to at least n - 1 for its
   * members. Coreness therefore measures "inside a dense subgraph", and a dense subgraph can be a
   * single big paper. (3) The result is a per-window measure; coreness of two windows is not
-  * comparable without the inclusion rule. (4) Peeling by rounds is O(rounds) Spark jobs; with a
-  * long chain of low-degree nodes the number of rounds can grow, which is the cost of the method.
+  * comparable without the inclusion rule. (4) Each node's neighbour values are collected into one
+  * array on the executor holding it, so one node's degree must fit in executor memory.
   */
 object KCoreJob {
 
   val Stage: String = "kcore"
+
+  /** The method text of the run manifest (`methods.kcore.method`). */
+  val MethodText: String =
+    "distributed h-index iteration (Lu et al. 2016), checkpointed each round; job8.rounds counts " +
+      "the degree pass plus the h-index sweeps, including the final sweep that changes nothing"
 
   /** `nodes` has `window`, `nodeId`; `edges` has `window`, `nodeA`, `nodeB`. Returns `window`,
     * `nodeId`, `coreness` for every node of `nodes`.
     */
   def coreness(nodes: DataFrame, edges: DataFrame): CorenessRun = {
     val start = nodes.select("window", "nodeId").distinct()
-    val resultPartitions = nodes.sparkSession.conf.get("spark.sql.shuffle.partitions").toInt
-    var active = Iterative.cp(start)
-    // The directed edges whose two ends are both in `active`. It shrinks as nodes are removed, so a
-    // late round costs in proportion to the remaining graph, not to the whole graph (a round on the
-    // full edge set took about 12 s on the real run, for about 1000 rounds).
-    def restrictTo(e: DataFrame, a: DataFrame): DataFrame =
-      e.join(a.select(col("window"), col("nodeId").as("src")), Seq("window", "src"))
-        .join(a.select(col("window"), col("nodeId").as("dst")), Seq("window", "dst"))
-    var dir = Iterative.cp(restrictTo(Iterative.directed(edges), active))
-    var done = Iterative.cp(start.limit(0).withColumn("coreness", lit(0)))
-    var remaining = active.count()
-    var k = 1
-    var rounds = 0
-    while (remaining > 0L) {
-      var stable = false
-      while (!stable) {
-        rounds += 1
-        val degrees = dir
-          .groupBy(col("window"), col("src").as("nodeId"))
-          .agg(count(lit(1)).as("degree"))
-        val withDegree = active
-          .join(degrees, Seq("window", "nodeId"), "left")
-          .select(col("window"), col("nodeId"), coalesce(col("degree"), lit(0L)).as("degree"))
-          .persist(StorageLevel.MEMORY_AND_DISK)
-        val removed = withDegree.filter(col("degree") < k.toLong)
-        val removedCount = removed.count()
-        if (removedCount == 0L) stable = true
-        else {
-          // coalesce (a narrow merge, no shuffle) keeps `done` at a bounded number of partitions.
-          // Without it each round's checkpoint adds its partitions to the union, so round n reads
-          // n times as many tasks (9600 tasks at round 48 on the real run).
-          done = Iterative.cp(
-            done
-              .unionByName(
-                removed.select(col("window"), col("nodeId"), lit(k - 1).as("coreness"))
-              )
-              .coalesce(resultPartitions)
-          )
-          active =
-            Iterative.cp(withDegree.filter(col("degree") >= k.toLong).select("window", "nodeId"))
-          dir = Iterative.cp(restrictTo(dir, active))
-          remaining -= removedCount
-        }
-        withDegree.unpersist()
-      }
-      if (remaining > 0L) k += 1
+    val active = Iterative.cp(start)
+    // The directed edges whose two ends are both in `active`, fixed for the whole run.
+    val dir = Iterative.cp(
+      Iterative
+        .directed(edges)
+        .join(active.select(col("window"), col("nodeId").as("src")), Seq("window", "src"))
+        .join(active.select(col("window"), col("nodeId").as("dst")), Seq("window", "dst"))
+    )
+    // Sweep 0: the value of a node is its degree (0 without a coauthor).
+    val degrees = dir
+      .groupBy(col("window"), col("src").as("nodeId"))
+      .agg(count(lit(1)).as("degree"))
+    var values = Iterative.cp(
+      active
+        .join(degrees, Seq("window", "nodeId"), "left")
+        .select(
+          col("window"),
+          col("nodeId"),
+          coalesce(col("degree"), lit(0L)).cast("int").as("coreness")
+        )
+    )
+    var rounds = 1
+    var changed = 1L
+    while (changed > 0L) {
+      rounds += 1
+      // h-index of the neighbours' values: with the values sorted descending, the largest h such
+      // that h of them are >= h is max_i min(a_i, i + 1).
+      val h = dir
+        .join(
+          values.select(col("window"), col("nodeId").as("dst"), col("coreness").as("nv")),
+          Seq("window", "dst")
+        )
+        .groupBy(col("window"), col("src").as("nodeId"))
+        .agg(sort_array(collect_list(col("nv")), asc = false).as("nvs"))
+        .select(
+          col("window"),
+          col("nodeId"),
+          expr("array_max(transform(nvs, (x, i) -> least(x, i + 1)))").as("h")
+        )
+      val next = values
+        .join(h, Seq("window", "nodeId"), "left")
+        .select(
+          col("window"),
+          col("nodeId"),
+          col("coreness").as("old"),
+          least(col("coreness"), coalesce(col("h"), lit(0))).as("coreness")
+        )
+        .persist(StorageLevel.MEMORY_AND_DISK)
+      changed = next.filter(col("old") =!= col("coreness")).count()
+      println("kcore round " + rounds + ": " + changed + " rows changed")
+      values = Iterative.cp(next.select("window", "nodeId", "coreness"))
+      next.unpersist()
     }
-    CorenessRun(done, rounds, k - 1)
+    val maxK = values.agg(max("coreness")).head().get(0) match {
+      case null      => 0
+      case n: Number => n.intValue()
+    }
+    CorenessRun(values, rounds, maxK)
   }
 
   def build(
