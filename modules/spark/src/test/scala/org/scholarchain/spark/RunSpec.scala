@@ -81,6 +81,42 @@ class RunSpec extends munit.FunSuite {
     assert(id.j09ExportManifestSha256.startsWith("sha256:"))
   }
 
+  private def identityWithCache(cacheJson: String): InputIdentity = {
+    val root = Fixture.tempDir("sc-ident-nc-")
+    val (j09, er) = Fixture.writeInputs(root)
+    val summary =
+      """{"policyVersion":"er-policy-v2","runId":"""" + Fixture.ErRunId + """"""" + cacheJson + "}"
+    Files.write(
+      java.nio.file.Paths.get(er).resolve("summary.json"),
+      summary.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    )
+    Inputs.identity(spark, j09, er)
+  }
+
+  test("K18: adjudicationCache used=false records no cache and gives a distinct run ID") {
+    val none = identityWithCache(""","adjudicationCache":{"used":false}""")
+    assertEquals(none.adjudicationCacheSha256, "")
+    assertEquals(none.adjudicationCachePath, "")
+    assertEquals(none.erRunId, Fixture.ErRunId)
+    val noneId = RunContext.deriveRunId(none, cfg, params)
+    assertEquals(noneId, RunContext.deriveRunId(none, cfg, params))
+    assert(Ids.isRunId(noneId), noneId)
+    assertNotEquals(noneId, RunContext.deriveRunId(identity, cfg, params))
+  }
+
+  test("K18: adjudicationCache used=true without sha256, or without used, is a clear error") {
+    List(
+      ""","adjudicationCache":{"used":true,"path":"cache.jsonl"}""",
+      ""","adjudicationCache":{"used":true,"sha256":"abc"}""",
+      ""","adjudicationCache":{"path":"cache.jsonl"}""",
+      ""","adjudicationCache":{}""",
+      ""
+    ).foreach { c =>
+      val e = intercept[IllegalArgumentException](identityWithCache(c))
+      assert(e.getMessage.contains("summary.json"), e.getMessage)
+    }
+  }
+
   // ---- schemas --------------------------------------------------------------------------------
 
   private def keys[A: ReadWriter](a: A): List[String] = ujson.read(write(a)).obj.keys.toList

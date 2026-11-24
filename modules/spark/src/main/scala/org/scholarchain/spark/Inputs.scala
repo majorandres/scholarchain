@@ -224,7 +224,30 @@ object Inputs {
     val export = ujson.read(exportText)
     val summaryText = readSmallText(spark, dir(erDir, "summary.json"))
     val summary = ujson.read(summaryText)
-    val cache = summary("adjudicationCache")
+    val summaryUri = dir(erDir, "summary.json")
+    // ER writes {"used": false} with no path and no sha256 when it ran without --adjudications.
+    // "No cache" is recorded as the empty string in both fields: the run ID hashes it as an empty
+    // part (distinct from any 64-hex sha256), and Neptune reads an empty CSV cell as no property.
+    // used=true needs both fields; anything else is an error naming the file.
+    val cacheObj = summary.obj.get("adjudicationCache").collect { case o: ujson.Obj => o }
+    val (cacheSha256, cachePath) = cacheObj.flatMap(_.value.get("used")) match {
+      case Some(ujson.False) => ("", "")
+      case Some(ujson.True)  =>
+        def field(name: String): String =
+          cacheObj
+            .flatMap(_.value.get(name))
+            .collect { case ujson.Str(s) if s.nonEmpty => s }
+            .getOrElse(
+              throw new IllegalArgumentException(
+                "adjudicationCache.used is true but " + name + " is missing in " + summaryUri
+              )
+            )
+        (field("sha256"), field("path"))
+      case _ =>
+        throw new IllegalArgumentException(
+          "adjudicationCache.used is missing or not a boolean in " + summaryUri
+        )
+    }
     val snapshot = export.obj
       .get("snapshot")
       .collect { case ujson.Str(s) if s.nonEmpty => s }
@@ -240,8 +263,8 @@ object Inputs {
       erDir = erDir,
       erRunId = summary("runId").str,
       erPolicyVersion = summary("policyVersion").str,
-      adjudicationCacheSha256 = cache("sha256").str,
-      adjudicationCachePath = cache("path").str,
+      adjudicationCacheSha256 = cacheSha256,
+      adjudicationCachePath = cachePath,
       datasetSnapshot = snapshot
     )
   }
