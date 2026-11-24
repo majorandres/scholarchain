@@ -15,7 +15,9 @@
 #      each job, so nothing is ambiguous),
 #   2. runs `java -cp <er jar> org.scholarchain.entityresolution.cli.Main resolve --chain-root <chain>
 #      --out <local dir>` (no --run-id and no --adjudications: the run ID is derived from the policy and
-#      the chain run names, and no model is called),
+#      the chain run names, and no model is called). The java is /usr/lib/jvm/jre-17/bin/java, else
+#      $JAVA_HOME/bin/java, else java on PATH, because the bare java of the EMR 7.14.0 primary node is
+#      Java 8. The preflight stops when its major version is below 17 (decision K17),
 #   3. copies the output back to --out-s3, which must hold no object yet (nothing is overwritten), and
 #      checks that the object count and the byte total there equal the local ones.
 # No entity-resolution code is changed (decision A8). The ER jar is the assembly of
@@ -39,8 +41,10 @@
 # Output: STEP markers and RESULT: PASS or RESULT: FAIL on the last line. No bucket name or account
 # number is printed.
 # Exit codes: 0 PASS; 1 a step failed (copy, resolve exit code 1, the time limit, the upload check);
-#             2 REFUSED (bad arguments, a missing tool, a non-empty destination, too little disk or
-#             memory, or resolve's own refusal, exit code 2).
+#             2 REFUSED or refused-class (bad arguments, a missing tool, a non-empty destination, too
+#             little disk or memory, or resolve's own refusal, exit code 2). The java version gate (java
+#             below 17 or an unreadable version) and resolve's refusal print RESULT: FAIL, not REFUSED,
+#             and still exit 2.
 # Rollback: the work directory is removed on exit. S3 holds a new prefix only; delete it by hand to rerun.
 #
 # Credentials and the agent refusal (decisions U1, review finding 9): this wrapper runs on the EMR node,
@@ -142,9 +146,42 @@ IFS=',' read -r -a jobs <<< "${jobs_csv}"
 for job in "${jobs[@]}"; do
   [[ "${job}" =~ ^j0[1-9]-[a-z0-9-]+$ ]] || refuse "a --jobs entry is not a Hadoop job directory name"
 done
-for tool in aws java timeout sha256sum mktemp df find awk; do
+for tool in aws timeout sha256sum mktemp df find awk; do
   command -v "${tool}" > /dev/null 2>&1 || refuse "required tool not found: ${tool}"
 done
+# Choose the java binary (decision K17). The bare `java` on the EMR 7.14.0 primary node is Java 8, but the
+# entity-resolution jar is class file version 61 (Java 17). Prefer the node's Java 17 runtime, then JAVA_HOME.
+if [[ -x /usr/lib/jvm/jre-17/bin/java ]]; then
+  java_bin="/usr/lib/jvm/jre-17/bin/java"
+elif [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+  java_bin="${JAVA_HOME}/bin/java"
+else
+  java_bin="java"
+  command -v java > /dev/null 2>&1 || refuse "required tool not found: java"
+fi
+# Version gate: java -version writes to stderr. The line with `version "` is like `openjdk version "1.8.0_402"`
+# or `openjdk version "17.0.9" 2023-10-17`; a `Picked up _JAVA_OPTIONS ...` line may come before it. Major 8
+# is printed as 1.8, so for "1.x" the major is x.
+java_out="$("${java_bin}" -version 2>&1 || true)"
+java_line=""
+java_major=""
+while IFS= read -r line || [[ -n "${line}" ]]; do
+  if [[ "${line}" =~ version\ \"([0-9]+)(\.([0-9]+))? ]]; then
+    java_line="${line}"
+    java_major="${BASH_REMATCH[1]}"
+    if [[ "${java_major}" == "1" ]]; then
+      java_major="${BASH_REMATCH[3]:-}"
+    fi
+    break
+  fi
+done <<< "${java_out}"
+if [[ -z "${java_line}" ]]; then
+  java_line="${java_out%%$'\n'*}"
+fi
+if [[ ! "${java_major}" =~ ^[0-9]+$ || "${java_major}" -lt 17 ]]; then
+  fail "java at ${java_bin} is not Java 17 or newer (version line: ${java_line:-none}); the jar needs class file version 61" 2
+fi
+printf 'java %s (major %s)\n' "${java_bin}" "${java_major}"
 mem_total_mb="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)"
 [[ -n "${mem_total_mb}" && "${mem_total_mb}" -gt 0 ]] || refuse "could not read the node's memory"
 if [[ -z "${heap_mb}" ]]; then
@@ -252,7 +289,7 @@ rc=0
 check_time
 (
   cd "${work_dir}"
-  timeout "${left_s}" java "-Xmx${heap_mb}m" -XX:+ExitOnOutOfMemoryError -cp "${jar_file}" \
+  timeout "${left_s}" "${java_bin}" "-Xmx${heap_mb}m" -XX:+ExitOnOutOfMemoryError -cp "${jar_file}" \
     org.scholarchain.entityresolution.cli.Main resolve --chain-root "${chain_dir}" --out "${out_dir}"
 ) || rc=$?
 case "${rc}" in

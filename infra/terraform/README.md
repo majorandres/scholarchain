@@ -468,8 +468,10 @@ checks its sha256 against the file at the commit, and runs it. `hadoop-job.sh` c
 run directory of each listed job from S3 into a chain directory in `/mnt` (or the temporary directory) in
 the layout `--chain-root` expects, checks the object count and byte total of every copy, runs
 `java -cp <er jar> org.scholarchain.entityresolution.cli.Main resolve --chain-root <dir> --out <dir>` (no
-`--run-id`, no `--adjudications`, no model call), refuses a destination prefix that already holds
-objects, copies the output back to `s3://<curated>/<resolved prefix>/er-resolve/snapshot=<s>/run=<seg>/`
+`--run-id`, no `--adjudications`, no model call; java is `/usr/lib/jvm/jre-17/bin/java`, else
+`$JAVA_HOME/bin/java`, else `java` on PATH, because the bare `java` on the EMR 7.14.0 primary node is
+Java 8, and the wrapper stops before any download when the major version is below 17, decision K17),
+refuses a destination prefix that already holds objects, copies the output back to `s3://<curated>/<resolved prefix>/er-resolve/snapshot=<s>/run=<seg>/`
 and checks the count and bytes there. Spark's `--er` is that prefix. The ER assembly jar
 (`entityResolution/assembly`, built by `sbt packageJobs`, about 78 MiB) is uploaded beside the other two.
 
