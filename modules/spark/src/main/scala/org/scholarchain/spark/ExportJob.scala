@@ -821,17 +821,24 @@ object ExportJob {
 }
 
 /** Command line entry point of the exports job: `spark-submit --class
-  * org.scholarchain.spark.ExportsMain <jar> --run URI [--er URI] [--rows-per-file N] [--master M]
-  * [--shuffle-partitions N] [--event-log-dir D]`. `--run` is the Phase 6 run root
-  * (`.../run=sc-run-v1-...`). `--er` overrides the ER output recorded in the run manifest. The
-  * configured values come from `ConfigLoader` (versioned files plus `SCHOLARCHAIN_*` variables).
+  * org.scholarchain.spark.ExportsMain <jar> (--run URI | --out URI --j09 URI --er URI)
+  * [--rows-per-file N] [--master M] [--shuffle-partitions N] [--event-log-dir D]`. `--run` is the
+  * Phase 6 run root (`.../run=sc-run-v1-...`); with it `--er` is optional and overrides the ER
+  * output recorded in the run manifest. Without `--run`, `RunDiscovery` (K27) picks the single run
+  * under `--out` whose manifest records this `--j09` and `--er`; `--run` with `--out` or `--j09` is
+  * refused. The configured values come from `ConfigLoader` (versioned files plus `SCHOLARCHAIN_*`
+  * variables).
   */
 object ExportsMain {
 
+  /** The argument-to-target step of the stage: the run root to export and the ER override. */
+  def target(
+      a: Map[String, String],
+      conf: org.apache.hadoop.conf.Configuration
+  ): RunDiscovery.Resolved = RunDiscovery.resolve(a, conf)
+
   def main(args: Array[String]): Unit = {
     val a = Main.parse(args.toList)
-    def required(k: String): String =
-      a.getOrElse(k, throw new IllegalArgumentException("missing --" + k))
     val full = ConfigLoader.loadFromProcessEnvironment()
     val params = ExportParams.fromConfig(
       full.spark,
@@ -846,7 +853,9 @@ object ExportsMain {
     )
     try {
       val t0 = System.nanoTime()
-      val r = ExportJob.run(spark, required("run"), params, a.get("er"))
+      val t = target(a, spark.sparkContext.hadoopConfiguration)
+      if (t.discovered) println("exports: discovered run root " + t.root)
+      val r = ExportJob.run(spark, t.root, params, t.er)
       println(
         "exports of run " + r
           .manifest("runId")

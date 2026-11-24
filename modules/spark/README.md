@@ -450,12 +450,31 @@ it from the pipeline is a separate decision (it is about 1 GB on r4).
 
 ### Job 12 (exports-only job, Phase 7 L6 and L9)
 
-`org.scholarchain.spark.ExportsMain --run <run root> [--er <ER output>] [--rows-per-file N] [--master M]
-[--shuffle-partitions N] [--event-log-dir D]` reads an existing Phase 6 run's Parquet and writes, under
+`org.scholarchain.spark.ExportsMain (--run <run root> | --out <graph prefix> --j09 <J09 dir> --er <ER output>)
+[--rows-per-file N] [--master M] [--shuffle-partitions N] [--event-log-dir D]` reads an existing Phase 6 run's Parquet and writes, under
 `<run root>/export/`, without recomputing a graph or a metric. The run ID is the Phase 6 run ID, read from
 `run-manifest.json` and never recomputed, so the accepted run keeps its identity. The export parameters
 change no metric, so `SparkVersions.Metric` stays `spark-metrics-v1` and they are not in the run ID
 (F1: a change to a metric definition bumps the version, with a test that the run ID changes).
+
+Run discovery (decision K27, `RunDiscovery`). An EMR stage-argument file is filled before the pipeline runs, so
+it cannot know the graph run ID that Main derives. Without `--run`, give the same `--out`, `--j09` and `--er`
+as the `spark` stage. The driver lists `<out>/run=*`, reads only each small `run-manifest.json` (never graph
+data) and picks the one run whose `inputs.j09Dir` equals `--j09` and `inputs.erDir` equals `--er`. Main records
+both verbatim, so both sides are compared after removing surrounding blanks and trailing `/`; nothing else is
+rewritten. The driver prints one line, `exports: discovered run root <uri>`. `--er` keeps its meaning as the ER
+override (`erOverride.getOrElse(info.erDir)`) only with `--run`. Under discovery `--er` selects the run and no
+override is passed (`er = None`), so the export reads the matched manifest's `erDir`, exactly as Main recorded it,
+even when `--er` matched only after normalisation.
+
+- Zero matches: refused, naming `--out`, `--j09`, `--er` and how many run manifests were examined.
+- Several matches (a re-run with other settings under the same inputs): refused, naming every matching run
+  root; pass `--run` to choose one.
+- A `run=*` directory with a missing, unreadable or non-manifest `run-manifest.json` is skipped, not fatal (a
+  failed or half-written run must not block a good one), and is counted and named in every refusal message.
+- Missing arguments: without `--run`, `--out`, `--j09` and `--er` are all required and the missing ones are named.
+- `--run` is the explicit override: no discovery, behaviour as before. `--run` together with `--out` or `--j09`
+  is refused as ambiguous (`--er` with `--run` is allowed, as before).
 
 ```text
 export/neptune/vertices/<Label>-<nnnnn>.csv     Researcher Work Venue Institution Topic AuthorMention DatasetSnapshot
@@ -734,3 +753,7 @@ spark-submit --deploy-mode cluster --class org.scholarchain.spark.Main \
 
 with `SCHOLARCHAIN_SPARK_CHECKPOINT_DIR` set to an HDFS or S3 URI and the `SCHOLARCHAIN_*` variables
 from the cluster configuration. The step is submitted by the human with the approved script.
+
+The `exports` stage runs right after, as `--class org.scholarchain.spark.ExportsMain` with
+`--out <same out> --j09 <same j09> --er <same er> --shuffle-partitions <n>` and no `--run` (decision K27); see
+"Job 12" for the matching rule and the refusals.

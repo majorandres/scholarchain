@@ -14,8 +14,10 @@
 #   j01-dblp-extract, j02-source-normalize, j03-exact-identifier-index, j04-exact-identifier-join,
 #   j07-publication-team, j08-coauthor-pair-expansion, j05-blocking-key, j06-candidate-join,
 #   j09-graph-candidate-export (the Hadoop jobs of modules/hadoop/README.md), entity-resolution
-#   (modules/entity-resolution/README.md, on local paths through scripts/emr/er-resolve.sh), then spark
-#   (modules/spark/README.md, "EMR"). The loader (Neptune, DynamoDB, S3) is NOT a step: see NEXT-STEP.
+#   (modules/entity-resolution/README.md, on local paths through scripts/emr/er-resolve.sh), spark
+#   (modules/spark/README.md, "EMR"), then exports (ExportsMain, decision K27: it finds the Spark run by
+#   its --out, --j09 and --er and writes load-manifest.json at the run root and the files under
+#   export/). The loader (Neptune, DynamoDB, S3) is NOT a step: see NEXT-STEP.
 #
 # The stage arguments are JSON files, one for each step, named <step>.json, in the profile directory
 # scripts/emr/stage-args/<profile>/ (--profile) or in --stage-args-dir. Each file is an array of strings
@@ -458,15 +460,16 @@ if [[ "${final}" == "SUCCEEDED" ]]; then
   graph_prefixes="$(sc_aws_read s3api list-objects-v2 --bucket "${graph_bucket}" --prefix "${prefix_graph}/" --delimiter "/" --query 'CommonPrefixes[].Prefix' --output json 2> /dev/null | jq -c '. // []')" || graph_prefixes="[]"
 fi
 # This execution's Spark graph run (review finding 11): a graph run prefix counts only when its
-# run-manifest.json (or export/load-manifest.json) was written at or after this execution started, less
-# a 120 s allowance for clock difference. Runs from earlier executions are in graphPrefixes only.
+# run-manifest.json (or the run-root load-manifest.json) was written at or after this execution started,
+# less a 120 s allowance for clock difference. Runs from earlier executions are in graphPrefixes only.
 run_ids_list=()
+exports_missing_list=()
 if [[ "${final}" == "SUCCEEDED" ]]; then
   cutoff_epoch=$(($(date -u -d "${started}" +%s) - 120))
   graph_bucket="$(jq -r '.graph' <<< "${buckets_json}")"
   while IFS= read -r pfx; do
     [[ "${pfx}" == "${prefix_graph}/run="* ]] || continue
-    for leaf in "run-manifest.json" "export/load-manifest.json"; do
+    for leaf in "run-manifest.json" "load-manifest.json"; do
       lm="$(timeout 60 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3api head-object --bucket "${graph_bucket}" --key "${pfx}${leaf}" \
         --query LastModified --output text 2> /dev/null || true)"
       [[ -n "${lm}" && "${lm}" != "None" ]] || continue
@@ -474,6 +477,13 @@ if [[ "${final}" == "SUCCEEDED" ]]; then
       if [[ -n "${lm_epoch}" && "${lm_epoch}" -ge "${cutoff_epoch}" ]]; then
         rid="${pfx#"${prefix_graph}"/run=}"
         run_ids_list+=("${rid%/}")
+        # The exports stage writes load-manifest.phase6.json after it finishes; a run without it was not exported.
+        p6="$(timeout 60 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3api head-object --bucket "${graph_bucket}" --key "${pfx}load-manifest.phase6.json" \
+          --query LastModified --output text 2> /dev/null || true)"
+        if [[ -z "${p6}" || "${p6}" == "None" ]]; then
+          echo "WARNING: graph run ${rid%/} has no load-manifest.phase6.json: the exports stage did not finish for it"
+          exports_missing_list+=("${rid%/}")
+        fi
       fi
       break
     done
@@ -482,6 +492,7 @@ if [[ "${final}" == "SUCCEEDED" ]]; then
   [[ "${#run_ids_list[@]}" -eq 1 ]] || echo "WARNING: expected exactly one graph run from this execution: do not guess the run, read the Spark step output"
 fi
 run_ids="$({ if [[ "${#run_ids_list[@]}" -gt 0 ]]; then printf '%s\n' "${run_ids_list[@]}"; fi; } | jq -Rn -c '[inputs | select(length > 0)]')"
+exports_missing="$({ if [[ "${#exports_missing_list[@]}" -gt 0 ]]; then printf '%s\n' "${exports_missing_list[@]}"; fi; } | jq -Rn -c '[inputs | select(length > 0)]')"
 sc_make_private_dir "${out_dir}"
 record="${out_dir}/pipeline-record.json"
 jq -n --arg commit "${commit}" --arg tag "${tag}" --arg run_label "${run_label}" --arg name "${exec_name}" \
@@ -490,7 +501,7 @@ jq -n --arg commit "${commit}" --arg tag "${tag}" --arg run_label "${run_label}"
   --arg ch "${config_hash}" --argjson out "${outputs_json}" --argjson runs "${run_ids}" --argjson gp "${graph_prefixes}" \
   --argjson ah "${args_hashes}" --arg region "${region}" --arg slice "${slice}" \
   --arg profile "${profile:-custom}" --arg runhex "${run_hex}" --arg bootsha "${boot_sha}" \
-  --argjson stages "${stages_json}" \
+  --argjson stages "${stages_json}" --argjson xmiss "${exports_missing}" \
   --arg jh "${jar_sha[hadoop]}" --arg je "${jar_sha[er]}" --arg js "${jar_sha[spark]}" \
   --arg wh "${wrapper_sha[hadoop-job.sh]}" --arg we "${wrapper_sha[er-resolve.sh]}" \
   '{schema: "pipeline-record@2", commit: $commit, imageTag: $tag, runLabel: $run_label, region: $region,
@@ -502,8 +513,8 @@ jq -n --arg commit "${commit}" --arg tag "${tag}" --arg run_label "${run_label}"
     configurationHash: $ch, stageArgumentFileSha256: $ah,
     artifactSha256: {jarHadoop: $jh, jarEntityResolution: $je, jarSpark: $js,
                      wrapperHadoopJob: $wh, wrapperErResolve: $we, bootstrapFetchAndRun: $bootsha},
-    outputPrefixes: $out, graphPrefixes: $gp, runIdsFound: $runs,
-    nextStep: "human: run the loader ECS task (storage LoadMain) with the runtime toggle on"}' > "${record}"
+    outputPrefixes: $out, graphPrefixes: $gp, runIdsFound: $runs, runIdsWithoutPhase6Manifest: $xmiss,
+    nextStep: "human: check export/export-report.json (notExported, export.mentions.*) of the run, then run the loader ECS task (storage LoadMain, manifest at the run root: load-manifest.json) with the runtime toggle on"}' > "${record}"
 chmod 644 "${record}"
 if ! sc_assert_no_account_id "${record}"; then
   rm -f "${record}"
@@ -515,12 +526,15 @@ if [[ "${final}" == "SUCCEEDED" ]]; then
   cat << 'EOF'
 NEXT-STEP (human): load the run into the stores. The exact commands are in infra/terraform/README.md,
 "Phase 14 AP7 command sequence" (steps after the pipeline).
+  0. Check the export report of the run: s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/export/export-report.json
+     (read notExported and export.mentions.*). A WARNING above about load-manifest.phase6.json means the
+     exports stage did not finish for that run: do not load it.
   1. Apply a signed runtime-on plan (scripts/plan.sh --runtime on, then scripts/deploy.sh), which creates
      Neptune and the ECS cluster. The loader task definition is already registered by that apply.
   2. Run the loader as a one-off Fargate task of the "loader" task definition with the command override
-       ["plan","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/export/load-manifest.json"]
+       ["plan","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/load-manifest.json"]
      first, then
-       ["load","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/export/load-manifest.json","--stores","s3,dynamodb,neptune"]
+       ["load","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/load-manifest.json","--stores","s3,dynamodb,neptune"]
      (modules/storage/README.md, "Loader command"). RUN_ID is the single entry of runIdsFound in
      pipeline-record.json: the Spark graph run this execution wrote (not the pipelineRunId, which names
      the Hadoop and entity-resolution outputs; graphPrefixes lists every graph run in the bucket).

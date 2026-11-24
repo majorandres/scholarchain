@@ -1,5 +1,5 @@
 # Workflow: one Step Functions state machine for the batch pipeline (one EMR step for each Hadoop
-# job J01 to J09, then entity resolution, then Spark, run in order, each with a timeout and a
+# job J01 to J09, then entity resolution, then Spark, then exports, run in order, each with a timeout and a
 # failure path). A state machine costs nothing while idle. Execution logs record errors only and
 # never the execution data.
 

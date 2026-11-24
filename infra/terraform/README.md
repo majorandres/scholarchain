@@ -398,7 +398,7 @@ Terraform, never changes the count and never deletes anything. Terraform then sh
 as drift: plan again at the earlier commit and apply that signed plan.
 
 **The pipeline and the load (decision A.10, H2).** `run-bounded-pipeline.sh` starts the Step Functions
-pipeline (eleven EMR steps, one for each job; see "The EMR pipeline") with the stage arguments of a
+pipeline (twelve EMR steps, one for each job; see "The EMR pipeline") with the stage arguments of a
 committed profile under `scripts/emr/stage-args/` and a `--slice`, polls with a bound, and records the
 commit, the dataset snapshot, the slice, the configuration hash, the output prefixes and the final
 state. It does **not** start the loader. The load is the `loader` ECS task (`LoadMain`), which needs
@@ -420,12 +420,24 @@ gate).
 ## The EMR pipeline (decision H2)
 
 One Step Functions state machine (`modules/workflow`) submits one EMR step for each job, in this order
-(the order of `modules/hadoop/scripts/run-tier-main-chain.sh`, then entity resolution, then Spark). Each
+(the order of `modules/hadoop/scripts/run-tier-main-chain.sh`, then entity resolution, then Spark, then
+exports, decision K27). Each
 step runs through `command-runner.jar`, has the per-step timeout (`step_timeout_seconds`, 3600 seconds;
-a stage may set `timeout_seconds`, and the `spark` stage sets 9000 seconds, decisions K22 and K24; a 9000 second spark stage needs `run-bounded-pipeline.sh --timeout-seconds` above its default of 7200, and the human uses 10800) and the same failure path (`ActionOnFailure` `CANCEL_AND_WAIT`, and a
+a stage may set `timeout_seconds`, and the `spark` stage sets 9000 seconds, decisions K22 and K24, and the `exports` stage sets 1800 seconds, decision K27; the per-stage limits are 3600 for each of the ten Hadoop and entity-resolution stages, 9000 for `spark` and 1800 for `exports`, which sum to 46800 seconds; run 7 measured about 15 minutes for Hadoop and entity resolution and 20 m 10 s for `spark`, and run 8 is expected to take about 45 minutes, with `exports` not yet measured; run 8 uses `--timeout-seconds 12600`, above the default of 7200 of `run-bounded-pipeline.sh`, which covers the expected run with a wide margin and covers the `spark` and `exports` limits plus run 7's measured Hadoop and entity-resolution time, but not the sum of all stage limits; with `--stop-on-timeout`, an execution still running at 12600 seconds is stopped, `exports` may then not run, and recovery is a new `--run-label`) and the same failure path (`ActionOnFailure` `CANCEL_AND_WAIT`, and a
 `Catch` that ends the execution in `PipelineFailed`). The stage list is the `stages` variable; the root
 output `pipeline_stages` hands it to `run-bounded-pipeline.sh`, which refuses when a stage has no
 argument file or a file has no stage. `check.sh` gate 4 checks the same against the variable's default.
+
+The `exports` stage (`ExportsMain`, decision K27) runs after `spark`. It takes the same `--out`, `--j09`
+and `--er` values as the `spark` stage and finds the one Spark graph run whose `run-manifest.json` records
+those inputs (it refuses on none or several). It writes the schema-2 `load-manifest.json` at the graph
+run root (`graph/run=<RUN_ID>/load-manifest.json`, not under `export/`), the backup
+`load-manifest.phase6.json` beside it, and the files under `export/`. It needs no IAM change: the EMR
+instance role already writes `graph/*`. ExportJob refuses to run when `load-manifest.phase6.json` exists,
+and a failed exports stage leaves a partial `export/` on that graph run. There is no retry on the same
+graph run: recovery is a new `--run-label`, which gives new Hadoop, entity-resolution and graph outputs
+(the partial `export/` stays as an orphan). After a successful run, check
+`graph/run=<RUN_ID>/export/export-report.json` before loading: read `notExported` and `export.mentions.*`.
 
 | # | Step name | Runs | Main arguments (full text: `scripts/emr/stage-args/<profile>/<step>.json`) |
 |---|---|---|---|
@@ -440,14 +452,15 @@ argument file or a file has no stage. `check.sh` gate 4 checks the same against 
 | 9 | `j09-graph-candidate-export` | `hadoop-job.sh`, `GraphCandidateExportJob` | `--j01`, `--j02` (enriched only), `--j04`, `--j06`, `--j07`, `--j08` |
 | 10 | `entity-resolution` | `er-resolve.sh` | `--source-prefix`, `--jobs` (the J01, J02, J04, J05, J06, J07 run directories), `--out-s3` |
 | 11 | `spark` | `spark-submit --deploy-mode cluster --class org.scholarchain.spark.Main` | `--j09`, `--er`, `--out`, `--commit-sha`, `--shuffle-partitions 64` (profile `dblp-only` only, decision K22), and the `SCHOLARCHAIN_*` driver environment |
+| 12 | `exports` | `spark-submit --deploy-mode cluster --class org.scholarchain.spark.ExportsMain` (decision K27) | `--out`, `--j09`, `--er` (the same strings as `spark`; it finds its run by matching the run manifest's inputs), `--shuffle-partitions 64` (profile `dblp-only` only), timeout 1800 s |
 
 Every Hadoop step also passes `--snapshot` (the DBLP snapshot label), `--run-id sc-run:v1:<64 hex>` and
 `--output-base s3://<curated bucket>/<hadoop prefix>`, as the local drivers do, so a job's output is
 `<base>/<job>/snapshot=<snapshot>/run=sc-run-v1-<64 hex>/`. No option is invented: each is in the
 module README or in the local chain script that the argument file mirrors. Not passed, so the
 configured defaults hold: `--reducers`, `--max-team-size`, `--max-block-size`, and, in profile `enriched`,
-the Spark `--shuffle-partitions`. Profile `dblp-only` passes `--shuffle-partitions 64` to the `spark` stage
-(decision K22).
+the Spark `--shuffle-partitions`. Profile `dblp-only` passes `--shuffle-partitions 64` to the `spark` and `exports` stages
+(decisions K22 and K27).
 
 **Profiles and the slice.** The snapshot is a parameter, never a path in a file: `--slice` names the
 DBLP tier file (`s3://<raw>/<raw prefix>/dblp/<dblp label>/subsets/<slice>/dblp-<slice>.xml.bz2`, the
@@ -574,10 +587,15 @@ AWS_PROFILE=scholarchain aws s3 cp \
 # 4. upload the three jars and the two wrappers to the artifacts bucket
 AWS_PROFILE=scholarchain bash scripts/run-bounded-pipeline.sh --upload-only
 
-# 5. start the pipeline on the slice (eleven EMR steps; waits at most 2 hours; stop it with --stop-on-timeout)
-AWS_PROFILE=scholarchain bash scripts/run-bounded-pipeline.sh --profile dblp-only --slice "${SLICE}" --run-label "${RUN_LABEL}"
+# 5. start the pipeline on the slice (twelve EMR steps, the last one is exports; the stage limits sum to 46800 s,
+#    but the expected run is about 45 min, so wait at most 12600 s; --stop-on-timeout stops a run still going then)
+AWS_PROFILE=scholarchain bash scripts/run-bounded-pipeline.sh --profile dblp-only --slice "${SLICE}" --run-label "${RUN_LABEL}" \
+  --timeout-seconds 12600 --stop-on-timeout
 #    the record is /tmp/scholarchain-records/pipeline-record.json; runIdsFound holds the one Spark graph run
-#    that this execution wrote (graphPrefixes lists every graph run in the bucket, for reference)
+#    that this execution wrote (graphPrefixes lists every graph run in the bucket, for reference);
+#    runIdsWithoutPhase6Manifest must be empty (a listed run was not exported: do not load it)
+#    after the run, read s3://<graph bucket>/graph/run=<RUN_ID>/export/export-report.json and check
+#    notExported and export.mentions.* before the loader
 
 # 6. runtime on: Neptune, the ECS cluster and the API (a second signed plan, then push and apply).
 #    --smoke-health-only: no data is loaded yet (decision J8); step 8 is the full smoke gate.
@@ -595,7 +613,7 @@ SG="$(terraform output -json security_group_ids | jq -r .loader)"
 GRAPH="$(terraform output -json bucket_names | jq -r .graph)"
 cd ../../../..
 GRAPH_RUN="<the single entry of runIdsFound in pipeline-record.json>"   # looks like sc-run-v1-<64 hex>; if it holds none or several, stop and read the Spark step output
-MANIFEST="s3://${GRAPH}/graph/run=${GRAPH_RUN}/export/load-manifest.json"
+MANIFEST="s3://${GRAPH}/graph/run=${GRAPH_RUN}/load-manifest.json"
 OV_PLAN="$(jq -nc --arg m "${MANIFEST}" '{containerOverrides:[{name:"loader",command:["plan","--manifest",$m]}]}')"
 OV_LOAD="$(jq -nc --arg m "${MANIFEST}" '{containerOverrides:[{name:"loader",command:["load","--manifest",$m,"--stores","s3,dynamodb,neptune"]}]}')"
 for OV in "${OV_PLAN}" "${OV_LOAD}"; do

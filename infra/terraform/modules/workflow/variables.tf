@@ -27,9 +27,10 @@ variable "stages" {
     builds that input from scripts/emr/stage-args/<profile>/<step>.json, so the files and this
     list cannot drift apart: a missing file refuses the run. The order is the one of
     modules/hadoop/scripts/run-tier-main-chain.sh (J01, J02, J03, J04, J07, J08, J05, J06, J09),
-    then entity resolution, then Spark. There is no load stage: the Neptune and store load is the
-    loader ECS task (storage LoadMain), which needs the runtime toggle and is run by the human after
-    the execution succeeds.
+    then entity resolution, then Spark, then exports (ExportsMain, decision K27: it writes the load
+    manifest and the export files under the Spark run root). There is no load stage: the Neptune and
+    store load is the loader ECS task (storage LoadMain), which needs the runtime toggle and is run
+    by the human after the execution succeeds.
   EOT
   type = list(object({
     state           = string
@@ -49,6 +50,7 @@ variable "stages" {
     { state = "J09GraphCandidateExport", step = "j09-graph-candidate-export", args_key = "j09GraphCandidateExportArgs" },
     { state = "EntityResolutionStage", step = "entity-resolution", args_key = "entityResolutionArgs" },
     { state = "SparkStage", step = "spark", args_key = "sparkArgs", timeout_seconds = 9000 },
+    { state = "ExportsStage", step = "exports", args_key = "exportsArgs", timeout_seconds = 1800 },
   ]
 
   validation {
