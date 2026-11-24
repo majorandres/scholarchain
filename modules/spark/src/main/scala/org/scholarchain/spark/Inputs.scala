@@ -2,7 +2,7 @@ package org.scholarchain.spark
 
 import org.apache.hadoop.fs.Path
 import org.apache.spark.sql.types._
-import org.apache.spark.sql.{DataFrame, SparkSession}
+import org.apache.spark.sql.{DataFrame, Row, SparkSession}
 import org.scholarchain.core.Hashing
 
 import java.nio.charset.StandardCharsets
@@ -186,8 +186,51 @@ object Inputs {
       .json(path)
       .select(schema.fieldNames.map(org.apache.spark.sql.functions.col): _*)
 
+  /** Records per dataset, from the J09 `_export-manifest.json` (`datasets[].dataset` and
+    * `datasets[].records`). A few KB, read once more here because `identity` keeps only hashes.
+    */
+  def exportRecordCounts(spark: SparkSession, j09Dir: String): Map[String, Long] = {
+    val uri = dir(j09Dir, "_export-manifest.json")
+    val export = ujson.read(readSmallText(spark, uri))
+    export.obj
+      .get("datasets")
+      .collect { case a: ujson.Arr => a.value.toList }
+      .getOrElse(
+        throw new IllegalArgumentException("the J09 export manifest has no datasets list: " + uri)
+      )
+      .map { e =>
+        val name = e.obj.get("dataset").collect { case ujson.Str(n) => n }.getOrElse {
+          throw new IllegalArgumentException("a datasets entry has no dataset name in " + uri)
+        }
+        val records = e.obj.get("records").collect { case ujson.Num(n) => n.toLong }.getOrElse {
+          throw new IllegalArgumentException("dataset " + name + " has no records count in " + uri)
+        }
+        name -> records
+      }
+      .toMap
+  }
+
+  private def emptyFrame(spark: SparkSession, schema: StructType): DataFrame =
+    spark.createDataFrame(spark.sparkContext.emptyRDD[Row], schema)
+
   def load(spark: SparkSession, j09Dir: String, erDir: String, params: JobParams): SparkInputs = {
-    def j(name: String, schema: StructType): DataFrame = read(spark, dir(j09Dir, name), schema)
+    val counts = exportRecordCounts(spark, j09Dir)
+    // The manifest decides. On EMR, Hadoop writes no directory for an empty output, so a dataset
+    // with records 0 is an empty frame with its schema and its path is not read, whether or not a
+    // directory exists: the manifest is the one source of truth for what the export wrote, so the
+    // same run behaves the same on S3 (no directory) and on a local disk (empty part file). A
+    // dataset with records > 0 is read, so a missing path stays an error naming the path. A
+    // dataset the manifest does not list is an error, never assumed empty.
+    def j(name: String, schema: StructType): DataFrame =
+      counts.get(name) match {
+        case Some(0L) => emptyFrame(spark, schema)
+        case Some(_)  => read(spark, dir(j09Dir, name), schema)
+        case None     =>
+          throw new IllegalArgumentException(
+            "dataset " + name + " is not listed in the J09 export manifest " +
+              dir(j09Dir, "_export-manifest.json")
+          )
+      }
     val pairs = j(J09.Pairs, Schemas.pairCandidates)
     SparkInputs(
       works = j(J09.Works, Schemas.works),

@@ -374,9 +374,31 @@ object Fixture {
     dataset(j, "topics", parts.topics)
     dataset(j, "work-topic-links", parts.workTopicLinks)
     dataset(j, "affiliation-links", parts.affiliationLinks)
+    // the datasets list is what Inputs.load reads: one entry per dataset, with its record count
+    val counts = List(
+      "works" -> parts.works.size,
+      "author-mentions" -> parts.authorMentions.size,
+      "author-papers" -> parts.authorPapers.size,
+      "coauthor-pair-candidates" -> parts.pairs.size,
+      "coauthor-pair-candidates-oversize" -> parts.oversizePairs.size,
+      "researchers" -> parts.researchers.size,
+      "venues" -> parts.venues.size,
+      "institutions" -> parts.institutions.size,
+      "topics" -> parts.topics.size,
+      "work-topic-links" -> parts.workTopicLinks.size,
+      "affiliation-links" -> parts.affiliationLinks.size
+    )
+    val entries = counts
+      .map { case (n, c) =>
+        """{"dataset":"""" + n + """","directory":"""" + n + """","records":""" + c + "}"
+      }
+      .mkString(",")
     put(
       j.resolve("_export-manifest.json"),
-      List("""{"schemaVersion":1,"runId":"""" + J09RunId + """","snapshot":"fixture"}""")
+      List(
+        """{"schemaVersion":1,"runId":"""" + J09RunId + """","snapshot":"fixture","datasets":[""" +
+          entries + "]}"
+      )
     )
     dataset(e, "assignments", parts.assignments)
     put(
