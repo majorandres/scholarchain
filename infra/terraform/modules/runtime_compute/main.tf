@@ -156,6 +156,11 @@ resource "aws_service_discovery_service" "this" {
   }
 
   health_check_custom_config {}
+
+  # The provider shows a perpetual replace diff on the deprecated custom health check; a replacement would delete a Cloud Map service with a registered task.
+  lifecycle {
+    ignore_changes = [health_check_custom_config]
+  }
 }
 
 resource "aws_ecs_service" "this" {
