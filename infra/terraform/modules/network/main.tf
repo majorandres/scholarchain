@@ -339,6 +339,19 @@ resource "aws_vpc_security_group_ingress_rule" "neptune_from" {
   description                  = "From ${each.key}"
 }
 
+# The Neptune bulk loader reads from S3 using the cluster's own ENIs, so the Neptune group needs
+# HTTPS egress to S3. It goes through the S3 gateway endpoint, scoped to its managed prefix list.
+resource "aws_vpc_security_group_egress_rule" "neptune_to_s3" {
+  security_group_id = aws_security_group.neptune.id
+  prefix_list_id    = aws_vpc_endpoint.s3.prefix_list_id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "HTTPS to S3 through the gateway endpoint (Neptune bulk load)"
+
+  tags = { Name = "${var.name_prefix}-neptune-to-s3" }
+}
+
 # ---- EMR security groups (managed-SG form needed for private-subnet clusters) ----------------
 
 resource "aws_security_group" "emr_master" {
