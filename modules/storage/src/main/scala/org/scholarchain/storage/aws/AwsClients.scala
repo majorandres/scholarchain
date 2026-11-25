@@ -122,6 +122,36 @@ object AwsErrors {
     "RequestLimitExceeded"
   )
 
+  /** The exception class name and, for an `AwsServiceException`, its HTTP status code and error
+    * code, plus the message. For refusal texts, so a mismatch is visible (decision K33). Null-safe.
+    */
+  def describe(t: Throwable): String =
+    if (t == null) "null"
+    else
+      t match {
+        case e: AwsServiceException =>
+          val code = Option(e.awsErrorDetails()).flatMap(d => Option(d.errorCode())).getOrElse("?")
+          t.getClass.getName + " (HTTP " + e.statusCode() + ", error code " + code + "): " +
+            t.getMessage
+        case _ => t.getClass.getName + ": " + t.getMessage
+      }
+
+  /** Decision K33: true only for an AWS service error with HTTP 400, error code
+    * `InvalidParameterException` or `BadRequestException`, whose message (`awsErrorDetails` message
+    * when present, else `getMessage`) contains exactly `The load with id = <loadId> does not
+    * exist`. This is how a fresh Neptune cluster answers `GetLoaderJobStatus` for an unknown load
+    * ID. Null-safe: anything missing is "no".
+    */
+  def isUnknownLoad400(t: Throwable, loadId: String): Boolean = t match {
+    case e: AwsServiceException if loadId != null && e.statusCode() == 400 =>
+      val details = Option(e.awsErrorDetails())
+      val code = details.flatMap(d => Option(d.errorCode()))
+      val msg = details.flatMap(d => Option(d.errorMessage())).orElse(Option(e.getMessage))
+      code.exists(c => c == "InvalidParameterException" || c == "BadRequestException") &&
+      msg.exists(_.contains("The load with id = " + loadId + " does not exist"))
+    case _ => false
+  }
+
   def isTransient(t: Throwable): Boolean = t match {
     case e: AwsServiceException =>
       val code = Option(e.awsErrorDetails()).flatMap(d => Option(d.errorCode())).getOrElse("")

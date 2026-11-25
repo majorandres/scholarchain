@@ -79,7 +79,11 @@ Repair 01 (wave R1) rules of the loader:
   progress run again with `--reload --confirm-no-neptune-job` (also on `load-chunks`). The flag lifts exactly two
   refusals (decision K32): (a) a RUNNING attempt with no load ID, and (b) a not-Succeeded attempt with a recorded
   load ID, ONLY when Neptune answers that the load ID is unknown (`BulkLoadIdNotFoundException`, HTTP 404, for
-  example because the job ran on a cluster that no longer exists). Every other status failure (timeout, network or
+  example because the job ran on a cluster that no longer exists). Decision K33: a fresh cluster actually answers
+  HTTP 400, so the same applies to a `NeptunedataException` with status 400, error code `InvalidParameterException`
+  or `BadRequestException`, and a message containing exactly `The load with id = <this load ID> does not exist`
+  (another load ID, other text, another status or error code do not match). The "GetLoaderJobStatus failed" refusal
+  text now carries the exception class, and for AWS errors the HTTP status and error code. Every other status failure (timeout, network or
   IO error, access denied, throttling, any other error) and a Queued or InProgress answer still refuse, with the
   flag too. Without the flag everything refuses; the not-found refusal names the flag. No record is deleted. The
   `LOAD_*` status strings Neptune returns are as the author knows them (unverified here).

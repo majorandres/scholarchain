@@ -12,6 +12,7 @@ import software.amazon.awssdk.services.neptunedata.model.{
   BulkLoadIdNotFoundException,
   ExecuteOpenCypherQueryRequest,
   GetLoaderJobStatusRequest,
+  NeptunedataException,
   StartLoaderJobRequest,
   TimeLimitExceededException
 }
@@ -179,8 +180,12 @@ final class NeptuneBulkLoader(
     val response =
       try retry.run(AwsErrors.isTransient)(client.getLoaderJobStatus(statusRequest(loadId)))
       catch {
-        // matched by exception type (HTTP 404), never by message text
+        // matched by exception type (HTTP 404); the 400 form (K33) by type, status, error code and
+        // the exact message naming this load ID. Outside retry.run; a 400 is not transient.
         case e: BulkLoadIdNotFoundException => throw new GraphLoadNotFound(loadId, e)
+        // decision K33: a fresh cluster answers HTTP 400 with this load ID named in the message
+        case e: NeptunedataException if AwsErrors.isUnknownLoad400(e, loadId) =>
+          throw new GraphLoadNotFound(loadId, e)
       }
     LoaderStatusDecoder.decode(loadId, DocumentJson.toJson(response.payload()))
   }

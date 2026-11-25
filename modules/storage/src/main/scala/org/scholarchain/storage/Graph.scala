@@ -258,8 +258,10 @@ final case class GraphLoadStatus(
 )
 
 /** The graph store answered that it does not know this load ID (Neptune
-  * `BulkLoadIdNotFoundException`, HTTP 404). It is the only status failure that says "no such job";
-  * every other failure leaves the job's fate unknown. Decision K32.
+  * `BulkLoadIdNotFoundException`, HTTP 404, or, decision K33, an HTTP 400
+  * `InvalidParameterException` or `BadRequestException` whose message is exactly "The load with id =
+  * <this id> does not exist"). It is the only status failure that says "no such job"; every other
+  * failure leaves the job's fate unknown. Decisions K32, K33.
   */
 final class GraphLoadNotFound(val loadId: String, cause: Throwable)
     extends RuntimeException("the graph store does not know load ID " + loadId, cause)
@@ -271,7 +273,8 @@ trait GraphLoader {
   def startLoad(request: GraphLoadRequest): String
 
   /** The status of a load job. Throws [[GraphLoadNotFound]] when the store answers that the load ID
-    * is unknown, and any other exception when the status cannot be read.
+    * is unknown (Neptune: 404 `BulkLoadIdNotFoundException`, or the K33 400 naming this load ID),
+    * and any other exception when the status cannot be read.
     */
   def status(loadId: String): GraphLoadStatus
 }

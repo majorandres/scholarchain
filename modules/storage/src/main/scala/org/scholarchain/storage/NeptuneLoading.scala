@@ -1,5 +1,7 @@
 package org.scholarchain.storage
 
+import org.scholarchain.storage.aws.AwsErrors
+
 import scala.collection.mutable.ListBuffer
 import scala.util.control.NonFatal
 
@@ -135,10 +137,13 @@ final class NeptuneLoadRunner(
     * itself failed), never block.
     *
     * Decision K32: `--confirm-no-neptune-job` also lifts the block for a not-Succeeded attempt WITH
-    * a load ID, but only when Neptune answers that the load ID is unknown (`GraphLoadNotFound`,
-    * Neptune `BulkLoadIdNotFoundException`, HTTP 404), as on a new, empty cluster. Every other
-    * status failure (timeout, IO, access denied, throttling) and a Queued or InProgress answer
-    * still block, with the flag too. Without the flag any failure blocks, load-not-found included.
+    * a load ID, but only when Neptune answers that the load ID is unknown (`GraphLoadNotFound`:
+    * Neptune `BulkLoadIdNotFoundException`, HTTP 404, or, decision K33, a `NeptunedataException`
+    * with HTTP 400, error code `InvalidParameterException` or `BadRequestException` and the exact
+    * message "The load with id = <this id> does not exist"), as on a new, empty cluster. Every
+    * other status failure (timeout, IO, access denied, throttling) and a Queued or InProgress
+    * answer still block, with the flag too. Without the flag any failure blocks, load-not-found
+    * included.
     */
   def reloadBlock(latest: LedgerRecord, confirmNoNeptuneJob: Boolean = false): Option[String] =
     latest.attributes.get("loadId") match {
@@ -151,12 +156,13 @@ final class NeptuneLoadRunner(
             case e: GraphLoadNotFound                        =>
               Left(
                 Some(
-                  "GetLoaderJobStatus failed: " + e.getMessage + "; Neptune does not know load " +
+                  "GetLoaderJobStatus failed: " + AwsErrors.describe(e) + " (cause: " +
+                    AwsErrors.describe(e.getCause) + "); Neptune does not know load " +
                     loadId + ". If the job ran on a cluster that no longer exists, run again" +
                     " with --confirm-no-neptune-job"
                 )
               )
-            case NonFatal(e) => Left(Some("GetLoaderJobStatus failed: " + e.getMessage))
+            case NonFatal(e) => Left(Some("GetLoaderJobStatus failed: " + AwsErrors.describe(e)))
           }
         val why = state match {
           case Left(msg)                                                => msg
