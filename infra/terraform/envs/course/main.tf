@@ -211,6 +211,7 @@ module "neptune" {
   reader_role_names   = toset([module.iam.ecs_task_role_names["api"]])
   loader_role_names   = toset([module.iam.ecs_task_role_names["loader"]])
   capacity_mode       = var.neptune_capacity_mode
+  instance_class      = var.neptune_instance_class
   deletion_protection = var.deletion_protection
   port                = var.neptune_port
 }

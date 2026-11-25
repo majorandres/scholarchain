@@ -11,6 +11,7 @@ import software.amazon.awssdk.core.document.Document
 import software.amazon.awssdk.core.exception.SdkClientException
 import software.amazon.awssdk.services.neptunedata.NeptunedataClient
 import software.amazon.awssdk.services.neptunedata.model.{
+  BulkLoadIdNotFoundException,
   GetLoaderJobStatusRequest,
   GetLoaderJobStatusResponse,
   StartLoaderJobRequest,
@@ -159,6 +160,25 @@ class NeptuneLoaderSpec extends munit.FunSuite {
     assertEquals(q.loadId(), "L-1")
     assert(q.details().booleanValue && q.errors().booleanValue)
     assertEquals(calls, 2)
+  }
+
+  test("K32: BulkLoadIdNotFoundException becomes GraphLoadNotFound, by type, and is not retried") {
+    var calls = 0
+    val client = new StubNeptune(onStatus = _ => {
+      calls += 1
+      throw BulkLoadIdNotFoundException.builder().message("unknown").statusCode(404).build()
+    })
+    val e = intercept[GraphLoadNotFound](
+      new NeptuneBulkLoader(client, settings, policy()).status("L-GONE")
+    )
+    assertEquals(e.loadId, "L-GONE")
+    assertEquals(calls, 1)
+    // a different service error whose message says "not found" stays a plain service error
+    val other =
+      new StubNeptune(onStatus = _ => throw AwsTestErrors.service(404, "ResourceNotFoundException"))
+    intercept[software.amazon.awssdk.awscore.exception.AwsServiceException](
+      new NeptuneBulkLoader(other, settings, policy()).status("L-X")
+    )
   }
 
   // ------------------------------------------------------------------ status decoding

@@ -611,8 +611,10 @@ final class LoadService(
 
   /** [[resolve]] for a Neptune load job. A `--reload` over a latest attempt (RUNNING or FAILED)
     * whose Neptune job has not finished, or cannot be checked, is refused (G15), so no second job
-    * queues behind it. `confirm` is the human's `--confirm-no-neptune-job`, which lifts only the
-    * refusal of a RUNNING attempt that has no load ID.
+    * queues behind it. `confirm` is the human's `--confirm-no-neptune-job`, which lifts only two
+    * refusals: a RUNNING attempt that has no load ID, and (decision K32) an attempt whose load ID
+    * Neptune answers is unknown (`BulkLoadIdNotFoundException`, as on a new, empty cluster). Any
+    * other status failure, and a Queued or InProgress job, still refuse with the flag.
     */
   private def resolveJob(
       runId: String,

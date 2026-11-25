@@ -293,7 +293,7 @@ class FileGraphSpec extends munit.FunSuite {
 
   test("unknown load IDs are refused, and the reader and loader are separate objects") {
     val g = openGraph(tmp())
-    intercept[MalformedItem](g.loader.status("nope"))
+    intercept[GraphLoadNotFound](g.loader.status("nope"))
     assert(!g.reader.isInstanceOf[GraphLoader])
   }
 }

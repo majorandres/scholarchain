@@ -9,6 +9,7 @@ import software.amazon.awssdk.core.exception.{
 }
 import software.amazon.awssdk.services.neptunedata.NeptunedataClient
 import software.amazon.awssdk.services.neptunedata.model.{
+  BulkLoadIdNotFoundException,
   ExecuteOpenCypherQueryRequest,
   GetLoaderJobStatusRequest,
   StartLoaderJobRequest,
@@ -176,7 +177,11 @@ final class NeptuneBulkLoader(
 
   def status(loadId: String): GraphLoadStatus = {
     val response =
-      retry.run(AwsErrors.isTransient)(client.getLoaderJobStatus(statusRequest(loadId)))
+      try retry.run(AwsErrors.isTransient)(client.getLoaderJobStatus(statusRequest(loadId)))
+      catch {
+        // matched by exception type (HTTP 404), never by message text
+        case e: BulkLoadIdNotFoundException => throw new GraphLoadNotFound(loadId, e)
+      }
     LoaderStatusDecoder.decode(loadId, DocumentJson.toJson(response.payload()))
   }
 }

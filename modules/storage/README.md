@@ -76,8 +76,12 @@ Repair 01 (wave R1) rules of the loader:
   Neptune reports finished does not block. A RUNNING attempt with no load ID (cut off before the ID was recorded)
   cannot be checked, so it is refused as well. That is a human decision: check the Neptune loader status (for
   example `aws neptunedata list-loader-jobs --profile scholarchain-ro`), and when no job is queued or in
-  progress run again with `--reload --confirm-no-neptune-job` (also on `load-chunks`). The flag lifts only the
-  no-load-ID refusal, never one for a recorded load ID. No record is deleted. The
+  progress run again with `--reload --confirm-no-neptune-job` (also on `load-chunks`). The flag lifts exactly two
+  refusals (decision K32): (a) a RUNNING attempt with no load ID, and (b) a not-Succeeded attempt with a recorded
+  load ID, ONLY when Neptune answers that the load ID is unknown (`BulkLoadIdNotFoundException`, HTTP 404, for
+  example because the job ran on a cluster that no longer exists). Every other status failure (timeout, network or
+  IO error, access denied, throttling, any other error) and a Queued or InProgress answer still refuse, with the
+  flag too. Without the flag everything refuses; the not-found refusal names the flag. No record is deleted. The
   `LOAD_*` status strings Neptune returns are as the author knows them (unverified here).
 - The ER guard record (`table#EntityLinkCache` / `er-run`) follows the LATEST load: a first load moves it from
   RUNNING, a reload moves it from SUCCEEDED or FAILED to the new result (`RunLedger.restate`, conditional on the

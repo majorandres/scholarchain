@@ -5,6 +5,7 @@
 # Usage:
 #   scripts/plan.sh [--analytics on|off] [--runtime on|off] [--name NAME]
 #                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.xlarge]
+#                   [--neptune-instance-class db.t4g.medium|db.r6g.large]
 #
 # --require-clean: refuse when the tree has uncommitted or untracked changes (infra, scripts or anywhere). A plan that is meant to be
 #   deployed MUST be made with it: scripts/deploy.sh refuses any plan record whose tree_infra_scripts or
@@ -12,6 +13,10 @@
 # --emr-primary-type TYPE: the EMR primary node type, passed as -var master_instance_type and written to
 #   the record (emr_primary_instance_type) and to the PLAN-SUMMARY. Default m5.xlarge (decisions J1
 #   and K9: EMR rejects m5.large). Only m5.xlarge passes the Terraform validation.
+# --neptune-instance-class CLASS: the Neptune writer's instance class (decision K31), passed as
+#   -var neptune_instance_class and written to the record (neptune_instance_class) and to the
+#   PLAN-SUMMARY. Default db.t4g.medium. db.r6g.large (16 GiB) is for a bulk-load window only: plan
+#   again with the default (or with the runtime off) afterwards. Any other value is refused (exit 3).
 #
 # Required environment (names only; values are never printed):
 #   AWS_PROFILE                 must be scholarchain-ro (read-only)
@@ -51,6 +56,7 @@ name=""
 out_dir="/tmp/scholarchain-plans"
 require_clean="no"
 emr_primary_type="m5.xlarge"
+neptune_instance_class="db.t4g.medium"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -83,6 +89,11 @@ while [[ $# -gt 0 ]]; do
       emr_primary_type="$2"
       shift 2
       ;;
+    --neptune-instance-class)
+      [[ $# -ge 2 ]] || sc_usage_error "--neptune-instance-class needs db.t4g.medium or db.r6g.large"
+      neptune_instance_class="$2"
+      shift 2
+      ;;
     -h | --help)
       sc_usage "${BASH_SOURCE[0]}"
       exit 0
@@ -100,6 +111,8 @@ analytics_tf="false"
 runtime_tf="false"
 [[ "${emr_primary_type}" == "m5.xlarge" ]] \
   || sc_usage_error "--emr-primary-type must be m5.xlarge"
+[[ "${neptune_instance_class}" == "db.t4g.medium" || "${neptune_instance_class}" == "db.r6g.large" ]] \
+  || sc_usage_error "--neptune-instance-class must be db.t4g.medium or db.r6g.large"
 if [[ "${analytics}" == "on" ]]; then analytics_tf="true"; fi
 if [[ "${runtime}" == "on" ]]; then runtime_tf="true"; fi
 if [[ -z "${name}" ]]; then
@@ -149,7 +162,7 @@ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reco
 sc_step "4/6 validate" "terraform validate"
 terraform -chdir="${env_dir}" validate
 
-sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} (-lock=false, full output follows, account number masked)"
+sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} neptune_instance_class=${neptune_instance_class} (-lock=false, full output follows, account number masked)"
 plan_rc=0
 # The raw text goes to NAME.txt (0600); the terminal copy is masked.
 timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
@@ -157,6 +170,7 @@ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock
   -var "runtime_enabled=${runtime_tf}" \
   -var "image_tag=${image_tag}" \
   -var "master_instance_type=${emr_primary_type}" \
+  -var "neptune_instance_class=${neptune_instance_class}" \
   -out="${plan_file}" 2> >(sc_mask_registry >&2) | tee "${text_file}" | sc_mask_registry || plan_rc="${PIPESTATUS[0]}"
 if [[ "${plan_rc}" != "0" && "${plan_rc}" != "2" ]]; then
   sc_fail "terraform plan failed with exit code ${plan_rc} (124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit)"
@@ -192,7 +206,7 @@ account_match="$(sc_account_matches_bootstrap)"
 region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
 region="${region:-default}"
 echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
-echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
+echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
 
 {
   echo "name=${name}"
@@ -203,6 +217,7 @@ echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only whe
   echo "analytics_enabled=${analytics_tf}"
   echo "runtime_enabled=${runtime_tf}"
   echo "emr_primary_instance_type=${emr_primary_type}"
+  echo "neptune_instance_class=${neptune_instance_class}"
   echo "region=${region}"
   echo "account_matches_bootstrap=${account_match}"
   echo "${counts}"

@@ -133,16 +133,33 @@ final class NeptuneLoadRunner(
     * `--confirm-no-neptune-job` after checking the Neptune loader status (a dead loader would
     * otherwise block forever). A SUCCEEDED attempt, and a FAILED one with no load ID (the start
     * itself failed), never block.
+    *
+    * Decision K32: `--confirm-no-neptune-job` also lifts the block for a not-Succeeded attempt WITH
+    * a load ID, but only when Neptune answers that the load ID is unknown (`GraphLoadNotFound`,
+    * Neptune `BulkLoadIdNotFoundException`, HTTP 404), as on a new, empty cluster. Every other
+    * status failure (timeout, IO, access denied, throttling) and a Queued or InProgress answer
+    * still block, with the flag too. Without the flag any failure blocks, load-not-found included.
     */
   def reloadBlock(latest: LedgerRecord, confirmNoNeptuneJob: Boolean = false): Option[String] =
     latest.attributes.get("loadId") match {
       case Some(_) if latest.status == RunStatus.Succeeded => None
       case Some(loadId)                                    =>
-        val state =
+        val state: Either[Option[String], GraphLoadState] =
           try Right(loader.status(loadId).state)
-          catch { case NonFatal(e) => Left("GetLoaderJobStatus failed: " + e.getMessage) }
+          catch {
+            case _: GraphLoadNotFound if confirmNoNeptuneJob => Left(None)
+            case e: GraphLoadNotFound                        =>
+              Left(
+                Some(
+                  "GetLoaderJobStatus failed: " + e.getMessage + "; Neptune does not know load " +
+                    loadId + ". If the job ran on a cluster that no longer exists, run again" +
+                    " with --confirm-no-neptune-job"
+                )
+              )
+            case NonFatal(e) => Left(Some("GetLoaderJobStatus failed: " + e.getMessage))
+          }
         val why = state match {
-          case Left(msg)                                                => Some(msg)
+          case Left(msg)                                                => msg
           case Right(GraphLoadState.Queued | GraphLoadState.InProgress) =>
             Some("it is still running")
           case Right(_) => None

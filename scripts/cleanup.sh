@@ -65,6 +65,11 @@
 #
 # Greppable markers: lines starting with STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK, RESULT.
 #
+# Neptune class (K31): when module.neptune is in the state, the script reads the writer's current
+# instance_class with a read-only `terraform state show` (db.t4g.medium or db.r6g.large, else REFUSED;
+# serverless is skipped) and passes -var neptune_instance_class=<it>, so the change plan never resizes
+# the writer back to the default class before the destroy.
+#
 # The terminal copy of every plan and apply output, and of the bucket names, has the account number
 # masked as <account-id>. The raw plan text is kept in the 0600 files of --out-dir.
 # SCHOLARCHAIN_TF_TIMEOUT_SECONDS (default 7200) bounds each Terraform call that reaches AWS.
@@ -293,6 +298,27 @@ tf_vars=(
   -var "analytics_enabled=${analytics_tf}"
   -var "runtime_enabled=${runtime_tf}"
 )
+
+# The Neptune writer's instance class currently in the state (decision K31 load windows apply
+# db.r6g.large). Without it the change plan would resize the writer back to the default class
+# before the destroy: a useless reboot. Read-only `terraform state show`; refuse on an unknown class.
+neptune_writer="$(grep -E '^module\.neptune\[[0-9]+\]\.aws_neptune_cluster_instance\.writer$' "${before_file}" || true)"
+if [[ -n "${neptune_writer}" ]]; then
+  neptune_class="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state show -no-color "${neptune_writer}" \
+    | sed -n 's/^ *instance_class *= *"\([^"]*\)".*$/\1/p' | head -n 1)"
+  case "${neptune_class}" in
+    db.t4g.medium | db.r6g.large)
+      tf_vars+=(-var "neptune_instance_class=${neptune_class}")
+      printf 'PRECHECK neptune writer class in state: %s (carried into the plans)\n' "${neptune_class}"
+      ;;
+    db.serverless)
+      printf 'PRECHECK neptune writer is serverless: neptune_instance_class does not apply\n'
+      ;;
+    *)
+      refuse "neptune writer instance class in state is '${neptune_class}', not db.t4g.medium or db.r6g.large; nothing was changed"
+      ;;
+  esac
+fi
 
 # plan_counts FILE: prints "ADD CHANGE DESTROY" from a plan text, or "0 0 0" for no changes.
 plan_counts() {

@@ -521,7 +521,7 @@ final class FakeGraphLoader(
   }
 
   def status(loadId: String): GraphLoadStatus = synchronized {
-    statuses.getOrElse(loadId, throw new MalformedItem("unknown load ID " + loadId))
+    statuses.getOrElse(loadId, throw new GraphLoadNotFound(loadId, null))
   }
 
   private def run(loadId: String, req: GraphLoadRequest): GraphLoadStatus = {

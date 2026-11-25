@@ -119,6 +119,7 @@ Daily figures are 24 hours. A run window of N hours costs about N times the hour
 | NAT gateway, 1, plus its Elastic IP | $0.045 per hour plus $0.005 per hour for the public IPv4, plus $0.045 per GB processed | $0.00 (not created) | $1.20 | $1.20 | $1.20 (shared) |
 | EMR: 3 `m5.xlarge` nodes (1 primary, 2 core; decision K9: the only type, because EMR rejects `m5.large`; J1 had chosen `m5.xlarge` for the primary; prices from memory, to be confirmed like the rest) | per node: EC2 $0.192 per hour plus EMR fee $0.048 per hour, so $0.24 per node and $0.72 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $1.20 per hour ($28.80 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $17.28 if left running 24 hours; about $0.83 per hour all-in with the NAT ($0.72 + $0.05) and EBS (3 x $0.02) | $0.00 | $17.28 |
 | Neptune `db.t4g.medium` (pick, price confirmed 2026-11-22) | $0.093 per hour, standard storage ($0.125 per hour if I/O-Optimized, not used); storage $0.10 per GB-month; I/O $0.20 per M. **Plus the T4g unlimited surcharge** when CPU stays above the baseline: $0.15 per vCPU-hour, up to $0.30 per hour for the 2 vCPUs, so up to $0.393 per hour under sustained load (experiment D) | $0.00 | $0.00 | $2.23 (up to $9.43 under sustained load for 24 hours) | $2.23 |
+| Neptune `db.r6g.large` (bulk-load windows only, decision K31; 16 GiB; price verified: AWS Price List bulk file for Amazon Neptune, us-east-1, publicationDate 2026-09-11, SKU RVRXTXGRCHV39AZZ, recorded in `docs/agent-runs/phase-14/cost-log.md`) | $0.3287 per hour, standard storage ($0.443 per hour if I/O-Optimized, not used) | $0.00 | $0.00 | not a full-day class: plan back to `db.t4g.medium` after the load ($7.89 if left on 24 h) | n/a |
 | Neptune serverless at 1 NCU minimum (not picked) | $0.1608 per NCU-hour | n/a | n/a | $3.86 | n/a |
 | ECS Fargate: api 0.5 vCPU 1 GB, 1 task (the api service starts with 1 and may scale to 2); the worker and the loader are one-off tasks, billed only while a run lasts; the `worker-service` runs 0 tasks and at most 2 idle ones (about $0.012 per hour each) while a scaling test runs | vCPU $0.04048 per hour, GB $0.004445 per hour: $0.025 per hour for one api task, $0.037 per hour with a worker task running | $0.00 | $0.00 | $0.60 for the api (up to $1.20 at max 2); about $0.89 while a worker task also runs all day | $0.60 |
 | API Gateway HTTP API and VPC link | $1.00 per M requests; no hourly VPC link charge | $0.00 | $0.00 | about $0.00 | about $0.00 |
@@ -144,7 +145,9 @@ created only while a toggle is on.
 
 **Pick: provisioned `db.t4g.medium`.** It is the cheapest configuration the bounded runtime can
 use. `capacity_mode = "serverless"` is implemented in the module and can be selected through the
-`neptune_capacity_mode` variable if a load test needs it. The engine is pinned to `1.4.8.1`, IAM
+`neptune_capacity_mode` variable if a load test needs it. `neptune_instance_class` (allowlist
+`db.t4g.medium`, `db.r6g.large`; `scripts/plan.sh --neptune-instance-class`) selects the larger class
+for a bulk-load window (decision K31). The engine is pinned to `1.4.8.1`, IAM
 authentication is on, backups last 1 day, the server query timeout is 120 seconds, and storage is
 encrypted with the AWS-managed key.
 
@@ -600,7 +603,11 @@ AWS_PROFILE=scholarchain bash scripts/run-bounded-pipeline.sh --profile dblp-onl
 # 6. runtime on: Neptune, the ECS cluster and the API (a second signed plan, then push and apply).
 #    --smoke-health-only: no data is loaded yet (decision J8); step 8 is the full smoke gate.
 #    Planning with analytics off removes the EMR cluster; the primary type is irrelevant then.
-AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics off --runtime on --name ap7-runtime-on --require-clean
+#    Bulk-load window (decision K31): add --neptune-instance-class db.r6g.large (16 GiB; the default
+#    db.t4g.medium ran out of memory in the bulk load). The signed record states the class. Afterwards
+#    plan again without the option (back to db.t4g.medium) or with --runtime off. A class change on a
+#    live cluster is an in-place modify of the writer with a reboot (apply_immediately), not a replace.
+AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics off --runtime on --neptune-instance-class db.r6g.large --name ap7-runtime-on --require-clean
 AWS_PROFILE=scholarchain bash scripts/deploy.sh --plan-record /tmp/scholarchain-plans/ap7-runtime-on.record \
   --approved-sha256 <sha256 that plan.sh printed> --smoke-health-only
 
@@ -658,7 +665,10 @@ No unlisted apply runs. The only change before the destroy (cleanup mode on, del
 the toggles kept at their current values) is a saved plan printed in full. The script refuses the run
 if that plan adds, destroys or replaces anything (in-place updates only), then applies that exact
 plan file. The destroy is also a saved plan, printed in full and applied as that file; the script
-refuses it if it would touch the evidence module.
+refuses it if it would touch the evidence module. The Neptune writer's current instance class is read
+from the state (read-only `terraform state show`; `db.t4g.medium` or `db.r6g.large`, else the script
+refuses) and passed as `neptune_instance_class`, so a writer left at `db.r6g.large` after a K31 load
+window is not resized back before the destroy.
 
 The archive check (what the script verifies, and only that): `--archive-location` is non-empty text
 (recorded, not contacted); `--archive-manifest` is a non-empty file where every line is in `sha256sum`

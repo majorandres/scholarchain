@@ -125,9 +125,19 @@ variable "voyage_secret_name" {
 }
 
 variable "neptune_capacity_mode" {
-  description = "provisioned (db.t4g.medium, the pick) or serverless (minimum capacity). See the cost comparison in the README."
+  description = "provisioned (the pick; class from neptune_instance_class) or serverless (minimum capacity). See the cost comparison in the README."
   type        = string
   default     = "provisioned"
+}
+
+variable "neptune_instance_class" {
+  description = "Neptune instance class in provisioned mode (decision K31). db.t4g.medium (default, 4 GiB) or db.r6g.large (16 GiB), which is for bulk-load windows only: plan back to the default afterwards. Set it through scripts/plan.sh --neptune-instance-class so the plan record shows it."
+  type        = string
+  default     = "db.t4g.medium"
+  validation {
+    condition     = contains(["db.t4g.medium", "db.r6g.large"], var.neptune_instance_class)
+    error_message = "neptune_instance_class must be db.t4g.medium or db.r6g.large."
+  }
 }
 
 variable "services" {

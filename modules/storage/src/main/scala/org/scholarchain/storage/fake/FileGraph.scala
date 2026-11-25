@@ -367,7 +367,7 @@ final class FileGraph(
       statusOf(
         jobs
           .find(_.loadId == loadId)
-          .getOrElse(throw new MalformedItem("unknown load ID " + loadId))
+          .getOrElse(throw new GraphLoadNotFound(loadId, null))
       )
     }
   }
