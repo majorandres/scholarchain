@@ -78,3 +78,5 @@ orchestrator's account is `final-report.md`. The accepted commit is stated at th
 ## Next
 - Phase 15 decisions D1 to D4 (`phase-15-plan-draft.md`) before its work order.
 - The Part A merge, which waited for this gate.
+
+**Accepted commit (as recorded in commit.txt):** 86d43a4b5bdd7639a067d2752d0dea25705c7ee0
