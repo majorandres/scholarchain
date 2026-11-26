@@ -3,7 +3,7 @@
   "id": "exp-d-query-load",
   "title": "Experiment D (levels 1, 10 and 50): query load at 1, 10 and 50 concurrent clients; level 100 is exp-d-query-load-c100",
   "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10 and 50 concurrent clients, 120 s per level with a per-level request cap (20, 60, 200; 280 requests), and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. The spec's fourth level, 100 concurrent clients, is the separate manifest exp-d-query-load-c100 (human decision 'D split', 2026-11-26): it runs only if the c50 check below passes, and the Phase 15 report presents the four levels as ONE experiment and states that c100 was a separate run, its start time and the gap. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). Runs in window 2 on Neptune db.r6g.large, not db.t4g.medium (a difference to the plan note of L8). Model spend is capped explicitly (configuration.llmSpendCap). Cost: about $1.14 (see costBasis); hard ceiling $3.00.",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
