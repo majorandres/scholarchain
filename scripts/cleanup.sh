@@ -72,8 +72,8 @@
 #
 # EMR size (decision D3): when module.emr is in the state, the script reads the cluster's core count and
 # the managed-scaling policy limits with read-only `terraform state show`. 2 core with policy 2..4 is the
-# default and is not passed; N core with policy N..N (N = 2 or 4) is passed as -var emr_core_nodes=N, so
-# the change plan never resizes or unpins the cluster before the destroy. Any other state is REFUSED.
+# default and is not passed; N core (N = 2 or 4) with no policy in state is passed as -var emr_core_nodes=N,
+# so the change plan never resizes the cluster or adds a policy before the destroy. Any other state is REFUSED.
 # This serves a live cluster only: if it already auto-terminated, cleanup still refuses at the change
 # plan (the cluster "will be created"); plan and deploy analytics off first.
 #
@@ -92,6 +92,8 @@ repo_root="$(cd "${script_dir}/.." && pwd)"
 env_dir="${repo_root}/infra/terraform/envs/course"
 # shellcheck source=scripts/lib/common.sh
 source "${script_dir}/lib/common.sh"
+# shellcheck source=scripts/lib/emr-precheck.sh
+source "${script_dir}/lib/emr-precheck.sh"
 # From common.sh: sc_mask_registry hides the 12-digit account number and ECR registry hosts in every
 # terminal copy of Terraform output (decision U2); the raw text stays only in the 0600 files of out_dir.
 # SC_TF_TIMEOUT (SCHOLARCHAIN_TF_TIMEOUT_SECONDS, default 7200) bounds each Terraform call.
@@ -330,35 +332,19 @@ if [[ -n "${neptune_writer}" ]]; then
 fi
 
 # The EMR core count and scaling policy currently in the state (decision D3, experiment B: a fixed
-# cluster of 2 or 4 core nodes with the policy pinned min = max). Without it the change plan would
-# resize the cluster or unpin the policy before the destroy. This carry serves a LIVE cluster. After
+# cluster of 2 or 4 core nodes with no managed-scaling policy). Without it the change plan would
+# resize the cluster or add a policy before the destroy. This carry serves a LIVE cluster. After
 # the cluster has auto-terminated (30 idle minutes) while module.emr is still in the state, the
 # refreshed change plan shows the cluster "will be created", and cleanup still REFUSES at step 5
 # (as in the Phase 14 plans 7 to 9): the human first plans and deploys analytics off, which removes
 # module.emr from the state, and then runs cleanup. Read-only `terraform state show`; refuse on any combination the plans cannot
-# reproduce. 2 core with policy 2..4 is the default (nothing is passed); N core with policy N..N
-# passes -var emr_core_nodes=N.
-emr_cluster="$(grep -E '^module\.emr\[[0-9]+\]\.aws_emr_cluster\.this$' "${before_file}" || true)"
-emr_policy="$(grep -E '^module\.emr\[[0-9]+\]\.aws_emr_managed_scaling_policy\.this$' "${before_file}" || true)"
-if [[ -n "${emr_cluster}" ]]; then
-  emr_core="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state show -no-color "${emr_cluster}" \
-    | sed -n '/^ *core_instance_group {/,/^ *}/ s/^ *instance_count *= *\([0-9][0-9]*\).*$/\1/p' | head -n 1)"
-  emr_pmin=""
-  emr_pmax=""
-  if [[ -n "${emr_policy}" ]]; then
-    emr_policy_text="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state show -no-color "${emr_policy}")"
-    emr_pmin="$(printf '%s\n' "${emr_policy_text}" | sed -n 's/^ *minimum_capacity_units *= *\([0-9][0-9]*\).*$/\1/p' | head -n 1)"
-    emr_pmax="$(printf '%s\n' "${emr_policy_text}" | sed -n 's/^ *maximum_capacity_units *= *\([0-9][0-9]*\).*$/\1/p' | head -n 1)"
-  fi
-  if [[ "${emr_core}" == "2" && "${emr_pmin}" == "2" && "${emr_pmax}" == "4" ]]; then
-    printf 'PRECHECK emr: 2 core nodes, managed scaling 2..4 in state (the default; nothing carried)\n'
-  elif [[ ( "${emr_core}" == "2" || "${emr_core}" == "4" ) && "${emr_pmin}" == "${emr_core}" && "${emr_pmax}" == "${emr_core}" ]]; then
-    tf_vars+=(-var "emr_core_nodes=${emr_core}")
-    printf 'PRECHECK emr: %s core nodes, managed scaling pinned %s..%s in state (carried into the plans as emr_core_nodes)\n' "${emr_core}" "${emr_pmin}" "${emr_pmax}"
-  else
-    refuse "emr cluster in state has core count '${emr_core}' and scaling policy '${emr_pmin}..${emr_pmax}', which is neither 2 core with 2..4 nor N core pinned N..N for N in 2 or 4; nothing was changed"
-  fi
-fi
+# reproduce. 2 core with policy 2..4 is the default (nothing is passed); N core (2 or 4) with no
+# policy in state passes -var emr_core_nodes=N. A policy with N core in fixed shape, or a policy
+# with min = max, is refused.
+# The classification is sc_emr_classify in lib/emr-precheck.sh (tested by scripts/tests/test-cleanup-emr-precheck.sh).
+# It matches the policy as `this` (state before the count change) and `this[0]` (after it).
+sc_emr_classify "${before_file}" "${env_dir}"
+tf_vars+=(${EMR_TF_VARS[@]+"${EMR_TF_VARS[@]}"})
 
 # plan_counts FILE: prints "ADD CHANGE DESTROY" from a plan text, or "0 0 0" for no changes.
 plan_counts() {

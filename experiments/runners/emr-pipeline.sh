@@ -11,13 +11,21 @@
 #
 # What it does, in order. Raw files go under $SC_RUN_DIR/metrics, each created once:
 #   1. context.json: commit, Region, limits, dataset manifest sha256.
-#   2. Reads the live EMR managed-scaling policy (scaling-policy-before.json). If it differs from the manifest's
-#      emrMinUnits and emrMaxUnits it refuses, unless SCHOLARCHAIN_EXP_SET_SCALING=yes: then it applies exactly
-#      the manifest's limits (an AWS write that Terraform will show as drift) and records the policy after
-#      (scaling-policy-after.json). The limits are never exceeded and the policy is not restored.
+#   2. Reads the live EMR managed-scaling policy (scaling-policy-before.json). Two modes:
+#      - Fixed size (manifest emrMinUnits = emrMaxUnits = N, experiments A and B): AWS rejects a managed-scaling
+#        policy with min = max, so the cluster has NO policy (get-managed-scaling-policy returns an empty object
+#        or no ManagedScalingPolicy key; both accepted). The runner requires no policy, one CORE group with
+#        requested = running = N, no TASK group and no instance fleets (read from describe-cluster), records
+#        scaling-fixed-size-evidence.json, and refuses otherwise. SCHOLARCHAIN_EXP_SET_SCALING=yes is refused: it
+#        never puts a policy in this mode.
+#      - Policy mode (emrMinUnits < emrMaxUnits): if the live policy differs from the manifest's limits it
+#        refuses, unless SCHOLARCHAIN_EXP_SET_SCALING=yes: then it applies exactly the manifest's limits (an AWS
+#        write that Terraform will show as drift). The limits are never exceeded and the policy is not restored.
+#      scaling-policy-after.json is a second raw read in both modes.
 #   3. Samples cluster state and instance-group counts every SCHOLARCHAIN_EXP_SAMPLE_SECONDS (default 30)
 #      into emr-capacity-samples.jsonl (requested and running capacity over time, so scale-out and scale-in
-#      show), until the pipeline ends.
+#      show), until the pipeline ends. The groups come from one describe-cluster call (the installed AWS CLI has
+#      no list-instance-groups); a failed read is a sample with readError and instanceGroups null.
 #   4. Runs scripts/run-bounded-pipeline.sh once (never retried) with the stage argument files; its
 #      pipeline-record.json lands in metrics/pipeline/.
 #   5. Collects emr-steps.json (steps with their timings), emr-cloudwatch.json (EMR CloudWatch metrics for the
@@ -97,35 +105,13 @@ sc_step "2/5 scaling-policy" "the live managed-scaling policy against the manife
 policy="$(sc_aws_read emr get-managed-scaling-policy --cluster-id "${cluster}" --output json)" \
   || sc_fail "could not read the managed-scaling policy"
 printf '%s\n' "${policy}" | exp_put scaling-policy-before.json
-live_min="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MinimumCapacityUnits // -1' <<< "${policy}")"
-live_max="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits // -1' <<< "${policy}")"
-echo "live policy: min=${live_min} max=${live_max}; manifest: min=${SC_EMR_MIN_UNITS} max=${SC_EMR_MAX_UNITS}"
-if [[ "${live_min}" != "${SC_EMR_MIN_UNITS}" || "${live_max}" != "${SC_EMR_MAX_UNITS}" ]]; then
-  [[ "${SCHOLARCHAIN_EXP_SET_SCALING:-}" == "yes" ]] \
-    || sc_refuse "the live policy (${live_min}..${live_max}) differs from the manifest limits (${SC_EMR_MIN_UNITS}..${SC_EMR_MAX_UNITS}); set SCHOLARCHAIN_EXP_SET_SCALING=yes to apply the manifest limits, or fix the cluster"
-  work="$(mktemp -d)"
-  trap 'exp_cleanup; rm -rf "${work}"' EXIT
-  jq --argjson mn "${SC_EMR_MIN_UNITS}" --argjson mx "${SC_EMR_MAX_UNITS}" '
-    .ManagedScalingPolicy
-    | .ComputeLimits.MinimumCapacityUnits = $mn
-    | .ComputeLimits.MaximumCapacityUnits = $mx
-    | (if .ComputeLimits | has("MaximumOnDemandCapacityUnits") then .ComputeLimits.MaximumOnDemandCapacityUnits = ([.ComputeLimits.MaximumOnDemandCapacityUnits, $mx] | min) else . end)
-    | (if .ComputeLimits | has("MaximumCoreCapacityUnits") then .ComputeLimits.MaximumCoreCapacityUnits = ([.ComputeLimits.MaximumCoreCapacityUnits, $mx] | min) else . end)
-  ' <<< "${policy}" > "${work}/policy.json"
-  sc_aws_write emr put-managed-scaling-policy --cluster-id "${cluster}" --managed-scaling-policy "file://${work}/policy.json" > /dev/null \
-    || sc_fail "put-managed-scaling-policy failed (one attempt, not retried)"
-  echo "applied the manifest limits to the EMR managed-scaling policy"
-fi
+exp_scaling_step "${cluster}" "${policy}"
 sc_aws_read emr get-managed-scaling-policy --cluster-id "${cluster}" --output json | exp_put scaling-policy-after.json
 
 emr_snapshot() {
-  local groups fleets state
-  state="$(exp_aws_once emr describe-cluster --cluster-id "${cluster}" --query 'Cluster.Status.State' --output text)" || state="unknown"
-  groups="$(exp_aws_once emr list-instance-groups --cluster-id "${cluster}" --output json \
-    --query 'InstanceGroups[].{type: InstanceGroupType, requested: RequestedInstanceCount, running: RunningInstanceCount, state: Status.State}' 2> /dev/null)" || groups="null"
-  fleets="$(exp_aws_once emr list-instance-fleets --cluster-id "${cluster}" --output json \
-    --query 'InstanceFleets[].{type: InstanceFleetType, target: TargetOnDemandCapacity, provisioned: ProvisionedOnDemandCapacity, state: Status.State}' 2> /dev/null)" || fleets="null"
-  jq -cn --arg s "${state}" --argjson g "${groups:-null}" --argjson f "${fleets:-null}" '{clusterState: $s, instanceGroups: $g, instanceFleets: $f}'
+  # One describe-cluster call (the installed CLI has no list-instance-groups). A failed read is visible: the
+  # sample carries readError and instanceGroups null instead of a silent null.
+  exp_emr_capacity "${cluster}"
 }
 
 sc_step "3/5 sampling" "capacity every ${sample_seconds}s until the pipeline ends"
@@ -165,6 +151,7 @@ jq -s --arg ws "${window_start}" --arg we "${window_end}" --argjson hourly "${no
   ([.[] | select(.value != null) | ([.value.instanceGroups[]? | .running] | add // 0)]) as $n
   | {windowStart: $ws, windowEnd: $we, sampleIntervalSeconds: $interval, samples: ($n | length),
      nodeHours: ((($n | add // 0) * $interval) / 3600),
+     samplesWithoutInstanceGroups: ([.[] | select(.value == null or .value.instanceGroups == null)] | length),
      assumedNodeHourlyUsd: $hourly,
      estimatedEmrUsd: (((($n | add // 0) * $interval) / 3600) * $hourly),
      note: "An estimate from sampled running instances (EC2 plus EMR fee; excludes EBS, NAT and the other toggles). The measured cost is read from Cost Explorer."}

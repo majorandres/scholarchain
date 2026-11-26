@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Offline test of the fixed-size check and the capacity read in experiments/runners/lib.sh (work order W1-K1).
+# No AWS call: a stub `aws` on PATH answers from fixtures. The stub has NO `emr list-instance-groups` operation, as
+# in the installed AWS CLI, so a runner that still used it would record null groups and this test would fail.
+# Run: bash experiments/tests/test-fixed-size.sh   (exit 0 when every case passes)
+set -uo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+mkdir -p "${work}/bin"
+export STUB_LOG="${work}/calls.log"
+: > "${STUB_LOG}"
+
+cat > "${work}/bin/aws" << 'STUB'
+#!/usr/bin/env bash
+# stub aws: records the operation, answers from $STUB_DESCRIBE (describe-cluster) and $STUB_POLICY.
+args=("$@")
+for a in "${args[@]}"; do
+  [[ "${a}" == "--cli-read-timeout" || "${a}" == "--cli-connect-timeout" ]] && continue
+done
+echo "$*" >> "${STUB_LOG}"
+case "$*" in
+  *"emr describe-cluster"*)
+    [[ -f "${STUB_DESCRIBE:-/nonexistent}" ]] || { echo "describe failed" >&2; exit 254; }
+    cat "${STUB_DESCRIBE}" ;;
+  *"emr get-managed-scaling-policy"*) cat "${STUB_POLICY}" ;;
+  *"emr put-managed-scaling-policy"*) echo '{}' ;;
+  *"emr list-instance-groups"*) echo "argument operation: Found invalid choice 'list-instance-groups'" >&2; exit 252 ;;
+  *) echo "stub: unexpected call" >&2; exit 253 ;;
+esac
+STUB
+chmod +x "${work}/bin/aws"
+export PATH="${work}/bin:${PATH}"
+
+# shellcheck source=experiments/runners/lib.sh
+source "${root}/experiments/runners/lib.sh"
+
+mk_describe() { # FILE CORE_REQ CORE_RUN [extra groups JSON array]
+  jq -n --argjson rq "$2" --argjson rn "$3" --argjson extra "${4:-[]}" '{Cluster: {Status: {State: "WAITING"}, InstanceGroups: ([
+    {InstanceGroupType: "MASTER", RequestedInstanceCount: 1, RunningInstanceCount: 1, Status: {State: "RUNNING"}},
+    {InstanceGroupType: "CORE", RequestedInstanceCount: $rq, RunningInstanceCount: $rn, Status: {State: "RUNNING"}}] + $extra)}}' > "$1"
+}
+
+pass=0
+fail=0
+# check NAME EXPECTED_RC COMMAND...: runs in a subshell (sc_refuse exits).
+check() {
+  local name="$1" want="$2" rc
+  shift 2
+  ( "$@" ) > "${work}/out.txt" 2> "${work}/err.txt"
+  rc=$?
+  if [[ "${rc}" -eq "${want}" ]]; then
+    pass=$((pass + 1))
+    echo "ok   ${name} (rc ${rc})"
+  else
+    fail=$((fail + 1))
+    echo "FAIL ${name}: rc ${rc}, wanted ${want}; $(head -c 300 "${work}/err.txt")"
+  fi
+}
+
+# scale MIN MAX POLICY_FILE DESCRIBE_FILE [SET_SCALING]: runs the runner's real step 2 (exp_scaling_step in lib.sh, the
+# function emr-pipeline.sh calls) against the stub aws, with a fresh run directory and an empty call log.
+scale() {
+  local policy
+  export STUB_POLICY="$3" STUB_DESCRIBE="$4"
+  export SC_EMR_MIN_UNITS="$1" SC_EMR_MAX_UNITS="$2" SC_RUN_DIR="${work}/run"
+  if [[ -n "${5:-}" ]]; then export SCHOLARCHAIN_EXP_SET_SCALING="$5"; else unset SCHOLARCHAIN_EXP_SET_SCALING; fi
+  rm -rf "${SC_RUN_DIR}"
+  mkdir -p "${SC_RUN_DIR}/metrics"
+  : > "${STUB_LOG}"
+  policy="$(aws emr get-managed-scaling-policy --cluster-id j-X --output json)" || return 1
+  exp_scaling_step j-X "${policy}"
+}
+# step2 N POLICY_FILE DESCRIBE_FILE: fixed mode (min = max = N), no SET_SCALING.
+step2() { scale "$1" "$1" "$2" "$3"; }
+no_put() { ! grep -q 'put-managed-scaling-policy' "${STUB_LOG}"; }
+
+echo '{}' > "${work}/policy-none.json"
+echo '{"ManagedScalingPolicy": null}' > "${work}/policy-null.json"
+echo '{"ManagedScalingPolicy":{"ComputeLimits":{"UnitType":"Instances","MinimumCapacityUnits":2,"MaximumCapacityUnits":4}}}' > "${work}/policy-present.json"
+
+mk_describe "${work}/d-22.json" 2 2
+mk_describe "${work}/d-21.json" 2 1
+mk_describe "${work}/d-44.json" 4 4
+mk_describe "${work}/d-task.json" 2 2 '[{"InstanceGroupType":"TASK","RequestedInstanceCount":0,"RunningInstanceCount":0,"Status":{"State":"RUNNING"}}]'
+jq -n '{Cluster: {Status: {State: "WAITING"}}}' > "${work}/d-nogroups.json"
+jq '.Cluster.InstanceCollectionType = "INSTANCE_FLEET" | .Cluster.InstanceFleets = [{InstanceFleetType: "CORE", TargetOnDemandCapacity: 2, ProvisionedOnDemandCapacity: 2, Status: {State: "RUNNING"}}]' "${work}/d-22.json" > "${work}/d-fleet.json"
+
+check "no policy ({}) + CORE 2/2 -> pass" 0 step2 2 "${work}/policy-none.json" "${work}/d-22.json"
+check "policy null + CORE 2/2 -> pass" 0 step2 2 "${work}/policy-null.json" "${work}/d-22.json"
+check "no policy + CORE 4/4 for N=4 -> pass" 0 step2 4 "${work}/policy-none.json" "${work}/d-44.json"
+check "policy present -> refuse" 2 step2 2 "${work}/policy-present.json" "${work}/d-22.json"
+check "CORE 2 requested / 1 running -> refuse" 2 step2 2 "${work}/policy-none.json" "${work}/d-21.json"
+check "CORE 2/2 but N=4 -> refuse" 2 step2 4 "${work}/policy-none.json" "${work}/d-22.json"
+check "TASK group present -> refuse" 2 step2 2 "${work}/policy-none.json" "${work}/d-task.json"
+check "instance fleets -> refuse" 2 step2 2 "${work}/policy-none.json" "${work}/d-fleet.json"
+check "no InstanceGroups key -> refuse" 2 step2 2 "${work}/policy-none.json" "${work}/d-nogroups.json"
+check "describe-cluster fails -> refuse (fail closed)" 2 step2 2 "${work}/policy-none.json" "${work}/missing.json"
+check "N=0 -> refuse" 2 step2 0 "${work}/policy-none.json" "${work}/d-22.json"
+
+# The evidence names the groups; the sampler value carries them (the cost estimate sums .running).
+ev="$( (step2 2 "${work}/policy-none.json" "${work}/d-22.json" > /dev/null 2>&1; cat "${work}/run/metrics/scaling-fixed-size-evidence.json") 2> /dev/null)"
+check "evidence: CORE running 2, policy absent" 0 jq -e '.managedScalingPolicyPresent == false and ([.instanceGroups[] | select(.type == "CORE")][0].running == 2)' <<< "${ev}"
+export STUB_DESCRIBE="${work}/d-22.json"
+cap="$(exp_emr_capacity j-X)"
+check "sampler value: running sum is 3 (1 MASTER + 2 CORE), not 0" 0 jq -e '([.instanceGroups[].running] | add) == 3 and .readError == null' <<< "${cap}"
+export STUB_DESCRIBE="${work}/missing.json"
+cap="$(exp_emr_capacity j-X)"
+check "sampler failed read is visible (readError, null groups)" 0 jq -e '.readError != null and .instanceGroups == null' <<< "${cap}"
+
+# The runner source must not call list-instance-groups any more.
+check "runner and lib do not call list-instance-groups" 0 bash -c "! grep -n 'emr list-instance-groups' '${root}/experiments/runners/emr-pipeline.sh' '${root}/experiments/runners/lib.sh' | grep -v '^[^:]*:[0-9]*:#'"
+check "stub never saw list-instance-groups" 0 bash -c "! grep -q 'list-instance-groups' '${STUB_LOG}'"
+
+# Branch selection and the SET_SCALING refusal, through the runner's real function.
+check "min = max, no policy -> pass" 0 scale 2 2 "${work}/policy-none.json" "${work}/d-22.json"
+check "  ... and no put-managed-scaling-policy call" 0 no_put
+check "min = max, SET_SCALING=yes -> refuse (exit 2)" 2 scale 2 2 "${work}/policy-none.json" "${work}/d-22.json" yes
+check "  ... and no put-managed-scaling-policy call" 0 no_put
+check "min = max, SET_SCALING=yes, policy present -> refuse (exit 2)" 2 scale 2 2 "${work}/policy-present.json" "${work}/d-22.json" yes
+check "  ... and no put-managed-scaling-policy call" 0 no_put
+check "min < max, matching policy -> pass" 0 scale 2 4 "${work}/policy-present.json" "${work}/d-22.json"
+check "  ... and no write" 0 no_put
+check "min < max, differing policy, no SET_SCALING -> refuse (exit 2)" 2 scale 1 4 "${work}/policy-present.json" "${work}/d-22.json"
+check "  ... and no write" 0 no_put
+check "min < max, no policy, no SET_SCALING -> refuse (exit 2)" 2 scale 2 4 "${work}/policy-none.json" "${work}/d-22.json"
+check "min < max, differing policy, SET_SCALING=yes -> applies once" 0 scale 1 4 "${work}/policy-present.json" "${work}/d-22.json" yes
+check "  ... exactly one put-managed-scaling-policy call" 0 bash -c "[[ \$(grep -c 'put-managed-scaling-policy' '${STUB_LOG}') -eq 1 ]]"
+
+echo "passed ${pass}, failed ${fail}"
+[[ "${fail}" -eq 0 ]]

@@ -1,9 +1,9 @@
 {
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-a-baseline",
-  "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR pinned at 2 core nodes",
-  "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which pins the managed-scaling policy at minimum = maximum = 2, so the live policy equals the manifest limits and the runner needs no put-managed-scaling-policy (SCHOLARCHAIN_EXP_SET_SCALING is not needed). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
-  "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
+  "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR fixed at 2 core nodes",
+  "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which creates a fixed-size cluster (core_instance_count = 2) with NO managed-scaling policy (AWS rejects a policy with minimum = maximum); the runner verifies that no policy exists and that the CORE group is requested = running = 2 with no TASK group, and never writes a policy (SCHOLARCHAIN_EXP_SET_SCALING=yes is refused). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 2,
@@ -27,6 +27,7 @@
     "context.json",
     "scaling-policy-before.json",
     "scaling-policy-after.json",
+    "scaling-fixed-size-evidence.json",
     "pipeline",
     "emr-capacity-samples.jsonl",
     "emr-steps.json",
@@ -49,7 +50,7 @@
     "sliceRunnerCheck": "tier-tiny matches the runner's ^tier-[a-z]+$ slice check (checked in bash); run-bounded-pipeline.sh accepts lower-case letters, digits and hyphens",
     "inputChoice": "The 10k point of the scalability series, DBLP only, a subset of tier-small by construction; the j02 step is a recorded no-op in this profile.",
     "emrNodeType": "m5.xlarge (primary and core)",
-    "emrScaling": "FIXED at 1 primary + 2 core, no autoscaling (decision D5): plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --require-clean, which pins the managed-scaling policy at 2..2. The runner reads the live policy and refuses if it differs from limits 2..2; no put is needed, so the run makes no change to the policy outside Terraform.",
+    "emrScaling": "FIXED at 1 primary + 2 core, no autoscaling (decision D5): plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --require-clean, which gives a fixed size and NO managed-scaling policy. With limits 2..2 the runner requires that no policy exists, CORE requested = running = 2, no TASK group and no fleets (scaling-fixed-size-evidence.json), and refuses otherwise; it never puts a policy, so the run makes no change outside Terraform.",
     "samplingIntervalSeconds": 30,
     "runCommandEnvironment": {
       "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY": "0.24"
@@ -82,7 +83,7 @@
   "dependencies": [
     "Human: upload the tier-tiny file (datasets/raw/dblp/2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) to the raw bucket under the subsets/tier-tiny/ prefix (dataset-manifest.yaml s3_prefixes). Not uploaded yet.",
     "Package ONCE at the final HEAD (scripts/package.sh) and upload the jars and wrappers once (run-bounded-pipeline.sh --upload-only); A and both B runs use that same package record without repackaging (comparability, L2). This holds ONLY if nothing is committed or archived into the repository between A and the B runs: run-bounded-pipeline.sh requires a clean tree and a package record whose tag equals HEAD (lines 175 and 191), so any commit in between forces a repackage and a different `commit` field. Keep run records, evidence and the c50 files outside the repository (/tmp) until the last EMR run has finished, and archive them afterwards.",
-    "A signed analytics-on, runtime-off plan made with --emr-core-nodes 2 and applied by the human; the live managed-scaling policy is then 2..2, so no SCHOLARCHAIN_EXP_SET_SCALING write is needed",
+    "A signed analytics-on, runtime-off plan made with --emr-core-nodes 2 and applied by the human; the cluster is then a fixed size of 2 core nodes with no managed-scaling policy; SCHOLARCHAIN_EXP_SET_SCALING must not be set",
     "Run command sets SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 (m5.xlarge)",
     "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
     "Embedding of A's output (2,000 paper-abstract units) needs the deployed image to carry the --max-units cap (implemented by rag-engineer and storage-engineer; its review and the human's look at the stop-before-Voyage test come first); A's load into Neptune, DynamoDB, S3 Vectors and the HTTP service is required (L3, L12, A2)"

@@ -249,3 +249,91 @@ tested by experiment C (experiments/runners/queue-scaling.sh), which is a separa
 a dead-letter count cannot be shown, because nothing reads the queue.
 EOF
 }
+
+# exp_emr_capacity_json DESCRIBE_CLUSTER_JSON: pure. Reads the instance groups and fleets from the output of
+# `aws emr describe-cluster` (Cluster.InstanceGroups, Cluster.InstanceFleets, Cluster.InstanceCollectionType). The
+# installed AWS CLI has no `emr list-instance-groups` operation (ParamValidation: invalid choice), so
+# describe-cluster is the one source for the capacity sampler and for the fixed-size check. instanceGroups is
+# null, never silently empty, when the key is missing.
+exp_emr_capacity_json() {
+  jq -c '{
+    clusterState: (.Cluster.Status.State // "unknown"),
+    collectionType: (.Cluster.InstanceCollectionType // null),
+    instanceGroups: (if (.Cluster.InstanceGroups // null) == null then null
+      else [.Cluster.InstanceGroups[] | {type: .InstanceGroupType, requested: .RequestedInstanceCount, running: .RunningInstanceCount, state: .Status.State}] end),
+    instanceFleets: (if (.Cluster.InstanceFleets // null) == null then null
+      else [.Cluster.InstanceFleets[] | {type: .InstanceFleetType, target: .TargetOnDemandCapacity, provisioned: .ProvisionedOnDemandCapacity, state: .Status.State}] end)
+  }' <<< "$1"
+}
+
+# exp_emr_capacity CLUSTER_ID: one describe-cluster call (no retry), printed as exp_emr_capacity_json. A failed
+# read is visible: it prints {clusterState: "unknown", instanceGroups: null, readError: ...} and returns 0.
+exp_emr_capacity() {
+  local out
+  if out="$(exp_aws_once emr describe-cluster --cluster-id "$1" --output json 2> /dev/null)" && [[ -n "${out}" ]]; then
+    exp_emr_capacity_json "${out}" 2> /dev/null && return 0
+  fi
+  jq -cn '{clusterState: "unknown", instanceGroups: null, instanceFleets: null, readError: "emr describe-cluster failed or returned unreadable JSON"}'
+}
+
+# exp_check_fixed_size N POLICY_JSON CAPACITY_JSON: fixed-size mode (manifest emrMinUnits = emrMaxUnits = N). Requires NO
+# managed-scaling policy ({} or a missing ManagedScalingPolicy key; AWS rejects a policy with min = max), exactly one
+# CORE group with requested = running = N, no TASK group and no instance fleets. Refuses (exit 2 through sc_refuse,
+# nothing written) otherwise and when the groups cannot be read. On success prints the evidence JSON.
+exp_check_fixed_size() {
+  local n="$1" policy="$2" cap="$3"
+  [[ "${n}" =~ ^[0-9]+$ && "${n}" -ge 1 ]] || sc_refuse "fixed-size mode needs emrMinUnits = emrMaxUnits >= 1"
+  jq -e . > /dev/null 2>&1 <<< "${policy}" || sc_refuse "the managed-scaling policy read is not JSON; refusing (fixed size needs proof that no policy exists)"
+  jq -e . > /dev/null 2>&1 <<< "${cap}" || sc_refuse "the instance-group read is not JSON; refusing"
+  if jq -e '.readError != null or .instanceGroups == null or (.instanceGroups | length) == 0' > /dev/null <<< "${cap}"; then
+    sc_refuse "the instance groups could not be read from describe-cluster; fixed size cannot be verified"
+  fi
+  jq -e '(.ManagedScalingPolicy // null) == null' > /dev/null <<< "${policy}" \
+    || sc_refuse "a managed-scaling policy exists on the cluster; fixed size requires none (plan with --emr-core-nodes ${n}, which creates no policy). SCHOLARCHAIN_EXP_SET_SCALING never applies in fixed mode"
+  jq -e '((.instanceFleets // []) | length) == 0 and (.collectionType // "INSTANCE_GROUP") != "INSTANCE_FLEET"' > /dev/null <<< "${cap}" \
+    || sc_refuse "the cluster uses instance fleets; fixed size requires instance groups"
+  jq -e '[.instanceGroups[] | select(.type == "TASK")] | length == 0' > /dev/null <<< "${cap}" \
+    || sc_refuse "a TASK instance group exists; fixed size requires none"
+  jq -e --argjson n "${n}" '[.instanceGroups[] | select(.type == "CORE")] | length == 1 and .[0].requested == $n and .[0].running == $n' > /dev/null <<< "${cap}" \
+    || sc_refuse "the CORE group is not requested = running = ${n} (one CORE group expected)"
+  jq -cn --argjson n "${n}" --argjson c "${cap}" '{
+    mode: "fixed-size, no managed-scaling policy", expectedCoreNodes: $n, managedScalingPolicyPresent: false,
+    source: "emr describe-cluster (Cluster.InstanceGroups); raw policy read in scaling-policy-before.json",
+    clusterState: $c.clusterState, instanceGroups: $c.instanceGroups, instanceFleets: ($c.instanceFleets // [])}'
+}
+
+# exp_scaling_step CLUSTER_ID POLICY_JSON: step 2 of emr-pipeline.sh, called by it and by
+# experiments/tests/test-fixed-size.sh. POLICY_JSON is the live get-managed-scaling-policy answer. Needs SC_EMR_MIN_UNITS,
+# SC_EMR_MAX_UNITS and SC_RUN_DIR (exp_init). Fixed size (min = max): refuse SCHOLARCHAIN_EXP_SET_SCALING=yes, verify
+# with exp_check_fixed_size, never write. Policy mode (min < max): refuse a differing live policy unless
+# SCHOLARCHAIN_EXP_SET_SCALING=yes, then apply the manifest limits (one write, not retried).
+exp_scaling_step() {
+  local cluster="$1" policy="$2" live_min live_max capacity evidence
+  live_min="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MinimumCapacityUnits // -1' <<< "${policy}")"
+  live_max="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits // -1' <<< "${policy}")"
+  echo "live policy: min=${live_min} max=${live_max}; manifest: min=${SC_EMR_MIN_UNITS} max=${SC_EMR_MAX_UNITS}"
+  if [[ "${SC_EMR_MIN_UNITS}" == "${SC_EMR_MAX_UNITS}" ]]; then
+    # Fixed size: AWS rejects a policy with min = max, so the cluster has none. Verify, never write.
+    [[ "${SCHOLARCHAIN_EXP_SET_SCALING:-}" != "yes" ]] \
+      || sc_refuse "SCHOLARCHAIN_EXP_SET_SCALING=yes is refused in fixed-size mode (emrMinUnits = emrMaxUnits = ${SC_EMR_MAX_UNITS}): AWS rejects a policy with min = max and the cluster must have none"
+    capacity="$(exp_emr_capacity "${cluster}")"
+    evidence="$(exp_check_fixed_size "${SC_EMR_MAX_UNITS}" "${policy}" "${capacity}")" || exit $?
+    printf '%s\n' "${evidence}" | exp_put scaling-fixed-size-evidence.json
+    echo "fixed size verified: no managed-scaling policy, CORE requested = running = ${SC_EMR_MAX_UNITS}, no TASK group, no fleets"
+  elif [[ "${live_min}" != "${SC_EMR_MIN_UNITS}" || "${live_max}" != "${SC_EMR_MAX_UNITS}" ]]; then
+    [[ "${SCHOLARCHAIN_EXP_SET_SCALING:-}" == "yes" ]] \
+      || sc_refuse "the live policy (${live_min}..${live_max}) differs from the manifest limits (${SC_EMR_MIN_UNITS}..${SC_EMR_MAX_UNITS}); set SCHOLARCHAIN_EXP_SET_SCALING=yes to apply the manifest limits, or fix the cluster"
+    work="$(mktemp -d)"
+    trap 'exp_cleanup; rm -rf "${work}"' EXIT
+    jq --argjson mn "${SC_EMR_MIN_UNITS}" --argjson mx "${SC_EMR_MAX_UNITS}" '
+      .ManagedScalingPolicy
+      | .ComputeLimits.MinimumCapacityUnits = $mn
+      | .ComputeLimits.MaximumCapacityUnits = $mx
+      | (if .ComputeLimits | has("MaximumOnDemandCapacityUnits") then .ComputeLimits.MaximumOnDemandCapacityUnits = ([.ComputeLimits.MaximumOnDemandCapacityUnits, $mx] | min) else . end)
+      | (if .ComputeLimits | has("MaximumCoreCapacityUnits") then .ComputeLimits.MaximumCoreCapacityUnits = ([.ComputeLimits.MaximumCoreCapacityUnits, $mx] | min) else . end)
+    ' <<< "${policy}" > "${work}/policy.json"
+    sc_aws_write emr put-managed-scaling-policy --cluster-id "${cluster}" --managed-scaling-policy "file://${work}/policy.json" > /dev/null \
+      || sc_fail "put-managed-scaling-policy failed (one attempt, not retried)"
+    echo "applied the manifest limits to the EMR managed-scaling policy"
+  fi
+}

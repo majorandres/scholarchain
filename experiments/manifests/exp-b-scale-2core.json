@@ -2,8 +2,8 @@
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-b-scale-2core",
   "title": "Experiment B (resource scaling), size 1 of 2: 56,345 works on a fixed 2-core EMR cluster",
-  "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, managed scaling pinned at 2..2 by scripts/plan.sh --emr-core-nodes 2 (decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: managed scaling cannot act because minimum = maximum. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
-  "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
+  "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 2, decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 2,
@@ -27,6 +27,7 @@
     "context.json",
     "scaling-policy-before.json",
     "scaling-policy-after.json",
+    "scaling-fixed-size-evidence.json",
     "pipeline",
     "emr-capacity-samples.jsonl",
     "emr-steps.json",
@@ -48,7 +49,7 @@
     "framing": "resource scaling (A6), not elasticity",
     "emrNodeType": "m5.xlarge (primary and core)",
     "emrCoreNodes": 2,
-    "emrScaling": "FIXED at 1 primary + 2 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --name <name for this size> --require-clean, which pins the policy at 2..2; the runner reads the live policy, refuses a mismatch, and needs no put. No task nodes.",
+    "emrScaling": "FIXED at 1 primary + 2 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --name <name for this size> --require-clean, which gives a fixed size and no managed-scaling policy; with limits 2..2 the runner requires no policy and CORE requested = running = 2 (scaling-fixed-size-evidence.json), refuses a mismatch, and never puts a policy. No task nodes.",
     "pairedManifest": "exp-b-scale-4core",
     "comparisonRule": {
       "rule": "Same input, same jars, same configuration; only the EMR size differs (A6). Both runs use the same commit, the same SCHOLARCHAIN_PACKAGE_RECORD and upload (package once at the final HEAD, upload once, never repackage between A and the two B runs), the same stage-argument directory (scripts/emr/stage-args/dblp-only) and the same slice file. The run label differs, which sets the pipeline run ID (D4); the labels are <id>-<commit12>-<UTC>.",

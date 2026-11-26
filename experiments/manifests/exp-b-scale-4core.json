@@ -2,8 +2,8 @@
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-b-scale-4core",
   "title": "Experiment B (resource scaling), size 2 of 2: 56,345 works on a fixed 4-core EMR cluster",
-  "purpose": "Resource scaling (A6), not elasticity: the 4-core size of the pair whose 2-core size is exp-b-scale-2core. Same input, same jars and same configuration; only the EMR size differs. Slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 4 core m5.xlarge, managed scaling pinned at 4..4 by scripts/plan.sh --emr-core-nodes 4 (decision D3). This is its own analytics-on plan and cluster; analytics is planned off between the two sizes. Nothing is claimed about elasticity: managed scaling cannot act because minimum = maximum. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee (2 versus 6 was considered and not chosen: only a small extra gain for about twice the cost); single runs with no repeats, so run-to-run noise is unknown; fixed overhead (cluster start, step gaps, ER on the primary node, per-job floors, k-core rounds) does not scale with core nodes; the expectation of a 20 to 30 percent drop in pipeline time is an estimate, not a result. A failure is a recorded result. Cost: about $1.12; hard ceiling $3.00 (see costBasis; raised from $2.50 for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round). This is the one B run that is embedded (cap 7,000) and loaded into Neptune.",
-  "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
+  "purpose": "Resource scaling (A6), not elasticity: the 4-core size of the pair whose 2-core size is exp-b-scale-2core. Same input, same jars and same configuration; only the EMR size differs. Slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 4 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 4, decision D3). This is its own analytics-on plan and cluster; analytics is planned off between the two sizes. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee (2 versus 6 was considered and not chosen: only a small extra gain for about twice the cost); single runs with no repeats, so run-to-run noise is unknown; fixed overhead (cluster start, step gaps, ER on the primary node, per-job floors, k-core rounds) does not scale with core nodes; the expectation of a 20 to 30 percent drop in pipeline time is an estimate, not a result. A failure is a recorded result. Cost: about $1.12; hard ceiling $3.00 (see costBasis; raised from $2.50 for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round). This is the one B run that is embedded (cap 7,000) and loaded into Neptune.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 4,
     "emrMaxUnits": 4,
@@ -27,6 +27,7 @@
     "context.json",
     "scaling-policy-before.json",
     "scaling-policy-after.json",
+    "scaling-fixed-size-evidence.json",
     "pipeline",
     "emr-capacity-samples.jsonl",
     "emr-steps.json",
@@ -48,7 +49,7 @@
     "framing": "resource scaling (A6), not elasticity",
     "emrNodeType": "m5.xlarge (primary and core)",
     "emrCoreNodes": 4,
-    "emrScaling": "FIXED at 1 primary + 4 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 4 --name <name for this size> --require-clean, which pins the policy at 4..4 (4 core nodes exist from cluster creation, so no waiting for managed scaling); the runner reads the live policy, refuses a mismatch, and needs no put. No task nodes.",
+    "emrScaling": "FIXED at 1 primary + 4 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 4 --name <name for this size> --require-clean, which gives a fixed size and no managed-scaling policy (4 core nodes exist from cluster creation); with limits 4..4 the runner requires no policy and CORE requested = running = 4 (scaling-fixed-size-evidence.json), refuses a mismatch, and never puts a policy. No task nodes.",
     "pairedManifest": "exp-b-scale-2core",
     "comparisonRule": {
       "rule": "Same input, same jars, same configuration; only the EMR size differs (A6). Both runs use the same commit, the same SCHOLARCHAIN_PACKAGE_RECORD and upload (package once at the final HEAD, upload once, never repackage between A and the two B runs), the same stage-argument directory (scripts/emr/stage-args/dblp-only) and the same slice file. The run label differs, which sets the pipeline run ID (D4); the labels are <id>-<commit12>-<UTC>.",

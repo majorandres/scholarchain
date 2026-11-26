@@ -18,8 +18,8 @@
 #   PLAN-SUMMARY. Default db.t4g.medium. db.r6g.large (16 GiB) is for a bulk-load window only: plan
 #   again with the default (or with the runtime off) afterwards. Any other value is refused (exit 3).
 # --emr-core-nodes 2|4: a FIXED EMR size for experiment B (decision D3). Passed as -var emr_core_nodes,
-#   which starts the cluster with that many core nodes and pins the managed-scaling policy to minimum =
-#   maximum = N (maximum core and on-demand units = N too), so capacity cannot change during a run.
+#   which starts the cluster with that many core nodes at a fixed size, with no managed-scaling policy
+#   (EMR rejects min = max), no task group and no automatic scaling, so capacity cannot change.
 #   Written to the record as emr_core_nodes=2|4 and shown on the PLAN-SUMMARY. When the option is
 #   omitted nothing is passed (emr_core_nodes stays null): 2 core nodes with managed scaling 2..4, the
 #   Phase 14 behaviour, and the record says emr_core_nodes=default. Any other value is refused (exit 3)
@@ -231,7 +231,7 @@ account_match="$(sc_account_matches_bootstrap)"
 region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
 region="${region:-default}"
 echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
-echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); emr_core_nodes=${emr_core_nodes} (2 or 4 = fixed and pinned; default = 2 core with managed scaling 2..4; used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
+echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); emr_core_nodes=${emr_core_nodes} (2 or 4 = fixed size, no managed-scaling policy; default = 2 core with managed scaling 2..4; used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
 
 {
   echo "name=${name}"

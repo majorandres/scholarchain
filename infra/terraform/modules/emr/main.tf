@@ -1,7 +1,8 @@
 # EMR: one cluster with Hadoop and Spark, 1 primary + 2 core on-demand nodes, managed scaling
 # capped at 4 instances, auto-termination after 30 idle minutes, logs to the log bucket. No spot.
-# Fixed mode (decision D3, experiment B): the root sets core_instance_count and both scaling limits to
-# the same N (2 or 4), so the policy is pinned (min = max = maximum core = maximum on demand = N).
+# Fixed mode (decision D3, experiment B): the root sets core_instance_count to N (2 or 4) and
+# managed_scaling_enabled to false, so there is no managed-scaling policy, no task group and no
+# automatic-scaling policy: the cluster stays at 1 primary + N core.
 # Everything here is hourly-billed: the root creates it only when analytics_enabled is true.
 
 terraform {
@@ -87,7 +88,12 @@ resource "aws_emr_cluster" "this" {
   }
 }
 
+# Created only in the default (scaling) mode. In fixed mode there is no policy: EMR rejects a policy
+# whose maximum equals its minimum (400 ValidationException, phase 15 window 1), and an instance-group
+# cluster with no managed-scaling or automatic-scaling policy never resizes. No task group is defined.
 resource "aws_emr_managed_scaling_policy" "this" {
+  count = var.managed_scaling_enabled ? 1 : 0
+
   cluster_id = aws_emr_cluster.this.id
 
   compute_limits {

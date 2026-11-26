@@ -9,9 +9,12 @@
 # Gates, in order (decision U10):
 #   1 agent system   .claude/hooks/validate-agent-files.sh; JSON validity of .claude/settings.json and
 #                    .mcp.json; the guard's own case tests (.claude/hooks/tests/run-hook-tests.py)
-#   2 shell          `bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh and .claude/hooks/*.sh
+#   2 shell          `bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh, scripts/tests/*.sh
+#                    and .claude/hooks/*.sh; then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh
+#                    and experiments/tests/*.sh)
 #   3 terraform      `terraform fmt -check -recursive` on infra/terraform, then `terraform init
-#                    -backend=false` and `terraform validate` in every root (bootstrap, envs/*)
+#                    -backend=false` and `terraform validate` in every root (bootstrap, envs/*), then the offline
+#                    `terraform test` suites (scripts/tests/run-terraform-tests.sh)
 #   4 schemas        python3 -B datasets/scripts/validate_manifest.py (the dataset manifest) and
 #                    python3 -B -I experiments/scripts/validate_manifests.py (every
 #                    experiments/manifests/*.json against experiments/manifest.schema.json). The gate
@@ -106,7 +109,7 @@ gate_pass 1 agent-system
 current_gate="2 shell"
 sc_step "2/5 shell" "bash -n and shellcheck"
 shell_files=()
-for f in scripts/*.sh scripts/lib/*.sh scripts/emr/*.sh .claude/hooks/*.sh; do
+for f in scripts/*.sh scripts/lib/*.sh scripts/emr/*.sh scripts/tests/*.sh .claude/hooks/*.sh; do
   [[ -f "${f}" ]] && shell_files+=("${f}")
 done
 # The experiment runners and the load-test scripts include AWS-writing runners (review finding 10).
@@ -119,6 +122,13 @@ for f in "${shell_files[@]}"; do
 done
 shellcheck -x --source-path=SCRIPTDIR "${shell_files[@]}" || gate_fail 2 shell "shellcheck"
 printf 'checked %s shell files\n' "${#shell_files[@]}"
+# Offline shell tests (stubbed terraform and aws on PATH; no AWS call): the cleanup EMR precheck (owned
+# here) and the experiment runner's fixed-size check (experiments/tests, owned by experiment-engineer).
+bash scripts/tests/test-cleanup-emr-precheck.sh || gate_fail 2 shell "scripts/tests/test-cleanup-emr-precheck.sh"
+for t in experiments/tests/*.sh; do
+  [[ -f "${t}" ]] || continue
+  bash "${t}" || gate_fail 2 shell "${t}"
+done
 gate_pass 2 shell
 
 # ---- gate 3: terraform -------------------------------------------------------------------------------
@@ -135,6 +145,8 @@ for root in "${roots[@]}"; do
   terraform -chdir="${root}" init -backend=false -input=false -no-color > /dev/null || gate_fail 3 terraform "terraform init -backend=false in ${root}"
   terraform -chdir="${root}" validate -no-color || gate_fail 3 terraform "terraform validate in ${root}"
 done
+# Offline `terraform test` (mock AWS provider, plan only): the EMR module and the root's scaling wiring.
+bash scripts/tests/run-terraform-tests.sh || gate_fail 3 terraform "terraform test (scripts/tests/run-terraform-tests.sh)"
 gate_pass 3 terraform
 
 # ---- gate 4: schemas -----------------------------------------------------------------------------------

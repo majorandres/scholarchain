@@ -261,7 +261,7 @@ variable "master_instance_type" {
 }
 
 variable "emr_core_nodes" {
-  description = "Fixed EMR core node count for experiment B (decision D3; analytics_enabled only): 2 or 4. When set, the cluster is created with that many core nodes and the managed-scaling policy is pinned to minimum = maximum = that count (maximum core and on-demand units equal too), so capacity cannot change during a run. Null (the default) keeps the Phase 14 behaviour: 2 core nodes with managed scaling 2..4. Set it through scripts/plan.sh --emr-core-nodes so the plan record shows it."
+  description = "Fixed EMR core node count for experiment B (decision D3; analytics_enabled only): 2 or 4. When set, the cluster is created with that many core nodes and no managed-scaling policy (EMR rejects a policy with minimum = maximum), no task group and no automatic scaling, so capacity cannot change during a run. Null (the default) keeps the Phase 14 behaviour: 2 core nodes with managed scaling 2..4. Set it through scripts/plan.sh --emr-core-nodes so the plan record shows it."
   type        = number
   default     = null
 

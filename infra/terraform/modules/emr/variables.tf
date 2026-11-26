@@ -73,14 +73,20 @@ variable "core_instance_count" {
   }
 }
 
+variable "managed_scaling_enabled" {
+  description = "Create the managed-scaling policy (default mode: min..max, with min strictly below max). False gives a fixed-size cluster of 1 primary + core_instance_count core nodes with no policy (experiment B): EMR rejects a policy with min = max."
+  type        = bool
+  default     = true
+}
+
 variable "managed_scaling_min_units" {
-  description = "Managed scaling minimum (instances). Equal to managed_scaling_max_units and core_instance_count for a fixed-size cluster (experiment B)."
+  description = "Managed scaling minimum (instances), used only when managed_scaling_enabled. Must be strictly below managed_scaling_max_units (EMR rejects min = max)."
   type        = number
   default     = 2
 
   validation {
-    condition     = var.managed_scaling_min_units >= 1 && var.managed_scaling_min_units <= var.managed_scaling_max_units
-    error_message = "managed_scaling_min_units must be at least 1 and no larger than managed_scaling_max_units."
+    condition     = var.managed_scaling_min_units >= 1 && var.managed_scaling_min_units < var.managed_scaling_max_units
+    error_message = "managed_scaling_min_units must be at least 1 and strictly below managed_scaling_max_units (EMR rejects a policy whose maximum is not greater than its minimum)."
   }
 }
 

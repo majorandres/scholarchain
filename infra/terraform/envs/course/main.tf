@@ -195,12 +195,13 @@ module "emr" {
   log_prefix                = local.emr_log_prefix
   master_instance_type      = var.master_instance_type
 
-  # Decision D3: with emr_core_nodes set, the cluster starts with N core nodes and the managed-scaling
-  # policy is pinned (min = max = N, maximum core = N, maximum on demand = N), so no task node is
-  # ever added. Null keeps the default: 2 core nodes, scaling 2..4.
+  # Decision D3: with emr_core_nodes set, the cluster is a fixed-size instance-group cluster of N core
+  # nodes with NO managed-scaling policy (EMR rejects min = max), no task group and no automatic
+  # scaling, so it never resizes. Null keeps the default: 2 core nodes, managed scaling 2..4.
   core_instance_count       = var.emr_core_nodes == null ? 2 : var.emr_core_nodes
-  managed_scaling_min_units = var.emr_core_nodes == null ? 2 : var.emr_core_nodes
-  managed_scaling_max_units = var.emr_core_nodes == null ? 4 : var.emr_core_nodes
+  managed_scaling_enabled   = var.emr_core_nodes == null
+  managed_scaling_min_units = 2
+  managed_scaling_max_units = 4
 }
 
 # ---- runtime_enabled: Neptune, ECS, ingress --------------------------------------------------
