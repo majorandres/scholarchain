@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-d-query-load-c100",
+  "title": "Experiment D (level 100): query load at 100 concurrent clients, run only if the c50 check passes",
+  "purpose": "Level 100 of experiment D, as a separate run (human decision 'D split', 2026-11-26): drive POST /v1/query (sync, fused retrieval) through API Gateway at 100 concurrent clients for 120 s with a request cap of 300, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Same question set, API, request body and configuration as exp-d-query-load; only the level and the cap differ. It runs ONLY if the c50 check of exp-d-query-load passes (configuration.gate). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Runs in window 2 on Neptune db.r6g.large. The Phase 15 report presents the four levels as one experiment and states that this was a separate run, its start time and the gap. Cost: about $0.98 (see costBasis); hard ceiling $3.00.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 0,
+    "emrMaxUnits": 0,
+    "ecsMaxTasks": 2,
+    "maxConcurrency": 100
+  },
+  "cost": {
+    "estimateUsd": 0.98,
+    "hardCeilingUsd": 3.0
+  },
+  "costBasis": [
+    "Requests: one level, cap 300 at concurrency 100. (Levels 1, 10 and 50 are exp-d-query-load; the pair is 580.)",
+    "LLM cost per query: the ASSUMPTION of exp-d-query-load (claude-haiku-5-5 at $0.10 per M input and $0.50 per M output tokens; typical $0.0025, worst recorded $0.0075 per query).",
+    "Typical LLM: 300 x $0.0025 = $0.75. Worst RECORDED (not a bound; see configuration.llmSpendCap): 300 x $0.0075 = $2.25. Voyage query embeddings: 300 x about $0.00002 = $0.01.",
+    "Infrastructure: Neptune db.r6g.large $0.3287 + api tasks (up to 2) $0.05 + NAT $0.05 = about $0.43 per hour. The window is shared with exp-d-query-load; this run adds about 0.5 h (runner start, one 120 s level plus the request timeout, collection): $0.22.",
+    "Estimate: $0.75 + $0.01 + $0.22 = $0.98.",
+    "Hard ceiling $3.00: worst RECORDED LLM $2.25 + Voyage $0.01 + 1 h of infrastructure at $0.43 = $0.43, which is $2.69, plus margin.",
+    "Ceilings of the split pair: exp-d-query-load $3.00 + this $3.00 = $6.00 ($0.50 above the former single D ceiling of $5.50, a separate infrastructure margin each). LLM ceilings split the former $4.35 total: $2.10 and $2.25."
+  ],
+  "durationCapSeconds": 1800,
+  "metrics": [
+    "context.json",
+    "load-c100",
+    "stop-record.json",
+    "ecs-service-samples.jsonl",
+    "cloudwatch-window.json"
+  ],
+  "outputPrefix": "exp-d-query-load-c100",
+  "runner": [
+    "load-tests/query-load.sh",
+    "--levels", "100",
+    "--stage-seconds", "120",
+    "--max-requests", "300",
+    "--request-timeout", "90",
+    "--stop-on-provider-limit", "3"
+  ],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The bounded snapshot loaded in Phase 14; the graph run ID is the one the loader recorded."
+  },
+  "configuration": {
+    "levels": [100],
+    "stageSeconds": 120,
+    "maxRequestsPerLevel": [300],
+    "pairedManifest": "exp-d-query-load (levels 1, 10, 50)",
+    "requestBody": "POST /v1/query, mode sync, retrievalMode omitted (fused), a distinct Idempotency-Key per request, questions from load-tests/questions-default.txt (the same file as exp-d-query-load)",
+    "client": "load-tests/load-client.sh --aws URL, SigV4 through curl, credentials only on standard input",
+    "apiMaxTasks": 2,
+    "neptuneInstanceClass": "db.r6g.large (window 2), as exp-d-query-load",
+    "llmSpendCap": {
+      "perLevelRequestCaps": {"100": 300},
+      "totalRequestsMax": 300,
+      "perQueryWorstRecordedUsd": 0.0075,
+      "perQueryTokenBudgetBoundUsd": 0.0291,
+      "llmSpendLimitUsd": 2.25,
+      "expectedLlmUsd": 0.75,
+      "pairTotalLlmSpendLimitUsd": 4.35,
+      "enforcement": "The request cap is enforced by load-tests/load-client.sh (--max-requests). The limit is the cap times the worst RECORDED cost per query; a planning limit, NOT a bound and not metered. The per-query token-budget bound is about $0.029 (llm.maxTokensPerQuery 50,000, scholarchain-defaults.conf:109, enforced loosely at Types.scala:70-72, plus the last call's overshoot of up to 8,192 output tokens, all priced at the output rate), so 300 x $0.029 = $8.7 for this manifest. The field was renamed rather than the ceilings raised, to stay consistent with the human's approved $4.35 total; a runaway is limited by the request cap and the c50 gate. With exp-d-query-load ($2.10) the planning total is $4.35."
+    },
+    "gate": {
+      "description": "This manifest is started only after the c50 check of exp-d-query-load.",
+      "providerLimit": {
+        "outerCap": "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap (human decision, 'After the manifest repair round').",
+        "cleanStop": "Same rule as exp-d-query-load (configuration.gate.providerLimit has the full trace): the runner passes --stop-on-provider-limit 3; 3 consecutive responses with the provider signal in one client stop the level cleanly (raw files, stop-record.json and SHA256SUMS written, client exit 10), the runner writes metrics/stop-record.json (reason 'model provider limit') and exits 0. A recorded result, not a crash.",
+        "signal": "provider_signal in requests-w*.tsv: provider-status-N (abstention MODEL_FAILURE with 'model call failed (status N)', N in 400, 401, 402, 403, 429; HTTP 200) or llm-dependency-unavailable (503 DEPENDENCY_UNAVAILABLE naming the llm dependency). The API cannot tell a spend limit from another refused call; this is the closest signal. Limits: with per-client quotas of 3 requests (300 requests over 100 clients) the threshold-3 stop prevents little, and a provider 429 rate limit also triggers it. The report labels such a stop 'model provider refusal or rate limit (closest signal)'. The client logic was tested against a loopback stub only."
+      },
+      "rule": "After c50 finishes, read D's actual model spend from the ledger and compute cost-per-request x 300. Run c100 only if (spend so far + that projection + the rest of window 2's estimate) keeps the course total within the L11 limit; otherwise stop D at c50 and record it as the result. (The human's stop rule, 2026-11-26, verbatim.)",
+      "c100RunsOnlyIfRulePasses": true,
+      "startGapRequirement": "Start exp-d-query-load-c100 right after the c50 check (within a few minutes), so the API is in a comparable state to the first three levels. (The human's rule, verbatim.) Record the gap between the end of c50 and the start of this run.",
+      "reportingRule": "The Phase 15 report presents the four levels as one experiment and states that c100 was a separate run, its start time and the gap.",
+      "ledger": {
+        "actualModelSpendSource": "Same as exp-d-query-load configuration.gate.ledger (the full text is there): a READ-ONLY scholarchain-ro DynamoDB scan of the EvidenceBundle table (physical name from `terraform output -json dynamodb_table_names`, logical key EvidenceBundle, or from SCHOLARCHAIN_DYNAMODB_TABLES), filter begins_with(query_id, 'sc-query:v1:') AND created_at BETWEEN D's startedUtc AND endedUtc (from D's run-record.json, outside the repository), which excludes the evidence-item rows (sc-evidence:v1:..., sort key item#v1, DynamoPorts.scala:673-680). Tokens: AuditTokens(input, output, budget, semanticQueryEmbedding), AuditRecords.scala:94 and :337-339, filled at Audit.scala:178.",
+        "command": "AWS_PROFILE=scholarchain-ro aws dynamodb scan --table-name \"$EVIDENCE_BUNDLE_TABLE\" --filter-expression 'begins_with(query_id, :q) AND created_at BETWEEN :s AND :e' --expression-attribute-values '{\":q\":{\"S\":\"sc-query:v1:\"},\":s\":{\"S\":\"<startedUtc of exp-d-query-load run-record.json>\"},\":e\":{\"S\":\"<endedUtc of exp-d-query-load run-record.json>\"}}' --projection-expression 'query_id, bundle_id, created_at, bundle_json' --output json > /tmp/claude-1001/phase-15-records/exp-d-gate-audit-scan.json",
+        "computation": "records = [.Items[] | .bundle_json.S | fromjson | select(has(\"tokens\"))]; n = length; spendSoFar = sum of (.tokens.input * 0.10 + .tokens.output * 0.50) / 1000000; costPerRequest = spendSoFar / n; projection = costPerRequest * 300; the course total and the L11 limit are the human's (Cost Explorer, docs/agent-runs/phase-14/cost-log.md), as is the rest of window 2's estimate.",
+        "ownRequestsOnly": "Human condition 2: only D's own requests count. They are identified by time (the load client's idempotency key is not in the audit row): rows inside D's own request window from D's requests-w*.tsv; nAudit must not exceed nClient; any overlap (smoke test, C, E, demo) is excluded by time where possible and stated in the report. Send no other query between D's start and c100's start.",
+        "savedTo": "Outside the repository, /tmp/claude-1001/phase-15-records/: exp-d-gate-audit-scan.json, exp-d-gate-reconciliation.json and exp-d-gate-projection.json; archived later with the window's evidence (human condition 1). The human creates the directory first (`mkdir -p /tmp/claude-1001/phase-15-records`). archive-evidence.sh copies only *-record.json from --records-dir (archive-evidence.sh:194-198), so each gate file must be passed with --include (:223-226): `scripts/archive-evidence.sh --phase 15 --label window2-d-gate --include /tmp/claude-1001/phase-15-records/exp-d-gate-audit-scan.json --include /tmp/claude-1001/phase-15-records/exp-d-gate-reconciliation.json --include /tmp/claude-1001/phase-15-records/exp-d-gate-projection.json` (plus the usual options). At decision time the human records the sha256 of the three gate files in the message to the orchestrator (tamper evidence).",
+        "caveat": "Tokens, not billed dollars; assumed prices. Readability of the audit rows within seconds of their write was not verified."
+      }
+    },
+    "vectorBudget": {
+      "rule": "L4",
+      "thisRunVectors": 0,
+      "note": "No stored vectors. Each fused request makes one Voyage query embedding call (not a stored vector).",
+      "embedCapFlag": "not applicable (no embedding of stored vectors)"
+    }
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "Run only after exp-d-query-load AND its c50 check passed (configuration.gate); otherwise do not run it and record that D stopped at c50",
+    "Start within a few minutes of the c50 check, in the same window 2, with the API still deployed on the same revision",
+    "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap; a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
+    "Human confirmation that the model-provider rate limits allow 100 concurrent clients (a 429 or timeout is recorded as a result)",
+    "Window 2 runs on Neptune db.r6g.large (signed plan with --neptune-instance-class db.r6g.large); the cost basis assumes it",
+    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_API_URL",
+    "SCHOLARCHAIN_ECS_CLUSTER",
+    "SCHOLARCHAIN_ECS_API_SERVICE",
+    "SCHOLARCHAIN_API_ID",
+    "SCHOLARCHAIN_NEPTUNE_CLUSTER_ID",
+    "SCHOLARCHAIN_DYNAMODB_TABLES"
+  ]
+}

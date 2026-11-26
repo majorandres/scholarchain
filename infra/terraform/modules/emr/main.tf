@@ -1,5 +1,7 @@
 # EMR: one cluster with Hadoop and Spark, 1 primary + 2 core on-demand nodes, managed scaling
 # capped at 4 instances, auto-termination after 30 idle minutes, logs to the log bucket. No spot.
+# Fixed mode (decision D3, experiment B): the root sets core_instance_count and both scaling limits to
+# the same N (2 or 4), so the policy is pinned (min = max = maximum core = maximum on demand = N).
 # Everything here is hourly-billed: the root creates it only when analytics_enabled is true.
 
 terraform {

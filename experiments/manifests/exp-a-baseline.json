@@ -1,9 +1,9 @@
 {
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-a-baseline",
-  "title": "Experiment A: Hadoop and Spark baseline at minimum EMR capacity",
-  "purpose": "Run the bounded slice (profile dblp-only, slice tier-small: DBLP 2024, 56,345 works measured, the DBLP-only scalability tier of datasets/dataset-manifest.yaml, and the slice of Phase 14 AP7) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark) with EMR managed scaling held at the minimum (2 units, 2 core nodes). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small. Records input and output records, task counts, duration, shuffle, failures and estimated cost. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap, so it may fail with an out-of-memory exit; a failure is a recorded result, and the runner does not resize the node. Cost: about 1.5 h of the analytics toggle at about $0.47 per hour is about $0.71; hard ceiling $2.00 (see costBasis).",
-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
+  "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR pinned at 2 core nodes",
+  "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which pins the managed-scaling policy at minimum = maximum = 2, so the live policy equals the manifest limits and the runner needs no put-managed-scaling-policy (SCHOLARCHAIN_EXP_SET_SCALING is not needed). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 2,
@@ -11,17 +11,18 @@
     "maxConcurrency": 1
   },
   "cost": {
-    "estimateUsd": 0.71,
+    "estimateUsd": 0.55,
     "hardCeilingUsd": 2.0
   },
   "costBasis": [
-    "Prices: infra/terraform/README.md cost table (EMR 3 x m5.large $0.36 per hour, EBS 3 x $0.02 per hour, NAT $0.05 per hour): $0.47 per hour all-in.",
-    "Assumption: the bounded pipeline takes about 1.5 hours (not yet measured; no pipeline has run on EMR).",
-    "Estimate: 1.5 h x $0.47 = $0.705, rounded to $0.71.",
-    "Hard ceiling $2.00 is about 4.25 hours at the baseline rate; the duration cap (2 h) plus start-up and idle auto-termination (30 min) stays below it.",
-    "Real cost is read from Cost Explorer after the run; this estimate is not a measurement."
+    "Prices (infra/terraform/README.md cost table, m5.xlarge): EMR node $0.24 per node-hour including the EMR fee ($0.192 EC2 + $0.048), EBS about $0.02 per node-hour, NAT $0.05 per hour.",
+    "Fixed 2-core cluster: 3 nodes x $0.24 = $0.72 + 3 x $0.02 = $0.06 + NAT $0.05 = about $0.83 per cluster hour.",
+    "Assumption (not measured): cluster life about 40 minutes (0.67 h): cluster start about 4.5 min, Hadoop and ER about 11 to 13 min (floor-bound), Spark about 8 to 12 min, exports about 2 to 3 min. Reference: run 8 on 56,345 works took 2,361 s pipeline wall time on 3 to 4 nodes.",
+    "Estimate: 0.67 h x $0.83 = $0.556, rounded to $0.55.",
+    "Hard ceiling $2.00 (RAISED from $1.50; approved by the human 2026-11-26, decisions.md, After the manifest repair round): worst case = pre-runner time (cluster start and the plan applied before the runner starts, about 0.15 h) + the duration cap (1.5 h) + the 30-minute idle auto-termination if the human forgets to turn analytics off (0.5 h) = 2.15 h x $0.83 = $1.78, plus margin. With the human turning analytics off right after the run it is about $1.25 to $1.40.",
+    "Real cost is read from Cost Explorer after the run (decision L11); this estimate is not a measurement. Set SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 in the run command so cost-inputs.json uses the m5.xlarge rate."
   ],
-  "durationCapSeconds": 7200,
+  "durationCapSeconds": 5400,
   "metrics": [
     "context.json",
     "scaling-policy-before.json",
@@ -33,30 +34,64 @@
     "cost-inputs.json"
   ],
   "outputPrefix": "exp-a-baseline",
-  "runner": ["experiments/runners/emr-pipeline.sh", "baseline", "--profile", "dblp-only", "--slice", "tier-small"],
+  "runner": ["experiments/runners/emr-pipeline.sh", "baseline", "--profile", "dblp-only", "--slice", "tier-tiny"],
   "datasetSnapshot": {
     "manifest": "datasets/dataset-manifest.yaml",
-    "note": "The bounded snapshot named there; the runner records the sha256 of that file and the pipeline record holds the snapshot label and the input checksum."
+    "note": "The pinned DBLP snapshot dblp.xml.2026-11-01, slice tier-tiny (tiers_estimates entry tier-tiny: 10,000 works, 1,809,697 bytes, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739, rule dblp-subset-v3). The runner records the sha256 of the dataset manifest file. The pipeline record's `dataset` block holds only manifestSha256, dblpSnapshotLabel and tierMainInputSha256 (scripts/run-bounded-pipeline.sh:509; tierMainInputSha256 is the manifest's tier-main value, not this slice's), so the slice file's checksum is NOT in the pipeline record. It is verified by the human before the run: the uploaded object is read back and its sha256 compared with a37c46b7... above (read-only, for example `aws s3 cp <the uploaded object> - | sha256sum`), and the result is written into the run notes outside the repository. The record's `slice` and `profile` fields name the slice."
   },
   "configuration": {
-    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small --run-label <experiment id, commit12, UTC time>",
+    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-tiny --run-label <experiment id, commit12, UTC time>",
     "profile": "dblp-only",
-    "slice": "tier-small",
-    "inputChoice": "The smallest tier of the dataset manifest, DBLP only, which is also the Phase 14 AP7 slice; the j02 step is a recorded no-op in this profile.",
-    "emrScaling": "minimum 2, maximum 2 units; the runner reads the live policy and refuses if it differs, unless SCHOLARCHAIN_EXP_SET_SCALING=yes (then it applies exactly these limits and saves the policy before and after)",
-    "samplingIntervalSeconds": 30
+    "slice": "tier-tiny",
+    "sliceWorks": 10000,
+    "sliceSha256": "a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739",
+    "sliceRule": "dblp-subset-v3",
+    "sliceRunnerCheck": "tier-tiny matches the runner's ^tier-[a-z]+$ slice check (checked in bash); run-bounded-pipeline.sh accepts lower-case letters, digits and hyphens",
+    "inputChoice": "The 10k point of the scalability series, DBLP only, a subset of tier-small by construction; the j02 step is a recorded no-op in this profile.",
+    "emrNodeType": "m5.xlarge (primary and core)",
+    "emrScaling": "FIXED at 1 primary + 2 core, no autoscaling (decision D5): plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --require-clean, which pins the managed-scaling policy at 2..2. The runner reads the live policy and refuses if it differs from limits 2..2; no put is needed, so the run makes no change to the policy outside Terraform.",
+    "samplingIntervalSeconds": 30,
+    "runCommandEnvironment": {
+      "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY": "0.24"
+    },
+    "enrichmentCoverage": {
+      "label": "enrichment coverage of the run's slice (Phase 5 fetch; the AWS run is dblp-only)",
+      "source": "datasets/coverage/enrichment-coverage.md",
+      "rows": "'Joinable rate' rows of the OpenAlex table, column tier-tiny (99.92% of works with a DOI, 71.35% of all works; 7,141 works with a DOI). Crossref is reported there as sampled (not Crossref coverage) and ORCID as author mentions carrying an iD.",
+      "note": "Recorded for the slice only. This run applies no enrichment (profile dblp-only)."
+    },
+    "vectorBudget": {
+      "rule": "L4",
+      "totalVectors": 10000,
+      "usedInPhase14": 500,
+      "remaining": 9500,
+      "thisRunEmbedCap": 2000,
+      "split": {"experimentA": 2000, "experimentB": 7000, "reserveForCFAndDemo": 500},
+      "note": "A's output MUST go through Neptune, DynamoDB, S3 Vectors and the HTTP service (L3, L12, instructor A2): it is loaded and embedded, with at most 2,000 units embedded (the 2,000 cap is the budget). The exports stage of a ~10k-works run yields fewer units than a tier-small run (run 8: about 9,550 units); the cap applies to what is embedded, not to what is exported. A's vectors carry A's run tag and are visible only while A's graph is served (window 1).",
+      "embedCapFlag": "--max-units",
+      "embedCapFlagNote": "--max-units N on EmbedMain run: REQUIRED for every run, digits only, flag only (no environment variable); a missing or bad value exits 2 before any client or port is built. Implemented (rag-engineer report docs/agent-runs/phase-15/agent-report-rag-engineer-max-units.md: EmbedMain.parseMaxUnits, then storage EmbeddingQueue.processGroup trims the batch before any pool.submit or port.embed; EmbedMainSpec tests include cap 0 = zero Voyage calls and cap below input = exactly N texts). The code review and the human's look at the enforcement and its test still come before anything is embedded.",
+      "embedPerRunValue": 2000,
+      "workerOverride": {"containerOverrides": [{"name": "worker", "command": ["run", "--units", "<units-uri>", "--max-units", "2000"]}]},
+      "exitBehaviour": "Exit codes: 0 complete or cap-only, 3 rejects > 0 and no failure, 1 failure, 2 usage. The exit code alone cannot tell a capped run from a complete one.",
+      "resultRule": "Read the run summary in the worker log, not the exit code: `maxUnits=N notReached=N unitCapOnly=B`, `stopReason=...` and the counts embedded, written, skipped, rejected, failedUnits. Capped (expected for A when the file has more than 2,000 units): exit 0, unitCapOnly=true, notReached > 0, stopReason 'unit cap reached: maxUnits=2000 ...'. Complete: exit 0, notReached=0, no stopReason. Record maxUnits, notReached, unitCapOnly, rejected and skipped in the result either way.",
+      "unitsFileChoice": "export/semantic-units/paper-abstract.jsonl of this run's export (one index only), --max-units 2000 (human decision, 'After the manifest review'). Profiles then come only from the 4-core B graph. What the cap really selects: at most 2,000 units are handed to the embedding port, in input order (EmbeddingQueue.scala:120-121 and the trim at :526-544); units skipped as already embedded and units rejected do NOT count toward the cap. For this first run on empty indexes nothing is skipped, so it embeds the first 2,000 valid lines in file order; the file's own order was not checked against selectionRank, so 'first 2,000' is file order, not necessarily the top-ranked works. If the file has fewer than 2,000 valid lines, all are embedded and the cap is not reached. The file's line count for tier-tiny was not measured (run 8 on tier-small: 4,000 paper-abstract lines).",
+      "runIndependenceCheck": "Why B can skip A's papers (read-only code check, 2026-11-26): the vector key is documentType:entityId:window (Vectors.scala:72-73; SemanticUnit.scala:32), with entityId the work ID (dblp:<record key>, StableIds.scala:9) and the default window; no runId is in the key. A key that exists with the same text hash and the same model is skipped (EmbeddingQueue.scala:489-491); with a different text hash it is REJECTED ('key reused with different text', :501). The paper text is rendered by PaperTemplate (Templates.scala:241-307) from title, year, venue name, work type, up to 8 authors' display names in position order with the authors total, topic labels, team size, source datasets and year conflict. The unit fields that carry run-dependent values (selectionRank, selectedAuthors, runId; SemanticUnits.scala:446-517) are not rendered into the text. Residual dependency: the authors' displayName (SemanticUnits.scala:170-171, from the researcher table; CanonicalBuilder.scala:160-176 takes the minimum over the cluster's records) depends on entity-resolution clusters, which can differ between the 10k and the 56k slice; a paper with such an author gets a different text hash and is rejected in B (kept as A's version, recorded as a reject, not a failure). Not measured: how many. VISIBILITY (accepted by the human 2026-11-26, decisions.md 'Window-2 paper recall'): with restrictSemanticToRun = true (SemanticStage.scala:108-110, scholarchain-defaults.conf:167, no Terraform override), queries served from B's graph see only B-tagged vectors. A's 2,000 papers, skipped by B's paper run or rejected and kept as A's version, are invisible in window 2 (E vector and fused, D, the demo). A's own retrieval check (L4) runs in window 1, while A's graph is the one served. A's embedded papers do not reduce B's visible paper count: skipped units do not count toward B's 3,000 (EmbeddingQueue.scala:120-121, 526-544)."
+    }
   },
   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
   "dependencies": [
-    "OPEN HUMAN DECISION: ER primary-node heap (infra report RISKS 1). The entity-resolution step needs about 7 to 8 GB of heap on tier-small, and the primary node is an m5.large with 8 GiB. Choose a bigger primary node (an expensive scale change that needs a cost estimate) or accept that the step may fail; there is no smaller slice than tier-small",
-    "The DBLP tier-small file uploaded to the raw bucket, the jars and wrappers uploaded (run-bounded-pipeline.sh --upload-only), a signed analytics-on plan applied, and a clean package record for HEAD (scripts/package.sh)",
-    "Human decision: the runner may change the live EMR managed-scaling policy (an AWS write outside Terraform) when SCHOLARCHAIN_EXP_SET_SCALING=yes"
+    "Human: upload the tier-tiny file (datasets/raw/dblp/2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) to the raw bucket under the subsets/tier-tiny/ prefix (dataset-manifest.yaml s3_prefixes). Not uploaded yet.",
+    "Package ONCE at the final HEAD (scripts/package.sh) and upload the jars and wrappers once (run-bounded-pipeline.sh --upload-only); A and both B runs use that same package record without repackaging (comparability, L2). This holds ONLY if nothing is committed or archived into the repository between A and the B runs: run-bounded-pipeline.sh requires a clean tree and a package record whose tag equals HEAD (lines 175 and 191), so any commit in between forces a repackage and a different `commit` field. Keep run records, evidence and the c50 files outside the repository (/tmp) until the last EMR run has finished, and archive them afterwards.",
+    "A signed analytics-on, runtime-off plan made with --emr-core-nodes 2 and applied by the human; the live managed-scaling policy is then 2..2, so no SCHOLARCHAIN_EXP_SET_SCALING write is needed",
+    "Run command sets SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 (m5.xlarge)",
+    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
+    "Embedding of A's output (2,000 paper-abstract units) needs the deployed image to carry the --max-units cap (implemented by rag-engineer and storage-engineer; its review and the human's look at the stop-before-Voyage test come first); A's load into Neptune, DynamoDB, S3 Vectors and the HTTP service is required (L3, L12, A2)"
   ],
   "requiredEnvironment": [
     "AWS_PROFILE",
     "SCHOLARCHAIN_STATE_BUCKET",
     "SCHOLARCHAIN_EMR_CLUSTER_ID",
     "SCHOLARCHAIN_PACKAGE_RECORD",
-    "SCHOLARCHAIN_EXP_SET_SCALING"
+    "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY"
   ]
 }

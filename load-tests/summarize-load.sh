@@ -46,16 +46,18 @@ for dir in "$@"; do
   }
   statuses="$(cut -f7 "${work}/all.tsv" | sort | uniq -c | awk '{printf "%s\"%s\":%s", (NR > 1 ? "," : ""), $2, $1}')"
   errors="$(awk -F'\t' '$7 ~ /^[45]/ || $7 == "000" {c++} END {print c + 0}' "${work}/all.tsv")"
+  # column 16 (provider_signal) exists only in files written since phase 15; older files count 0
+  provider_signals="$(awk -F'\t' '$16 != "" {c++} END {print c + 0}' "${work}/all.tsv")"
   throughput="$(awk -F'\t' '{s = $1 + 0; e = s + $9; if (NR == 1 || s < mn) mn = s; if (NR == 1 || e > mx) mx = e} END {span = mx - mn; if (span > 0) printf "%.4f", NR / span; else print "null"}' "${work}/all.tsv")"
   awk -F'\t' '$7 != "000" {print $9}' "${work}/all.tsv" | sort -g > "${work}/lat-all"
   awk -F'\t' '$7 == "200" {print $9}' "${work}/all.tsv" | sort -g > "${work}/lat-200"
   meta="{}"
   [[ ! -f "${dir}/run-meta.json" ]] || meta="$(jq -c '{experimentId, mode, concurrency, durationSeconds, retrievalMode, startedUtc, endedUtc}' "${dir}/run-meta.json")"
   jq -cn --arg dir "$(basename "${dir}")" --argjson meta "${meta}" --argjson n "${n}" --argjson st "{${statuses}}" \
-    --argjson err "${errors}" --argjson thr "${throughput}" \
+    --argjson err "${errors}" --argjson thr "${throughput}" --argjson ps "${provider_signals}" \
     --argjson a50 "$(pct "${work}/lat-all" 50)" --argjson a95 "$(pct "${work}/lat-all" 95)" --argjson a99 "$(pct "${work}/lat-all" 99)" \
     --argjson amin "$(pct "${work}/lat-all" 0)" --argjson amax "$(pct "${work}/lat-all" 100)" \
     --argjson b50 "$(pct "${work}/lat-200" 50)" --argjson b95 "$(pct "${work}/lat-200" 95)" --argjson b99 "$(pct "${work}/lat-200" 99)" \
-    '{folder: $dir, run: $meta, requests: $n, statusCounts: $st, errors: $err, errorRate: ($err / $n), throughputRps: $thr,
+    '{folder: $dir, run: $meta, requests: $n, statusCounts: $st, errors: $err, errorRate: ($err / $n), providerSignals: $ps, throughputRps: $thr,
       latencySeconds: {allWithStatus: {p50: $a50, p95: $a95, p99: $a99, min: $amin, max: $amax}, status200Only: {p50: $b50, p95: $b95, p99: $b99}}}'
 done

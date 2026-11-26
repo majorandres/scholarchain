@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-b-scale-2core",
+  "title": "Experiment B (resource scaling), size 1 of 2: 56,345 works on a fixed 2-core EMR cluster",
+  "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, managed scaling pinned at 2..2 by scripts/plan.sh --emr-core-nodes 2 (decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: managed scaling cannot act because minimum = maximum. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 2,
+    "emrMaxUnits": 2,
+    "ecsMaxTasks": 0,
+    "maxConcurrency": 1
+  },
+  "cost": {
+    "estimateUsd": 0.83,
+    "hardCeilingUsd": 2.0
+  },
+  "costBasis": [
+    "Prices (infra/terraform/README.md cost table, m5.xlarge): EMR node $0.24 per node-hour including the EMR fee, EBS about $0.02 per node-hour, NAT $0.05 per hour.",
+    "2-core cluster: 3 nodes x $0.24 = $0.72 + 3 x $0.02 = $0.06 + NAT $0.05 = about $0.83 per cluster hour.",
+    "Assumption (not measured): cluster life about 1 hour (pipeline wall time 45 to 50 min, because there are no 3rd and 4th nodes as in run 8, plus cluster start).",
+    "Estimate: 1 h x $0.83 = $0.83 (approved with decision D3).",
+    "Hard ceiling $2.00 (unchanged, checked): worst case = pre-runner time about 0.15 h + the duration cap 1.5 h + the 30-minute idle auto-termination 0.5 h = 2.15 h x $0.83 = $1.78, which stays under $2.00 with a thin margin.",
+    "Real cost is read from Cost Explorer after the run (decision L11). Set SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 in the run command."
+  ],
+  "durationCapSeconds": 5400,
+  "metrics": [
+    "context.json",
+    "scaling-policy-before.json",
+    "scaling-policy-after.json",
+    "pipeline",
+    "emr-capacity-samples.jsonl",
+    "emr-steps.json",
+    "emr-cloudwatch.json",
+    "cost-inputs.json"
+  ],
+  "outputPrefix": "exp-b-scale-2core",
+  "runner": ["experiments/runners/emr-pipeline.sh", "scale", "--profile", "dblp-only", "--slice", "tier-small"],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The pinned DBLP snapshot dblp.xml.2026-11-01, slice tier-small (56,345 works, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128), already in the raw bucket from Phase 14. The runner records the sha256 of the dataset manifest file. The pipeline record's `dataset` block holds only manifestSha256, dblpSnapshotLabel and tierMainInputSha256 (scripts/run-bounded-pipeline.sh:509; the last is the manifest's tier-main value, not this slice's), so the slice file's checksum is NOT in the pipeline record. The human verifies it before the run by reading the uploaded object back read-only and comparing its sha256 with 4f923f3a... above (for example `aws s3 cp <the object> - | sha256sum`), and writes the result into the run notes outside the repository. The record's `slice` and `profile` fields name the slice, and both are compared."
+  },
+  "configuration": {
+    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small --run-label <experiment id, commit12, UTC time>",
+    "profile": "dblp-only",
+    "slice": "tier-small",
+    "sliceWorks": 56345,
+    "sliceSha256": "4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128",
+    "framing": "resource scaling (A6), not elasticity",
+    "emrNodeType": "m5.xlarge (primary and core)",
+    "emrCoreNodes": 2,
+    "emrScaling": "FIXED at 1 primary + 2 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --name <name for this size> --require-clean, which pins the policy at 2..2; the runner reads the live policy, refuses a mismatch, and needs no put. No task nodes.",
+    "pairedManifest": "exp-b-scale-4core",
+    "comparisonRule": {
+      "rule": "Same input, same jars, same configuration; only the EMR size differs (A6). Both runs use the same commit, the same SCHOLARCHAIN_PACKAGE_RECORD and upload (package once at the final HEAD, upload once, never repackage between A and the two B runs), the same stage-argument directory (scripts/emr/stage-args/dblp-only) and the same slice file. The run label differs, which sets the pipeline run ID (D4); the labels are <id>-<commit12>-<UTC>.",
+      "pipelineRecordFieldsToCompare": ["commit", "artifactSha256", "stageArgumentFileSha256", "configurationHash", "dataset", "slice", "profile"],
+      "requirement": "All seven fields must be equal in the two pipeline records, otherwise the pair is not a comparison and the derived table says so. Run label, run ID, cluster ID, node count and timings are expected to differ.",
+      "clusters": "A separate cluster per size (the size is a Terraform input). Analytics is planned off and applied off between the two sizes; the runs are more than 120 s apart.",
+      "orderNote": "Run order is a free choice of the human and is recorded by the run records' start times."
+    },
+    "samplingIntervalSeconds": 30,
+    "runCommandEnvironment": {
+      "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY": "0.24"
+    },
+    "enrichmentCoverage": {
+      "label": "enrichment coverage of the run's slice (Phase 5 fetch; the AWS run is dblp-only)",
+      "source": "datasets/coverage/enrichment-coverage.md",
+      "rows": "'Joinable rate' rows of the OpenAlex table, column tier-small (99.96% of works with a DOI, 72.39% of all works; 40,802 works with a DOI). Crossref is reported there as sampled (not Crossref coverage) and ORCID as author mentions carrying an iD.",
+      "note": "Recorded for the slice only. This run applies no enrichment (profile dblp-only)."
+    },
+    "vectorBudget": {
+      "rule": "L4",
+      "totalVectors": 10000,
+      "usedInPhase14": 500,
+      "remaining": 9500,
+      "split": {"experimentA": 2000, "experimentB": 7000, "reserveForCFAndDemo": 500},
+      "thisRunEmbedCap": 0,
+      "embeddedAndLoaded": false,
+      "note": "Only ONE B run is embedded and loaded: the 4-core run (exp-b-scale-4core), proposed because it runs second and its output is the final loaded graph; the human may choose the other size before the first load. THIS 2-core run is NOT loaded into Neptune and NOT embedded, so it uses 0 of the 7,000 B vectors. S3 Vectors keys are not run-scoped (documentType:entityId:window, Vectors.scala:72-73), so a second B load would not add new vectors for the same units: those with the same text would be skipped and those with different text rejected (EmbeddingQueue.scala:489-502). The single load is for one consistent graph state in Neptune and DynamoDB and for the budget.",
+      "embedCapFlag": "--max-units",
+      "embedPerRunValue": 0,
+      "embedNote": "This run is EMR-only: never passed to EmbedMain, so no --max-units value exists for it (0 / not run)."
+    }
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "Package ONCE at the final HEAD (scripts/package.sh) and upload the jars and wrappers once (run-bounded-pipeline.sh --upload-only); the same package record serves A and both B runs. This holds ONLY if nothing is committed or archived into the repository between A and the B runs: run-bounded-pipeline.sh requires a clean tree and a package record whose tag equals HEAD (lines 175 and 191), so a commit in between forces a repackage and a different `commit` field. Keep run records and evidence outside the repository (/tmp) until the last EMR run has finished, then archive them",
+    "A signed analytics-on, runtime-off plan made with scripts/plan.sh --emr-core-nodes 2 and applied by the human; analytics off between the two B sizes",
+    "The tier-small file is already in the raw bucket (Phase 14)",
+    "Run command sets SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 (m5.xlarge)",
+    "Terraform raised the core_instance_count guard to allow 4 (infra-engineer, decision D3, approved with cost) and plan.sh --emr-core-nodes exists (committed)",
+    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_EMR_CLUSTER_ID",
+    "SCHOLARCHAIN_PACKAGE_RECORD",
+    "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY"
+  ]
+}

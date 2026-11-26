@@ -1,0 +1,227 @@
+{
+  "how_the_subset_was_chosen": {
+    "doi_normalisation": "DOI of an <ee> https://doi.org/... link: strip the prefix, strict percent-decode, lower-case (fetch_samples.norm_doi; manifest namespaces.doi_case_rule)",
+    "enrichment_fetch": "Phase 5, tier-main only: OpenAlex by DOI (all tier-main DOIs), Crossref for the OpenAlex misses plus the first 3,000 tier-main DOIs by sha256(DOI) (decision P5-1), ORCID capped at about 2,000 iDs per run (2,449 keys in the index). The AWS runs are dblp-only.",
+    "record_types": [
+      "article",
+      "inproceedings"
+    ],
+    "rule_file": "datasets/subsets/rule.yaml",
+    "rule_version": "dblp-subset-v3",
+    "snapshot": "dblp.xml.2026-11-01",
+    "team_cap": 50,
+    "tier_tiny_sampling": "tier-tiny = the 10000 works of tier-small with the lowest sha256 of the DBLP record key (UTF-8, hex digest ascending; ties by key), written in dump order; its homepages follow the P4-4 name rule against the sampled works",
+    "venues": "85 venue keys (Option D, data and AI, decision P4-5): the DBLP key prefixes conf/<x> and journals/<x> listed in rule.yaml",
+    "year_tiers": {
+      "tier-large": "2010-2024",
+      "tier-main": "2023-2024",
+      "tier-small": "2024"
+    }
+  },
+  "inputs": {
+    "datasets/raw/crossref/crossref-api.tier-main.v1/index.jsonl": {
+      "bytes": 295409,
+      "sha256": "fc7dbcb5cd6f996c649c90821ab587540fb93581486e5a3fa58eb550f1010291"
+    },
+    "datasets/raw/dblp/2026-11-01/subsets/tier-main/dblp-tier-main.xml.bz2": {
+      "bytes": 11477676,
+      "sha256": "778929998703d95f52df20b63075fe9e432130ad27d48b55be2f9e8a8ff862ad"
+    },
+    "datasets/raw/dblp/2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2": {
+      "bytes": 7189056,
+      "sha256": "4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128"
+    },
+    "datasets/raw/dblp/2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2": {
+      "bytes": 1809697,
+      "sha256": "a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739"
+    },
+    "datasets/raw/openalex/openalex-api.tier-main.v1/index.jsonl": {
+      "bytes": 7499266,
+      "sha256": "19089e1faccc18fe53af1167a0d10319acdc5af771e391821b4b6fc75dbafc2f"
+    },
+    "datasets/raw/openalex/openalex-api.tier-main.v1/works.jsonl.gz": {
+      "bytes": 23309717,
+      "sha256": "7a12e2be2e4001b655a5ca577bc15566fba2147d8c6500abea7a894ff6869875"
+    },
+    "datasets/raw/orcid/orcid-public-api-v3.0.tier-main.v1/index.jsonl": {
+      "bytes": 220416,
+      "sha256": "652c1e90f01cc790b448dc402ce3847b1fafc8e42ee57931e7058900d930b7db"
+    }
+  },
+  "label": "enrichment coverage of the run's slice (Phase 5 fetch; the AWS run is dblp-only)",
+  "phase5_index_totals": {
+    "crossref_hash_sample_size_recomputed": 3000,
+    "crossref_index_keys": 3000,
+    "crossref_index_keys_in_recomputed_hash_sample": 2977,
+    "openalex_index_keys": 75938,
+    "openalex_works_records_distinct_dois": 75913,
+    "orcid_index_keys": 2449,
+    "tier_main_distinct_dois_recomputed": 75938
+  },
+  "reference_slice": "tier-main",
+  "script_version": "enrichment-coverage-v1",
+  "slices": {
+    "tier-main": {
+      "bad_doi_links": 0,
+      "crossref_SAMPLED": {
+        "failed": 0,
+        "in_lookup_list": 3000,
+        "miss": 30,
+        "of_which_in_hash_sample": 2977,
+        "ok": 2970,
+        "slice_dois": 75938,
+        "slice_dois_in_hash_sample": 3000
+      },
+      "openalex": {
+        "distinct_dois": 75938,
+        "dois_failed": 0,
+        "dois_looked_up": 75938,
+        "dois_miss": 25,
+        "dois_not_in_index": 0,
+        "dois_ok": 75913,
+        "dois_ok_joinable": 75883,
+        "dois_ok_rate_of_distinct_dois": 0.999671,
+        "dois_other_status": 0,
+        "joinable_rate_works_joinable_over_all_works": 0.744433,
+        "joinable_rate_works_joinable_over_works_with_doi": 0.999276,
+        "match_rate_works_matched_over_all_works": 0.744727,
+        "match_rate_works_matched_over_works_with_doi": 0.999671,
+        "ok_dois_without_record_in_works_file": 30,
+        "works_joinable": 75883,
+        "works_matched": 75913
+      },
+      "orcid": {
+        "author_mentions": 498776,
+        "distinct_ids_dblp": 88565,
+        "distinct_ids_dblp_attribute": 70351,
+        "distinct_ids_dblp_homepage": 46415,
+        "distinct_ids_openalex": 129139,
+        "distinct_ids_union": 142728,
+        "fetched_share_of_union_ids_LIMITED_BY_CAP": 0.017137,
+        "mentions_with_both": 79400,
+        "mentions_with_homepage_orcid_only": 129817,
+        "mentions_with_orcid_attribute_only": 59277,
+        "mentions_with_orcid_dblp": 268494,
+        "openalex_authorships": 374974,
+        "openalex_authorships_with_orcid": 316731,
+        "openalex_records_for_slice_dois": 75883,
+        "share_of_mentions_with_orcid_dblp": 0.538306,
+        "share_of_openalex_authorships_with_orcid": 0.844675,
+        "union_ids_not_in_orcid_index": 140279,
+        "union_ids_orcid_miss": 3,
+        "union_ids_with_fetched_record_ok_LIMITED_BY_CAP": 2446
+      },
+      "share_of_works_with_doi": 0.744972,
+      "works": 101934,
+      "works_with_doi": 75938
+    },
+    "tier-small": {
+      "bad_doi_links": 0,
+      "crossref_SAMPLED": {
+        "failed": 0,
+        "in_lookup_list": 1654,
+        "miss": 2,
+        "of_which_in_hash_sample": 1654,
+        "ok": 1652,
+        "slice_dois": 40802,
+        "slice_dois_in_hash_sample": 1670
+      },
+      "openalex": {
+        "distinct_dois": 40802,
+        "dois_failed": 0,
+        "dois_looked_up": 40802,
+        "dois_miss": 0,
+        "dois_not_in_index": 0,
+        "dois_ok": 40802,
+        "dois_ok_joinable": 40786,
+        "dois_ok_rate_of_distinct_dois": 1.0,
+        "dois_other_status": 0,
+        "joinable_rate_works_joinable_over_all_works": 0.723862,
+        "joinable_rate_works_joinable_over_works_with_doi": 0.999608,
+        "match_rate_works_matched_over_all_works": 0.724146,
+        "match_rate_works_matched_over_works_with_doi": 1.0,
+        "ok_dois_without_record_in_works_file": 16,
+        "works_joinable": 40786,
+        "works_matched": 40802
+      },
+      "orcid": {
+        "author_mentions": 281190,
+        "distinct_ids_dblp": 63477,
+        "distinct_ids_dblp_attribute": 47328,
+        "distinct_ids_dblp_homepage": 36127,
+        "distinct_ids_openalex": 90454,
+        "distinct_ids_union": 101998,
+        "fetched_share_of_union_ids_LIMITED_BY_CAP": 0.018951,
+        "mentions_with_both": 42725,
+        "mentions_with_homepage_orcid_only": 72478,
+        "mentions_with_orcid_attribute_only": 34166,
+        "mentions_with_orcid_dblp": 149369,
+        "openalex_authorships": 204843,
+        "openalex_authorships_with_orcid": 171828,
+        "openalex_records_for_slice_dois": 40786,
+        "share_of_mentions_with_orcid_dblp": 0.531203,
+        "share_of_openalex_authorships_with_orcid": 0.838828,
+        "union_ids_not_in_orcid_index": 100063,
+        "union_ids_orcid_miss": 2,
+        "union_ids_with_fetched_record_ok_LIMITED_BY_CAP": 1933
+      },
+      "share_of_works_with_doi": 0.724146,
+      "works": 56345,
+      "works_with_doi": 40802
+    },
+    "tier-tiny": {
+      "bad_doi_links": 0,
+      "crossref_SAMPLED": {
+        "failed": 0,
+        "in_lookup_list": 304,
+        "miss": 0,
+        "of_which_in_hash_sample": 304,
+        "ok": 304,
+        "slice_dois": 7141,
+        "slice_dois_in_hash_sample": 306
+      },
+      "openalex": {
+        "distinct_dois": 7141,
+        "dois_failed": 0,
+        "dois_looked_up": 7141,
+        "dois_miss": 0,
+        "dois_not_in_index": 0,
+        "dois_ok": 7141,
+        "dois_ok_joinable": 7135,
+        "dois_ok_rate_of_distinct_dois": 1.0,
+        "dois_other_status": 0,
+        "joinable_rate_works_joinable_over_all_works": 0.7135,
+        "joinable_rate_works_joinable_over_works_with_doi": 0.99916,
+        "match_rate_works_matched_over_all_works": 0.7141,
+        "match_rate_works_matched_over_works_with_doi": 1.0,
+        "ok_dois_without_record_in_works_file": 6,
+        "works_joinable": 7135,
+        "works_matched": 7141
+      },
+      "orcid": {
+        "author_mentions": 49841,
+        "distinct_ids_dblp": 19148,
+        "distinct_ids_dblp_attribute": 11407,
+        "distinct_ids_dblp_homepage": 13401,
+        "distinct_ids_openalex": 23776,
+        "distinct_ids_union": 28990,
+        "fetched_share_of_union_ids_LIMITED_BY_CAP": 0.02694,
+        "mentions_with_both": 7406,
+        "mentions_with_homepage_orcid_only": 12980,
+        "mentions_with_orcid_attribute_only": 6008,
+        "mentions_with_orcid_dblp": 26394,
+        "openalex_authorships": 35738,
+        "openalex_authorships_with_orcid": 29766,
+        "openalex_records_for_slice_dois": 7135,
+        "share_of_mentions_with_orcid_dblp": 0.529564,
+        "share_of_openalex_authorships_with_orcid": 0.832895,
+        "union_ids_not_in_orcid_index": 28208,
+        "union_ids_orcid_miss": 1,
+        "union_ids_with_fetched_record_ok_LIMITED_BY_CAP": 781
+      },
+      "share_of_works_with_doi": 0.7141,
+      "works": 10000,
+      "works_with_doi": 7141
+    }
+  }
+}

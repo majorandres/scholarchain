@@ -172,13 +172,17 @@ exp_ecs_env() {
   [[ "${exp_worker_container}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_CONTAINER has unexpected characters"
 }
 
-# exp_ecs_run_job UNITS_URI LABEL: starts one embedding job (an AWS write) and prints its task ARN.
+# exp_ecs_run_job UNITS_URI LABEL MAX_UNITS: starts one embedding job (an AWS write) and prints its task ARN.
+# MAX_UNITS is the per-run vector budget passed as `--max-units N` (phase-15 L4; EmbedMain requires the flag
+# and fails closed without it). It is required here too: a missing or non-numeric value refuses before any
+# AWS call.
 # One attempt only. The launch is recorded in task-launch.jsonl (created by the caller with exp_new_log).
 exp_ecs_run_job() {
-  local uri="$1" label="$2" overrides netcfg out arn nfail
+  local uri="$1" label="$2" max_units="${3:-}" overrides netcfg out arn nfail
   [[ "${uri}" =~ ^s3://[a-z0-9.-]+/[A-Za-z0-9._/=:-]+$ ]] || sc_refuse "the units location must be an s3:// URI"
-  overrides="$(jq -cn --arg c "${exp_worker_container}" --arg u "${uri}" \
-    '{containerOverrides: [{name: $c, command: ["run", "--units", $u, "--progress"]}]}')"
+  [[ "${max_units}" =~ ^[0-9]+$ ]] || sc_refuse "the embedding job needs --max-units N (the per-run vector budget)"
+  overrides="$(jq -cn --arg c "${exp_worker_container}" --arg u "${uri}" --arg m "${max_units}" \
+    '{containerOverrides: [{name: $c, command: ["run", "--units", $u, "--max-units", $m, "--progress"]}]}')"
   netcfg="awsvpcConfiguration={subnets=[${SCHOLARCHAIN_APP_SUBNETS}],securityGroups=[${SCHOLARCHAIN_WORKER_SECURITY_GROUP}],assignPublicIp=DISABLED}"
   out="$(sc_aws_write ecs run-task --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --task-definition "${SCHOLARCHAIN_WORKER_TASK_DEF}" \
     --launch-type FARGATE --count 1 --started-by "${SC_EXPERIMENT_ID}" --network-configuration "${netcfg}" \
@@ -188,8 +192,8 @@ exp_ecs_run_job() {
   }
   nfail="$(jq '.failures | length' <<< "${out}")"
   arn="$(jq -r '.tasks[0].taskArn // empty' <<< "${out}")"
-  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${arn}" --arg u "${uri}" --argjson f "${nfail}" \
-    '{label: $l, utc: $t, launched: ($a != ""), taskArn: $a, unitsUri: $u, failures: $f}')"
+  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${arn}" --arg u "${uri}" --arg m "${max_units}" --argjson f "${nfail}" \
+    '{label: $l, utc: $t, launched: ($a != ""), taskArn: $a, unitsUri: $u, maxUnits: ($m | tonumber), failures: $f}')"
   [[ -n "${arn}" && "${nfail}" -eq 0 ]] || return 1
   printf '%s\n' "${arn}"
 }

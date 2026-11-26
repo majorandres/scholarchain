@@ -114,19 +114,32 @@ final case class EmbedCounts(
   *     embedded are counted as not reached. No default: the caller passes the configuration value
   *     `embedding.maxConsecutiveFailures` (rag's `EmbedMain` does).
   *   - writeChunkManifest: write the TextChunk and SUPPORTED_BY CSV with the run's own manifest.
+  *   - maxUnits: the per-run vector budget (phase-15 L4). At most this many units are handed to the
+  *     embedding port in the whole run, in input order (batches in the order they fill; units in
+  *     file order inside a batch). It is checked before a request is built, so a batch is trimmed
+  *     to what is left and nothing past the cap is ever sent. Units skipped as already embedded do
+  *     not count (no Voyage spend); units sent but failed do count (they were billed or at risk).
+  *     Units past the cap are counted as `notReached` and the run stops with reason "unit cap
+  *     reached". A run stopped by the cap and nothing else is ok (exit code 0); the cap plus any
+  *     other stop or failure is not. `Some(0)` makes no call at all. `None` is no cap. A negative
+  *     value is refused.
   */
 final case class EmbedOptions(
     runId: String,
     unitsUri: String,
     maxConsecutiveFailures: Int,
-    writeChunkManifest: Boolean = true
+    writeChunkManifest: Boolean = true,
+    maxUnits: Option[Int] = None
 )
 
 /** How an embedding run ended. `batches` is the number of input batches of up to
   * `embedding.batchSize` units of one index, counted whether the batch was skipped (nothing to
-  * embed) or not. It is not the call count: see `counts.calls`. `stopReason` is set when the token
-  * cap or the failure limit stopped the embedding. `problems` are ledger, reject-file and manifest
-  * write problems, in safe text (no text of a unit, no vector key).
+  * embed) or not. It is not the call count: see `counts.calls`. `stopReason` is the first reason
+  * that stopped the embedding: the unit cap ("unit cap reached: ..."), the token cap ("token cap
+  * reached: ...") or the failure limit. `furtherStops` are other reasons that came after it (at
+  * most one per kind), for example a token cap crossed after the unit cap. `unitCapOnly` is true
+  * when the unit cap was the only stop; such a run is `ok`. `problems` are ledger, reject-file and
+  * manifest write problems, in safe text (no text of a unit, no vector key).
   */
 final case class EmbedOutcome(
     runId: String,
@@ -138,10 +151,19 @@ final case class EmbedOutcome(
     stopReason: Option[String],
     rejectedUri: Option[String],
     chunkSet: Option[WrittenChunkSet],
-    problems: List[String]
+    problems: List[String],
+    maxUnits: Option[Int] = None,
+    unitCapOnly: Boolean = false,
+    furtherStops: List[String] = Nil
 ) {
+
+  /** A run stopped only by the unit cap is ok (exit 0): the cap is a designed budget, and the units
+    * past it are `counts.notReached` with `stopReason` "unit cap reached ...". Any other stop, a
+    * failure, a problem or an accounting mismatch is not ok.
+    */
   def ok: Boolean =
-    stopReason.isEmpty && problems.isEmpty && counts.failures == 0 && counts.accounted
+    (stopReason.isEmpty || unitCapOnly) && problems.isEmpty && counts.failures == 0 &&
+      counts.accounted
   def exitCode: Int = if (ok) 0 else 1
 }
 
@@ -155,6 +177,9 @@ object EmbeddingQueue {
 
   /** Ledger stage of one batch: `embed#<index>#<batchNo>` (batchNo has 5 digits). */
   def batchStage(index: String, batchNo: Int): String = "embed#" + index + "#" + f"$batchNo%05d"
+
+  /** Start of the stop reason when the per-run unit cap (`EmbedOptions.maxUnits`) ended the run. */
+  val UnitCapReason = "unit cap reached"
 
   /** Ledger stage of the run summary. */
   val RunStage = "embed#run"
@@ -229,6 +254,11 @@ final class EmbeddingQueue(
     var embedded: Embedded = NothingToEmbed
     var storageFailed: Boolean = false
 
+    /** Some units of this batch were not reached because the unit cap had stopped the run, fixed
+      * when the batch is dispatched (it does not change with later events).
+      */
+    var capCut: Boolean = false
+
     /** Failure events found before `commit` (the lookup, the embedding call). `commit` applies them
       * to the in-a-row count in batch order (V-H17), so the order does not depend on how a group
       * was processed.
@@ -250,6 +280,9 @@ final class EmbeddingQueue(
 
     private val tokens = new AtomicLong(0)
     private var stop: Option[String] = None
+
+    /** Units handed to the embedding port so far. Skipped units never count, failed ones do. */
+    private var unitsSent = 0L
     private var consecutiveFailures = 0
     private var total = EmbedCounts()
     private val perIndex = mutable.LinkedHashMap.empty[String, EmbedCounts]
@@ -312,7 +345,49 @@ final class EmbeddingQueue(
     private def addReject(key: String, reason: String): Unit =
       if (rejects.size < rejectCap) rejects += RejectedVector(key, reason) else rejectsOmitted += 1
 
-    private def setStop(reason: String): Unit = if (stop.isEmpty) stop = Some(reason)
+    /** True once any stop other than the unit cap was asked for, even if the unit cap stopped the
+      * run first (the first reason is the one kept in `stop`).
+      */
+    private var otherStop = false
+
+    /** Stop reasons asked for after the first one, one per kind (at most 5). `stop` keeps the
+      * first. They are in the outcome and in the run stage's `furtherStops` attribute, so a token
+      * cap crossed after the unit cap stopped the run is recorded, not lost.
+      */
+    private val furtherStops = ListBuffer.empty[String]
+
+    private def setStop(reason: String): Unit = {
+      if (!reason.startsWith(UnitCapReason)) otherStop = true
+      stop match {
+        case None        => stop = Some(reason)
+        case Some(first) =>
+          val kind = reason.take(12)
+          if (
+            !first.startsWith(kind) && !furtherStops.exists(_.startsWith(kind)) &&
+            furtherStops.size < 5
+          )
+            furtherStops += reason
+      }
+    }
+
+    /** The token cap is crossed. It is noted even when another stop came first. */
+    private def noteTokenCap(): Unit =
+      if (tokens.get >= cap)
+        setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
+
+    /** The run was stopped by the unit cap and by nothing else. A designed, expected stop. */
+    private def unitCapOnly: Boolean = !otherStop && stop.exists(_.startsWith(UnitCapReason))
+
+    /** The units of a batch that came after the stop: no rendering, no lookup, no ledger stage, no
+      * call. They are counted as not reached.
+      */
+    private def skipBatch(job: Job): Unit = {
+      val n = job.items.size.toLong
+      val c = EmbedCounts(units = n, notReached = n)
+      total = total + c
+      perIndex(job.index) = perIndex.getOrElse(job.index, EmbedCounts()) + c
+      log("batch " + batchStage(job.index, job.batchNo) + " not reached after the stop: " + c.line)
+    }
 
     private def className(e: Throwable): String = e.getClass.getSimpleName
 
@@ -477,19 +552,46 @@ final class EmbeddingQueue(
       group.clear()
       if (jobs.nonEmpty) {
         batches += jobs.size
+        // A group that starts after the run was stopped does no rendering, lookup or ledger write.
+        // (The batches of the group in which the stop happens were already looked up.)
+        if (stop.nonEmpty) jobs.foreach(skipBatch)
+        else dispatchGroup(jobs)
+      }
+    }
+
+    private def dispatchGroup(jobs: List[Job]): Unit = {
+      {
         jobs.foreach(prepare)
         // dispatch: at most one call per job, so at most maxConcurrency run at once
         val futures: List[Option[Future[Either[EmbeddingFailure, EmbeddingResult]]]] =
           jobs.map { job =>
             if (job.toEmbed.isEmpty) None
             else {
-              if (stop.isEmpty && tokens.get >= cap)
-                setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
-              if (stop.nonEmpty) {
+              noteTokenCap()
+              // The unit cap is applied BEFORE any request is built, so a batch can never
+              // overshoot it: the batch is trimmed to what is left, the rest is not reached.
+              var trimmed = false
+              if (stop.isEmpty) opts.maxUnits.foreach { m =>
+                val left = math.max(0L, m.toLong - unitsSent).toInt
+                if (left < job.toEmbed.size) {
+                  val cut = job.toEmbed.size - left
+                  job.toEmbed = job.toEmbed.take(left)
+                  job.counts = job.counts.copy(notReached = job.counts.notReached + cut)
+                  setStop(UnitCapReason + ": maxUnits=" + m + " units sent to the embedding port")
+                  trimmed = true
+                  job.capCut = true
+                }
+              }
+              if (stop.nonEmpty && !trimmed) {
+                job.capCut = stop.exists(_.startsWith(UnitCapReason))
                 job.embedded = NotSent
                 job.counts = job.counts.copy(notReached = job.toEmbed.size.toLong)
                 None
+              } else if (job.toEmbed.isEmpty) {
+                job.embedded = NotSent
+                None
               } else {
+                unitsSent += job.toEmbed.size
                 val texts = job.toEmbed.map(_.text)
                 job.counts = job.counts.copy(calls = job.counts.calls + 1)
                 Some(pool.submit(new Callable[Either[EmbeddingFailure, EmbeddingResult]] {
@@ -567,8 +669,7 @@ final class EmbeddingQueue(
             // the streak resets in commit, once the vectors of this batch are stored too
             job.embedded = Got(r.vectors)
             job.counts = job.counts.copy(embedded = job.counts.embedded + r.vectors.size)
-            if (stop.isEmpty && tokens.get >= cap)
-              setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
+            noteTokenCap()
           }
       }
     }
@@ -611,10 +712,17 @@ final class EmbeddingQueue(
         case NotSent | NothingToEmbed => ()
       }
       val c = job.counts
-      val status = if (c.failures > 0 || c.notReached > 0) RunStatus.Failed else RunStatus.Succeeded
+      // Batch status rule: Failed when the batch had a failure, or when units were not reached for
+      // a reason other than the unit cap. Units left by the unit cap are a designed stop. `capCut`
+      // is fixed at dispatch, so the status does not depend on events after this batch.
+      val status =
+        if (c.failures > 0 || (c.notReached > 0 && !job.capCut)) RunStatus.Failed
+        else RunStatus.Succeeded
       val notes =
         job.errors.toList ++
-          (if (c.notReached > 0)
+          (if (c.notReached > 0 && job.capCut)
+             List(s"${c.notReached} unit(s) not reached by the unit cap")
+           else if (c.notReached > 0)
              List(s"${c.notReached} unit(s) not reached: ${stop.getOrElse("stopped")}")
            else Nil)
       finishStage(
@@ -736,6 +844,8 @@ final class EmbeddingQueue(
     def execute(): EmbedOutcome = {
       if (opts.maxConsecutiveFailures < 1)
         throw new MalformedItem("maxConsecutiveFailures must be at least 1")
+      if (opts.maxUnits.exists(_ < 0))
+        throw new MalformedItem("maxUnits must be 0 or more")
       val (runStage, runAttempt) = startStage(
         RunStage,
         Map(
@@ -743,7 +853,7 @@ final class EmbeddingQueue(
           "maxTokensPerRun" -> cap.toString,
           "batchSize" -> emb.batchSize.toString,
           "maxConcurrency" -> emb.maxConcurrency.toString
-        )
+        ) ++ opts.maxUnits.map("maxUnits" -> _.toString)
       )
       val counter = new AtomicInteger(0)
       pool = Executors.newFixedThreadPool(
@@ -770,7 +880,7 @@ final class EmbeddingQueue(
             total,
             Some(batches),
             Some("the run was aborted (" + className(e) + ")"),
-            Map.empty
+            Map.empty[String, String] ++ opts.maxUnits.map("maxUnits" -> _.toString)
           )
           throw e
       } finally pool.shutdown()
@@ -803,9 +913,12 @@ final class EmbeddingQueue(
         stop,
         rejectedUri,
         chunkSet,
-        problems.toList
+        problems.toList,
+        opts.maxUnits,
+        unitCapOnly,
+        furtherStops.toList
       )
-      val notes = stop.toList ++ problems.toList ++
+      val notes = stop.toList ++ furtherStops.toList ++ problems.toList ++
         (if (total.failures > 0) List(s"${total.failures} failure(s)") else Nil)
       finishStage(
         runStage,
@@ -814,7 +927,10 @@ final class EmbeddingQueue(
         Some(batches),
         if (outcome.ok) None else Some(notes.mkString("; ")),
         Map.empty[String, String] ++
+          opts.maxUnits.map("maxUnits" -> _.toString) ++
           stop.map("stopReason" -> _.take(1000)) ++
+          (if (furtherStops.isEmpty) None
+           else Some("furtherStops" -> furtherStops.mkString("; ").take(1000))) ++
           rejectedUri.map("rejectedUri" -> _) ++
           chunkSet.map("chunkManifest" -> _.manifestUri)
       )

@@ -118,6 +118,8 @@ Daily figures are 24 hours. A run window of N hours costs about N times the hour
 | Budgets (1), CloudTrail (1 trail, first management-event copy) | free | $0.00 | $0.00 | $0.00 | $0.00 |
 | NAT gateway, 1, plus its Elastic IP | $0.045 per hour plus $0.005 per hour for the public IPv4, plus $0.045 per GB processed | $0.00 (not created) | $1.20 | $1.20 | $1.20 (shared) |
 | EMR: 3 `m5.xlarge` nodes (1 primary, 2 core; decision K9: the only type, because EMR rejects `m5.large`; J1 had chosen `m5.xlarge` for the primary; prices from memory, to be confirmed like the rest) | per node: EC2 $0.192 per hour plus EMR fee $0.048 per hour, so $0.24 per node and $0.72 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $1.20 per hour ($28.80 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $17.28 if left running 24 hours; about $0.83 per hour all-in with the NAT ($0.72 + $0.05) and EBS (3 x $0.02) | $0.00 | $17.28 |
+| EMR fixed size, used by experiment A and the 2-core run of experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 2`): 1 primary + 2 core `m5.xlarge`, policy pinned 2..2, no task nodes | Hourly rate about $0.83 (3 nodes x $0.24 = $0.72, EBS 3 x $0.02 = $0.06, NAT $0.05). Estimated cost per run, assuming a cluster life of about 1 hour: about $0.83 (approved, D3) | $0.00 | run-window mode, not a full day: about $0.83 per run hour | $0.00 | n/a |
+| EMR fixed size for experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 4`): 1 primary + 4 core `m5.xlarge`, policy pinned 4..4, no task nodes | Hourly rate about $1.35 (5 nodes x $0.24 = $1.20, EBS 5 x $0.02 = $0.10, NAT $0.05). Estimated cost per run, assuming a cluster life of about 0.83 hour: about $1.12 (approved, D3) | $0.00 | run-window mode, not a full day: about $1.35 per run hour | $0.00 | n/a |
 | Neptune `db.t4g.medium` (pick, price confirmed 2026-11-22) | $0.093 per hour, standard storage ($0.125 per hour if I/O-Optimized, not used); storage $0.10 per GB-month; I/O $0.20 per M. **Plus the T4g unlimited surcharge** when CPU stays above the baseline: $0.15 per vCPU-hour, up to $0.30 per hour for the 2 vCPUs, so up to $0.393 per hour under sustained load (experiment D) | $0.00 | $0.00 | $2.23 (up to $9.43 under sustained load for 24 hours) | $2.23 |
 | Neptune `db.r6g.large` (bulk-load windows only, decision K31; 16 GiB; price verified: AWS Price List bulk file for Amazon Neptune, us-east-1, publicationDate 2026-09-11, SKU RVRXTXGRCHV39AZZ, recorded in `docs/agent-runs/phase-14/cost-log.md`) | $0.3287 per hour, standard storage ($0.443 per hour if I/O-Optimized, not used) | $0.00 | $0.00 | not a full-day class: plan back to `db.t4g.medium` after the load ($7.89 if left on 24 h) | n/a |
 | Neptune serverless at 1 NCU minimum (not picked) | $0.1608 per NCU-hour | n/a | n/a | $3.86 | n/a |
@@ -516,12 +518,13 @@ wrappers need (`modules/iam`, `emr_ec2`). The state machine's role is unchanged.
 
 The embedding job is the `worker` task definition (rag `EmbedMain`), run once as a one-off task: this is
 how real embedding runs, with its own secret (`VOYAGE_API_KEY`) and the token cap and ledger of
-`EmbedMain`:
+`EmbedMain`. `--max-units N` is required: it bounds the units sent to Voyage in one run (the L4 total
+is 10,000), and a run without it exits 2 before any client is created (see `modules/rag/README.md`):
 
 ```text
 aws ecs run-task --cluster <cluster> --launch-type FARGATE --task-definition <name prefix>-worker \
   --network-configuration "awsvpcConfiguration={subnets=[<app subnets>],securityGroups=[<worker group>],assignPublicIp=DISABLED}" \
-  --overrides '{"containerOverrides":[{"name":"worker","command":["run","--units","s3://<units file>"]}]}'
+  --overrides '{"containerOverrides":[{"name":"worker","command":["run","--units","s3://<units file>","--max-units","<N>"]}]}'
 ```
 
 The queue-scaled service is a separate entry, `worker-service`, as Phase 12 accepted it: desired 0,
@@ -577,6 +580,12 @@ bash scripts/package.sh
 # 2. EMR on: a signed analytics-on, runtime-off plan, then apply exactly that plan
 AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics on --runtime off --name ap7-analytics-on --require-clean \
   --emr-primary-type m5.xlarge
+#    Experiment B (decision D3): add --emr-core-nodes 2 or --emr-core-nodes 4 for a FIXED cluster (that many core
+#    nodes at creation, managed scaling pinned min = max = N, so no task node is ever added; use a different
+#    --name per size). Experiment A (10k) uses --emr-core-nodes 2. Without the option the plan keeps the
+#    Phase 14 behaviour: 2 core nodes, managed scaling 2..4. The record states emr_core_nodes=2|4|default.
+#    Switching between 2 and 4 on a live cluster resizes the core group in place; to run both sizes
+#    cleanly, plan analytics off between them. Any other value is refused (exit 3) before any AWS call.
 #    read the plan (the account number is masked on screen; the raw text is /tmp/scholarchain-plans/ap7-analytics-on.txt), then:
 AWS_PROFILE=scholarchain bash scripts/deploy.sh --plan-record /tmp/scholarchain-plans/ap7-analytics-on.record \
   --approved-sha256 <sha256 that plan.sh printed> --no-push
@@ -668,7 +677,12 @@ plan file. The destroy is also a saved plan, printed in full and applied as that
 refuses it if it would touch the evidence module. The Neptune writer's current instance class is read
 from the state (read-only `terraform state show`; `db.t4g.medium` or `db.r6g.large`, else the script
 refuses) and passed as `neptune_instance_class`, so a writer left at `db.r6g.large` after a K31 load
-window is not resized back before the destroy.
+window is not resized back before the destroy. The EMR core count and the managed-scaling limits are
+carried the same way (decision D3): 2 core with 2..4 passes nothing, N core pinned N..N passes
+`emr_core_nodes`, anything else refuses. This serves a live cluster only. If the cluster has already
+auto-terminated while `module.emr` is still in the state, the refreshed change plan shows it "will be
+created" and cleanup refuses at the change plan; first plan and deploy analytics off, then clean up.
+Both `plan.sh` and `cleanup.sh` refuse when `TF_VAR_emr_core_nodes` is set in the environment.
 
 The archive check (what the script verifies, and only that): `--archive-location` is non-empty text
 (recorded, not contacted); `--archive-manifest` is a non-empty file where every line is in `sha256sum`

@@ -2,8 +2,8 @@
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-e-retrieval-modes",
   "title": "Experiment E: graph-only, vector-only and fused retrieval",
-  "purpose": "Send the same 12 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the new optional retrievalMode body field, at concurrency 2, and record per-request latency and status per mode. For each request the load client also records the answer status and the claim count read from the response (never the body), so that answer quality can be compared per mode; fuller comparison uses the audit records exported for the window. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.53 (see costBasis); hard ceiling $2.00.",
-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
+  "purpose": "Send the same 12 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the new optional retrievalMode body field, at concurrency 2, and record per-request latency and status per mode. For each request the load client also records the answer status and the claim count read from the response (never the body), so that answer quality can be compared per mode; fuller comparison uses the audit records exported for the window. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.79 (see costBasis; window 2 on Neptune db.r6g.large); hard ceiling $2.00.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
@@ -11,15 +11,15 @@
     "maxConcurrency": 2
   },
   "cost": {
-    "estimateUsd": 0.53,
+    "estimateUsd": 0.79,
     "hardCeilingUsd": 2.0
   },
   "costBasis": [
     "Requests: 12 questions x 4 repeats x 3 modes = 144.",
-    "LLM cost per query (ASSUMPTION, Phase 9 final report): typical $0.0025, worst case $0.0075 (derivation in exp-d-query-load.json). Typical 144 x $0.0025 = $0.36; worst case 144 x $0.0075 = $1.08. Graph-only and vector-only answers use less context, so this is conservative.",
-    "Infrastructure: runtime toggle without sustained load $0.168 per hour (Neptune $0.093 + api $0.025 + NAT $0.05). Window 1 h: $0.17.",
-    "Estimate: $0.36 + $0.17 = $0.53.",
-    "Hard ceiling $2.00: worst-case LLM $1.08 + 2 h of infrastructure at $0.17 = $0.34 is $1.42, plus margin."
+    "LLM cost per query (ASSUMPTION, Phase 9 final report): typical $0.0025, worst RECORDED $0.0075 (derivation in exp-d-query-load.json; the worst recorded is not a bound: the per-question token budget allows more, see that manifest's llmSpendCap). Typical 144 x $0.0025 = $0.36; worst recorded 144 x $0.0075 = $1.08. Graph-only and vector-only answers use less context, so this is conservative.",
+    "Infrastructure recomputed for window 2 on Neptune db.r6g.large (the earlier $0.168 per hour was for db.t4g.medium): Neptune $0.3287 + api tasks (up to 2) $0.05 + NAT $0.05 = about $0.43 per hour. Window 1 h: $0.43.",
+    "Estimate: $0.36 + $0.43 = $0.79 (was $0.53).",
+    "Hard ceiling $2.00 (unchanged, checked): worst recorded LLM $1.08 + 2 h of infrastructure at $0.43 = $0.86 is $1.94, under $2.00 with a thin margin; a call above the worst recorded cost would exceed it."
   ],
   "durationCapSeconds": 3600,
   "metrics": [
@@ -47,7 +47,16 @@
     "repeatsPerQuestion": 4,
     "concurrency": 2,
     "requestBody": "POST /v1/query, mode sync, retrievalMode set explicitly for every request (fused included), a distinct Idempotency-Key per request",
-    "openSearch": "not implemented, no fourth mode"
+    "openSearch": "not implemented, no fourth mode",
+    "vectorBudget": {
+      "rule": "L4",
+      "thisRunVectors": 0,
+      "reserveForCFAndDemo": 500,
+      "note": "E stores no vectors. It reads vectors embedded earlier (only the B run's are visible in window 2, see visibleVectors). Each vector-mode and fused request makes one Voyage QUERY embedding call (144 requests at most, about $0.00002 each, in costBasis), which is not a stored vector and not part of the 10,000 stored-vector budget.",
+      "visibleVectors": "E runs in window 2 against the B-4core graph with restrictSemanticToRun = true (SemanticStage.scala:108-110, scholarchain-defaults.conf:167, no Terraform override), so the vector and fused modes see ONLY vectors tagged with B's run: B's researcher-profile units (up to 4,000) and the up to 3,000 paper-abstract units B wrote. A's 2,000 papers and the 500 collaboration-community vectors of Phase 14 (run 8) are INVISIBLE there, even where they exist in the index.",
+      "questionVisibility": "Before E runs (read-only), the questions of load-tests/questions-default.txt are checked against visibility: (1) list the B-tagged keys: the keys whose vector metadata runId equals B's run ID, listed read-only from the vector index (S3 Vectors list-vectors with metadata, key pattern documentType:entityId:window). The units files of B's export are NOT a substitute: a paper in B's file may have been skipped (A-tagged), rejected, or lie past the cap and have no vector. The embed runs do not record the written keys alone: the chunk manifest also lists skipped units under their old text (EmbeddingQueue.scala:489-497) and the reject file lists only rejected keys (EmbedMain.scala:454), so they cannot give the B-tagged set. CHECK BEFORE E (unverified; the reviewer's assumption): that scholarchain-ro may list S3 Vectors vectors with their metadata; if it may not, the human runs the listing with the admin profile or E's report states that visibility was not checked; (2) for each question that names a paper or a researcher, mark whether its entity is in that list; (3) E's report separates semantic and fused results for questions about visible (B-tagged) entities from those about invisible A-tagged or run-8 entities, so recall is not understated for the wrong reason. Demo questions are checked the same way. This check was not done yet; the question file was reviewed only against the loaded graph in Phase 14.",
+      "embedCapFlag": "not applicable (no embedding of stored vectors)"
+    }
   },
   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
   "dependencies": [

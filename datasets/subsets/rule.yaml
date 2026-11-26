@@ -2,7 +2,7 @@
 # Applied to the single pinned snapshot dblp.xml.2026-11-01. Status: APPROVED by decision P4-5 (Option D, data and AI,
 # 85 venue keys, nested year tiers; docs/agent-runs/phase-04/decisions.md). The venue list is the union of options A
 # and B of datasets/subsets/venue-options.yaml; the counts were measured in datasets/subsets/venue-proposal.md.
-rule_version: dblp-subset-v2   # replaces dblp-subset-v1 (hash-sorted first-N) of the Phase 3 manifest
+rule_version: dblp-subset-v3   # v3 adds the sampled tier-tiny (D1, phase 15); the year tiers are unchanged from dblp-subset-v2 (which replaced v1, hash-sorted first-N, of the Phase 3 manifest)
 snapshot: dblp.xml.2026-11-01
 
 # A work is selected when its record type is listed, its venue key prefix is in venues.keys, and its year
@@ -114,3 +114,11 @@ tiers:
   - {name: tier-small, year_from: 2024, year_to: 2024}
   - {name: tier-main, year_from: 2023, year_to: 2024}
   - {name: tier-large, year_from: 2010, year_to: 2024}
+
+# Sampled tier (decision D1, phase 15; human-approved, recorded in docs/agent-runs/phase-15/decisions.md). tier-tiny is NOT a year tier. It is the n works of
+# tier-small whose DBLP record key has the lowest sha256 (the UTF-8 bytes of the key, hex digest, ascending; ties by key),
+# written in dump order. n = 10000 exactly. tier-tiny is therefore a subset of tier-small, tier-main and tier-large.
+# Its homepages follow the P4-4 rule against the sampled works' authors, a subset of tier-small's homepages.
+# The three year tiers above are never rewritten; this tier is cut alone with --only tier-tiny.
+  - name: tier-tiny
+    sample: {of: tier-small, n: 10000, order: sha256-of-key-ascending}

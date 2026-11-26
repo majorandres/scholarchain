@@ -253,10 +253,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     assertEquals(run.status, RunStatus.Failed)
     assert(run.attributes("stopReason").contains("token cap"), run.attributes.toString)
     assertEquals(run.counts("notReached"), 2L)
-    val third = st("embed#researcher-profile-v1#00003")
-    assertEquals(third.status, RunStatus.Failed)
-    assertEquals(third.counts("notReached"), 2L)
-    assert(third.error.exists(_.contains("not reached")), third.error.toString)
+    // the batch after the stop is not rendered, looked up or ledgered: only the run stage counts it
+    assert(!st.contains("embed#researcher-profile-v1#00003"), st.keySet.toString)
 
     // a run with a larger cap resumes: only the two units that were not reached are embedded
     val fx2 = new EmbedFixture(
@@ -511,7 +509,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
     val o = fx.run(port, researchers((1 to 8).map("R" + _)), maxConsecutiveFailures = 2)
     accounted(o)
     assertEquals(port.calls, 0)
-    assertEquals(o.counts.failures, 4L, "after the stop the remaining batches are still read")
+    assertEquals(o.counts.failures, 2L, "after the stop the remaining batches are not looked up")
+    assertEquals(o.counts.notReached, 4L)
     assert(
       o.stopReason.exists(_.contains("2 operations failed in a row")),
       "the stop applies to lookups too: " + o.stopReason

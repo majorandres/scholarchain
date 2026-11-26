@@ -6,12 +6,22 @@
 # service records in its own audit tables, as for any query).
 #
 # Usage (as the manifest's runner array):
-#   load-tests/query-load.sh --levels 1,10,50,100 --stage-seconds 120 --max-requests 20,60,200,300 [--request-timeout 90]
+#   load-tests/query-load.sh --levels 1,10,50 --stage-seconds 120 --max-requests 20,60,200 [--request-timeout 90]
+#       [--stop-on-provider-limit N]
+#
+# --stop-on-provider-limit N (default 0 = off; 1 to 20): when the client of a level sees N consecutive refused or
+# limited model calls (see load-client.sh, "Provider signal": abstention MODEL_FAILURE with a provider status
+# 400/401/402/403/429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency), that level stops cleanly, the
+# remaining levels are skipped, the run writes metrics/stop-record.json (reason "model provider limit"), still
+# collects CloudWatch, and EXITS 0: a recorded result, not a failure. The API cannot tell a spend limit from
+# another refused model call, so the signal is the closest one.
 #
 # Raw files under $SC_RUN_DIR/metrics (each created once):
 #   context.json                 commit, Region, limits, dataset manifest sha256, the levels.
 #   load-c<N>/                   one folder per level: requests-w*.tsv (start time, latency, status per request)
-#                                and run-meta.json, from load-tests/load-client.sh --aws.
+#                                run-meta.json, SHA256SUMS and (on a provider-limit stop) stop-record.json, from
+#                                load-tests/load-client.sh --aws.
+#   stop-record.json             only when a level stopped on the provider-limit rule (level, reason, levels skipped).
 #   ecs-service-samples.jsonl    ecs describe-services (desired, running, pending) every 15 s: the task count.
 #   cloudwatch-window.json       CloudWatch for the whole window: ECS CPU and memory, API Gateway count, latency
 #                                percentiles and 4xx/5xx, DynamoDB throttle events and consumed capacity, Neptune CPU.
@@ -22,8 +32,8 @@
 # Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET, SCHOLARCHAIN_API_URL
 #   (https://<api-id>.execute-api.<region>.amazonaws.com), SCHOLARCHAIN_API_ID, SCHOLARCHAIN_ECS_CLUSTER,
 #   SCHOLARCHAIN_ECS_API_SERVICE, SCHOLARCHAIN_NEPTUNE_CLUSTER_ID, SCHOLARCHAIN_DYNAMODB_TABLES (space-separated).
-# Exit codes: 0 every level ran; 1 a level failed to run (request errors are results, not failures); 2 refused;
-#   3 bad usage.
+# Exit codes: 0 every level ran, or the run stopped on the provider-limit rule (a recorded result); 1 a level
+#   failed to run (request errors are results, not failures); 2 refused; 3 bad usage.
 # Rollback: none. A level in progress at the duration cap is killed by run-experiment.sh; raw files stay.
 
 set -euo pipefail
@@ -35,8 +45,14 @@ levels_arg=""
 stage_seconds=""
 max_arg=""
 request_timeout=90
+stop_limit=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --stop-on-provider-limit)
+      [[ $# -ge 2 ]] || sc_usage_error "--stop-on-provider-limit needs a value"
+      stop_limit="$2"
+      shift 2
+      ;;
     --levels)
       [[ $# -ge 2 ]] || sc_usage_error "--levels needs a value"
       levels_arg="$2"
@@ -64,6 +80,7 @@ done
 [[ "${max_arg}" =~ ^[0-9]+(,[0-9]+)*$ ]] || sc_usage_error "--max-requests must be comma-separated integers"
 [[ "${stage_seconds}" =~ ^[0-9]+$ ]] || sc_usage_error "--stage-seconds must be an integer"
 [[ "${request_timeout}" =~ ^[0-9]+$ ]] || sc_usage_error "--request-timeout must be an integer"
+[[ "${stop_limit}" =~ ^[0-9]+$ && "${stop_limit}" -le 20 ]] || sc_usage_error "--stop-on-provider-limit must be 0 (off) to 20"
 IFS=',' read -r -a levels <<< "${levels_arg}"
 IFS=',' read -r -a maxreqs <<< "${max_arg}"
 [[ "${#levels[@]}" -eq "${#maxreqs[@]}" ]] || sc_usage_error "--levels and --max-requests must have the same number of entries"
@@ -105,12 +122,25 @@ exp_sampler_start ecs-service-samples.jsonl 15 ecs_snapshot
 
 sc_step "3/4 levels" "${levels_arg} concurrent clients, ${stage_seconds}s each"
 failed=0
+stopped=0
 for i in "${!levels[@]}"; do
   lvl="${levels[${i}]}"
   echo "level ${lvl}: up to ${maxreqs[${i}]} requests in ${stage_seconds}s"
   rc=0
   bash "${exp_repo_root}/load-tests/load-client.sh" --aws "${api_url}" --concurrency "${lvl}" --duration "${stage_seconds}" \
-    --max-requests "${maxreqs[${i}]}" --request-timeout "${request_timeout}" --out-dir "${SC_RUN_DIR}/metrics/load-c${lvl}" || rc=$?
+    --max-requests "${maxreqs[${i}]}" --request-timeout "${request_timeout}" --stop-on-provider-limit "${stop_limit}" \
+    --out-dir "${SC_RUN_DIR}/metrics/load-c${lvl}" || rc=$?
+  if [[ "${rc}" -eq 10 ]]; then
+    # the client stopped on the provider-limit rule: its raw files, stop-record.json and SHA256SUMS are written
+    skipped="$(printf '%s\n' "${levels[@]:$((i + 1))}" | paste -sd, -)"
+    jq -n --arg r "model provider limit" --argjson lvl "${lvl}" --arg sk "${skipped}" --argjson th "${stop_limit}" --arg t "$(sc_utc_now)" \
+      '{schema: "query-load-stop@1", reason: $r, stoppedAtLevel: $lvl, levelsSkipped: ($sk | split(",") | map(select(. != ""))),
+        consecutiveThreshold: $th, recordedUtc: $t,
+        note: "A recorded result, not a failure. The level folder load-c<level>/ holds the client stop-record.json."}' | exp_put stop-record.json
+    echo "level ${lvl}: stopped on the provider-limit rule (model provider limit); levels skipped: ${skipped:-none}. A recorded result." >&2
+    stopped=1
+    break
+  fi
   if [[ "${rc}" -ne 0 ]]; then
     echo "level ${lvl}: the client exited ${rc} (recorded in the runner log; the next levels are skipped)" >&2
     failed=1
@@ -154,4 +184,8 @@ add_q neptunequeue AWS/Neptune MainRequestQueuePendingRequests Maximum "${nep_di
 exp_cw_window cloudwatch-window.json "${window_start}" "${window_end}" "${queries[@]}"
 
 [[ "${failed}" -eq 0 ]] || sc_fail "a level did not run (recorded; raw results stay)"
-sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#levels[@]} levels run"
+if [[ "${stopped}" -eq 1 ]]; then
+  sc_pass "experiment ${SC_EXPERIMENT_ID}: stopped on the provider-limit rule (model provider limit), a recorded result; see metrics/stop-record.json"
+else
+  sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#levels[@]} levels run"
+fi

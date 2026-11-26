@@ -2,8 +2,8 @@
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-c-embedding-backlog",
   "title": "Experiment C: queue-backlog scaling-policy test of the worker-service (decision H1)",
-  "purpose": "Test the scaling policy of the restored queue-scaled worker-service ECS service (desired 0, min 0, max 2, SQS backlog target tracking on the embedding-work queue's ApproximateNumberOfMessagesVisible, target 10 messages, scale-out cooldown 60 s, scale-in cooldown 300 s). Its tasks hold for 30 minutes and never call Voyage: they run sh -c with a sleep, hold no secret and start no application process (infra/terraform/README.md, 'Embedding workers'). Steps: seed the queue with a controlled number of harmless test-marker messages (30, which is a backlog of 3 times the target, above what 2 tasks cover); observe scale-out (queue depth and the desired, running and pending task counts, sampled together every 30 s with one timestamp); purge the seeded messages; observe scale-in. The runner refuses a non-empty queue, so it purges only its own messages. An idle queue stops reporting metrics and target tracking does not scale in on missing data, so scale-in by the policy may not happen; if the service is still above 0 at the end the runner sets the desired count to 0 and records that, and it also does so on exit. MEASURED: queue depth and the task counts, with the scaling activities and the target-tracking alarm states. NOT MEASURED: drain time, because no module consumes the queue (known gap, infra README). The message body is a harmless test marker and no consumer exists. Every AWS write (sqs send-message-batch, sqs purge-queue, ecs update-service desired count 0) is made by the runner, which only the human runs through scripts/run-experiment.sh. The real embedding run (run-task of the worker task definition, which does call Voyage) is not part of C; it would be a separate, separately approved measurement with its own manifest (experiments/runners/embedding-backlog.sh). Cost: about 1.5 h of the runtime toggle plus at most 2 idle tasks, about $0.30; hard ceiling $0.75.",
-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
+  "purpose": "Test the scaling policy of the restored queue-scaled worker-service ECS service (desired 0, min 0, max 2, SQS backlog target tracking on the embedding-work queue's ApproximateNumberOfMessagesVisible, target 10 messages, scale-out cooldown 60 s, scale-in cooldown 300 s). Its tasks hold for 30 minutes and never call Voyage: they run sh -c with a sleep, hold no secret and start no application process (infra/terraform/README.md, 'Embedding workers'). Steps: seed the queue with a controlled number of harmless test-marker messages (30, which is a backlog of 3 times the target, above what 2 tasks cover); observe scale-out (queue depth and the desired, running and pending task counts, sampled together every 30 s with one timestamp); purge the seeded messages; observe scale-in. The runner refuses a non-empty queue, so it purges only its own messages. An idle queue stops reporting metrics and target tracking does not scale in on missing data, so scale-in by the policy may not happen; if the service is still above 0 at the end the runner sets the desired count to 0 and records that, and it also does so on exit. MEASURED: queue depth and the task counts, with the scaling activities and the target-tracking alarm states. NOT MEASURED: drain time, because no module consumes the queue (known gap, infra README). The message body is a harmless test marker and no consumer exists. Every AWS write (sqs send-message-batch, sqs purge-queue, ecs update-service desired count 0) is made by the runner, which only the human runs through scripts/run-experiment.sh. The real embedding run (run-task of the worker task definition, which does call Voyage) is not part of C; it would be a separate, separately approved measurement with its own manifest (experiments/runners/embedding-backlog.sh). Cost: about 1.5 h of the runtime toggle plus at most 2 idle tasks, about $0.65 (window 2 on Neptune db.r6g.large); hard ceiling $1.00 (raised from $0.75, approved by the human 2026-11-26, see costBasis).",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
@@ -11,15 +11,15 @@
     "maxConcurrency": 2
   },
   "cost": {
-    "estimateUsd": 0.3,
-    "hardCeilingUsd": 0.75
+    "estimateUsd": 0.65,
+    "hardCeilingUsd": 1.0
   },
   "costBasis": [
-    "Runtime toggle (README cost table): Neptune $0.093 + api task $0.025 + NAT $0.05 = $0.168 per hour. Window 1.5 h (the duration cap): $0.25.",
+    "Runtime toggle recomputed for window 2 on Neptune db.r6g.large (README cost table; the earlier $0.168 per hour was for db.t4g.medium): Neptune $0.3287 + api task $0.025 + NAT $0.05 = $0.4037 per hour, about $0.43 with a second api task, as in exp-d-query-load. Window 1.5 h (the duration cap): 1.5 x $0.4037 = $0.61.",
     "worker-service tasks: about $0.012 per hour each (0.25 vCPU, 0.5 GB; an estimate, README). At most 2 tasks for about 1 h: $0.024.",
     "SQS: 30 messages and a few thousand API calls: under $0.01 (1M requests free). No Voyage, no Anthropic call, no S3 Vectors write.",
-    "Estimate: $0.25 + $0.03 = $0.28, rounded to $0.30.",
-    "Hard ceiling $0.75: 3 h of the runtime window ($0.50) plus 2 tasks for 3 h ($0.07) plus margin; the duration cap is 1.5 h (5400 s)."
+    "Estimate: $0.61 + $0.03 = $0.64, rounded to $0.65 (was $0.30 at the t4g rate).",
+    "Hard ceiling $1.00 (RAISED from $0.75 because the old ceiling no longer covers the r6g rate; approved by the human 2026-11-26, decisions.md, After the manifest repair round): worst case = the duration cap 1.5 h + about 0.25 h before the runner at $0.43 per hour = $0.75, plus 2 tasks for 1.75 h $0.04 = $0.79, under $1.00. The old $0.75 would be exceeded at the worst case."
   ],
   "durationCapSeconds": 5400,
   "metrics": [
@@ -54,7 +54,15 @@
     "samplingIntervalSeconds": 30,
     "timeline": "baseline samples, seed, observe scale-out, hold at the maximum, purge, observe scale-in, reset the desired count to 0 if needed, collect",
     "taskBehaviour": "each task holds for 30 minutes, then exits and ECS starts a replacement while the desired count is above 0; no Voyage call",
-    "notMeasured": "drain time: no module consumes the queue"
+    "notMeasured": "drain time: no module consumes the queue",
+    "framing": "L7 scaling-policy test (placeholder messages, scale out, purge, scale in). No deployed service consumes the embedding queue (infra/terraform/modules/runtime_compute/variables.tf:89-91: 'No module consumes that queue'), so this is not an embedding-throughput or backlog-drain measurement, and the scale-in/scale-out evidence the spec asks for comes from this experiment because A and B are pinned.",
+    "vectorBudget": {
+      "rule": "L4",
+      "thisRunVectors": 0,
+      "reserveForCFAndDemo": 500,
+      "note": "0 by design: the messages are placeholder markers, no worker task calls Voyage and no S3 Vectors write happens. Inside the 500 reserve (which F and the demo share).",
+      "embedCapFlag": "not applicable (no embedding)"
+    }
   },
   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
   "dependencies": [

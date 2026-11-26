@@ -2,8 +2,8 @@
   "schemaVersion": "experiment-manifest@1",
   "id": "exp-f-failure-recovery",
   "title": "Experiment F: worker termination and idempotent recovery",
-  "purpose": "One safe failure: start one embedding job (run-task, a small units file of about 200 chunks), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.15 (see costBasis); hard ceiling $1.00.",
-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
+  "purpose": "One safe failure: start one embedding job (run-task, a small units file: the collaboration-path file of the B run, about 50 units in run 8, with the cap kept at 200), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.25 (see costBasis; window 2 on Neptune db.r6g.large); hard ceiling $1.00.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
@@ -11,15 +11,15 @@
     "maxConcurrency": 1
   },
   "cost": {
-    "estimateUsd": 0.15,
+    "estimateUsd": 0.25,
     "hardCeilingUsd": 1.0
   },
   "costBasis": [
-    "Runtime toggle: $0.168 per hour (README cost table). Window 0.5 h: $0.084.",
+    "Runtime toggle recomputed for window 2 on Neptune db.r6g.large (the earlier $0.168 per hour was for db.t4g.medium): $0.3287 + api $0.025 + NAT $0.05 = $0.4037 per hour. Window 0.5 h: $0.20.",
     "Worker task: $0.012 per hour, two runs of at most 10 minutes: under $0.01.",
     "Voyage embeddings (ASSUMPTION, price not confirmed): 200 chunks x 250 tokens = 50,000 tokens at $0.18 per million = $0.009 per run; the resumed run re-embeds at most the unwritten part. Two runs: $0.02.",
-    "Estimate: $0.084 + $0.01 + $0.02 = $0.114, rounded up to $0.15 for logs and S3 requests.",
-    "Hard ceiling $1.00: far above anything one stopped and one resumed 200-chunk job can cost; the duration cap is 30 minutes."
+    "Estimate: $0.20 + $0.01 + $0.02 = $0.23, rounded up to $0.25 for logs and S3 requests (was $0.15 at the t4g rate).",
+    "Hard ceiling $1.00 (unchanged, checked): worst case = the duration cap 0.5 h + about 0.25 h before the runner at $0.4037 = $0.30, plus the worker and Voyage $0.03: about $0.33, far under $1.00."
   ],
   "durationCapSeconds": 1800,
   "metrics": [
@@ -32,22 +32,40 @@
     "worker-logs.json"
   ],
   "outputPrefix": "exp-f-failure-recovery",
-  "runner": ["experiments/runners/failure-recovery.sh", "--stop-after-seconds", "60", "--sample-seconds", "10"],
+  "runner": ["experiments/runners/failure-recovery.sh", "--stop-after-seconds", "60", "--sample-seconds", "10", "--max-units", "200"],
   "datasetSnapshot": {
     "manifest": "datasets/dataset-manifest.yaml",
-    "note": "A small units file taken from the graph run loaded in Phase 14; the URI is supplied in SCHOLARCHAIN_EMBED_UNITS_URI and recorded in context.json."
+    "note": "The collaboration-path units file of the B-4core run's export/semantic-units/ (about 50 lines in run 8; not measured for the B run), a single-index file that neither A nor B embeds; the URI is supplied in SCHOLARCHAIN_EMBED_UNITS_URI and recorded in context.json."
   },
   "configuration": {
     "failure": "ecs stop-task on the first embedding task, 60 seconds after it reaches RUNNING (or at the first progress line, whichever is later, within 180 s)",
     "recovery": "the same job, the same units file, started again after the first task is STOPPED",
-    "chunks": 200,
+    "windowPriority": "LOWER PRIORITY than exp-f-api-task-stop in window 2. The api-task stop (L10) is required; this worker interruption is the first thing dropped if window 2 runs long (human decision 'F versus L10', 2026-11-26). Run exp-f-api-task-stop first.",
+    "l10Alignment": "RESOLVED by decision 'F versus L10' (2026-11-26): the L10 api-task stop is the separate manifest exp-f-api-task-stop; this manifest stays as the worker part. Earlier note: L10 in docs/agent-runs/phase-15/prompt.md:87 says experiment F is the human stopping ONE RUNNING API TASK (aws ecs stop-task) during a light async load, recording when ECS starts the replacement, when readiness returns, what happens to in-flight jobs (JOB_ABANDONED) and what an idempotent replay does. This manifest instead tests a WORKER (embedding job) interruption and idempotent resume. It covers the idempotent-replay idea for embeddings only; it does not test the api task, JOB_ABANDONED or readiness. Proposed minimal change (a design change, NOT made here, for the orchestrator and the human to decide): keep this manifest as the worker part and add a second manifest, for example exp-f-api-task-stop, with a small runner that starts a light async load (load-tests/load-client.sh --request-mode async, a few clients), stops one api task with ecs stop-task after N seconds (an AWS write the human runs), samples ECS desired/running/pending and the readiness endpoint every few seconds, and replays the in-flight idempotency keys afterwards; incident-responder writes the incident report (L10).",
+    "units": "about 50 (collaboration-path of the B run); the --max-units cap stays 200 and is not expected to bind",
     "samplingIntervalSeconds": 10,
-    "safety": "only the experiment's own task is stopped; no delete, no scale change, no data repair"
+    "safety": "only the experiment's own task is stopped; no delete, no scale change, no data repair",
+    "vectorBudget": {
+      "rule": "L4",
+      "thisRunVectors": 200,
+      "reserveForCFAndDemo": 500,
+      "remainingForDemoAfterF": 300,
+      "note": "F embeds the collaboration-path file of the B run (about 50 units), so it uses about 50 and at most 200 (the cap) stored vectors of the 500 reserve (C uses 0). The resumed run re-embeds at most the unwritten part, and units already written are skipped (idempotent keys), so the total stays at most 200. If the chunks were already embedded in A or B, the use is lower. 300 remain for the demo.",
+      "embedCapFlag": "--max-units",
+      "embedPerRunValue": 200,
+      "workerOverride": {"containerOverrides": [{"name": "worker", "command": ["run", "--units", "<units-uri>", "--max-units", "200"]}]},
+      "demoFromReserve": 300,
+      "interruptionRule": "A pass needs a real interruption. With about 50 units the job is ONE Voyage batch (embedding.batchSize 128, scholarchain-defaults.conf:123) and the stop-task comes 60 s after the task reaches RUNNING, so the first task may well finish before it is stopped. The report classifies the run as 'interrupted' only if BOTH hold: (1) the first task did not exit 0 (task-final.json exit code of run 1 non-zero or absent, stopCode from the experiment's stop-task), and (2) the recovery run wrote more than 0 units (written > 0 in its summary). Otherwise the report labels the run 'no interruption' (a recorded result, not a pass), even if the runner prints PASS. Options if that happens, for the human to decide (not changed here): rerun with a smaller --stop-after-seconds (the runner accepts 10 to 600) or a units file of more than 128 units so there are several batches.",
+      "resultRule": "Read the run summary in the worker log for each of the two runs, not the exit code alone: `maxUnits=N notReached=N unitCapOnly=B`, `stopReason=...` and the counts embedded, written, skipped, rejected, failedUnits. Exit codes: 0 complete or cap-only, 3 rejects and no failure, 1 failure, 2 usage. The stopped run is expected to have no summary or a non-zero exit (it was killed); the resumed run should show skipped > 0 for the units the first run wrote, and written for the rest; notReached > 0 with unitCapOnly=true only if the units file holds more than 200 units.",
+      "exitBehaviour": "F stops the first task on purpose, so that run exits non-zero for a reason other than the cap; the resumed run with the same units file and --max-units 200 ends either complete or with the cap as its only stop reason (exit 0, notReached > 0 only if the file holds more than 200 units). The units file is the single-index collaboration-path file of the B run (at most 200 units, about 50 in run 8), so the budget is deterministic and the cap is not expected to bind. Exit 3 (rejects) would come only from a key overlap with other text; the runner would record it as a failure, so the file is chosen to avoid it (see dependencies)."
+    }
   },
   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
   "dependencies": [
     "A signed runtime-on plan applied; the first embedding job already proven in Phase 14 (G15 and V-H17 items closed)",
-    "A units file of about 200 chunks",
+    "A units file of at most 200 units, a single-index file (so the 200 budget is deterministic), taken from an index that neither A nor the B-4core run embeds and that Phase 14 did not embed: the collaboration-path file of the B run's export/semantic-units/ (50 lines in run 8, so well under 200; the count for the B run is not measured). Reason: a key that already exists with other text is REJECTED and EmbedMain then exits 3, and the F runner counts any non-zero exit of the resumed run as a failure (failure-recovery.sh: second_ok requires every exit code 0). Do NOT use collaboration-community: Phase 14 embedded 500 collaboration-community units of run 8, so keys may overlap with other text. Check before the run (read-only) that none of the file's keys exist in the index; if an overlap cannot be excluded, the run is recorded as failed by the runner and the report classifies exit 3 as rejects, not as a worker failure",
+    "The --max-units cap (implemented by rag-engineer and storage-engineer; its review and the human's look at the stop-before-Voyage test come first) must be in the deployed image: EmbedMain requires the flag (digits only; a missing or bad value exits 2 before any client), and the runner passes --max-units 200 to both runs (experiments/runners/lib.sh exp_ecs_run_job). F waits for the cap, like A and B",
+    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
     "SCHOLARCHAIN_WORKER_TASK_DEF must be the worker (embedding job) task definition, not worker-service",
     "The spec's poison-message and dead-letter evidence is not obtainable: no module consumes the embedding-work queue (decision H1 known gap)"
   ],

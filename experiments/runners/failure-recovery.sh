@@ -11,7 +11,9 @@
 # does not change this experiment: it never embeds, and the runner refuses its task definition.
 #
 # Usage (as the manifest's runner array):
-#   experiments/runners/failure-recovery.sh --stop-after-seconds N --sample-seconds S
+#   experiments/runners/failure-recovery.sh --stop-after-seconds N --sample-seconds S --max-units M
+# --max-units M (required) is the per-run vector budget (L4), passed to both worker runs as `--max-units M`;
+# EmbedMain requires the flag and fails closed without it. A run stopped by the cap alone exits 0.
 #
 # AWS writes: `ecs run-task` twice (one attempt each) and `ecs stop-task` once. Reads: describe-tasks, logs.
 # Raw files under $SC_RUN_DIR/metrics (each created once): context.json, queue-metrics-note.txt,
@@ -32,8 +34,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 stop_after=60
 sample_seconds=10
+max_units=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --max-units)
+      [[ $# -ge 2 ]] || sc_usage_error "--max-units needs a value"
+      max_units="$2"
+      shift 2
+      ;;
     --stop-after-seconds)
       [[ $# -ge 2 ]] || sc_usage_error "--stop-after-seconds needs a value"
       stop_after="$2"
@@ -49,6 +57,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "${stop_after}" =~ ^[0-9]+$ && "${stop_after}" -ge 10 && "${stop_after}" -le 600 ]] || sc_usage_error "--stop-after-seconds must be 10 to 600"
 [[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 5 ]] || sc_usage_error "--sample-seconds must be an integer of at least 5"
+[[ "${max_units}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--max-units N is required (the per-run vector budget, passed to the worker as --max-units)"
 
 exp_init
 sc_need_tool aws
@@ -65,7 +74,7 @@ exp_new_log task-launch.jsonl
 exp_new_log task-samples.jsonl
 
 sc_step "2/6 start" "the first embedding job (an AWS write, one attempt)"
-first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped")" || sc_fail "the first run-task failed (recorded in task-launch.jsonl)"
+first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped" "${max_units}")" || sc_fail "the first run-task failed (recorded in task-launch.jsonl)"
 
 sc_step "3/6 wait" "until the first task is RUNNING, then ${stop_after}s (bounded to 180s)"
 running_deadline=$(($(date +%s) + 180))
@@ -94,7 +103,7 @@ exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${first}" || wait_rc=$?
 sc_step "5/6 recovery" "the same job, the same units file, started again"
 second=""
 if [[ "${wait_rc}" -eq 0 ]]; then
-  second="$(exp_ecs_run_job "${uri}" "run-2-recovery")" || second=""
+  second="$(exp_ecs_run_job "${uri}" "run-2-recovery" "${max_units}")" || second=""
 fi
 if [[ -n "${second}" ]]; then
   exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${second}" || wait_rc=$?

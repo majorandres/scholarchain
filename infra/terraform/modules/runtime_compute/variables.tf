@@ -130,7 +130,7 @@ variable "services" {
       health_check_path = "/healthz"
     }
     # The embedding job (rag EmbedMain). It is a task definition only: the human runs it as a
-    # one-off task with `aws ecs run-task` and a command override (run --units s3://...). This is
+    # one-off task with `aws ecs run-task` and a command override (run --units s3://... --max-units N; the cap is required). This is
     # how real embedding runs.
     worker = {
       role       = "worker"

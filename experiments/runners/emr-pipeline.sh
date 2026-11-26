@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# emr-pipeline.sh: the runner of experiments A (baseline) and B (burst). HUMAN USE ONLY, through
+# emr-pipeline.sh: the runner of experiments A (baseline) and B (scale: two fixed EMR sizes). HUMAN USE ONLY, through
 # scripts/run-experiment.sh (which sets the SC_* variables, the run folder and the duration cap).
 #
 # Usage (as the manifest's runner array):
-#   experiments/runners/emr-pipeline.sh baseline|burst --profile NAME --slice SLICE
+#   experiments/runners/emr-pipeline.sh baseline|scale|burst --profile NAME --slice SLICE
+# The mode is only a label recorded in context.json; "burst" is the retired label of exp-b-burst.
 # --profile and --slice are passed to scripts/run-bounded-pipeline.sh (decision H2). Profile dblp-only runs on
 # any DBLP tier slice; profile enriched only on tier-main. The manifest's runner array and its configuration
 # name the same values, so the approved manifest decides the input.
@@ -26,11 +27,12 @@
 # Required environment (names only): AWS_PROFILE (must be scholarchain), SCHOLARCHAIN_STATE_BUCKET,
 #   SCHOLARCHAIN_EMR_CLUSTER_ID, SCHOLARCHAIN_PACKAGE_RECORD (a clean package record for HEAD). The stage
 #   argument files are the committed ones under scripts/emr/stage-args/<profile>/.
-# ER note (open human decision): the entity-resolution step runs on the primary node (m5.large, 8 GiB) and
-#   needs about 7 to 8 GB of heap on tier-small and tier-main (infra report RISKS 1). It may fail with an
-#   out-of-memory exit; that is recorded as a result, and nothing here resizes the node.
+# ER note (superseded): the entity-resolution step runs on the primary node, now an m5.xlarge (16 GiB, decision
+#   K9). Run 8 (tier-small) passed it in 56 s. It may still fail with an out-of-memory exit on a larger slice;
+#   that is recorded as a result, and nothing here resizes the node.
 # Optional: SCHOLARCHAIN_EXP_SET_SCALING=yes, SCHOLARCHAIN_EXP_SAMPLE_SECONDS, SCHOLARCHAIN_EXP_EMR_NODE_HOURLY
-#   (default 0.12: m5.large EC2 $0.096 + EMR fee $0.024 per node-hour, infra/terraform/README.md).
+#   (default 0.24: m5.xlarge EC2 $0.192 + EMR fee $0.048 per node-hour, infra/terraform/README.md; it was 0.12 for
+#   m5.large before Phase 15. The run commands also set it explicitly, so the recorded value never depends on the default).
 # Exit codes: 0 pipeline SUCCEEDED; 2 refused; 3 bad usage; otherwise the pipeline script's code
 #   (1 failed, 4 execution FAILED or TIMED_OUT, 5 still running).
 # Rollback: nothing is deleted. The EMR policy change (only with SCHOLARCHAIN_EXP_SET_SCALING=yes) is undone by
@@ -41,10 +43,10 @@ set -euo pipefail
 # shellcheck source=experiments/runners/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-usage="usage: emr-pipeline.sh baseline|burst --profile dblp-only|enriched --slice SLICE"
+usage="usage: emr-pipeline.sh baseline|scale|burst --profile dblp-only|enriched --slice SLICE"
 mode="${1:-}"
 case "${mode}" in
-  baseline | burst) shift ;;
+  baseline | scale | burst) shift ;;
   *) sc_usage_error "${usage}" ;;
 esac
 profile=""
@@ -82,7 +84,7 @@ package_record="${SCHOLARCHAIN_PACKAGE_RECORD:-}"
 exp_need_var SCHOLARCHAIN_PACKAGE_RECORD "${package_record}"
 sample_seconds="${SCHOLARCHAIN_EXP_SAMPLE_SECONDS:-30}"
 [[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 10 ]] || sc_usage_error "SCHOLARCHAIN_EXP_SAMPLE_SECONDS must be an integer of at least 10"
-node_hourly="${SCHOLARCHAIN_EXP_EMR_NODE_HOURLY:-0.12}"
+node_hourly="${SCHOLARCHAIN_EXP_EMR_NODE_HOURLY:-0.24}"
 [[ "${node_hourly}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || sc_usage_error "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY must be a number"
 [[ "${SC_DURATION_CAP_SECONDS}" -gt 900 ]] || sc_refuse "the duration cap must exceed 900 seconds for a pipeline run"
 

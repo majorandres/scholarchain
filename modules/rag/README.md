@@ -196,7 +196,7 @@ it" for the environment).
 
 ```text
 EmbedMain record-fixture [--out <path>] [--fixture-dir <dir>]
-EmbedMain run --units <uri|path> [--fake-store <dir>] [--progress]
+EmbedMain run --units <uri|path> --max-units <N> [--fake-store <dir>] [--progress]
 EmbedMain query --text <q> --index <name> [--top-k N] [--fake-store <dir>] [--json]
 ```
 
@@ -244,6 +244,23 @@ first unit that has one (the queue rejects a unit of another run), so there is n
 `<dir>` (`objects/`, `tables/`, `vectors/`); a second run on the same `<dir>` skips every unchanged
 vector and makes 0 Voyage calls. `--progress` adds one `progress:` line per batch (counts only).
 
+`--max-units N` is REQUIRED for every `run`, with a fake store or the real one (phase-15, L4: at most
+10,000 real vectors in total). It is a flag only, with no environment variable, so the command line
+or manifest records the cap. `N` is digits only, 0 to 2147483647 (a sign, a space, a fraction, a
+non-number, an overflow, a missing value or a repeated flag is a usage error). The check runs right
+after the arguments are parsed, so a refusal exits 2 before the configuration is read and before any
+Voyage, S3 or S3 Vectors client is built. The cap is passed as `EmbedOptions.maxUnits = Some(N)`;
+storage's queue enforces it before any request is built (`EmbeddingQueue.processGroup`, before
+`pool.submit`). Skipped units do not count. `--max-units 0` makes no Voyage call. A run stopped only
+by the cap (`unitCapOnly=true`) counts as having no failure: it exits 0, or 3 when some units were
+also rejected. Any other stop, or a failure, exits 1, even when the cap stopped the run first (a
+later token-cap stop is listed in `furtherStops=` and the exit is 1). Read `notReached` and
+`stopReason` to see how much was embedded. The summary prints `maxUnits=N notReached=N
+unitCapOnly=B` and, when the run stopped, `stopReason=...`, then `furtherStops=...` when other
+stops came after the first. Units are selected in batch-fill order per index, so for a deterministic budget per
+document type pass a units file of one index. The worker one-off task is started with
+`["run","--units","<uri>","--max-units","<N>"]`.
+
 The summary is printed once, at the end, and holds counts, names, URIs and safe reasons, never a
 unit's text, a vector key or the API key:
 
@@ -264,6 +281,7 @@ unusableTokens=0 billedTokens=400
 batchesMeans: input batches of up to 128 units of one index, counted whether skipped or not; it is not the call count (voyageCalls is)
 elapsedSeconds=0.331 unitsPerSecond=120.7 tokensPerSecond=1206.7
 rateMeans: every unit was embedded, so unitsPerSecond is embedding throughput
+maxUnits=100000 notReached=0 unitCapOnly=false
 stopReason: none
 rejectedVectors: none
 chunkManifest: s3://test-graph-bucket/graph/run=sc-run-v1-fixture/embedding/set=df633ec299e4ae81/embedding-load-manifest.json
@@ -271,7 +289,12 @@ problems: none
 result: OK (exit 0)
 ```
 
-(A sample from a test with a fake port and the test configuration, dimension 4.) What the figures
+(A sample from a test with a fake port and the test configuration, dimension 4, and `--max-units
+100000`.) A run that a cap or a failure stopped adds `stopReason=<first reason>` before the
+`stopReason:` line, and `furtherStops=<other reasons>` when more came later. A run with
+`--max-units 1` and a token cap crossed afterwards prints
+`maxUnits=1 notReached=39 unitCapOnly=false`, `stopReason=unit cap reached: maxUnits=1 ...`, a
+`furtherStops=` line naming the token cap, and `result: FAILED (exit 1)`. What the figures
 mean:
 
 - `voyageCalls` is the number of `embed` calls the queue sent (`EmbedCounts.calls`, also in the
@@ -303,10 +326,10 @@ configured index names.
 
 | Code | Meaning |
 |---|---|
-| 0 | Done. For `run`: every unit was written or skipped, nothing rejected or failed. |
+| 0 | Done. For `run`: every unit was written or skipped, or the run was stopped only by the `--max-units` cap; nothing rejected or failed. |
 | 1 | A failure. `run`: an embedding call failed, or a vector lookup or put still failed after its retries (a storage failure: counted in `failures`, toward the consecutive-failure limit, with the stop reason "N operations failed in a row"; the units are also listed in the reject file with the reason), the consecutive-failure limit or the token cap stopped the run (units not reached are counted), or a ledger, reject-file or manifest write had a problem. `record-fixture`: an embedding call failed, a fixture unit did not render, or the output file already exists. `query`: the embedding call failed. Any unexpected exception. |
 | 2 | Usage, configuration or key problem, found before any embedding call: a bad argument, an invalid configuration, `VOYAGE_API_KEY` missing or malformed, an unknown index, units that cannot be read or have no `runId`. |
-| 3 | `run` finished and nothing failed, but one or more units were rejected (key reused with other text or another model, invalid vector metadata, a malformed line, a renderer refusal). Keys and reasons are in the `rejectedVectors` file. |
+| 3 | `run` finished and nothing failed (a stop only by the `--max-units` cap is not a failure), but one or more units were rejected (key reused with other text or another model, invalid vector metadata, a malformed line, a renderer refusal). Keys and reasons are in the `rejectedVectors` file. |
 
 The same list is printed with every usage message (`EmbedMain.UsageText`, the `exit codes:` line).
 Data problems (a reused key with other text, an invalid vector, a duplicate key in a batch) are
@@ -336,8 +359,8 @@ In a plain shell with `VOYAGE_API_KEY` set, from the repository root:
    run's `voyageCalls=0` is visible:
 
    ```text
-   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run1.log
-   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run2.log
+   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --max-units 100000 --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run1.log
+   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --max-units 100000 --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run2.log
    ```
 
 Expected size and cost (ESTIMATES from the rendered lengths in the wave-1 report; the real numbers are

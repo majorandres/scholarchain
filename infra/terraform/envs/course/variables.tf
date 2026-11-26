@@ -260,6 +260,17 @@ variable "master_instance_type" {
   }
 }
 
+variable "emr_core_nodes" {
+  description = "Fixed EMR core node count for experiment B (decision D3; analytics_enabled only): 2 or 4. When set, the cluster is created with that many core nodes and the managed-scaling policy is pinned to minimum = maximum = that count (maximum core and on-demand units equal too), so capacity cannot change during a run. Null (the default) keeps the Phase 14 behaviour: 2 core nodes with managed scaling 2..4. Set it through scripts/plan.sh --emr-core-nodes so the plan record shows it."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.emr_core_nodes == null ? true : contains([2, 4], var.emr_core_nodes)
+    error_message = "emr_core_nodes must be 2 or 4 (an allowlist: more nodes is a cost change that needs approval) or null."
+  }
+}
+
 variable "interface_endpoints" {
   description = "Interface VPC endpoints to create. Each is billed per AZ-hour. Empty by default (see README cost table)."
   type        = list(string)

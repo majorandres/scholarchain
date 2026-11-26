@@ -107,10 +107,16 @@ final class EmbedFixture(
       units: Path,
       render: EmbeddingQueue.Renderer = defaultRender,
       runId: String = Run,
-      maxConsecutiveFailures: Int = 3
+      maxConsecutiveFailures: Int = 3,
+      maxUnits: Option[Int] = None
   ): EmbedOutcome =
     queue(port, render).run(
-      EmbedOptions(runId, units.toAbsolutePath.toString, maxConsecutiveFailures)
+      EmbedOptions(
+        runId,
+        units.toAbsolutePath.toString,
+        maxConsecutiveFailures,
+        maxUnits = maxUnits
+      )
     )
 
   def stages(runId: String = Run): Map[String, LedgerRecord] =

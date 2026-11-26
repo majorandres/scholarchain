@@ -16,6 +16,7 @@ Usage: python3 -B datasets/scripts/test_make_dblp_subsets.py
 import bz2
 import hashlib
 import io
+import json
 import re
 import subprocess
 import sys
@@ -194,6 +195,113 @@ def main():
         rc, out = run("--input", SAMPLE, "--rule", rule_path, "--fixture-sha256", sample_sha, "--out-root", out_root,
                       "--write")
         check("second --write refuses to overwrite", rc != 0 and "never overwrites" in out, "rc=%d" % rc)
+
+        # Sampled tier through the CLI, with --only, after the year tiers were written above.
+        k = max(1, len(want["t-a"]) // 2)
+        check("fixture: t-a has at least 2 works for the sampling test", len(want["t-a"]) >= 2, str(len(want["t-a"])))
+        srule = dict(RULE)
+        srule["tiers"] = RULE["tiers"] + [{"name": "t-s", "sample": {"of": "t-a", "n": k,
+                                                                    "order": make_dblp_subsets.SAMPLE_ORDER}}]
+        srule_path = tmp / "srule.yaml"
+        srule_path.write_text(yaml.safe_dump(srule, sort_keys=False), encoding="utf-8")
+        before = {p.parent.name: p.read_bytes() for p in out_root.glob("t-[abc]/*.bz2")}
+        before["counts.json"] = (out_root / "counts.json").read_bytes()
+        args = ("--input", SAMPLE, "--rule", srule_path, "--fixture-sha256", sample_sha, "--out-root", out_root)
+        rc, out = run(*args, "--only", "t-s", "--write")
+        check("--only on a sampled tier writes it", rc == 0 and (out_root / "t-s" / "dblp-t-s.xml.bz2").is_file(),
+              "rc=%d %s" % (rc, out.strip()[-120:]))
+        after = {p.parent.name: p.read_bytes() for p in out_root.glob("t-[abc]/*.bz2")}
+        after["counts.json"] = (out_root / "counts.json").read_bytes()
+        check("--only leaves the existing tier files and counts.json untouched", before == after and len(before) == 4)
+        sf = out_root / "t-s" / "dblp-t-s.xml.bz2"
+        if sf.is_file():
+            srecs = [r for r in dblp_stream.records(io.BytesIO(bz2.decompress(sf.read_bytes()))) if r[0] != "header"]
+            swork = [r for r in srecs if r[0] != "www"]
+            skeys = [r[1] for r in swork]
+            parent = [r for r in dblp_stream.records(io.BytesIO(bz2.decompress(
+                (out_root / "t-a" / "dblp-t-a.xml.bz2").read_bytes()))) if r[0] != "header"]
+            pkeys = [r[1] for r in parent if r[0] != "www"]
+            want_keys = sorted(pkeys, key=lambda x: (hashlib.sha256(x.encode("utf-8")).hexdigest(), x))[:k]
+            check("sampled tier has exactly n works", len(skeys) == k, "%d vs %d" % (len(skeys), k))
+            check("sampled tier = lowest sha256 of key (independent computation)", set(skeys) == set(want_keys))
+            check("sampled works are in dump order", skeys == [x for x in pkeys if x in set(skeys)])
+            check("sampled work keys are a subset of the parent's", set(skeys) <= set(pkeys))
+            php = {r[1] for r in parent if r[0] == "www"}
+            check("sampled homepages are a subset of the parent's", {r[1] for r in srecs if r[0] == "www"} <= php)
+            cj = json.loads((out_root / "counts-t-s.json").read_text(encoding="utf-8"))
+            check("counts-t-s.json records the sample and the works", cj["tiers"]["t-s"]["works"] == k
+                  and cj["tiers"]["t-s"]["sample"]["of"] == "t-a" and list(cj["tiers"]) == ["t-s"])
+            # Determinism: a second cut into another folder gives identical bytes.
+            out2 = tmp / "subsets2"
+            rc2, _ = run("--input", SAMPLE, "--rule", srule_path, "--fixture-sha256", sample_sha, "--out-root", out2,
+                         "--only", "t-s", "--write")
+            check("sampled tier is deterministic (same decompressed bytes)", rc2 == 0 and bz2.decompress(
+                (out2 / "t-s" / "dblp-t-s.xml.bz2").read_bytes()) == bz2.decompress(sf.read_bytes()))
+        rc, out = run(*args, "--only", "t-s", "--write")
+        check("--only refuses when its output exists", rc != 0 and "never overwrites" in out, "rc=%d" % rc)
+        rc, out = run(*args, "--only", "nope", "--write")
+        check("--only with an unknown tier is refused", rc != 0 and "not a tier" in out, "rc=%d" % rc)
+        big = dict(RULE)
+        big["tiers"] = RULE["tiers"] + [{"name": "t-big", "sample": {"of": "t-a", "n": len(want["t-a"]) + 1,
+                                                                    "order": make_dblp_subsets.SAMPLE_ORDER}}]
+        (tmp / "big.yaml").write_text(yaml.safe_dump(big, sort_keys=False), encoding="utf-8")
+        rc, out = run("--input", SAMPLE, "--rule", tmp / "big.yaml", "--fixture-sha256", sample_sha,
+                      "--out-root", tmp / "subsets3", "--only", "t-big", "--write")
+        check("n above the parent's work count is refused, nothing promoted", rc != 0 and "has only" in out
+              and not (tmp / "subsets3" / "t-big" / "dblp-t-big.xml.bz2").exists(), "rc=%d" % rc)
+        order = make_dblp_subsets.SAMPLE_ORDER
+        for label, tdef, why in (
+                ("a sampled tier with a year range", {"name": "t-x", "year_from": 2024, "year_to": 2024,
+                                                      "sample": {"of": "t-a", "n": 1, "order": order}},
+                 "must not have a year range"),
+                ("a tier with sample: null", {"name": "t-x", "sample": None}, "sample must be a mapping"),
+                ("a tier with sample as a list", {"name": "t-x", "sample": ["t-a", 1]}, "sample must be a mapping"),
+                ("a sampled tier with a bad order", {"name": "t-x", "sample": {"of": "t-a", "n": 1, "order": "random"}},
+                 "order must be"),
+                ("a sampled tier with n = 0", {"name": "t-x", "sample": {"of": "t-a", "n": 0, "order": order}},
+                 "n must be"),
+                ("a sampled tier of an unknown parent", {"name": "t-x", "sample": {"of": "zz", "n": 1, "order": order}},
+                 "'of' must name")):
+            r2 = dict(RULE)
+            r2["tiers"] = RULE["tiers"] + [tdef]
+            (tmp / "r2.yaml").write_text(yaml.safe_dump(r2, sort_keys=False), encoding="utf-8")
+            rc, out = run("--input", SAMPLE, "--rule", tmp / "r2.yaml", "--fixture-sha256", sample_sha,
+                          "--out-root", out_root)
+            check("%s is refused" % label, rc != 0 and why in out, "rc=%d" % rc)
+
+        # In-memory sampling: 12 works in one year tier, n = 5, with an independent hash order.
+        def mkwork(i, authors):
+            return ('<inproceedings mdate="2024-01-01" key="conf/www/K%02d">\n%s<title>T.</title>\n<year>2024</year>\n'
+                    '</inproceedings>' % (i, "".join("<author>A%d</author>\n" % a for a in authors))).encode()
+        works = [mkwork(i, [i, (i + 1) % 12]) for i in range(12)]
+        hp = [('<www mdate="2024-01-01" key="homepages/x/%d">\n<author>A%d</author>\n</www>' % (i, i)).encode()
+              for i in range(12)]
+        mem = hdr + b"\n".join(works + hp) + b"\n</dblp>\n"
+        mrule = dict(RULE)
+        mrule["tiers"] = [{"name": "t-a", "year_from": 2024, "year_to": 2024},
+                          {"name": "t-s", "sample": {"of": "t-a", "n": 5, "order": order}}]
+        mouts = {}
+
+        def mk2(_h):
+            mouts.update({"t-s": io.BytesIO()})
+            mouts["t-s"].write(_h)
+            return mouts
+        ms, _ = make_dblp_subsets.cut(lambda: io.BytesIO(mem), mrule, mk2)
+        low = sorted(("conf/www/K%02d" % i for i in range(12)),
+                     key=lambda x: hashlib.sha256(x.encode("utf-8")).hexdigest())[:5]
+        got = [r[1] for r in dblp_stream.records(io.BytesIO(mouts["t-s"].getvalue())) if r[0] == "inproceedings"]
+        check("in-memory: exactly the 5 lowest-hash keys, in dump order", got == sorted(low), "%s vs %s" % (got, sorted(low)))
+        check("in-memory: counts of the sample", ms["t-s"]["works"] == 5 and ms["t-a"]["works"] == 12)
+        want_auth = {"A%d" % a for k2 in low for a in (int(k2[-2:]), (int(k2[-2:]) + 1) % 12)}
+        check("in-memory: homepages = those naming a sampled author, a subset of the parent's",
+              ms["t-s"]["homepages"] == len(want_auth) and ms["t-s"]["homepages"] <= ms["t-a"]["homepages"],
+              "%d vs %d" % (ms["t-s"]["homepages"], len(want_auth)))
+        mrule["tiers"][1]["sample"]["n"] = 13
+        try:
+            make_dblp_subsets.cut(lambda: io.BytesIO(mem), mrule, None)
+            check("in-memory: n above the parent is refused", False)
+        except SystemExit as e:
+            check("in-memory: n above the parent is refused", "has only 12" in str(e), str(e))
 
         # Refusals.
         rc, out = run("--input", SAMPLE, "--rule", rule_path)

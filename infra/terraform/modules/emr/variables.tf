@@ -68,15 +68,20 @@ variable "core_instance_count" {
   default     = 2
 
   validation {
-    condition     = var.core_instance_count >= 1 && var.core_instance_count <= 2
-    error_message = "core_instance_count above 2 is an expensive scale change that needs human approval and a change to this guard."
+    condition     = var.core_instance_count >= 1 && var.core_instance_count <= 4
+    error_message = "core_instance_count above 4 is an expensive scale change that needs human approval and a change to this guard (raised from 2 to 4 for the fixed-size experiment B, decision D3, approved 2026-11-26)."
   }
 }
 
 variable "managed_scaling_min_units" {
-  description = "Managed scaling minimum (instances)."
+  description = "Managed scaling minimum (instances). Equal to managed_scaling_max_units and core_instance_count for a fixed-size cluster (experiment B)."
   type        = number
   default     = 2
+
+  validation {
+    condition     = var.managed_scaling_min_units >= 1 && var.managed_scaling_min_units <= var.managed_scaling_max_units
+    error_message = "managed_scaling_min_units must be at least 1 and no larger than managed_scaling_max_units."
+  }
 }
 
 variable "managed_scaling_max_units" {

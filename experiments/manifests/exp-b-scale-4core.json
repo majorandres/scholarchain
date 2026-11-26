@@ -1,0 +1,110 @@
+{
+  "schemaVersion": "experiment-manifest@1",
+  "id": "exp-b-scale-4core",
+  "title": "Experiment B (resource scaling), size 2 of 2: 56,345 works on a fixed 4-core EMR cluster",
+  "purpose": "Resource scaling (A6), not elasticity: the 4-core size of the pair whose 2-core size is exp-b-scale-2core. Same input, same jars and same configuration; only the EMR size differs. Slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 4 core m5.xlarge, managed scaling pinned at 4..4 by scripts/plan.sh --emr-core-nodes 4 (decision D3). This is its own analytics-on plan and cluster; analytics is planned off between the two sizes. Nothing is claimed about elasticity: managed scaling cannot act because minimum = maximum. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee (2 versus 6 was considered and not chosen: only a small extra gain for about twice the cost); single runs with no repeats, so run-to-run noise is unknown; fixed overhead (cluster start, step gaps, ER on the primary node, per-job floors, k-core rounds) does not scale with core nodes; the expectation of a 20 to 30 percent drop in pipeline time is an estimate, not a result. A failure is a recorded result. Cost: about $1.12; hard ceiling $3.00 (see costBasis; raised from $2.50 for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round). This is the one B run that is embedded (cap 7,000) and loaded into Neptune.",
+  "approvedCommit": "0000000000000000000000000000000000000000",
+  "limits": {
+    "emrMinUnits": 4,
+    "emrMaxUnits": 4,
+    "ecsMaxTasks": 0,
+    "maxConcurrency": 1
+  },
+  "cost": {
+    "estimateUsd": 1.12,
+    "hardCeilingUsd": 3.0
+  },
+  "costBasis": [
+    "Prices (infra/terraform/README.md cost table, m5.xlarge): EMR node $0.24 per node-hour including the EMR fee, EBS about $0.02 per node-hour, NAT $0.05 per hour.",
+    "4-core cluster: 5 nodes x $0.24 = $1.20 + 5 x $0.02 = $0.10 + NAT $0.05 = about $1.35 per cluster hour.",
+    "Assumption (not measured): cluster life about 0.83 h (pipeline wall time 33 to 38 min plus cluster start).",
+    "Estimate: 0.83 h x $1.35 = $1.12 (approved with decision D3).",
+    "Hard ceiling $3.00 (RAISED from $2.50; approved by the human 2026-11-26, decisions.md, After the manifest repair round): both B runs use the same 5400 s cap (A6), and the worst case = pre-runner time about 0.15 h + the cap 1.5 h + the 30-minute idle auto-termination 0.5 h = 2.15 h x $1.35 = $2.90. $2.50 covers the cap alone ($2.03) and the human turning analytics off right after the run, but not a forgotten cluster.",
+    "Real cost is read from Cost Explorer after the run (decision L11). Set SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 in the run command."
+  ],
+  "durationCapSeconds": 5400,
+  "metrics": [
+    "context.json",
+    "scaling-policy-before.json",
+    "scaling-policy-after.json",
+    "pipeline",
+    "emr-capacity-samples.jsonl",
+    "emr-steps.json",
+    "emr-cloudwatch.json",
+    "cost-inputs.json"
+  ],
+  "outputPrefix": "exp-b-scale-4core",
+  "runner": ["experiments/runners/emr-pipeline.sh", "scale", "--profile", "dblp-only", "--slice", "tier-small"],
+  "datasetSnapshot": {
+    "manifest": "datasets/dataset-manifest.yaml",
+    "note": "The pinned DBLP snapshot dblp.xml.2026-11-01, slice tier-small (56,345 works, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128), already in the raw bucket from Phase 14. The runner records the sha256 of the dataset manifest file. The pipeline record's `dataset` block holds only manifestSha256, dblpSnapshotLabel and tierMainInputSha256 (scripts/run-bounded-pipeline.sh:509; the last is the manifest's tier-main value, not this slice's), so the slice file's checksum is NOT in the pipeline record. The human verifies it before the run by reading the uploaded object back read-only and comparing its sha256 with 4f923f3a... above (for example `aws s3 cp <the object> - | sha256sum`), and writes the result into the run notes outside the repository. The record's `slice` and `profile` fields name the slice, and both are compared."
+  },
+  "configuration": {
+    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small --run-label <experiment id, commit12, UTC time>",
+    "profile": "dblp-only",
+    "slice": "tier-small",
+    "sliceWorks": 56345,
+    "sliceSha256": "4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128",
+    "framing": "resource scaling (A6), not elasticity",
+    "emrNodeType": "m5.xlarge (primary and core)",
+    "emrCoreNodes": 4,
+    "emrScaling": "FIXED at 1 primary + 4 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 4 --name <name for this size> --require-clean, which pins the policy at 4..4 (4 core nodes exist from cluster creation, so no waiting for managed scaling); the runner reads the live policy, refuses a mismatch, and needs no put. No task nodes.",
+    "pairedManifest": "exp-b-scale-2core",
+    "comparisonRule": {
+      "rule": "Same input, same jars, same configuration; only the EMR size differs (A6). Both runs use the same commit, the same SCHOLARCHAIN_PACKAGE_RECORD and upload (package once at the final HEAD, upload once, never repackage between A and the two B runs), the same stage-argument directory (scripts/emr/stage-args/dblp-only) and the same slice file. The run label differs, which sets the pipeline run ID (D4); the labels are <id>-<commit12>-<UTC>.",
+      "pipelineRecordFieldsToCompare": ["commit", "artifactSha256", "stageArgumentFileSha256", "configurationHash", "dataset", "slice", "profile"],
+      "requirement": "All seven fields must be equal in the two pipeline records, otherwise the pair is not a comparison and the derived table says so. Run label, run ID, cluster ID, node count and timings are expected to differ.",
+      "clusters": "A separate cluster per size (the size is a Terraform input). Analytics is planned off and applied off between the two sizes; the runs are more than 120 s apart.",
+      "orderNote": "Run order is a free choice of the human and is recorded by the run records' start times."
+    },
+    "samplingIntervalSeconds": 30,
+    "runCommandEnvironment": {
+      "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY": "0.24"
+    },
+    "enrichmentCoverage": {
+      "label": "enrichment coverage of the run's slice (Phase 5 fetch; the AWS run is dblp-only)",
+      "source": "datasets/coverage/enrichment-coverage.md",
+      "rows": "'Joinable rate' rows of the OpenAlex table, column tier-small (99.96% of works with a DOI, 72.39% of all works; 40,802 works with a DOI). Crossref is reported there as sampled (not Crossref coverage) and ORCID as author mentions carrying an iD.",
+      "note": "Recorded for the slice only. This run applies no enrichment (profile dblp-only)."
+    },
+    "vectorBudget": {
+      "rule": "L4",
+      "totalVectors": 10000,
+      "usedInPhase14": 500,
+      "remaining": 9500,
+      "split": {"experimentA": 2000, "experimentB": 7000, "reserveForCFAndDemo": 500},
+      "thisRunEmbedCap": 7000,
+      "embeddedAndLoaded": true,
+      "note": "Only ONE B run is embedded and loaded into Neptune, DynamoDB and S3 Vectors: this 4-core run, proposed because it runs second and its output is the final loaded graph (the human may choose the other size before the first load; if so, move this block to exp-b-scale-2core). The 2-core run (exp-b-scale-2core) is NOT loaded into Neptune and NOT embedded. S3 Vectors keys are not run-scoped (documentType:entityId:window, Vectors.scala:72-73), so a second B load would not add new vectors for the same units: those with the same text would be skipped and those with different text rejected (EmbeddingQueue.scala:489-502). The single load is for one consistent graph state in Neptune and DynamoDB and for the budget. A tier-small run exports about 9,550 units (run 8), so a cap of 7,000 embeds only part of them; the cap limits embedding, not the export.",
+      "embedCapFlag": "--max-units",
+      "embedCapFlagNote": "--max-units N on EmbedMain run: REQUIRED for every run, digits only, flag only (no environment variable); a missing or bad value exits 2 before any client or port is built. Implemented (rag-engineer report docs/agent-runs/phase-15/agent-report-rag-engineer-max-units.md: EmbedMain.parseMaxUnits, then storage EmbeddingQueue.processGroup trims the batch before any pool.submit or port.embed; EmbedMainSpec tests include cap 0 = zero Voyage calls and cap below input = exactly N texts). The code review and the human's look at the enforcement and its test still come before anything is embedded.",
+      "embedPerRunValue": 7000,
+      "embedInvocations": "The cap is per EmbedMain run, so the 7,000 is split over two single-index runs whose caps sum to 7,000: researcher-profile 4,000 and paper-abstract 3,000. Never raise either.",
+      "workerOverrides": [
+        {"run": 1, "index": "researcher-profile", "containerOverrides": [{"name": "worker", "command": ["run", "--units", "<researcher-profile units uri>", "--max-units", "4000"]}]},
+        {"run": 2, "index": "paper-abstract", "containerOverrides": [{"name": "worker", "command": ["run", "--units", "<paper-abstract units uri>", "--max-units", "3000"]}]}
+      ],
+      "paperRejectReporting": "LIMITATION to report (human decision, 'After the manifest repair round'): the number of paper-abstract units that B REJECTED as 'key reused with different text' because A already embedded that work with other text (the entity-resolution display-name residual of exp-a-baseline.json runIndependenceCheck). Source: the embed run summary of the paper-abstract run (EmbedMain.scala:405 prints rejected=, failedUnits=, notReached= and tokens= per index; :453-454 print stopReason and the rejectedVectors URI of the reject file), read from the worker's log group (the worker-logs capture) and from that reject file. Report rejected, skipped (already embedded by A) and written separately for the paper-abstract run, and state that the paper index then holds A's version of each rejected work. Not measured before the run.",
+      "exitBehaviour": "NOTE: a run with rejected units and no failure exits 3 (EmbedMain.scala:74-75, :385), not 0; for the paper-abstract run that is an expected recorded result, not a failure. Exit codes: 0 complete or cap-only, 3 rejects > 0 and no failure, 1 failure, 2 usage. The exit code alone cannot tell a capped run from a complete one. notReached > 0 is expected here (a tier-small run exports about 9,550 units), not a failure.",
+      "resultRule": "For each of the two runs read the run summary in the worker log, not the exit code: `maxUnits=N notReached=N unitCapOnly=B`, `stopReason=...` and the counts embedded, written, skipped, rejected, failedUnits. Run 1 (researcher-profile, --max-units 4000): complete if the file holds at most 4,000 units (notReached=0, exit 0), else capped (exit 0, unitCapOnly=true, notReached > 0). Run 2 (paper-abstract, --max-units 3000): capped (exit 0, unitCapOnly=true, notReached > 0) if no rejects; with rejects it exits 3 and that is an EXPECTED RECORDED RESULT (the residual of exp-a-baseline.json runIndependenceCheck), not a failure; unitCapOnly can still be true. Exit 1 is a failure and is recorded as one. Record maxUnits, notReached, unitCapOnly, skipped (A's papers), rejected and written for both runs, and check that the two caps sum to 7,000.",
+      "unitsFileChoice": "Two single-index files of this run's export/semantic-units/ (run 8 on tier-small: researcher-profile.jsonl 4,000 lines, paper-abstract.jsonl 4,000 lines), per the human's decision 'After the manifest review': run 1 embeds researcher-profile with --max-units 4000 (the whole file; profiles come only from this 50k graph), run 2 embeds paper-abstract with --max-units 3000. What the cap really selects: at most N units are handed to the embedding port, in input order (EmbeddingQueue.scala:120-121, trim at :526-544); units skipped as already embedded and rejected units do NOT count toward the cap. So the paper-abstract run walks the file in order, SKIPS the papers A already embedded (same key and same text hash, EmbeddingQueue.scala:489-491; they cost nothing and do not count toward the 3,000), REJECTS any whose text differs (:501; also not counted), and embeds the first 3,000 other valid units. B therefore writes min(3,000, paper units in B's file - overlap with A - rejects) NEW B-tagged papers (run 8 had about 4,000 paper units in the tier-small file, so up to 3,000 if the overlap plus rejects stay under about 1,000). If B's file cannot supply 3,000 units that A did not embed, the shortfall is REPORTED, not made up. VISIBILITY (N1, accepted by the human 2026-11-26, decisions.md 'Window-2 paper recall'): the runtime restricts semantic retrieval to the served run (restrictSemanticToRun = true, SemanticStage.scala:108-110, scholarchain-defaults.conf:167, no Terraform override), so window-2 queries (D, E, the demo) served from this B graph see only B-tagged vectors. A's 2,000 papers, whether skipped by this run or rejected and kept as A's version, carry A's run tag and are INVISIBLE in window 2; the visible paper index is the B-written papers only (up to 3,000, not 5,000). A's retrieval check (L4) happens in window 1. After the two runs, record: overlap with A (skipped count of the paper run), rejected, written (the visible paper count), and the profile count written by run 1. Total new spend of the B-4core run is at most 7,000 units; A's 2,000 plus 7,000 is the 9,000 of the L4 plan. Why B can skip A's papers: see exp-a-baseline.json vectorBudget.runIndependenceCheck (no runId or window-dependent content in the paper text; residual dependency on the authors' display names from entity-resolution clusters, which would show as rejects, not failures). Community, path and topic-institution units (about 1,550 of 9,550) are not embedded. The researcher and paper questions of the demo, E and D use the two embedded indexes, but only B-tagged vectors are visible there: E's semantic and fused questions and the demo questions must target papers B wrote (B-tagged), or E's report separates the questions about invisible A-tagged papers so that recall is not understated for the wrong reason (see exp-e-retrieval-modes.json vectorBudget.questionVisibility). Which units a question needs was not checked yet."
+    }
+  },
+  "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+  "dependencies": [
+    "Package ONCE at the final HEAD (scripts/package.sh) and upload the jars and wrappers once (run-bounded-pipeline.sh --upload-only); the same package record serves A and both B runs. This holds ONLY if nothing is committed or archived into the repository between A and the B runs: run-bounded-pipeline.sh requires a clean tree and a package record whose tag equals HEAD (lines 175 and 191), so a commit in between forces a repackage and a different `commit` field. Keep run records and evidence outside the repository (/tmp) until the last EMR run has finished, then archive them",
+    "A signed analytics-on, runtime-off plan made with scripts/plan.sh --emr-core-nodes 4 and applied by the human; analytics off between the two B sizes",
+    "The tier-small file is already in the raw bucket (Phase 14)",
+    "Run command sets SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 (m5.xlarge)",
+    "Terraform raised the core_instance_count guard to allow 4 (infra-engineer, decision D3, approved with cost) and plan.sh --emr-core-nodes exists (committed)",
+    "Embedding of this run's output needs the deployed image to carry the --max-units cap (implemented by rag-engineer and storage-engineer; its review and the human's look at the stop-before-Voyage test come first); two EmbedMain runs, researcher-profile --max-units 4000 and paper-abstract --max-units 3000",
+    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)"
+  ],
+  "requiredEnvironment": [
+    "AWS_PROFILE",
+    "SCHOLARCHAIN_STATE_BUCKET",
+    "SCHOLARCHAIN_EMR_CLUSTER_ID",
+    "SCHOLARCHAIN_PACKAGE_RECORD",
+    "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY"
+  ]
+}

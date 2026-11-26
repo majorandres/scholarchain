@@ -5,7 +5,7 @@
 # Usage:
 #   scripts/plan.sh [--analytics on|off] [--runtime on|off] [--name NAME]
 #                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.xlarge]
-#                   [--neptune-instance-class db.t4g.medium|db.r6g.large]
+#                   [--neptune-instance-class db.t4g.medium|db.r6g.large] [--emr-core-nodes 2|4]
 #
 # --require-clean: refuse when the tree has uncommitted or untracked changes (infra, scripts or anywhere). A plan that is meant to be
 #   deployed MUST be made with it: scripts/deploy.sh refuses any plan record whose tree_infra_scripts or
@@ -17,6 +17,14 @@
 #   -var neptune_instance_class and written to the record (neptune_instance_class) and to the
 #   PLAN-SUMMARY. Default db.t4g.medium. db.r6g.large (16 GiB) is for a bulk-load window only: plan
 #   again with the default (or with the runtime off) afterwards. Any other value is refused (exit 3).
+# --emr-core-nodes 2|4: a FIXED EMR size for experiment B (decision D3). Passed as -var emr_core_nodes,
+#   which starts the cluster with that many core nodes and pins the managed-scaling policy to minimum =
+#   maximum = N (maximum core and on-demand units = N too), so capacity cannot change during a run.
+#   Written to the record as emr_core_nodes=2|4 and shown on the PLAN-SUMMARY. When the option is
+#   omitted nothing is passed (emr_core_nodes stays null): 2 core nodes with managed scaling 2..4, the
+#   Phase 14 behaviour, and the record says emr_core_nodes=default. Any other value is refused (exit 3)
+#   before any AWS call. It applies only with --analytics on. Cost (m5.xlarge $0.24 per node-hour):
+#   about $0.83 for the 2-core run, about $1.12 for the 4-core run.
 #
 # Required environment (names only; values are never printed):
 #   AWS_PROFILE                 must be scholarchain-ro (read-only)
@@ -57,6 +65,8 @@ out_dir="/tmp/scholarchain-plans"
 require_clean="no"
 emr_primary_type="m5.xlarge"
 neptune_instance_class="db.t4g.medium"
+emr_core_nodes="default"
+emr_core_given="no"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -94,6 +104,12 @@ while [[ $# -gt 0 ]]; do
       neptune_instance_class="$2"
       shift 2
       ;;
+    --emr-core-nodes)
+      [[ $# -ge 2 ]] || sc_usage_error "--emr-core-nodes needs 2 or 4"
+      emr_core_nodes="$2"
+      emr_core_given="yes"
+      shift 2
+      ;;
     -h | --help)
       sc_usage "${BASH_SOURCE[0]}"
       exit 0
@@ -113,6 +129,12 @@ runtime_tf="false"
   || sc_usage_error "--emr-primary-type must be m5.xlarge"
 [[ "${neptune_instance_class}" == "db.t4g.medium" || "${neptune_instance_class}" == "db.r6g.large" ]] \
   || sc_usage_error "--neptune-instance-class must be db.t4g.medium or db.r6g.large"
+# Terraform reads TF_VAR_emr_core_nodes itself, so a value set in the environment would change the plan
+# while the record and PLAN-SUMMARY said "default": refuse it, whether or not the option is given.
+[[ -z "${TF_VAR_emr_core_nodes+x}" ]] || sc_usage_error "TF_VAR_emr_core_nodes is set in the environment: unset it and use --emr-core-nodes 2|4"
+if [[ "${emr_core_given}" == "yes" ]]; then
+  [[ "${emr_core_nodes}" == "2" || "${emr_core_nodes}" == "4" ]] || sc_usage_error "--emr-core-nodes must be 2 or 4"
+fi
 if [[ "${analytics}" == "on" ]]; then analytics_tf="true"; fi
 if [[ "${runtime}" == "on" ]]; then runtime_tf="true"; fi
 if [[ -z "${name}" ]]; then
@@ -162,7 +184,9 @@ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reco
 sc_step "4/6 validate" "terraform validate"
 terraform -chdir="${env_dir}" validate
 
-sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} neptune_instance_class=${neptune_instance_class} (-lock=false, full output follows, account number masked)"
+sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} neptune_instance_class=${neptune_instance_class} emr_core_nodes=${emr_core_nodes} (-lock=false, full output follows, account number masked)"
+core_var=()
+if [[ "${emr_core_given}" == "yes" ]]; then core_var=(-var "emr_core_nodes=${emr_core_nodes}"); fi
 plan_rc=0
 # The raw text goes to NAME.txt (0600); the terminal copy is masked.
 timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
@@ -171,6 +195,7 @@ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock
   -var "image_tag=${image_tag}" \
   -var "master_instance_type=${emr_primary_type}" \
   -var "neptune_instance_class=${neptune_instance_class}" \
+  ${core_var[@]+"${core_var[@]}"} \
   -out="${plan_file}" 2> >(sc_mask_registry >&2) | tee "${text_file}" | sc_mask_registry || plan_rc="${PIPESTATUS[0]}"
 if [[ "${plan_rc}" != "0" && "${plan_rc}" != "2" ]]; then
   sc_fail "terraform plan failed with exit code ${plan_rc} (124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit)"
@@ -206,7 +231,7 @@ account_match="$(sc_account_matches_bootstrap)"
 region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
 region="${region:-default}"
 echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
-echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
+echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); emr_core_nodes=${emr_core_nodes} (2 or 4 = fixed and pinned; default = 2 core with managed scaling 2..4; used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
 
 {
   echo "name=${name}"
@@ -218,6 +243,7 @@ echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only whe
   echo "runtime_enabled=${runtime_tf}"
   echo "emr_primary_instance_type=${emr_primary_type}"
   echo "neptune_instance_class=${neptune_instance_class}"
+  echo "emr_core_nodes=${emr_core_nodes}"
   echo "region=${region}"
   echo "account_matches_bootstrap=${account_match}"
   echo "${counts}"

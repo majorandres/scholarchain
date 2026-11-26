@@ -92,6 +92,13 @@ Venue key = first two segments of the DBLP key when it starts with `conf/` or `j
 `journals/pvldb`). Subset tiers are cut from the dump by `scripts/make_dblp_subsets.py` using `subsets/rule.yaml`;
 candidate venue sets with measured sizes are in `subsets/venue-proposal.md`.
 
+Sampled tier (rule `dblp-subset-v3`, decision D1 of phase 15). `tier-tiny` has no year range. It holds the 10,000 works of
+`tier-small` whose DBLP record key has the lowest sha256 (the key as UTF-8 bytes, hex digest compared ascending, ties by
+key), written in dump order, with the person homepages that match its authors by name (P4-4). Records are byte-for-byte
+copies, so its work keys and homepage keys are subsets of tier-small's, and so of tier-main's and tier-large's. Hashing
+the key spreads the sample across venues without a venue quota, and it depends only on the pinned dump and N.
+Over-cap teams (more than `team_cap` 50 authors) are kept, not dropped: 3 works, largest team 114.
+
 ## Provenance fields to carry
 
 `source_dataset=dblp`, `snapshot=dblp.xml.2026-11-01`, source record ID = `key`, plus the run ID and schema

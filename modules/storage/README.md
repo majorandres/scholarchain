@@ -267,7 +267,7 @@ queue, RunLedger holds the state, and the vector store is the authority on what 
 
 ```scala
 new EmbeddingQueue(cfg, objects, files, vectors, ledger, port, render, log = _ => (), owner = uuid)
-  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures, writeChunkManifest = true)): EmbedOutcome
+  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures, writeChunkManifest = true, maxUnits = Some(2000))): EmbedOutcome
 type Renderer = SemanticUnitRecord => Either[String, RenderedUnit]
 final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
 ```
@@ -299,8 +299,22 @@ The value is the configuration key `embedding.maxConsecutiveFailures` (default 3
 default, so the caller (rag's `EmbedMain`) passes it. The failures are applied to the in-a-row count in BATCH
 ORDER, in `commit` (the lookup, then the embedding call, then the store writes), so with
 `embedding.maxConcurrency = 2` a success in a later batch cannot erase an earlier failure, and a failure of a later
-batch cannot be erased by an earlier success (V-H17). After a stop the remaining batches are still read, skipped
-and their units that needed embedding are counted `notReached`.
+batch cannot be erased by an earlier success (V-H17). After a stop, a group of batches that starts later is not
+rendered, not looked up in the vector store and gets no ledger stage: its units are counted `notReached` in the
+run totals, with no S3 Vectors, Voyage or ledger call. (The batches of the group in which the stop happens were
+already looked up.) A stop therefore cannot turn into a later lookup failure.
+
+The unit cap (phase-15 L4, `EmbedOptions.maxUnits`, `None` = no cap). At most `maxUnits` units are handed to the
+embedding port in the whole run, in input order (batches in the order they fill, file order inside a batch). It is
+checked before a request is built: the batch that would pass the cap is trimmed to what is left, so a batch can
+never overshoot, and `Some(0)` makes no call. Units skipped as already embedded do not count (no Voyage spend);
+units that were sent and failed do count. The units past the cap are `notReached` and the run stops with the
+reason `unit cap reached: maxUnits=N units sent to the embedding port`. A run stopped by the unit cap and by
+nothing else is OK: `EmbedOutcome.ok` is true, exit code 0, `embed#run` SUCCEEDED, with `stopReason` "unit cap
+reached ...", `notReached > 0`, `unitCapOnly = true` and the attribute `maxUnits`. A run stopped by the cap that
+also crossed the token cap (even after the unit cap stopped it), hit the failure limit, had a failed batch or a
+problem is not ok (exit 1). Later reasons are in `EmbedOutcome.furtherStops` and the run stage attribute
+`furtherStops`. Capped runs resume: the next run skips what exists and embeds the units that were not reached.
 
 The one rule for rejects and failures (V-H17). A REJECT is a data problem with the unit: a bad line, a refused
 render, an invalid vector, a reused key, a duplicate key, a text conflict. It is counted in `rejected` and listed in
@@ -318,12 +332,15 @@ RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<ba
 `embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
 tokens, retries, failures, textsWritten, textsSkipped, calls, failedUnits, unusableTokens` (`calls` is the
 embedding, that is Voyage, call count of the batch or run), attributes `index, batchNo, embeddingModel,
-templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
-(unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
+templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` is 0 and any
+`notReached` is caused by the unit cap alone (unit-level rejects are counts and file lines, not failures), else
+FAILED with a safe error text. The cap cause is fixed when the batch is dispatched, so the status does not depend
+on later events; a capped batch carries the note "N unit(s) not reached by the unit cap". The run summary
 is `embed#run` with the same counts plus `batches` (input batches of up to `embedding.batchSize` units of one
 index, counted whether skipped or not; not the call count, which is `calls`), and the attributes `embeddingModel, maxTokensPerRun, batchSize,
-maxConcurrency` and, when set, `stopReason`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped,
-had a failure, or could not write its outputs.
+maxConcurrency` and, when set, `maxUnits` (also on the RUNNING start record and on the abort path),
+`stopReason`, `furtherStops`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped by anything
+other than the unit cap alone, had a failure, or could not write its outputs.
 
 Resume and repeat. `RunLedger.start` is `attribute_not_exists`, so a stage that exists is never overwritten. The
 queue uses an attempt suffix as the loader does: `embed#...` first, then `#attempt2`, `#attempt3`... (the first

@@ -55,7 +55,7 @@ class Phase13RagSpec extends munit.FunSuite {
   ): (Int, List[String]) = {
     val lines = ListBuffer.empty[String]
     val code = EmbedMain.run(
-      List("run", "--units", FixtureUnits, "--fake-store", store.toString),
+      List("run", "--units", FixtureUnits, "--max-units", "100000", "--fake-store", store.toString),
       env,
       s => lines += s,
       (_, _) => port
@@ -161,7 +161,15 @@ class Phase13RagSpec extends munit.FunSuite {
         ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "30") +
         ("SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY" -> "1")
       val code = EmbedMain.run(
-        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
+        List(
+          "run",
+          "--units",
+          FixtureUnits,
+          "--max-units",
+          "100000",
+          "--fake-store",
+          dir.resolve("s").toString
+        ),
         env,
         s => lines += s,
         (_, _) => voyage(c, t)

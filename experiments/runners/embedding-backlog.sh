@@ -8,7 +8,8 @@
 # available.
 #
 # Usage (as the manifest's runner array):
-#   experiments/runners/embedding-backlog.sh --jobs N --sample-seconds S
+#   experiments/runners/embedding-backlog.sh --jobs N --sample-seconds S --max-units M
+# --max-units M (required) is each job's vector budget, passed to the worker as `--max-units M`.
 #
 # AWS writes (the human runs them by running this through run-experiment.sh): `aws ecs run-task`, N times,
 # one attempt each, never more than N and never more than the manifest's ecsMaxTasks or maxConcurrency.
@@ -35,8 +36,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 jobs=""
 sample_seconds=15
+max_units=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --max-units)
+      [[ $# -ge 2 ]] || sc_usage_error "--max-units needs a value"
+      max_units="$2"
+      shift 2
+      ;;
     --jobs)
       [[ $# -ge 2 ]] || sc_usage_error "--jobs needs a value"
       jobs="$2"
@@ -51,6 +58,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "${jobs}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--jobs must be a positive integer"
+[[ "${max_units}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--max-units N is required (the per-job vector budget)"
 [[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 5 ]] || sc_usage_error "--sample-seconds must be an integer of at least 5"
 
 exp_init
@@ -74,7 +82,7 @@ arns=()
 launch_failed=0
 t0="$(sc_utc_now)"
 for i in "${!uris[@]}"; do
-  if arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))")"; then
+  if arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))" "${max_units}")"; then
     arns+=("${arn}")
     echo "launched job-$((i + 1))"
   else

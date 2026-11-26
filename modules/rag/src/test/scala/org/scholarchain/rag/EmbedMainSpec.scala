@@ -42,8 +42,12 @@ class EmbedMainSpec extends munit.FunSuite {
   private def storeFiles(dir: Path): Map[String, String] =
     TestFiles.snapshot(dir, List("objects", "vectors"))
 
+  /** `run` arguments with a cap far above any test input, so the cap does not bind. */
+  private def runArgs(units: String, store: String, cap: String = "100000"): List[String] =
+    List("run", "--units", units, "--max-units", cap, "--fake-store", store)
+
   private def runFixture(store: Path, port: FakeEmbeddingPort): (Int, List[String]) =
-    runMain(List("run", "--units", FixtureUnits, "--fake-store", store.toString), Env, port)
+    runMain(runArgs(FixtureUnits, store.toString), Env, port)
 
   // ---------------------------------------------------------------- run
 
@@ -137,7 +141,7 @@ class EmbedMainSpec extends munit.FunSuite {
       val lines = ListBuffer.empty[String]
       val port = newPort()
       val code = EmbedMain.run(
-        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
+        runArgs(FixtureUnits, dir.resolve("s").toString),
         Env,
         s => lines += s,
         (_, key) => { seen = Some(key); port }
@@ -152,7 +156,7 @@ class EmbedMainSpec extends munit.FunSuite {
     "a missing, empty or malformed VOYAGE_API_KEY exits 2 before any work, for all three commands"
   ) {
     val commands = List(
-      List("run", "--units", FixtureUnits, "--fake-store", "<store>"),
+      runArgs(FixtureUnits, "<store>"),
       List("record-fixture", "--out", "<store>/v.jsonl"),
       List("query", "--text", "q", "--index", "researcher-profile-v1", "--fake-store", "<store>")
     )
@@ -277,7 +281,7 @@ class EmbedMainSpec extends munit.FunSuite {
       }
       val lines = ListBuffer.empty[String]
       val code = EmbedMain.run(
-        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
+        runArgs(FixtureUnits, dir.resolve("s").toString),
         Env,
         s => lines += s,
         (c, key) =>
@@ -313,7 +317,7 @@ class EmbedMainSpec extends munit.FunSuite {
       )
       val (code, lines) =
         runMain(
-          List("run", "--units", units.toString, "--fake-store", dir.resolve("s").toString),
+          runArgs(units.toString, dir.resolve("s").toString),
           Env,
           newPort()
         )
@@ -333,11 +337,183 @@ class EmbedMainSpec extends munit.FunSuite {
         .relativize(new File(FixtureUnits).toPath)
         .toString
       val (code, lines) = runMain(
-        List("run", "--units", rel, "--fake-store", dir.resolve("s").toString),
+        runArgs(rel, dir.resolve("s").toString),
         Env,
         newPort()
       )
       assertEquals(code, 0, lines.mkString("\n"))
+    }
+  }
+
+  // ---------------------------------------------------------------- phase-15 per-run unit cap
+
+  /** Runs `args` with a factory that records whether any port was built. */
+  private def runCounting(args: List[String], env: Map[String, String] = Env) = {
+    var built = 0
+    val port = newPort()
+    val lines = ListBuffer.empty[String]
+    val code = EmbedMain.run(args, env, s => lines += s, (_, _) => { built += 1; port })
+    (code, lines.toList, port, built)
+  }
+
+  test("L4: a real (AWS) run without --max-units fails closed, before any client or port") {
+    // no --fake-store: this is the AWS store path. The environment is the key only, so a build of
+    // the AWS adapters would need real settings. Nothing is built, nothing is called.
+    val (code, lines, port, built) =
+      runCounting(List("run", "--units", FixtureUnits), Map(EmbedMain.KeyVariable -> Sentinel))
+    assertEquals(code, 2, lines.mkString("\n"))
+    assert(lines.exists(_.contains("--max-units N is required")), lines.toString)
+    assert(lines.exists(_.startsWith("usage: ")), lines.toString)
+    assertEquals(built, 0)
+    assertEquals(port.calls, 0)
+  }
+
+  test("L4: a fake-store run without --max-units is refused too, with no port call") {
+    withTemp { dir =>
+      val store = dir.resolve("store")
+      val (code, lines, port, built) =
+        runCounting(List("run", "--units", FixtureUnits, "--fake-store", store.toString))
+      assertEquals(code, 2, lines.mkString("\n"))
+      assert(lines.exists(_.contains("--max-units N is required")), lines.toString)
+      assertEquals(built, 0)
+      assertEquals(port.calls, 0)
+      assert(!Files.exists(store), "the store was created before the cap was checked")
+    }
+  }
+
+  test(
+    "L4: a negative, non-numeric, signed, empty, fractional, overflowing or repeated cap is refused"
+  ) {
+    withTemp { dir =>
+      val store = dir.resolve("store").toString
+      List("-1", "abc", "+5", "", " 5", "1.5", "5k", "2147483648", "99999999999999999999").foreach {
+        bad =>
+          val (code, lines, port, built) = runCounting(runArgs(FixtureUnits, store, bad))
+          assertEquals(code, 2, "'" + bad + "': " + lines.mkString("\n"))
+          assert(lines.exists(_.startsWith("error: --max-units")), lines.toString)
+          assertEquals(built, 0, "'" + bad + "' built a port")
+          assertEquals(port.calls, 0)
+      }
+      val (code, lines, port, built) = runCounting(
+        List(
+          "run",
+          "--units",
+          FixtureUnits,
+          "--max-units",
+          "5",
+          "--max-units",
+          "6",
+          "--fake-store",
+          store
+        )
+      )
+      assertEquals(code, 2, lines.mkString("\n"))
+      assert(lines.exists(_.contains("--max-units given twice")), lines.toString)
+      assertEquals(built, 0)
+      assertEquals(port.calls, 0)
+      assert(!Files.exists(dir.resolve("store")))
+    }
+  }
+
+  test("L4: --max-units 0 makes zero Voyage calls, exits 0, and every unit is notReached") {
+    withTemp { dir =>
+      val store = dir.resolve("store")
+      val (code, lines, port, _) = runCounting(runArgs(FixtureUnits, store.toString, "0"))
+      assertEquals(code, 0, lines.mkString("\n"))
+      assertEquals(port.calls, 0)
+      assertEquals(port.texts, 0L)
+      assert(
+        lines.contains(
+          "total: units=40 skipped=0 embedded=0 written=0 rejected=0 failedUnits=0 notReached=40 tokens=0"
+        ),
+        lines.toString
+      )
+      assert(
+        lines.contains("voyageCalls=0 retries=0 failures=0 batches=5 tokens=0"),
+        lines.toString
+      )
+      assert(lines.contains("maxUnits=0 notReached=40 unitCapOnly=true"), lines.toString)
+      assert(
+        lines.exists(l => l.startsWith("stopReason=unit cap reached: maxUnits=0")),
+        lines.toString
+      )
+      assert(lines.last.contains("OK (exit 0)"), lines.toString)
+      assertEquals(new FileVectorBackend(store).count("researcher-profile-v1"), 0)
+    }
+  }
+
+  test("L4: a cap below the input embeds exactly N, exits 0, and the summary says it was the cap") {
+    withTemp { dir =>
+      val store = dir.resolve("store")
+      val (code, lines, port, _) = runCounting(runArgs(FixtureUnits, store.toString, "7"))
+      assertEquals(code, 0, lines.mkString("\n"))
+      assertEquals(port.texts, 7L, "more or fewer units than the cap were sent")
+      assert(port.calls >= 1 && port.calls <= 5, port.calls.toString)
+      assert(
+        lines.contains(
+          "total: units=40 skipped=0 embedded=7 written=7 rejected=0 failedUnits=0 notReached=33 tokens=70"
+        ),
+        lines.toString
+      )
+      assert(lines.contains("maxUnits=7 notReached=33 unitCapOnly=true"), lines.toString)
+      assert(lines.exists(_.startsWith("stopReason=unit cap reached: maxUnits=7")), lines.toString)
+      assert(lines.exists(_.startsWith("stopReason: unit cap reached")), lines.toString)
+      assert(lines.last.contains("OK (exit 0)"), lines.toString)
+    }
+  }
+
+  test("L4: the unit cap stops first and the token cap is crossed later: furtherStops, exit 1") {
+    withTemp { dir =>
+      // 1 unit is sent (cap 1, 10 tokens with the fake port), which crosses the token cap of 10
+      val env = Env +
+        ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "10") +
+        ("SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY" -> "1")
+      val (code, lines, port, _) =
+        runCounting(runArgs(FixtureUnits, dir.resolve("s").toString, "1"), env)
+      assertEquals(code, 1, lines.mkString("\n"))
+      assertEquals(port.texts, 1L)
+      assert(lines.exists(_.startsWith("stopReason=unit cap reached: maxUnits=1")), lines.toString)
+      assert(
+        lines.exists(l => l.startsWith("furtherStops=") && l.contains("token cap")),
+        lines.toString
+      )
+      assert(lines.contains("maxUnits=1 notReached=39 unitCapOnly=false"), lines.toString)
+      assert(lines.last.contains("FAILED (exit 1)"), lines.toString)
+    }
+  }
+
+  test("L4: without a further stop the summary has no furtherStops line") {
+    withTemp { dir =>
+      val (_, lines, _, _) = runCounting(runArgs(FixtureUnits, dir.resolve("s").toString, "7"))
+      assert(!lines.exists(_.startsWith("furtherStops=")), lines.toString)
+    }
+  }
+
+  test("L4: a cap at or above the input does not bind, and the summary shows maxUnits") {
+    withTemp { dir =>
+      val (code, lines, port, _) =
+        runCounting(runArgs(FixtureUnits, dir.resolve("s").toString, "40"))
+      assertEquals(code, 0, lines.mkString("\n"))
+      assertEquals(port.texts, 40L)
+      assert(lines.contains("maxUnits=40 notReached=0 unitCapOnly=false"), lines.toString)
+      assert(!lines.exists(_.startsWith("stopReason=")), lines.toString)
+      assert(lines.contains("stopReason: none"))
+    }
+  }
+
+  test("L4: a capped run followed by a rerun resumes: the skipped units cost nothing") {
+    withTemp { dir =>
+      val store = dir.resolve("store").toString
+      val first = runCounting(runArgs(FixtureUnits, store, "10"))
+      assertEquals(first._1, 0)
+      assertEquals(first._3.texts, 10L)
+      val second = runCounting(runArgs(FixtureUnits, store, "10"))
+      assertEquals(second._1, 0, second._2.mkString("\n"))
+      assertEquals(second._3.texts, 10L) // 10 more, never the first 10 again
+      assert(
+        second._2.exists(_.startsWith("total: units=40 skipped=10 embedded=10 ")),
+        second._2.toString
+      )
     }
   }
 
@@ -531,7 +707,7 @@ class EmbedMainSpec extends munit.FunSuite {
       val store = dir.resolve("store")
       val port = new FakeEmbeddingPort(1024, "voyage-4-lite@1024:float:v1")
       val (code, lines) = runMain(
-        List("run", "--units", FixtureUnits, "--fake-store", store.toString),
+        runArgs(FixtureUnits, store.toString),
         Map(EmbedMain.KeyVariable -> Sentinel),
         port
       )
@@ -577,7 +753,7 @@ class EmbedMainSpec extends munit.FunSuite {
       }
       val port = newPort()
       val (code, lines) = runMain(
-        List("run", "--units", sample.toString, "--fake-store", dir.resolve("store").toString),
+        runArgs(sample.toString, dir.resolve("store").toString),
         Env,
         port
       )
