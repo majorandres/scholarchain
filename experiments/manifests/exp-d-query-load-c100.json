@@ -3,7 +3,7 @@
   "id": "exp-d-query-load-c100",
   "title": "Experiment D (level 100): query load at 100 concurrent clients, run only if the c50 check passes",
   "purpose": "Level 100 of experiment D, as a separate run (human decision 'D split', 2026-11-26): drive POST /v1/query (sync, fused retrieval) through API Gateway at 100 concurrent clients for 120 s with a request cap of 300, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Same question set, API, request body and configuration as exp-d-query-load; only the level and the cap differ. It runs ONLY if the c50 check of exp-d-query-load passes (configuration.gate). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Runs in window 2 on Neptune db.r6g.large. The Phase 15 report presents the four levels as one experiment and states that this was a separate run, its start time and the gap. Cost: about $0.98 (see costBasis); hard ceiling $3.00.",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,

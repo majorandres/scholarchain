@@ -3,7 +3,7 @@
   "id": "exp-a-baseline",
   "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR fixed at 2 core nodes",
   "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which creates a fixed-size cluster (core_instance_count = 2) with NO managed-scaling policy (AWS rejects a policy with minimum = maximum); the runner verifies that no policy exists and that the CORE group is requested = running = 2 with no TASK group, and never writes a policy (SCHOLARCHAIN_EXP_SET_SCALING=yes is refused). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 2,

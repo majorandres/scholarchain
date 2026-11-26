@@ -3,7 +3,7 @@
   "id": "exp-f-failure-recovery",
   "title": "Experiment F: worker termination and idempotent recovery",
   "purpose": "One safe failure: start one embedding job (run-task, a small units file: the collaboration-path file of the B run, about 50 units in run 8, with the cap kept at 200), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.25 (see costBasis; window 2 on Neptune db.r6g.large); hard ceiling $1.00.",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
