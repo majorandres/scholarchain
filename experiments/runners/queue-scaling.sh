@@ -212,7 +212,6 @@ exp_context "$(jq -cn --arg q "${queue_name}" --arg s "${service}" --arg c "${cl
     scaleOutWaitSeconds: $o, holdAtMaxSeconds: $h, scaleInWaitSeconds: $i, sampleSeconds: $sm,
     notMeasured: "drain time: no module consumes the queue"}')"
 exp_new_log events.jsonl
-exp_new_log "${samples_file}"
 event "start" "queue ${queue_name}, service ${service}"
 
 target="$(sc_aws_read application-autoscaling describe-scalable-targets --service-namespace ecs --resource-ids "${resource_id}" \
