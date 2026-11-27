@@ -3,7 +3,7 @@
   "id": "exp-b-scale-2core",
   "title": "Experiment B (resource scaling), size 1 of 2: 56,345 works on a fixed 2-core EMR cluster",
   "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 2, decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "ec167a281bf3b3eec98414194f3abdb27fba0554",
   "limits": {
     "emrMinUnits": 2,
     "emrMaxUnits": 2,

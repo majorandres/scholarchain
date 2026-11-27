@@ -3,7 +3,7 @@
   "id": "exp-f-api-task-stop",
   "title": "Experiment F-api (L10): stop one running api task during a light async load",
   "purpose": "The safe failure of L10 (decision 'F versus L10', 2026-11-26): the human stops ONE running api task with `aws ecs stop-task` during a light async load on POST /v1/query. Records when ECS starts the replacement task, when readiness (/readyz) returns, what happens to the in-flight jobs (FAILED JOB_ABANDONED, observed; a job in flight when its task dies reads as abandoned only after services.jobs.staleAfterMs, 300000 ms), and what an idempotent replay of every affected request returns (same Idempotency-Key, same body; the replay behaviour is a known limit, Phase 10 G3, reported as observed). THE RUNNER MAKES NO AWS WRITE: the stop-task is the human's command (decision F). The runner chooses the task read-only, prints the short task ID and the exact block to run in a separate terminal with the admin profile, and waits for a marker file. Everything else is read-only. This is the REQUIRED failure experiment of window 2; the worker interruption of exp-f-failure-recovery is the first thing dropped if window 2 runs long. incident-responder writes the incident report (L10) from the raw files listed in configuration.incidentReport. Cost: about $0.30; hard ceiling $1.50 (see costBasis).",
-  "approvedCommit": "0000000000000000000000000000000000000000",
+  "approvedCommit": "ec167a281bf3b3eec98414194f3abdb27fba0554",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
