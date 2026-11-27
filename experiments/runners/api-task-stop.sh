@@ -22,8 +22,12 @@
 #      The load OUTLASTS the gate wait (load seconds >= G + W + 30, enforced), so jobs are in flight whenever the
 #      human stops the task within W. The stop-signalled event records loadRunningAtStop and the number of jobs
 #      not yet terminal at the stop; a stop with no such jobs is labelled "no in-flight jobs" (recorded, exit 1).
-#   3. THE GATE, G seconds after the load starts (so jobs are in flight): the runner lists the running api tasks
-#      (read-only), picks the first one by task ID, and PRINTS the stop block with that short task ID. The human
+#   3. THE GATE, G seconds after the load starts (so jobs are in flight): the runner lists the api tasks whose desired
+#      status is RUNNING, reads each one's lastStatus with describe-tasks (read-only), keeps only those whose
+#      lastStatus is RUNNING (a PENDING or PROVISIONING task is never chosen), picks the first by short task ID, and
+#      REFUSES (records no-running-task-at-gate, exit 1) when there is none. It PRINTS the stop block with that short
+#      task ID only: the block looks the full task ARN up inside the human's own terminal when it runs, so the ARN
+#      (which holds the account number) is never printed, recorded or written to a file. The human
 #      runs the block in a separate terminal with the admin profile. The block writes the stop-task response and
 #      a marker file whose content is the UTC time the command returned. The runner polls for the marker every 2 s
 #      for at most W seconds. No marker: recorded as "no stop signalled", the run ends (exit 1), nothing is
@@ -42,10 +46,11 @@
 #      with start and stop times and stop codes. Make every raw file read-only and write SHA256SUMS.
 #
 # Raw files under $SC_RUN_DIR/metrics: context.json, events.jsonl (every step with its UTC time),
-#   ecs-samples.jsonl (every S2 s: desired, running, pending, deployments, running task IDs, the latest service
-#   events), api-probe/ (requests-w*.tsv, ready-samples.tsv, job-polls.tsv, replays.tsv, probe-meta.json),
-#   stop-task-response.json (copied from the human's block), stop-marker.txt, service-final.json,
-#   tasks-final.json, SHA256SUMS. The control files (marker, stop files) are in $SC_RUN_DIR/control, outside
+#   ecs-samples.jsonl (every S2 s: desired, running, pending, deployments, running task IDs, taskStatuses = each
+#   listed task's short ID and lastStatus, the latest service events),
+#   api-probe/ (requests-w*.tsv, ready-samples.tsv, job-polls.tsv, replays.tsv, probe-meta.json),
+#   stop-task-response.json (the human's block response with the short task ID, never an ARN), stop-marker.txt,
+#   service-final.json, tasks-final.json (short taskId, never an ARN), SHA256SUMS. The control files (marker, stop files) are in $SC_RUN_DIR/control, outside
 #   metrics. The run folder is outside the repository (scripts/run-experiment.sh default results directory).
 #
 # Required environment (names only): AWS_PROFILE (scholarchain, the human's), SCHOLARCHAIN_STATE_BUCKET,
@@ -165,6 +170,21 @@ running_ids() { # short task IDs of running tasks, sorted, one per line
     | tr '\t' '\n' | sed 's#.*/##' | sed '/^$/d' | sort
 }
 
+running_status_json() { # JSON array [{taskId, lastStatus}] sorted by short task ID, for the tasks list-tasks reports as desired RUNNING
+  # list-tasks --desired-status RUNNING also lists tasks whose lastStatus is still PROVISIONING or PENDING, so the
+  # status comes from describe-tasks (read-only, one try each). Only short task IDs leave this function.
+  local arns
+  arns="$(exp_aws_once ecs list-tasks --cluster "${cluster}" --service-name "${service}" --desired-status RUNNING --output text --query 'taskArns[]' \
+    | tr '\t' '\n' | sed '/^$/d' | head -n 50)" || return 1
+  if [[ -z "${arns}" ]]; then
+    printf '[]\n'
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  exp_aws_once ecs describe-tasks --cluster "${cluster}" --tasks ${arns} --output json --query 'tasks[].{taskArn: taskArn, lastStatus: lastStatus}' \
+    | jq -c 'map({taskId: (.taskArn | split("/") | last), lastStatus: .lastStatus}) | sort_by(.taskId)'
+}
+
 sc_step "1/7 context and baseline" "refusals, then read-only checks"
 exp_context "$(jq -cn --arg c "${cluster}" --arg s "${service}" --argjson n "${clients}" --argjson i "${interval}" --argjson d "${load_seconds}" \
   --argjson m "${max_requests}" --argjson g "${gate_after}" --argjson w "${gate_wait}" --argjson r "${recovery_wait}" --argjson a "${abandon_wait}" \
@@ -206,11 +226,15 @@ bash "${probe}" --aws "${api_url}" --phase poll-loop --out-dir "${probe_dir}" --
 poll_pid=$!
 
 sample_ecs() { # one ECS sample line with the running task IDs
-  local d ids
+  local d ids st
   d="$(ecs_desc 2> /dev/null)" || d='{"error":"describe-services failed"}'
   ids="$(running_ids 2> /dev/null | jq -R . | jq -cs . 2> /dev/null)" || ids="null"
   [[ -n "${ids}" ]] || ids="null"
-  exp_log_line ecs-samples.jsonl "$(jq -cn --arg t "$(sc_utc_now)" --argjson d "${d}" --argjson ids "${ids}" '{utc: $t, service: $d, runningTaskIds: $ids}')"
+  # lastStatus per listed task (PROVISIONING, PENDING, RUNNING ...), so "replacement RUNNING" is observed, not inferred
+  st="$(running_status_json 2> /dev/null)" || st="null"
+  [[ -n "${st}" ]] || st="null"
+  exp_log_line ecs-samples.jsonl "$(jq -cn --arg t "$(sc_utc_now)" --argjson d "${d}" --argjson ids "${ids}" --argjson st "${st}" \
+    '{utc: $t, service: $d, runningTaskIds: $ids, taskStatuses: $st}')"
   printf '%s\n' "${ids}"
 }
 
@@ -221,20 +245,33 @@ while [[ "$(date +%s)" -lt $((load_start + gate_after)) ]]; do
 done
 
 sc_step "3/7 the gate" "the human stops one api task; the runner does not"
-mapfile -t gate_ids < <(running_ids)
-[[ "${#gate_ids[@]}" -ge 1 ]] || sc_fail "no running api task at the gate"
+# Only a task whose lastStatus is RUNNING is chosen (list-tasks --desired-status RUNNING also lists PROVISIONING and
+# PENDING tasks, and stopping one of those would test nothing). The status comes from describe-tasks.
+gate_status="$(running_status_json 2> /dev/null)" || gate_status=""
+jq -e 'type == "array"' > /dev/null 2>&1 <<< "${gate_status}" || gate_status="[]"
+gate_listed="$(jq 'length' <<< "${gate_status}")"
+mapfile -t gate_ids < <(jq -r '.[] | select(.lastStatus == "RUNNING") | .taskId' <<< "${gate_status}" | sort)
+if [[ "${#gate_ids[@]}" -lt 1 ]]; then
+  ev no-running-task-at-gate "$(jq -cn --argjson n "${gate_listed}" --argjson s "${gate_status}" '{listedDesiredRunning: $n, taskStatuses: $s, note: "no listed task has lastStatus RUNNING (or the read failed): nothing is offered to stop"}')"
+  sc_fail "no api task with lastStatus RUNNING at the gate (${gate_listed} listed as desired RUNNING): refused, nothing was offered to stop"
+fi
 chosen="${gate_ids[0]}"
 [[ "${chosen}" =~ ^[a-f0-9]{16,64}$ ]] || sc_fail "the chosen task ID has an unexpected form"
-ev gate-printed "$(jq -cn --arg t "${chosen}" --argjson n "${#gate_ids[@]}" '{chosenTaskId: $t, runningTasks: $n}')"
+ev gate-printed "$(jq -cn --arg t "${chosen}" --argjson n "${#gate_ids[@]}" --argjson l "${gate_listed}" --argjson s "${gate_status}" \
+  '{chosenTaskId: $t, runningTasks: $n, listedDesiredRunning: $l, chosenLastStatus: "RUNNING", taskStatuses: $s}')"
+# The block resolves the task ARN INSIDE THE HUMAN'S TERMINAL when it runs: the ARN holds the account number, so it is
+# never printed here, never written to a file and never part of a recorded command text. The escaped dollar signs and
+# quotes below print literally; the human's shell expands them.
 cat << EOF
 
 ==================== HUMAN ACTION: stop ONE api task now ====================
-Chosen read-only (running api tasks: ${#gate_ids[@]}). Short task ID: ${chosen}
-To re-check the choice yourself (read-only):
-  AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region ${SC_REGION} --cluster ${cluster} --service-name ${service} --desired-status RUNNING --query 'taskArns[]' --output text
-Run THIS block in a separate terminal with the admin profile (an AWS write, decision F):
-  AWS_PROFILE=scholarchain aws ecs stop-task --region ${SC_REGION} --cluster ${cluster} --task ${chosen} --reason "experiment F-api planned api task stop" --output json --query 'task.{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > ${stop_resp} && date -u +%Y-%m-%dT%H:%M:%SZ > ${marker}
-The runner waits up to ${gate_wait} s for the file ${marker}. The load keeps running.
+Chosen read-only from the tasks whose lastStatus is RUNNING (${#gate_ids[@]} of ${gate_listed} listed). Short task ID: ${chosen}
+To re-check the choice yourself (read-only; the ARN is not printed, only its status):
+  AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region ${SC_REGION} --cluster ${cluster} --service-name ${service} --desired-status RUNNING --query "length(taskArns[?ends_with(@, '/${chosen}')])" --output text
+Run THIS block in a separate terminal with the admin profile (an AWS write, decision F). It looks the ARN up in your
+terminal and refuses when the lookup finds nothing (empty or None):
+  T="\$(AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region ${SC_REGION} --cluster ${cluster} --service-name ${service} --desired-status RUNNING --query "taskArns[?ends_with(@, '/${chosen}')]|[0]" --output text)"; [ -n "\$T" ] && [ "\$T" != None ] && AWS_PROFILE=scholarchain aws ecs stop-task --region ${SC_REGION} --cluster ${cluster} --task "\$T" --reason "experiment F-api planned api task stop" --output json --query 'task.{lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > ${stop_resp} && date -u +%Y-%m-%dT%H:%M:%SZ > ${marker}; unset T
+Do not paste the ARN anywhere. The runner waits up to ${gate_wait} s for the file ${marker}. The load keeps running.
 ============================================================================
 
 EOF
@@ -260,7 +297,15 @@ fi
 stop_time="$(tr -d '[:space:]' < "${marker}")"
 stop_epoch="$(date -d "${stop_time}" +%s 2> /dev/null || date +%s)"
 printf '%s\n' "${stop_time}" | exp_put stop-marker.txt
-[[ ! -s "${stop_resp}" ]] || exp_put stop-task-response.json < "${stop_resp}"
+# The human's block asks for no ARN. Whatever the file holds, a task ARN field is dropped and the short task ID of the
+# chosen task is added, so no raw file carries the account number.
+if [[ -s "${stop_resp}" ]]; then
+  if jq -e 'type == "object"' "${stop_resp}" > /dev/null 2>&1; then
+    jq --arg id "${chosen}" 'del(.taskArn, .taskId) | {stoppedTaskId: $id, response: .}' "${stop_resp}" | exp_put stop-task-response.json
+  else
+    jq -n --arg id "${chosen}" '{stoppedTaskId: $id, response: null, note: "the stop response file was not a JSON object; its text is not copied"}' | exp_put stop-task-response.json
+  fi
+fi
 load_running="no"
 if kill -0 "${load_pid}" 2> /dev/null && [[ ! -e "${probe_dir}/load-finished.txt" ]]; then
   load_running="yes"
@@ -350,7 +395,8 @@ all_arns="$( (
 if [[ -n "${all_arns}" ]]; then
   # shellcheck disable=SC2086
   exp_aws_once ecs describe-tasks --cluster "${cluster}" --tasks ${all_arns} --output json \
-    --query 'tasks[].{taskId: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}' \
+    --query 'tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}' \
+    | jq 'map(.taskId = (.taskArn | split("/") | last) | del(.taskArn))' \
     | exp_put tasks-final.json || sc_fail "tasks-final.json was not written"
 else
   printf '[]\n' | exp_put tasks-final.json

@@ -10,8 +10,9 @@
 #   1 agent system   .claude/hooks/validate-agent-files.sh; JSON validity of .claude/settings.json and
 #                    .mcp.json; the guard's own case tests (.claude/hooks/tests/run-hook-tests.py)
 #   2 shell          `bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh, scripts/tests/*.sh
-#                    and .claude/hooks/*.sh; then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh
-#                    and experiments/tests/*.sh)
+#                    .claude/hooks/*.sh, and every *.sh under experiments/ and load-tests/ (including their tests/
+#                    directories); then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh,
+#                    experiments/tests/*.sh and load-tests/tests/*.sh; the last bind 127.0.0.1 only)
 #   3 terraform      `terraform fmt -check -recursive` on infra/terraform, then `terraform init
 #                    -backend=false` and `terraform validate` in every root (bootstrap, envs/*), then the offline
 #                    `terraform test` suites (scripts/tests/run-terraform-tests.sh)
@@ -29,7 +30,11 @@
 #   XDG_RUNTIME_DIR                   sbt needs it; set here only when unset and /run/user/<uid> is missing
 #   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
 #   Prerequisites (host tools, not project dependencies): bash, git, jq, shellcheck, terraform (1.11 or
-#   newer, with network access to the provider registry for `init -backend=false` the first time),
+#   newer; the provider registry is needed on every run: the lock-file-less scratch module copy in
+#   scripts/tests/run-terraform-tests.sh contacts it for version metadata on each init, and downloads again
+#   when a newer hashicorp/aws 6.x is released; the plugin cache in TF_PLUGIN_CACHE_DIR only avoids
+#   re-downloading a version it already holds, so the module test may run on a newer 6.x than the root's
+#   locked version; the in-place root init uses its committed lock file and its own git-ignored .terraform/),
 #   python3 with PyYAML and jsonschema, sbt, a JDK 17, sha256sum, timeout.
 #
 # Output: OUT_DIR/check-record.json. Markers: STEP, CHECK-GATE n name PASS|FAIL, CHECK-RECORD, RESULT.
@@ -123,9 +128,12 @@ done
 shellcheck -x --source-path=SCRIPTDIR "${shell_files[@]}" || gate_fail 2 shell "shellcheck"
 printf 'checked %s shell files\n' "${#shell_files[@]}"
 # Offline shell tests (stubbed terraform and aws on PATH; no AWS call): the cleanup EMR precheck (owned
-# here) and the experiment runner's fixed-size check (experiments/tests, owned by experiment-engineer).
+# here), the experiment runner's fixed-size check (experiments/tests) and the load client's offline tests
+# (load-tests/tests, which bind 127.0.0.1 only; both owned by experiment-engineer).
+unset SC_PRECHECK_LIB_OVERRIDE # the gate must test the real library, never an inherited override
+unset LOAD_CLIENT # likewise: load-tests/tests must test the repository's load-client.sh, not an inherited copy
 bash scripts/tests/test-cleanup-emr-precheck.sh || gate_fail 2 shell "scripts/tests/test-cleanup-emr-precheck.sh"
-for t in experiments/tests/*.sh; do
+for t in experiments/tests/*.sh load-tests/tests/*.sh; do
   [[ -f "${t}" ]] || continue
   bash "${t}" || gate_fail 2 shell "${t}"
 done

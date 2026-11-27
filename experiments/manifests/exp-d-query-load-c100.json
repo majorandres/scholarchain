@@ -3,7 +3,7 @@
   "id": "exp-d-query-load-c100",
   "title": "Experiment D (level 100): query load at 100 concurrent clients, run only if the c50 check passes",
   "purpose": "Level 100 of experiment D, as a separate run (human decision 'D split', 2026-11-26): drive POST /v1/query (sync, fused retrieval) through API Gateway at 100 concurrent clients for 120 s with a request cap of 300, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Same question set, API, request body and configuration as exp-d-query-load; only the level and the cap differ. It runs ONLY if the c50 check of exp-d-query-load passes (configuration.gate). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Runs in window 2 on Neptune db.r6g.large. The Phase 15 report presents the four levels as one experiment and states that this was a separate run, its start time and the gap. Cost: about $0.98 (see costBasis); hard ceiling $3.00.",
-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
+  "approvedCommit": "0000000000000000000000000000000000000000",
   "limits": {
     "emrMinUnits": 0,
     "emrMaxUnits": 0,
@@ -66,9 +66,9 @@
     "gate": {
       "description": "This manifest is started only after the c50 check of exp-d-query-load.",
       "providerLimit": {
-        "outerCap": "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap (human decision, 'After the manifest repair round').",
+        "outerCap": "The human's prepaid Anthropic credit balance (about $8.52, auto-reload OFF; no separate Console spend limit, decisions.md 'Anthropic hard cap', 2026-11-26) is the hard cap on model spend. Its exhaustion returns HTTP 400 'credit balance is too low', counted by the client (status 400) as a clean stop (exit 10).",
         "cleanStop": "Same rule as exp-d-query-load (configuration.gate.providerLimit has the full trace): the runner passes --stop-on-provider-limit 3; 3 consecutive responses with the provider signal in one client stop the level cleanly (raw files, stop-record.json and SHA256SUMS written, client exit 10), the runner writes metrics/stop-record.json (reason 'model provider limit') and exits 0. A recorded result, not a crash.",
-        "signal": "provider_signal in requests-w*.tsv: provider-status-N (abstention MODEL_FAILURE with 'model call failed (status N)', N in 400, 401, 402, 403, 429; HTTP 200) or llm-dependency-unavailable (503 DEPENDENCY_UNAVAILABLE naming the llm dependency). The API cannot tell a spend limit from another refused call; this is the closest signal. Limits: with per-client quotas of 3 requests (300 requests over 100 clients) the threshold-3 stop prevents little, and a provider 429 rate limit also triggers it. The report labels such a stop 'model provider refusal or rate limit (closest signal)'. The client logic was tested against a loopback stub only."
+        "signal": "provider_signal in requests-w*.tsv: provider-status-N (abstention MODEL_FAILURE with 'model call failed (status N)', N in 400, 401, 402, 403, 429; HTTP 200) or llm-dependency-unavailable (503 DEPENDENCY_UNAVAILABLE naming the llm dependency). The provider tells the limit cases apart (400 usage limit or credit balance too low; 429 enforced_spend_limit_reached or ramp_limit_exceeded) but the runtime keeps only the status number, so the client counts by status alone; this is the closest signal. Limits: with per-client quotas of 3 requests (300 requests over 100 clients) the threshold-3 stop prevents little, and a provider 429 rate limit also triggers it. The report labels such a stop 'model provider refusal or rate limit (closest signal)'. The client logic is tested offline against the committed loopback stub (load-tests/tests/test-provider-limit-stop.sh: 400, 429, 503 stop; validation, refusal, status 503 do not)."
       },
       "rule": "After c50 finishes, read D's actual model spend from the ledger and compute cost-per-request x 300. Run c100 only if (spend so far + that projection + the rest of window 2's estimate) keeps the course total within the L11 limit; otherwise stop D at c50 and record it as the result. (The human's stop rule, 2026-11-26, verbatim.)",
       "c100RunsOnlyIfRulePasses": true,
@@ -94,7 +94,7 @@
   "dependencies": [
     "Run only after exp-d-query-load AND its c50 check passed (configuration.gate); otherwise do not run it and record that D stopped at c50",
     "Start within a few minutes of the c50 check, in the same window 2, with the API still deployed on the same revision",
-    "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap; a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
+    "The human's prepaid Anthropic balance (about $8.52, auto-reload off) is the hard cap on model spend; its exhaustion returns HTTP 400; a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
     "Human confirmation that the model-provider rate limits allow 100 concurrent clients (a 429 or timeout is recorded as a result)",
     "Window 2 runs on Neptune db.r6g.large (signed plan with --neptune-instance-class db.r6g.large); the cost basis assumes it",
     "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)"

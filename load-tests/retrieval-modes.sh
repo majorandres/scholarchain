@@ -6,7 +6,14 @@
 #
 # Usage (as the manifest's runner array):
 #   load-tests/retrieval-modes.sh --modes fused,graph,vector --questions-file FILE --repeats N --concurrency C
-#                                 [--request-timeout 90]
+#                                 [--request-timeout 90] [--stop-on-provider-limit N]
+#
+# --stop-on-provider-limit N (default 0 = off; 1 to 20) is passed to every load-client.sh call, as in D (load-tests/query-load.sh).
+# When one client sees N consecutive responses with the model-provider-limit signal (an abstention MODEL_FAILURE with provider
+# status 400, 401, 402, 403 or 429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency), that mode stops cleanly (client
+# exit 10; its raw files, stop-record.json and SHA256SUMS are written), the remaining modes are NOT started, and the runner
+# writes metrics/stop-record.json (retrieval-modes-stop@1: stoppedAtMode, modesRun, modesSkipped) and exits 0, the same as D:
+# a recorded result, not a crash. The mode loop is in load-tests/modes-loop.sh (tested by load-tests/tests/).
 #
 # Raw files under $SC_RUN_DIR/metrics (each created once): context.json and one folder per mode,
 # load-<mode>/ (requests-w*.tsv with start time, latency, HTTP status, answer status and claim count per
@@ -16,7 +23,7 @@
 # Per-request requests = (non-blank, non-comment lines of the questions file) x REPEATS, at most 5000.
 #
 # Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET, SCHOLARCHAIN_API_URL.
-# Exit codes: 0 every mode ran; 1 a mode failed to run (request errors are results, not failures); 2 refused;
+# Exit codes: 0 every mode ran, or the run stopped on the provider-limit rule (a recorded result); 1 a mode failed to run (request errors are results, not failures); 2 refused;
 #   3 bad usage.
 # Rollback: none.
 
@@ -30,6 +37,7 @@ questions_file=""
 repeats=""
 concurrency=""
 request_timeout=90
+stop_limit=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --modes)
@@ -57,6 +65,11 @@ while [[ $# -gt 0 ]]; do
       request_timeout="$2"
       shift 2
       ;;
+    --stop-on-provider-limit)
+      [[ $# -ge 2 ]] || sc_usage_error "--stop-on-provider-limit needs a value"
+      stop_limit="$2"
+      shift 2
+      ;;
     *) sc_usage_error "unknown argument: $1" ;;
   esac
 done
@@ -64,6 +77,7 @@ done
 [[ "${repeats}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--repeats must be a positive integer"
 [[ "${concurrency}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--concurrency must be a positive integer"
 [[ "${request_timeout}" =~ ^[0-9]+$ ]] || sc_usage_error "--request-timeout must be an integer"
+[[ "${stop_limit}" =~ ^[0-9]+$ && "${stop_limit}" -le 20 ]] || sc_usage_error "--stop-on-provider-limit must be 0 (off) to 20"
 [[ -n "${questions_file}" ]] || sc_usage_error "--questions-file is required"
 IFS=',' read -r -a modes <<< "${modes_arg}"
 
@@ -95,23 +109,13 @@ exp_context "$(jq -cn --arg m "${modes_arg}" --arg q "${questions_file}" --argjs
   '{experiment: "retrieval-modes", modes: $m, questionsFile: $q, questionCount: $nq, repeats: $r, concurrency: $c}')"
 
 sc_step "2/2 modes" "${modes_arg}: ${per_mode} requests each, concurrency ${concurrency}"
-failed=0
-for m in "${modes[@]}"; do
-  end_by=$(($(date +%s) + mode_seconds))
-  if [[ "${end_by}" -gt $((exp_started_epoch + SC_DURATION_CAP_SECONDS)) ]]; then
-    echo "mode ${m}: not started, the duration cap would pass (recorded here, not hidden)" >&2
-    failed=1
-    continue
-  fi
-  rc=0
-  bash "${exp_repo_root}/load-tests/load-client.sh" --aws "${api_url}" --concurrency "${concurrency}" --duration "${mode_seconds}" \
-    --max-requests "${per_mode}" --request-timeout "${request_timeout}" --questions-file "${qpath}" --retrieval-mode "${m}" \
-    --out-dir "${SC_RUN_DIR}/metrics/load-${m}" || rc=$?
-  if [[ "${rc}" -ne 0 ]]; then
-    echo "mode ${m}: the client exited ${rc} (recorded in the runner log)" >&2
-    failed=1
-  fi
-done
+# shellcheck source=load-tests/modes-loop.sh
+source "$(dirname "${BASH_SOURCE[0]}")/modes-loop.sh"
+rm_run_modes --aws "${api_url}" "${concurrency}" "${mode_seconds}" "${per_mode}" "${request_timeout}" "${stop_limit}" "${qpath}"
 
-[[ "${failed}" -eq 0 ]] || sc_fail "a mode did not run completely (recorded; raw results stay)"
-sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#modes[@]} modes run"
+[[ "${rm_failed}" -eq 0 ]] || sc_fail "a mode did not run completely (recorded; raw results stay)"
+if [[ "${rm_stopped}" -eq 1 ]]; then
+  sc_pass "experiment ${SC_EXPERIMENT_ID}: stopped on the provider-limit rule (model provider limit), a recorded result; see metrics/stop-record.json"
+else
+  sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#modes[@]} modes run"
+fi

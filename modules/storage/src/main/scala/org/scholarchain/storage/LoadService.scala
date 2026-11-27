@@ -36,6 +36,7 @@ object LoadStages {
   val NeptuneVerify = "load#neptune#verify"
   val Run = "load#run"
   val Stores: Set[String] = Set("s3", "dynamodb", "neptune")
+  val SkipEntityLinksFlag = "--skip-entity-links"
 
   /** Stages of loading an embedding run's TextChunk set (phase-08 D10): `load#chunks#<set>#<part>`
     * with `part` one of `vertices`, `edges`, `verify`, `run`. The set ID is in the name, so loading
@@ -62,16 +63,23 @@ final case class LoadOptions(
     er: Option[String],
     sample: Int,
     seed: Option[Long],
-    confirmNoNeptuneJob: Boolean = false
+    confirmNoNeptuneJob: Boolean = false,
+    /** The operator's `--skip-entity-links` (phase-15 W2-S1): the EntityLinkCache stage is not run.
+      * Opt-in; false keeps every behavior unchanged.
+      */
+    skipEntityLinks: Boolean = false
 )
 
 /** How one stage ended. `Skipped` means the RunLedger already has it SUCCEEDED and nothing was
-  * written (a second load of the same run).
+  * written (a second load of the same run). `SkippedByFlag` means the operator turned the stage off
+  * (`--skip-entity-links`): nothing was read or written and no ledger record exists for it. It
+  * counts as ok.
   */
 sealed trait StageStatus
 object StageStatus {
   case object Loaded extends StageStatus
   case object Skipped extends StageStatus
+  case object SkippedByFlag extends StageStatus
   case object Failed extends StageStatus
   case object Refused extends StageStatus
 }
@@ -85,7 +93,10 @@ final case class StageResult(
 
 final case class LoadOutcome(stages: List[StageResult]) {
   def ok: Boolean =
-    stages.forall(s => s.status == StageStatus.Loaded || s.status == StageStatus.Skipped)
+    stages.forall(s =>
+      s.status == StageStatus.Loaded || s.status == StageStatus.Skipped ||
+        s.status == StageStatus.SkippedByFlag
+    )
   def exitCode: Int = if (ok) 0 else 1
   def written: Long =
     stages.filter(_.status == StageStatus.Loaded).flatMap(_.counts.get("written")).sum
@@ -248,7 +259,10 @@ final class LoadService(
     if (opts.stores.contains("s3") && !stop) add(s3Evidence(m, root, opts.reload))
     if (opts.stores.contains("dynamodb") && !stop) {
       add(artifacts(m, root, manifestSha, opts.reload))
-      if (!stop) add(entityLinks(m, root, opts.er, opts.reload))
+      if (!stop) {
+        if (opts.skipEntityLinks) add(entityLinksSkippedByFlag)
+        else add(entityLinks(m, root, opts.er, opts.reload))
+      }
     }
     if (opts.stores.contains("neptune") && !stop) neptune(m, root, opts).foreach(add)
 
@@ -256,19 +270,33 @@ final class LoadService(
     val skipped = results.count(_.status == StageStatus.Skipped)
     val failed =
       results.count(r => r.status == StageStatus.Failed || r.status == StageStatus.Refused)
+    val skippedByFlag = results.count(_.status == StageStatus.SkippedByFlag)
     if (ran + failed > 0) {
       // (5) the run record: one line for the whole invocation
       val stage = nextStage(m.runId, LoadStages.Run, reload = true)
       val problem = record(
         m.runId,
         stage,
-        Map("stores" -> opts.stores.toList.sorted.mkString(","), "reload" -> opts.reload.toString),
+        Map(
+          "stores" -> opts.stores.toList.sorted.mkString(","),
+          "reload" -> opts.reload.toString
+        ) ++
+          (if (opts.skipEntityLinks)
+             Map(
+               "skipEntityLinks" -> "true",
+               "skipEntityLinksFlag" -> LoadStages.SkipEntityLinksFlag
+             )
+           else Map.empty[String, String]) ++
+          (if (skippedByFlag > 0) Map("skippedStage" -> LoadStages.EntityLinks)
+           else Map.empty[String, String]),
         if (failed == 0) RunStatus.Succeeded else RunStatus.Failed,
         Map(
           "stagesLoaded" -> ran.toLong,
           "stagesSkipped" -> skipped.toLong,
           "stagesFailed" -> failed.toLong
-        ),
+        ) ++
+          (if (skippedByFlag > 0) Map("stagesSkippedByFlag" -> skippedByFlag.toLong)
+           else Map.empty[String, Long]),
         if (failed == 0) None
         else
           Some(
@@ -543,7 +571,9 @@ final class LoadService(
     }
 
   private def describe(r: StageResult): String =
-    r.stage + ": " + r.status.toString.toUpperCase + r.message.map(" - " + _).getOrElse("") +
+    r.stage + ": " +
+      (if (r.status == StageStatus.SkippedByFlag) "SKIPPED-BY-FLAG"
+       else r.status.toString.toUpperCase) + r.message.map(" - " + _).getOrElse("") +
       (if (r.counts.isEmpty) ""
        else " " + r.counts.toList.sortBy(_._1).map { case (k, v) => k + "=" + v }.mkString(" "))
 
@@ -866,6 +896,21 @@ final class LoadService(
     LedgerStart
       .finishProblem(r, EntityLinkCacheGuard.LedgerRunId + "/" + EntityLinkCacheGuard.Stage)
       .foreach(p => out("WARNING the EntityLinkCache guard was not updated: " + p))
+
+  /** The operator turned this stage off. It reads and writes nothing: no cache port, no
+    * [[EntityLinkCacheGuard]], and no ledger record (a SUCCEEDED record would make a later load
+    * without the flag treat the stage as done).
+    */
+  private def entityLinksSkippedByFlag: StageResult =
+    StageResult(
+      LoadStages.EntityLinks,
+      StageStatus.SkippedByFlag,
+      Map.empty,
+      Some(
+        "skipped by " + LoadStages.SkipEntityLinksFlag +
+          " (operator opt-in; EntityLinkCache and its ER guard row not read or written, no ledger record for this stage)"
+      )
+    )
 
   private def entityLinks(
       m: LoadManifest,

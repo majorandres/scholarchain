@@ -74,7 +74,11 @@ exp_new_log task-launch.jsonl
 exp_new_log task-samples.jsonl
 
 sc_step "2/6 start" "the first embedding job (an AWS write, one attempt)"
-first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped" "${max_units}")" || sc_fail "the first run-task failed (recorded in task-launch.jsonl)"
+first_rc=0
+first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped" "${max_units}")" || first_rc=$?
+# Stop at once, before any polling or stop-task, when run-task returned no task (empty ARN or None, rc 3) or failed.
+[[ "${first_rc}" -eq 0 && -n "${first}" && "${first}" != "None" ]] || sc_fail "the first run-task returned no task (code ${first_rc}; recorded in task-launch.jsonl): nothing is polled or stopped"
+echo "first task ID: ${first##*/}"
 
 sc_step "3/6 wait" "until the first task is RUNNING, then ${stop_after}s (bounded to 180s)"
 running_deadline=$(($(date +%s) + 180))
@@ -91,9 +95,10 @@ sc_step "4/6 failure" "stop that one task (a planned worker termination)"
 stop_rc=0
 stop_out="$(sc_aws_write ecs stop-task --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --task "${first}" \
   --reason "experiment F planned termination" --output json \
-  --query 'task.{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode, stoppedReason: stoppedReason}')" || stop_rc=$?
+  --query 'task.{lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode, stoppedReason: stoppedReason}')" || stop_rc=$?
 if [[ "${stop_rc}" -eq 0 ]]; then
-  jq --arg t "$(sc_utc_now)" '{stoppedByExperimentAtUtc: $t, result: .}' <<< "${stop_out}" | exp_put stop-task.json
+  # the query leaves out the task ARN (it holds the account number); the short task ID is recorded instead
+  jq --arg t "$(sc_utc_now)" --arg id "${first##*/}" '{stoppedByExperimentAtUtc: $t, taskId: $id, result: .}' <<< "${stop_out}" | exp_put stop-task.json
 else
   jq -n --arg t "$(sc_utc_now)" --argjson rc "${stop_rc}" '{attemptedAtUtc: $t, error: "stop-task failed", exitCode: $rc}' | exp_put stop-task.json
 fi
@@ -103,7 +108,10 @@ exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${first}" || wait_rc=$?
 sc_step "5/6 recovery" "the same job, the same units file, started again"
 second=""
 if [[ "${wait_rc}" -eq 0 ]]; then
+  # an empty or None task from run-task (rc 3) or any failure leaves second empty: it is never polled
   second="$(exp_ecs_run_job "${uri}" "run-2-recovery" "${max_units}")" || second=""
+  [[ "${second}" != "None" ]] || second=""
+  [[ -z "${second}" ]] || echo "second task ID: ${second##*/}"
 fi
 if [[ -n "${second}" ]]; then
   exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${second}" || wait_rc=$?
@@ -118,7 +126,7 @@ logs_json="$(jq -cn --argjson a "$(exp_ecs_logs run-1-stopped "${first}")" '[$a]
 [[ -z "${second}" ]] || logs_json="$(jq -c --argjson b "$(exp_ecs_logs run-2-recovery "${second}")" '. + [$b]' <<< "${logs_json}")"
 printf '%s\n' "${logs_json}" | exp_put worker-logs.json
 
-second_ok="$(jq -r --arg a "${second}" 'if $a == "" then "no" else ([.tasks[]? | select(.taskArn == $a) | (.exitCodes // []) | all(. == 0)] | first // false | tostring) end' <<< "${final}" 2> /dev/null || echo no)"
+second_ok="$(jq -r --arg a "${second}" 'if $a == "" then "no" else ([.tasks[]? | select(.taskId == ($a | split("/") | last)) | (.exitCodes // []) | all(. == 0)] | first // false | tostring) end' <<< "${final}" 2> /dev/null || echo no)"
 if [[ "${stop_rc}" -ne 0 || "${wait_rc}" -ne 0 || -z "${second}" || "${second_ok}" != "true" ]]; then
   recovery_state="not started"
   [[ -z "${second}" ]] || recovery_state="started"

@@ -7,8 +7,9 @@
 #   - refuse inside an agent session (CLAUDECODE) and without the SC_* variables run-experiment.sh exports;
 #   - write raw files only under $SC_RUN_DIR/metrics, each created once (noclobber) and then made read-only;
 #     a sample file that grows is created once and only appended to;
-#   - never print a credential, a response body or the account number; ARNs may sit in raw files (the
-#     account ID is redacted later by scripts/archive-evidence.sh, never by editing the raw file);
+#   - never print a credential, a response body or the account number; ECS task ARNs are never printed or
+#     recorded (they hold the account number): raw files carry the SHORT task ID. Other ARNs that may still sit in
+#     raw files are redacted later by scripts/archive-evidence.sh, never by editing the raw file;
 #   - every loop is bounded by the duration cap, and every background sampler is stopped on exit.
 
 _exp_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -172,13 +173,18 @@ exp_ecs_env() {
   [[ "${exp_worker_container}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_CONTAINER has unexpected characters"
 }
 
-# exp_ecs_run_job UNITS_URI LABEL MAX_UNITS: starts one embedding job (an AWS write) and prints its task ARN.
+# exp_ecs_run_job UNITS_URI LABEL MAX_UNITS: starts one embedding job (an AWS write) and prints its task ARN on
+# standard output, for the caller's variable only (a caller never prints it). The ARN holds the account number, so
+# no file and no message here carries it: task-launch.jsonl records the SHORT task ID (taskId), and messages print
+# the short ID only.
 # MAX_UNITS is the per-run vector budget passed as `--max-units N` (phase-15 L4; EmbedMain requires the flag
 # and fails closed without it). It is required here too: a missing or non-numeric value refuses before any
 # AWS call.
 # One attempt only. The launch is recorded in task-launch.jsonl (created by the caller with exp_new_log).
+# Returns 1 when the call failed or reported failures, and 3 when the call returned no task: an empty task ARN or
+# the text "None" (the CLI prints None for a missing value). In both cases the caller must stop and never poll.
 exp_ecs_run_job() {
-  local uri="$1" label="$2" max_units="${3:-}" overrides netcfg out arn nfail
+  local uri="$1" label="$2" max_units="${3:-}" overrides netcfg out arn short nfail
   [[ "${uri}" =~ ^s3://[a-z0-9.-]+/[A-Za-z0-9._/=:-]+$ ]] || sc_refuse "the units location must be an s3:// URI"
   [[ "${max_units}" =~ ^[0-9]+$ ]] || sc_refuse "the embedding job needs --max-units N (the per-run vector budget)"
   overrides="$(jq -cn --arg c "${exp_worker_container}" --arg u "${uri}" --arg m "${max_units}" \
@@ -190,18 +196,27 @@ exp_ecs_run_job() {
     exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" '{label: $l, utc: $t, launched: false, error: "run-task call failed"}')"
     return 1
   }
-  nfail="$(jq '.failures | length' <<< "${out}")"
-  arn="$(jq -r '.tasks[0].taskArn // empty' <<< "${out}")"
-  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${arn}" --arg u "${uri}" --arg m "${max_units}" --argjson f "${nfail}" \
-    '{label: $l, utc: $t, launched: ($a != ""), taskArn: $a, unitsUri: $u, maxUnits: ($m | tonumber), failures: $f}')"
-  [[ -n "${arn}" && "${nfail}" -eq 0 ]] || return 1
+  nfail="$(jq '.failures | length' <<< "${out}" 2> /dev/null || echo 0)"
+  [[ "${nfail}" =~ ^[0-9]+$ ]] || nfail=0
+  arn="$(jq -r '.tasks[0].taskArn // empty' <<< "${out}" 2> /dev/null || true)"
+  [[ "${arn}" != "None" && "${arn}" != "null" ]] || arn=""
+  short="${arn##*/}"
+  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${short}" --arg u "${uri}" --arg m "${max_units}" --argjson f "${nfail}" \
+    '{label: $l, utc: $t, launched: ($a != ""), taskId: $a, unitsUri: $u, maxUnits: ($m | tonumber), failures: $f}')"
+  if [[ -z "${arn}" ]]; then
+    echo "run-task returned no task (empty or None) for ${label}: stopping, nothing is polled (failures reported: ${nfail})" >&2
+    return 3
+  fi
+  [[ "${nfail}" -eq 0 ]] || return 1
   printf '%s\n' "${arn}"
 }
 
-# exp_ecs_describe ARN...: a compact JSON description of the tasks (no response is printed).
+# exp_ecs_describe ARN...: a compact JSON description of the tasks (no response is printed). The answer carries the
+# SHORT task ID (taskId), never the ARN: the ARN holds the account number and these answers are raw files.
 exp_ecs_describe() {
   exp_aws_once ecs describe-tasks --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --tasks "$@" --output json \
-    --query '{tasks: tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}, failures: failures}'
+    --query '{tasks: tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}, failures: failures}' \
+    | jq -c '.tasks |= ((. // []) | map(.taskId = (.taskArn | split("/") | last) | del(.taskArn))) | .failures |= ((. // []) | map(del(.arn)))'
 }
 
 # exp_ecs_wait_stopped INTERVAL DEADLINE_EPOCH ARN...: sample into task-samples.jsonl until every task is
@@ -309,6 +324,12 @@ exp_check_fixed_size() {
 # SCHOLARCHAIN_EXP_SET_SCALING=yes, then apply the manifest limits (one write, not retried).
 exp_scaling_step() {
   local cluster="$1" policy="$2" live_min live_max capacity evidence
+  # The real CLI prints 0 bytes (not {}) for get-managed-scaling-policy on a cluster with no policy, and exits 0
+  # (the caller has already checked the exit code). Zero bytes or whitespace only is "no policy", said out loud.
+  if [[ -z "${policy//[[:space:]]/}" ]]; then
+    echo "live policy read: 0 bytes (the CLI's answer for a cluster with no managed-scaling policy); treated as no policy"
+    policy='{}'
+  fi
   live_min="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MinimumCapacityUnits // -1' <<< "${policy}")"
   live_max="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits // -1' <<< "${policy}")"
   echo "live policy: min=${live_min} max=${live_max}; manifest: min=${SC_EMR_MIN_UNITS} max=${SC_EMR_MAX_UNITS}"

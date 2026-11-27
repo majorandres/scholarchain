@@ -27,7 +27,7 @@ vector keys and metadata).
 
 ```text
 sbt "storage/runMain org.scholarchain.storage.LoadMain plan --manifest <path|file://|s3://...>/load-manifest.json [--er <dir>]"
-sbt "storage/runMain org.scholarchain.storage.LoadMain load --manifest <...> --stores s3,dynamodb,neptune --fake <dir> [--reload] [--er <dir>] [--sample N] [--seed N]"
+sbt "storage/runMain org.scholarchain.storage.LoadMain load --manifest <...> --stores s3,dynamodb,neptune --fake <dir> [--reload] [--skip-entity-links] [--er <dir>] [--sample N] [--seed N]"
 ```
 
 Memory: run the real export with `sbt -J-Xmx4g` (the sbt default heap is about 1 GiB). The file-backed graph keeps
@@ -46,6 +46,17 @@ the real export yet), plus the index of the EntityLinkCache table file.
   second load of the same run skips every stage whose ledger record is SUCCEEDED and writes nothing. A stage whose
   record is FAILED or RUNNING is refused until `--reload`, which redoes every requested stage under
   `#attemptN` ledger stages (every write is idempotent).
+- `load --skip-entity-links` (phase-15 W2-S1, opt-in) turns off the EntityLinkCache stage
+  (`load#dynamodb#entity-links`) so a run whose ER run differs from the one the table holds can still load its
+  artifacts and graph. The stage prints `SKIPPED-BY-FLAG` and counts as ok. The EntityLinkCache table, its ER
+  guard row and the cache port are neither read nor written, and the stage gets no ledger record (a SUCCEEDED
+  record would make a later load without the flag skip it). The `load#run` record gets the attributes
+  `skipEntityLinks=true` and `skipEntityLinksFlag=--skip-entity-links` whenever the flag is set (the operator's
+  request; written only if some stage loaded or failed). `skippedStage=load#dynamodb#entity-links` and the count
+  `stagesSkippedByFlag` (the number of SKIPPED-BY-FLAG stage results) are written only when the stage was actually
+  reached and skipped; if s3 evidence or artifacts failed first, both are absent. The
+  flag is refused (exit 2) when `--stores` lacks `dynamodb`, and on `load-chunks`. `--reload` applies to the other
+  stages. `--er` is ignored with the flag. Without the flag nothing changes.
 - `--fake <dir>` keeps objects under `<dir>/objects/<bucket>/`, tables under `<dir>/tables/*.jsonl`, and the graph
   state in `<dir>/graph/jobs.jsonl`. The graph loads straight from the export directory (`file://` sources). Bucket
   and table names are placeholders (`LoadMain.FakeEnv`); real `SCHOLARCHAIN_*` variables override them.

@@ -82,12 +82,19 @@ arns=()
 launch_failed=0
 t0="$(sc_utc_now)"
 for i in "${!uris[@]}"; do
-  if arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))" "${max_units}")"; then
+  launch_rc=0
+  arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))" "${max_units}")" || launch_rc=$?
+  if [[ "${launch_rc}" -eq 0 && -n "${arn}" && "${arn}" != "None" ]]; then
     arns+=("${arn}")
-    echo "launched job-$((i + 1))"
+    echo "launched job-$((i + 1)), task ID ${arn##*/}"
   else
     launch_failed=$((launch_failed + 1))
-    echo "launch of job-$((i + 1)) failed (recorded in task-launch.jsonl)" >&2
+    echo "launch of job-$((i + 1)) failed (code ${launch_rc}; recorded in task-launch.jsonl)" >&2
+    if [[ "${launch_rc}" -eq 3 || "${arn}" == "None" ]]; then
+      # run-task returned no task (empty ARN or None): stop launching at once, the later jobs are not started
+      echo "run-task returned no task: the remaining jobs are not started" >&2
+      break
+    fi
   fi
 done
 

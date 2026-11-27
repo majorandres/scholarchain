@@ -20,7 +20,7 @@ import scala.util.control.NonFatal
   * {{{
   * LoadMain plan --manifest <uri|path> [--er <dir>]
   * LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload]
-  *               [--er <dir>] [--sample <n>] [--seed <n>]
+  *               [--skip-entity-links] [--er <dir>] [--sample <n>] [--seed <n>]
   * }}}
   *
   * `plan` validates the manifest (schemaVersion, then the rows, bytes and sha256 of every file) and
@@ -34,6 +34,13 @@ import scala.util.control.NonFatal
   * file-backed fakes under `<dir>` (objects, tables, graph) and reads the export from the local run
   * directory, so nothing touches AWS. Without `--fake` it uses AWS with the default credential
   * chain, which is a human action (the loader role writes). Vectors load in Phase 8.
+  *
+  * `--skip-entity-links` (phase-15 W2-S1, opt-in) turns off stage (2b), the EntityLinkCache load,
+  * for an operator who loads a run whose ER run differs from the one the table holds (the table and
+  * its ER guard row are neither read nor written, and the stage gets no ledger record, so a later
+  * load without the flag still runs it). It prints `SKIPPED-BY-FLAG`, counts as ok, and is recorded
+  * on the `load#run` record. It is refused (exit 2) when `--stores` lacks `dynamodb` and on
+  * `load-chunks`; `--reload` applies to the other stages; `--er` is ignored with it.
   *
   * Exit codes: 0 ok (or nothing to do), 1 a stage failed or was refused, 2 bad arguments or an
   * invalid manifest.
@@ -78,7 +85,7 @@ object LoadMain {
 
   private def parse(args: List[String]): (String, Map[String, String], Set[String]) = {
     val valued = Set("--manifest", "--stores", "--fake", "--er", "--sample", "--seed")
-    val flags = Set("--reload", "--confirm-no-neptune-job")
+    val flags = Set("--reload", "--confirm-no-neptune-job", LoadStages.SkipEntityLinksFlag)
     args match {
       case Nil         => throw new Usage("missing command: plan or load")
       case cmd :: rest =>
@@ -122,6 +129,10 @@ object LoadMain {
       ) throw new Usage("plan-chunks takes only --manifest and --fake")
       if (cmd == "load-chunks" && opts.keys.exists(k => k != "--manifest" && k != "--fake"))
         throw new Usage("load-chunks takes only --manifest, --fake and --reload")
+      if (cmd == "load-chunks" && flags.contains(LoadStages.SkipEntityLinksFlag))
+        throw new Usage(
+          "load-chunks does not take " + LoadStages.SkipEntityLinksFlag + " (it loads no EntityLinkCache)"
+        )
       // G11: `plan` on a local manifest reads files only and opens no store, so it needs no
       // SCHOLARCHAIN_* variable: the placeholders of --fake fill what the environment lacks, and a
       // variable that is set still wins. An s3:// manifest opens the AWS object store, so it keeps
@@ -156,6 +167,11 @@ object LoadMain {
             .filter(_.nonEmpty)
             .toSet
           if (stores.isEmpty) throw new Usage("--stores is empty")
+          val skipLinks = flags.contains(LoadStages.SkipEntityLinksFlag)
+          if (skipLinks && !stores.contains("dynamodb"))
+            throw new Usage(
+              "refused: " + LoadStages.SkipEntityLinksFlag + " needs dynamodb in --stores (it turns off the EntityLinkCache stage of the dynamodb store); remove the flag or add dynamodb"
+            )
           val sample = opts.get("--sample").map(_.toInt).getOrElse(cfg.storage.load.verifySample)
           if (sample < 1) throw new Usage("--sample must be at least 1")
           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
@@ -169,7 +185,8 @@ object LoadMain {
                 opts.get("--er"),
                 sample,
                 opts.get("--seed").map(_.toLong),
-                flags.contains("--confirm-no-neptune-job")
+                flags.contains("--confirm-no-neptune-job"),
+                skipLinks
               )
             )
             .exitCode
@@ -179,7 +196,7 @@ object LoadMain {
         out("error: " + u.getMessage)
         out("usage: LoadMain plan --manifest <uri|path> [--er <dir>]")
         out(
-          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload [--confirm-no-neptune-job]] [--er <dir>] [--sample <n>] [--seed <n>]"
+          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload [--confirm-no-neptune-job]] [--skip-entity-links] [--er <dir>] [--sample <n>] [--seed <n>]"
         )
         out(
           "       LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"

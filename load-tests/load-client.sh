@@ -43,15 +43,26 @@
 #                       (no URL, no credential).
 #   stop-record.json    only when the client stopped on the provider-limit rule (see below).
 #   SHA256SUMS          sha256 of the files above, written last (never overwritten).
-# Provider signal. The API cannot tell a spend or credit limit from another refused model call. A refused or
-#   rate-limited model call (the SDK has already retried 429 and 5xx) reaches the client as HTTP 200 with an
-#   abstention MODEL_FAILURE whose message holds "model call failed (status N)" (Llm.scala:148 and :65,
+# Provider signal. The model provider DOES tell the limit cases apart, but our API does not pass that on: the runtime
+#   keeps only the HTTP status number of a refused model call, never the provider's message or error code. At the
+#   provider (Anthropic API documentation, checked 2026-11-26): a usage limit you set returns HTTP 400 with a message
+#   that starts "You have reached your specified API usage limits" (or "... workspace API usage limits"); an
+#   exhausted prepaid balance returns HTTP 400 "Your credit balance is too low ..."; the tier cap and the ramp limit
+#   return HTTP 429 with error.details.error_code enforced_spend_limit_reached or ramp_limit_exceeded. So the client
+#   counts by status number only (400, 401, 402, 403, 429): it cannot tell which of those cases it saw, and it also
+#   counts a 400 for another malformed request. Counting the status alone is on purpose: the runtime stores no
+#   message text, and the stop must work without it. The human's prepaid balance (auto-reload off) is the hard cap
+#   on model spend, and its exhaustion returns the counted 400.
+#   A refused or rate-limited model call (the SDK has already retried 429 and 5xx) reaches the client as HTTP 200 with
+#   an abstention MODEL_FAILURE whose message holds "model call failed (status N)" (Llm.scala:148 and :65,
 #   Types.scala:101-106, Runtime.scala:396-398); after 5 consecutive failures the service's llm circuit breaker
 #   opens and the answer is 503 DEPENDENCY_UNAVAILABLE with the message "the llm dependency is unavailable"
 #   (Resilience.scala:263, HttpLayer.scala:41-44; breaker threshold 5, scholarchain-defaults.conf:256). The
 #   client sets provider_signal to provider-status-N (N in 400, 401, 402, 403, 429) or llm-dependency-unavailable.
-#   That is the closest signal, not proof of a spend limit. A MODEL_FAILURE without a status (validation
-#   failure) and any other status is not counted. Only the status number is recorded, never the message.
+#   That is the closest signal, not proof of a spend limit. A MODEL_FAILURE without a status (validation failure,
+#   or a provider refusal, which is HTTP 200 with stop_reason refusal) and any other status (500, 503, 529) is not
+#   counted. Only the status number is recorded, never the message. Offline test of this rule, with the 400, 429 and
+#   503 cases and the cases that must not stop: load-tests/tests/test-provider-limit-stop.sh.
 # Derived tables: load-tests/summarize-load.sh DIR (reproducible from the raw files; it writes nothing).
 # Exit codes: 0 finished (individual request failures are recorded, not hidden, and do not fail the run);
 #   10 stopped cleanly on the provider-limit rule (a recorded result, not a failure; the caller decides);
@@ -332,7 +343,7 @@ if [[ -e "${work}/stop" ]]; then
         rule: "stopped when one client saw N consecutive responses with the provider signal",
         consecutiveThreshold: $th, triggeredAtUtc: $fu, triggeredByClient: $fw, triggeredAtRequestIndex: $fs,
         signal: $fsig, concurrency: $c, requestsRecorded: $n, requestsWithSignal: $sg, endedUtc: $e,
-        note: "The API cannot tell a spend or credit limit from another refused model call; the signal is the closest one (abstention MODEL_FAILURE with a provider status 400/401/402/403/429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency). A stop is a recorded result, not a failure."}' > "${out_dir}/stop-record.json"
+        note: "The provider distinguishes the limit cases (400 usage limit or credit balance too low; 429 enforced_spend_limit_reached or ramp_limit_exceeded) but the API keeps only the status number, so the client counts the status alone and the signal is the closest one, not proof (abstention MODEL_FAILURE with a provider status 400/401/402/403/429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency). A stop is a recorded result, not a failure."}' > "${out_dir}/stop-record.json"
   )
 fi
 (
