@@ -1,0 +1,73 @@
+STEP 1/8 preflight: agent session, profile, tools, environment
+STEP 2/8 source tree: a clean tree, and the record's commit is HEAD
+STEP 3/8 approval: the approved sha256 must equal the plan file's
+plan=p15-w1-analytics-on sha256=748782864c2e62eed0088b881e7ff1c6183a8e103e111b4630340a573371e390 runtime_enabled=false
+STEP 4/8 package: the package record and the local image
+skipped: --no-push
+STEP 5/8 account: the caller must be in the bootstrap account
+matches the bootstrap state bucket: yes
+STEP 6/8 before: service revisions currently running (for rollback)
+no ECS service exists yet (nothing to roll back to)
+STEP 7/8 push-and-apply: push images, then apply the saved plan
+images: skipped (--no-push)
+terraform apply of the saved plan p15-w1-analytics-on (sha256 748782864c2e62eed0088b881e7ff1c6183a8e103e111b4630340a573371e390; terminal copy has the account number masked)
+module.emr[0].aws_emr_security_configuration.this: Creating...
+module.network.aws_eip.nat[0]: Creating...
+module.emr[0].aws_emr_security_configuration.this: Creation complete after 0s [id=scholarchain-course-emr]
+module.emr[0].aws_emr_cluster.this: Creating...
+module.network.aws_eip.nat[0]: Creation complete after 2s [id=eipalloc-0b04d0bf4f14e1613]
+module.network.aws_nat_gateway.this[0]: Creating...
+module.emr[0].aws_emr_cluster.this: Still creating... [00m10s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [00m10s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [00m20s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [00m20s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [00m29s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [00m29s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [00m39s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [00m39s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [00m49s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [00m49s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [00m57s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [00m57s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [01m07s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [01m07s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [01m17s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [01m17s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [01m26s elapsed]
+module.network.aws_nat_gateway.this[0]: Still creating... [01m26s elapsed]
+module.network.aws_nat_gateway.this[0]: Creation complete after 1m30s [id=nat-05183780d34bf364d]
+module.network.aws_route.app_egress[0]: Creating...
+module.network.aws_route.app_egress[0]: Creation complete after 1s [id=r-rtb-0e75333c8fde3a7601080289494]
+module.emr[0].aws_emr_cluster.this: Still creating... [01m36s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [01m46s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [01m54s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [02m04s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [02m14s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [02m23s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [02m33s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [02m43s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [02m51s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m01s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m11s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m19s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m29s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m39s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m48s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [03m58s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [04m08s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [04m16s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [04m26s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [04m36s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [04m45s elapsed]
+module.emr[0].aws_emr_cluster.this: Still creating... [04m55s elapsed]
+module.emr[0].aws_emr_cluster.this: Creation complete after 4m56s [id=j-02387111ENLC73P81WRN]
+module.emr[0].aws_emr_managed_scaling_policy.this: Creating...
+
+Error: putting EMR Managed Scaling Policy: operation error EMR: PutManagedScalingPolicy, https response error StatusCode: 400, RequestID: b495785a-fd88-459e-8840-7f2434c11e61, api error ValidationException: Invalid configuration for managed scaling. The specified max capacity must be greater than min capacity.
+
+  with module.emr[0].aws_emr_managed_scaling_policy.this,
+  on ../../modules/emr/main.tf line 90, in resource "aws_emr_managed_scaling_policy" "this":
+  90: resource "aws_emr_managed_scaling_policy" "this" {
+
+RESULT: FAIL terraform apply of the saved plan failed (exit 1; 124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit): the state may have changed. Raw output: /tmp/claude-1001/phase-15-records/apply-p15-w1-analytics-on.log
+DEPLOY-RECORD /tmp/claude-1001/phase-15-records/deploy-record.json result=FAIL lastStep=apply

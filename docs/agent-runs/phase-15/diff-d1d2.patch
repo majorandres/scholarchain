@@ -1,0 +1,486 @@
+diff --git a/datasets/README.md b/datasets/README.md
+index 1706649..ed3e73c 100644
+--- a/datasets/README.md
++++ b/datasets/README.md
+@@ -7,7 +7,7 @@ Owner: dataset-engineer. The manifest `dataset-manifest.yaml` is the source of t
+ | `dataset-manifest.yaml` | yes | DBLP, OpenAlex, Crossref, ORCID: license, snapshot, caps, linkage keys, checksums, samples |
+ | `schemas/` | yes | schema notes and linkage-key tables per source |
+ | `samples/` | yes | small legal samples, each listed with sha256 in the manifest (DBLP: one real, one synthetic) |
+-| `subsets/` | yes | `rule.yaml` (subset rule: Option D venue list APPROVED by decision P4-5, tiers small, main, large), `venue-options.yaml` and `venue-proposal.md` (candidate venue sets with measured counts) |
++| `subsets/` | yes | `rule.yaml` (subset rule: Option D venue list APPROVED by decision P4-5, year tiers small, main, large, plus the sampled tier-tiny of rule v3), `venue-options.yaml` and `venue-proposal.md` (candidate venue sets with measured counts) |
+ | `scripts/` | yes | `fetch_samples.py`, `download_dblp.sh`, `validate_manifest.py`, `dblp_stream.py`, `extract_dblp_real_sample.py`, `make_dblp_subsets.py`, `count_dblp_venues.py`, `analyze_venue_options.py` and the tests |
+ | `raw/`, `downloads/`, `snapshots/` | no (gitignored) | the pinned DBLP dump and DTD (`raw/dblp/2026-11-01/`), derived venue tables, request cache and log. The cache keeps FULL responses (abstracts, ORCID biographies and keywords). It is never committed or uploaded, the scripts never overwrite it, and the human may delete it. Committed samples drop all of those. |
+ 
+@@ -21,6 +21,22 @@ Commands (none needs a secret, none uses the network):
+   pinned dump; `--write` writes it. The dump is read, never modified.
+ - `python3 -B datasets/scripts/make_dblp_subsets.py` dry-run counts for the tiers in `subsets/rule.yaml`; `--write`
+   is refused until the venue list is APPROVED by the human (P3-8). It reads the whole dump.
++- `tier-tiny` (decision D1, phase 15, rule `dblp-subset-v3`) is a sampled tier: the 10,000 works of `tier-small` with the
++  lowest sha256 of the DBLP record key (UTF-8, hex ascending, ties by key), in dump order. It was cut with
++  `python3 -B datasets/scripts/make_dblp_subsets.py --write --only tier-tiny`. `--only` writes just that tier and its
++  `counts-tier-tiny.json`, and refuses when the output exists, so the three year tiers are never rewritten. Result:
++  10,000 works, 1,809,697 bytes, sha256 `a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739`
++  (`dataset-manifest.yaml`, `subset_rule.tiers_estimates`).
++  Human upload to the raw bucket (admin profile, plain shell, repository root; the bucket name comes from Terraform,
++  the manifest placeholder is `${SCHOLARCHAIN_BUCKET_RAW}`, and the raw prefix is `raw/`):
++  `RAW="$(terraform -chdir=infra/terraform/envs/course output -json bucket_names | jq -r .raw)"` then
++  `AWS_PROFILE=scholarchain aws s3 cp datasets/raw/dblp/2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2 "s3://${RAW}/raw/dblp/dblp.xml.2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2"`.
++  Read-only check (expect `ContentLength` 1809697):
++  `AWS_PROFILE=scholarchain-ro aws s3api head-object --bucket "${RAW}" --key raw/dblp/dblp.xml.2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2 --query ContentLength`.
++- `python3 -I datasets/scripts/enrichment_coverage.py` (decision D2) writes `coverage/enrichment-coverage.json` and `.md`:
++  the slice-level coverage of the Phase 5 tier-main enrichment for tier-tiny, tier-small and tier-main. Offline and
++  read-only; it refuses when an input file is missing or its sha256 differs from the pinned value. Tests:
++  `python3 -I -B datasets/scripts/test_enrichment_coverage.py`.
+ - `python3 -B datasets/scripts/count_dblp_venues.py` and `analyze_venue_options.py` produced `subsets/venue-proposal.md`.
+ - `python3 -B datasets/scripts/fetch_samples.py` bounded sample mode: at most 50 requests per source per run,
+   1 request/second, cached, so a second run makes no request. Never downloads a corpus.
+diff --git a/datasets/dataset-manifest.yaml b/datasets/dataset-manifest.yaml
+index f1fbabc..fa9c08a 100644
+--- a/datasets/dataset-manifest.yaml
++++ b/datasets/dataset-manifest.yaml
+@@ -78,12 +78,12 @@ datasets:
+       measured_by: "python3 -B datasets/scripts/extract_dblp_real_sample.py and datasets/scripts/count_dblp_venues.py on 2026-11-11: both streamed dblp-2026-11-01.xml.gz (sha256 verified first); the declaration, DOCTYPE and the glued record boundaries are in datasets/samples/dblp/dblp_real_sample.xml and datasets/scripts/test_make_dblp_subsets.py"
+       note: "File names and the DOCTYPE come from the human's download (decision P3-19) and the measurement above. The earlier UNVERIFIED conventional names dblp.xml.gz and dblp.dtd are replaced by the real names."
+     size_estimate:
+-      value: "dblp-2026-11-01.xml.gz is 1,116,142,729 bytes (about 1.04 GiB); the DTD is 13,134 bytes. The dump holds 13,073,341 top-level records: article 4,500,269; inproceedings 3,994,940; www 4,230,393; phdthesis 158,401; incollection 71,247; proceedings 65,785; data 30,631; book 21,648; mastersthesis 27; person 0. Decompressed size was not measured. Subset targets (PROJECT-CHOSEN, not yet cut): about 25k, 100k and 400k works; the measured pool sizes are in datasets/subsets/venue-proposal.md."
++      value: "dblp-2026-11-01.xml.gz is 1,116,142,729 bytes (about 1.04 GiB); the DTD is 13,134 bytes. The dump holds 13,073,341 top-level records: article 4,500,269; inproceedings 3,994,940; www 4,230,393; phdthesis 158,401; incollection 71,247; proceedings 65,785; data 30,631; book 21,648; mastersthesis 27; person 0. Decompressed size was not measured. Subset tiers (cut 2026-11-12 by decision P4-5, tier-tiny added 2026-11-25 by decision D1 of phase 15): tier-small 56,345 works, tier-main 101,934, tier-large 394,713 and the sampled tier-tiny 10,000; the measured counts are in datasets/raw/dblp/2026-11-01/subsets/counts.json and counts-tier-tiny.json, the pool sizes in datasets/subsets/venue-proposal.md."
+       status: MEASURED
+       measured_by: "bytes: dblp_stream.sha256_file during every script run (equal to the human's P3-19 sizes); record counts: python3 -B datasets/scripts/count_dblp_venues.py on 2026-11-11, one pass, datasets/raw/dblp/2026-11-01/venue-counts-v2/dump_facts.json (13,073,341 records read in 236.2 s)"
+     s3_prefixes:
+       - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp.xml.2026-11-01/   (dblp-2026-11-01.xml.gz, dblp-2023-06-28.dtd; human upload, printed by datasets/scripts/download_dblp.sh)"
+-      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp.xml.2026-11-01/subsets/<tier>/dblp-<tier>.xml.bz2   (subset tiers cut by datasets/scripts/make_dblp_subsets.py after the human approves the venue list; human upload; not cut yet)"
++      - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp.xml.2026-11-01/subsets/<tier>/dblp-<tier>.xml.bz2   (subset tiers cut by datasets/scripts/make_dblp_subsets.py: tier-small, tier-main and tier-large on 2026-11-12 after the human approved the venue list (P4-5), tier-tiny on 2026-11-25 (D1); human upload; the raw prefix is raw/ in core's scholarchain-defaults.conf; tier-small is in the bucket (Phase 14), tier-tiny is NOT uploaded yet)"
+       - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp-synthetic-sample.2026-11-11/   (committed synthetic sample)"
+       - "s3://${SCHOLARCHAIN_BUCKET_RAW}/<raw prefix>dblp/dblp-real-sample.2026-11-11/   (committed real sample; the label is PROJECT-CHOSEN)"
+     checksums:
+@@ -106,19 +106,21 @@ datasets:
+         - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.2026-11-01 (MD5 of the .xml.gz, via the human's check, decision P3-19)"
+         - "https://drops.dagstuhl.de/entities/artifact/10.4230/dblp.xml.dtd.2023-06-28 (MD5 of the DTD, via the human's check, decision P3-19)"
+     subset_rule:
+-      id: dblp-subset-v2
++      id: dblp-subset-v3   # v3 (2026-11-25, decision D1 of phase 15) adds the sampled tier-tiny; the three year tiers are unchanged from v2
+       status: PROJECT-CHOSEN
+       config: "datasets/subsets/rule.yaml (read by datasets/scripts/make_dblp_subsets.py)"
+       rule:
+         - "Applied to the single pinned snapshot dblp.xml.2026-11-01, before Hadoop (decision H3): the subset script writes one bzip2 DBLP XML file per tier, records copied byte-for-byte; J01 parses whatever tier it is given."
+         - "Pool = records of type article or inproceedings whose venue key prefix (conf/<x> or journals/<x>) is in the approved venue list and whose year lies in the tier's year range."
+         - "Tiers are nested by year range inside the same venue set (decision P3-8): each tier's range contains the previous one's."
++        - "Sampled tier (decision D1, phase 15, human-approved 2026-11-26): tier-tiny = the 10,000 works of tier-small with the lowest sha256 of the DBLP record key (UTF-8, hex digest ascending, ties by key), written in dump order. N = 10,000 exactly. It is a subset of tier-small, tier-main and tier-large by construction, and its homepages follow the P4-4 rule against the sampled works. Cut alone with make_dblp_subsets.py --only tier-tiny (refuses when its output exists; the three year tiers and counts.json are never rewritten; counts go to counts-tier-tiny.json)."
+         - "Enrichment is DOI driven: a DBLP work with an ee https://doi.org/... link gets OpenAlex and Crossref lookups; ORCID lookups follow ORCID iDs found in the OpenAlex and Crossref authorships."
+       parameters_fixed: "Venue list: Option D of datasets/subsets/venue-options.yaml (data and AI, 85 venue keys), rule.yaml venues.status APPROVED by decision P4-5 (docs/agent-runs/phase-04/decisions.md). team_cap 50 (P4-6). Person homepages (www records under homepages/) join a tier when an author name equals an author name of a selected work of that tier (P4-4). make_dblp_subsets.py --write still refuses the pinned dump while the status is not APPROVED. The v1 rule (first N by key hash) is retired."
+       tiers_estimates:
+-        - {name: tier-small, years: "2024", works_measured: 56345, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; DBLP-only scalability run"}
+-        - {name: tier-main, years: "2023-2024", works_measured: 101934, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; integrated functional run (at least 100k works, P3-6)"}
+-        - {name: tier-large, years: "2010-2024", works_measured: 394713, status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table; DBLP-only scalability run"}
++        - {name: tier-small, years: "2024", works_measured: 56345, bytes: 7189056, sha256: "4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128", status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table, and in counts.json; DBLP-only scalability run. bytes and sha256: sha256sum on 2026-11-25 (tier-small is also the 2026-11-24 run input recorded by experiment-engineer)"}
++        - {name: tier-main, years: "2023-2024", works_measured: 101934, bytes: 11477676, sha256: "778929998703d95f52df20b63075fe9e432130ad27d48b55be2f9e8a8ff862ad", status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table, and in counts.json; integrated functional run (at least 100k works, P3-6). sha256 equals the receipt's tier_main_input"}
++        - {name: tier-large, years: "2010-2024", works_measured: 394713, bytes: 35755999, sha256: "439a0fcc73a58b8951a4367058af73cf12ad191f93720f2c950b7a6946cdff1f", status: "MEASURED in datasets/subsets/venue-proposal.md, decision P4-5 table, and in counts.json; DBLP-only scalability run. bytes and sha256: sha256sum on 2026-11-25"}
++        - {name: tier-tiny, years: "sample of tier-small (2024)", works_measured: 10000, bytes: 1809697, sha256: "a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739", homepages: 37305, homepages_with_orcid: 12755, distinct_author_names: 37429, works_over_team_cap_50: 3, pairs_over_cap: 9649, pairs_up_to_cap: 131893, max_team: 114, works_without_author: 3, status: "MEASURED 2026-11-25 by python3 -B datasets/scripts/make_dblp_subsets.py --write --only tier-tiny (332.7 s), counts in datasets/raw/dblp/2026-11-01/subsets/counts-tier-tiny.json; sha256 and bytes by sha256sum and stat. Subset of tier-small by key set and the lowest-10,000 sha256 rule re-verified independently (work keys, homepages, byte-identical records). DBLP-only scalability run; NOT uploaded to S3 yet (human upload, see datasets/README.md)"}
+       note: "Measured (MEASURED, python3 -B datasets/scripts/count_dblp_venues.py then analyze_venue_options.py, 2026-11-11): no topical venue set reaches 400k works in 2015-2024; the volume-ranked broad option reaches 805,215 works with 5.3M distinct name pairs. The 25k : 100k : 400k ratio cannot come from year windows alone. See venue-proposal.md."
+     schema:
+       note: "schemas/dblp.md"
+diff --git a/datasets/schemas/dblp.md b/datasets/schemas/dblp.md
+index 9ac4528..34ea679 100644
+--- a/datasets/schemas/dblp.md
++++ b/datasets/schemas/dblp.md
+@@ -92,6 +92,13 @@ Venue key = first two segments of the DBLP key when it starts with `conf/` or `j
+ `journals/pvldb`). Subset tiers are cut from the dump by `scripts/make_dblp_subsets.py` using `subsets/rule.yaml`;
+ candidate venue sets with measured sizes are in `subsets/venue-proposal.md`.
+ 
++Sampled tier (rule `dblp-subset-v3`, decision D1 of phase 15). `tier-tiny` has no year range. It holds the 10,000 works of
++`tier-small` whose DBLP record key has the lowest sha256 (the key as UTF-8 bytes, hex digest compared ascending, ties by
++key), written in dump order, with the person homepages that match its authors by name (P4-4). Records are byte-for-byte
++copies, so its work keys and homepage keys are subsets of tier-small's, and so of tier-main's and tier-large's. Hashing
++the key spreads the sample across venues without a venue quota, and it depends only on the pinned dump and N.
++Over-cap teams (more than `team_cap` 50 authors) are kept, not dropped: 3 works, largest team 114.
++
+ ## Provenance fields to carry
+ 
+ `source_dataset=dblp`, `snapshot=dblp.xml.2026-11-01`, source record ID = `key`, plus the run ID and schema
+diff --git a/datasets/scripts/make_dblp_subsets.py b/datasets/scripts/make_dblp_subsets.py
+index fe4cd49..8377870 100644
+--- a/datasets/scripts/make_dblp_subsets.py
++++ b/datasets/scripts/make_dblp_subsets.py
+@@ -17,12 +17,22 @@ works above the cap and the pairs they would add, which are NOT in the sum), wor
+ records, homepage records with an ORCID, and tier author names that no homepage record names. Records of the
+ selected venues and types that have no <year> belong to no tier and are counted (decision P4-13, item 10).
+ 
++Sampled tier (rule dblp-subset-v3, decision D1 of phase 15). A tier with a `sample` block (`of` = an earlier year
++tier, `n`, `order`) has no year range. Its works are the n works of the parent tier with the lowest sha256 of the
++DBLP record key (UTF-8 bytes of the key, hex digest compared ascending; ties broken by key, then by dump order),
++written in dump order. Its homepages are chosen by the same P4-4 rule against the sampled works' author names, so
++they are a subset of the parent's homepages. n larger than the parent's work count is refused. The sampled tier is
++derived only from the parent's selection, so it is a subset of the parent by construction.
++
+ Safety:
+   * The input sha256 and size must equal the pinned values in dblp_stream.py, or the script refuses.
+   * Default is a dry run (counts only, both passes). --write cuts the tiers, and refuses on the pinned dump while
+     venues.status in rule.yaml is not APPROVED (P3-8: the human approves the venue list first).
+   * Existing output files are never overwritten (the script refuses); output goes to <file>.partial first and is
+     renamed only after both passes succeed.
++  * --only TIER cuts just that tier (its parent tiers are computed but not written) and writes its counts to
++    <out-root>/counts-<tier>.json, so the existing tier files and counts.json are never touched. It refuses when the
++    tier's output or its .partial file already exists.
+   * Test fixture exception. A file that is not the pinned dump is accepted only with --fixture-sha256 HEX, and only
+     when ALL hold: the file is at most 1 MiB, it lies under datasets/samples/, its sha256 equals HEX, and
+     --out-root lies under datasets/raw/ but not under datasets/raw/dblp/2026-11-01/subsets. The pinned dump
+@@ -31,10 +41,11 @@ Safety:
+     approval gate, because the fixture is not the real dump.
+ 
+ Usage: python3 -B datasets/scripts/make_dblp_subsets.py [--input FILE] [--rule FILE] [--write] [--out-root DIR]
+-                                                         [--fixture-sha256 HEX]
++                                                         [--fixture-sha256 HEX] [--only TIER]
+ """
+ import argparse
+ import bz2
++import hashlib
+ import json
+ import os
+ import sys
+@@ -49,6 +60,12 @@ import dblp_stream as ds  # noqa: E402
+ REPO = Path(__file__).resolve().parent.parent.parent
+ FIXTURE_MAX_BYTES = 1 << 20
+ REAL_SUBSETS = REPO / "datasets" / "raw" / "dblp" / "2026-11-01" / "subsets"
++SAMPLE_ORDER = "sha256-of-key-ascending"
++
++
++def key_hash(key):
++    """sha256 hex digest of the DBLP record key as UTF-8 (the sort key of a sampled tier)."""
++    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+ 
+ 
+ def load_rule(path):
+@@ -70,10 +87,24 @@ def load_rule(path):
+     names = [t["name"] for t in tiers]
+     if len(set(names)) != len(names):
+         raise SystemExit("REFUSED: duplicate tier names")
+-    for t in tiers:
++    year_tiers = [t for t in tiers if "sample" not in t]
++    for t in year_tiers:
+         if t["year_from"] > t["year_to"]:
+             raise SystemExit("REFUSED: tier %s has year_from > year_to" % t["name"])
+-    for small, big in zip(tiers, tiers[1:]):  # nested: each next range contains the previous one
++    for t in tiers:
++        smp = t.get("sample")
++        if smp is None:
++            continue
++        if "year_from" in t or "year_to" in t:
++            raise SystemExit("REFUSED: sampled tier %s must not have a year range" % t["name"])
++        if smp.get("order") != SAMPLE_ORDER:
++            raise SystemExit("REFUSED: sampled tier %s: order must be %r" % (t["name"], SAMPLE_ORDER))
++        n = smp.get("n")
++        if not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
++            raise SystemExit("REFUSED: sampled tier %s: n must be an integer >= 1" % t["name"])
++        if smp.get("of") not in [x["name"] for x in year_tiers]:
++            raise SystemExit("REFUSED: sampled tier %s: 'of' must name a year tier of the rule" % t["name"])
++    for small, big in zip(year_tiers, year_tiers[1:]):  # nested: each next range contains the previous one
+         if not (big["year_from"] <= small["year_from"] and big["year_to"] >= small["year_to"]):
+             raise SystemExit("REFUSED: tier %s does not contain tier %s (tiers must be nested, smallest first)" % (
+                 big["name"], small["name"]))
+@@ -110,14 +141,32 @@ def check_input(path, fixture_sha, out_root):
+     return "fixture"
+ 
+ 
+-def cut(open_input, rule, make_writers=None):
++def _count_work(s, names, cap):
++    n = len(names)
++    s["works"] += 1
++    s["authors"].update(names)
++    s["max_team"] = max(s["max_team"], n)
++    if n == 0:
++        s["works_no_author"] += 1
++    elif n > cap:
++        s["works_over_cap"] += 1
++        s["pairs_over_cap"] += ds.pairs(n)
++    else:
++        s["pairs"] += ds.pairs(n)
++
++
++def cut(open_input, rule, make_writers=None, write_only=None):
+     """Run the two passes. open_input() returns a fresh binary stream of the dump each call. make_writers(header)
+     returns {tier name: object with write(bytes)} or is None for a dry run; the caller closes the writers.
++    A tier without a writer in the returned dict is counted but not written (--only).
+     Returns (stats per tier name, selected-venue records without a year)."""
+     types = set(rule["record_types"])
+     venues = set(rule["venues"]["keys"])
+     cap = rule["team_cap"]["value"]
+     tiers = rule["tiers"]
++    year_tiers = [t for t in tiers if "sample" not in t]
++    sampled = [t for t in tiers if "sample" in t]
++    parent_works = {t["sample"]["of"]: [] for t in sampled}  # parent tier -> [(hash, key, rec, names)] in dump order
+     stats = {t["name"]: {"works": 0, "authors": set(), "pairs": 0, "works_over_cap": 0, "pairs_over_cap": 0,
+                          "works_no_author": 0, "max_team": 0, "homepages": 0, "homepages_orcid": 0,
+                          "matched_names": set()} for t in tiers}
+@@ -138,22 +187,26 @@ def cut(open_input, rule, make_writers=None):
+                 no_year += 1  # selected venue and type, but it cannot be placed in a year tier (P4-13 item 10)
+                 continue
+             names = [ds.decode_name(x) for x in ds.authors_of(rec)]
+-            n = len(names)
+-            for tier in tiers:
++            for tier in year_tiers:
+                 if tier["year_from"] <= year <= tier["year_to"]:
+-                    s = stats[tier["name"]]
+-                    s["works"] += 1
+-                    s["authors"].update(names)
+-                    s["max_team"] = max(s["max_team"], n)
+-                    if n == 0:
+-                        s["works_no_author"] += 1
+-                    elif n > cap:
+-                        s["works_over_cap"] += 1
+-                        s["pairs_over_cap"] += ds.pairs(n)
+-                    else:
+-                        s["pairs"] += ds.pairs(n)
+-                    if writers is not None:
++                    _count_work(stats[tier["name"]], names, cap)
++                    if writers is not None and tier["name"] in writers:
+                         writers[tier["name"]].write(rec + b"\n")
++                    if tier["name"] in parent_works:
++                        parent_works[tier["name"]].append((key_hash(key), key, rec, names))
++    # Sampled tiers: the n parent works with the lowest sha256(key), written in dump order.
++    for tier in sampled:
++        smp = tier["sample"]
++        pool = parent_works[smp["of"]]
++        if smp["n"] > len(pool):
++            raise SystemExit("REFUSED: tier %s asks for n=%d works but its parent %s has only %d" % (
++                tier["name"], smp["n"], smp["of"], len(pool)))
++        chosen = sorted(range(len(pool)), key=lambda i: (pool[i][0], pool[i][1], i))[:smp["n"]]
++        for i in sorted(chosen):
++            _count_work(stats[tier["name"]], pool[i][3], cap)
++            if writers is not None and tier["name"] in writers:
++                writers[tier["name"]].write(pool[i][2] + b"\n")
++    parent_works = None
+     # Pass 2: person homepages whose author names are author names of a tier's works (P4-4).
+     with open_input() as f:
+         for item in ds.records(f):
+@@ -173,7 +226,7 @@ def cut(open_input, rule, make_writers=None):
+                     s["homepages"] += 1
+                     s["homepages_orcid"] += 1 if orcid else 0
+                     s["matched_names"] |= hit
+-                    if writers is not None:
++                    if writers is not None and tier["name"] in writers:
+                         writers[tier["name"]].write(rec + b"\n")
+     for s in stats.values():
+         s["names_without_homepage"] = len(s["authors"]) - len(s["matched_names"])
+@@ -187,10 +240,13 @@ def main():
+     ap.add_argument("--write", action="store_true", help="cut the tiers (default: dry run, counts only)")
+     ap.add_argument("--out-root", default=str(REAL_SUBSETS))
+     ap.add_argument("--fixture-sha256", default=None, help="test fixture only; see the module docstring")
++    ap.add_argument("--only", default=None, metavar="TIER", help="write only this tier (counts go to counts-TIER.json)")
+     a = ap.parse_args()
+ 
+     started = time.time()
+     rule = load_rule(a.rule)
++    if a.only is not None and a.only not in [t["name"] for t in rule["tiers"]]:
++        raise SystemExit("REFUSED: --only %r is not a tier of the rule" % a.only)
+     mode = check_input(a.input, a.fixture_sha256, a.out_root)
+     print("input accepted (%s): %s" % (mode, a.input))
+     if a.write and mode == "pinned" and rule["venues"].get("status") != "APPROVED":
+@@ -201,9 +257,14 @@ def main():
+     venues = set(rule["venues"]["keys"])
+     cap = rule["team_cap"]["value"]
+     tiers = rule["tiers"]
++    counts_path = out_root / ("counts-%s.json" % a.only if a.only else "counts.json")
+     paths = {}
+     if a.write:
++        if counts_path.exists():
++            raise SystemExit("REFUSED: %s exists; this script never overwrites" % counts_path)
+         for t in tiers:
++            if a.only is not None and t["name"] != a.only:
++                continue
+             final = out_root / t["name"] / ("dblp-%s.xml.bz2" % t["name"])
+             if final.exists() or Path(str(final) + ".partial").exists():
+                 raise SystemExit("REFUSED: %s exists; this script never overwrites" % final)
+@@ -241,24 +302,35 @@ def main():
+     summary = {}
+     for tier in tiers:
+         s = stats[tier["name"]]
+-        print("%-11s %d-%d %9d %16d %16d %10d %15d %9d %9d %10d %12d %13d %15d" % (
+-            tier["name"], tier["year_from"], tier["year_to"], s["works"], len(s["authors"]), s["pairs"],
++        smp = tier.get("sample")
++        years = "sample of %s" % smp["of"] if smp else "%d-%d" % (tier["year_from"], tier["year_to"])
++        print("%-11s %s %9d %16d %16d %10d %15d %9d %9d %10d %12d %13d %15d" % (
++            tier["name"], years, s["works"], len(s["authors"]), s["pairs"],
+             s["works_over_cap"], s["pairs_over_cap"], s["max_team"], s["works_no_author"], no_year, s["homepages"],
+             s["homepages_orcid"], s["names_without_homepage"]))
+-        summary[tier["name"]] = {"year_from": tier["year_from"], "year_to": tier["year_to"], "works": s["works"],
+-                                 "distinct_author_names": len(s["authors"]), "pairs_up_to_cap": s["pairs"],
+-                                 "works_over_cap": s["works_over_cap"], "pairs_over_cap": s["pairs_over_cap"],
+-                                 "works_without_author": s["works_no_author"], "max_team": s["max_team"],
+-                                 "homepage_records": s["homepages"], "homepage_records_with_orcid": s["homepages_orcid"],
+-                                 "author_names_without_homepage": s["names_without_homepage"]}
++        row = {"works": s["works"],
++               "distinct_author_names": len(s["authors"]), "pairs_up_to_cap": s["pairs"],
++               "works_over_cap": s["works_over_cap"], "pairs_over_cap": s["pairs_over_cap"],
++               "works_without_author": s["works_no_author"], "max_team": s["max_team"],
++               "homepage_records": s["homepages"], "homepage_records_with_orcid": s["homepages_orcid"],
++               "author_names_without_homepage": s["names_without_homepage"]}
++        if smp:
++            row["sample"] = {"of": smp["of"], "n": smp["n"], "order": smp["order"]}
++        else:
++            row["year_from"] = tier["year_from"]
++            row["year_to"] = tier["year_to"]
++        summary[tier["name"]] = row
+     print("* no_year: records of the selected types and venues with no <year>; they are in no tier, so the value is "
+           "the same on every row: %d" % no_year)
+     if a.write:
+         for name, final in paths.items():
+             print("wrote %s (%d bytes)" % (final, final.stat().st_size))
+-        with open(out_root / "counts.json", "xt", encoding="utf-8") as w:
++        if a.only is not None:
++            summary = {a.only: summary[a.only]}
++        with open(counts_path, "xt", encoding="utf-8") as w:
+             json.dump({"rule_version": rule["rule_version"], "team_cap": cap, "mode": mode,
+                        "selected_venue_records_without_year": no_year, "tiers": summary}, w, indent=2, sort_keys=True)
++        print("wrote %s" % counts_path)
+     else:
+         print("dry run: nothing written (use --write)")
+     print("wall time: %.1f s" % (time.time() - started))
+diff --git a/datasets/scripts/test_make_dblp_subsets.py b/datasets/scripts/test_make_dblp_subsets.py
+index 3b806e4..01bf446 100644
+--- a/datasets/scripts/test_make_dblp_subsets.py
++++ b/datasets/scripts/test_make_dblp_subsets.py
+@@ -16,6 +16,7 @@ Usage: python3 -B datasets/scripts/test_make_dblp_subsets.py
+ import bz2
+ import hashlib
+ import io
++import json
+ import re
+ import subprocess
+ import sys
+@@ -195,6 +196,111 @@ def main():
+                       "--write")
+         check("second --write refuses to overwrite", rc != 0 and "never overwrites" in out, "rc=%d" % rc)
+ 
++        # Sampled tier through the CLI, with --only, after the year tiers were written above.
++        k = max(1, len(want["t-a"]) // 2)
++        check("fixture: t-a has at least 2 works for the sampling test", len(want["t-a"]) >= 2, str(len(want["t-a"])))
++        srule = dict(RULE)
++        srule["tiers"] = RULE["tiers"] + [{"name": "t-s", "sample": {"of": "t-a", "n": k,
++                                                                    "order": make_dblp_subsets.SAMPLE_ORDER}}]
++        srule_path = tmp / "srule.yaml"
++        srule_path.write_text(yaml.safe_dump(srule, sort_keys=False), encoding="utf-8")
++        before = {p.parent.name: p.read_bytes() for p in out_root.glob("t-[abc]/*.bz2")}
++        before["counts.json"] = (out_root / "counts.json").read_bytes()
++        args = ("--input", SAMPLE, "--rule", srule_path, "--fixture-sha256", sample_sha, "--out-root", out_root)
++        rc, out = run(*args, "--only", "t-s", "--write")
++        check("--only on a sampled tier writes it", rc == 0 and (out_root / "t-s" / "dblp-t-s.xml.bz2").is_file(),
++              "rc=%d %s" % (rc, out.strip()[-120:]))
++        after = {p.parent.name: p.read_bytes() for p in out_root.glob("t-[abc]/*.bz2")}
++        after["counts.json"] = (out_root / "counts.json").read_bytes()
++        check("--only leaves the existing tier files and counts.json untouched", before == after and len(before) == 4)
++        sf = out_root / "t-s" / "dblp-t-s.xml.bz2"
++        if sf.is_file():
++            srecs = [r for r in dblp_stream.records(io.BytesIO(bz2.decompress(sf.read_bytes()))) if r[0] != "header"]
++            swork = [r for r in srecs if r[0] != "www"]
++            skeys = [r[1] for r in swork]
++            parent = [r for r in dblp_stream.records(io.BytesIO(bz2.decompress(
++                (out_root / "t-a" / "dblp-t-a.xml.bz2").read_bytes()))) if r[0] != "header"]
++            pkeys = [r[1] for r in parent if r[0] != "www"]
++            want_keys = sorted(pkeys, key=lambda x: (hashlib.sha256(x.encode("utf-8")).hexdigest(), x))[:k]
++            check("sampled tier has exactly n works", len(skeys) == k, "%d vs %d" % (len(skeys), k))
++            check("sampled tier = lowest sha256 of key (independent computation)", set(skeys) == set(want_keys))
++            check("sampled works are in dump order", skeys == [x for x in pkeys if x in set(skeys)])
++            check("sampled work keys are a subset of the parent's", set(skeys) <= set(pkeys))
++            php = {r[1] for r in parent if r[0] == "www"}
++            check("sampled homepages are a subset of the parent's", {r[1] for r in srecs if r[0] == "www"} <= php)
++            cj = json.loads((out_root / "counts-t-s.json").read_text(encoding="utf-8"))
++            check("counts-t-s.json records the sample and the works", cj["tiers"]["t-s"]["works"] == k
++                  and cj["tiers"]["t-s"]["sample"]["of"] == "t-a" and list(cj["tiers"]) == ["t-s"])
++            # Determinism: a second cut into another folder gives identical bytes.
++            out2 = tmp / "subsets2"
++            rc2, _ = run("--input", SAMPLE, "--rule", srule_path, "--fixture-sha256", sample_sha, "--out-root", out2,
++                         "--only", "t-s", "--write")
++            check("sampled tier is deterministic (same decompressed bytes)", rc2 == 0 and bz2.decompress(
++                (out2 / "t-s" / "dblp-t-s.xml.bz2").read_bytes()) == bz2.decompress(sf.read_bytes()))
++        rc, out = run(*args, "--only", "t-s", "--write")
++        check("--only refuses when its output exists", rc != 0 and "never overwrites" in out, "rc=%d" % rc)
++        rc, out = run(*args, "--only", "nope", "--write")
++        check("--only with an unknown tier is refused", rc != 0 and "not a tier" in out, "rc=%d" % rc)
++        big = dict(RULE)
++        big["tiers"] = RULE["tiers"] + [{"name": "t-big", "sample": {"of": "t-a", "n": len(want["t-a"]) + 1,
++                                                                    "order": make_dblp_subsets.SAMPLE_ORDER}}]
++        (tmp / "big.yaml").write_text(yaml.safe_dump(big, sort_keys=False), encoding="utf-8")
++        rc, out = run("--input", SAMPLE, "--rule", tmp / "big.yaml", "--fixture-sha256", sample_sha,
++                      "--out-root", tmp / "subsets3", "--only", "t-big", "--write")
++        check("n above the parent's work count is refused, nothing promoted", rc != 0 and "has only" in out
++              and not (tmp / "subsets3" / "t-big" / "dblp-t-big.xml.bz2").exists(), "rc=%d" % rc)
++        order = make_dblp_subsets.SAMPLE_ORDER
++        for label, tdef, why in (
++                ("a sampled tier with a year range", {"name": "t-x", "year_from": 2024, "year_to": 2024,
++                                                      "sample": {"of": "t-a", "n": 1, "order": order}},
++                 "must not have a year range"),
++                ("a sampled tier with a bad order", {"name": "t-x", "sample": {"of": "t-a", "n": 1, "order": "random"}},
++                 "order must be"),
++                ("a sampled tier with n = 0", {"name": "t-x", "sample": {"of": "t-a", "n": 0, "order": order}},
++                 "n must be"),
++                ("a sampled tier of an unknown parent", {"name": "t-x", "sample": {"of": "zz", "n": 1, "order": order}},
++                 "'of' must name")):
++            r2 = dict(RULE)
++            r2["tiers"] = RULE["tiers"] + [tdef]
++            (tmp / "r2.yaml").write_text(yaml.safe_dump(r2, sort_keys=False), encoding="utf-8")
++            rc, out = run("--input", SAMPLE, "--rule", tmp / "r2.yaml", "--fixture-sha256", sample_sha,
++                          "--out-root", out_root)
++            check("%s is refused" % label, rc != 0 and why in out, "rc=%d" % rc)
++
++        # In-memory sampling: 12 works in one year tier, n = 5, with an independent hash order.
++        def mkwork(i, authors):
++            return ('<inproceedings mdate="2024-01-01" key="conf/www/K%02d">\n%s<title>T.</title>\n<year>2024</year>\n'
++                    '</inproceedings>' % (i, "".join("<author>A%d</author>\n" % a for a in authors))).encode()
++        works = [mkwork(i, [i, (i + 1) % 12]) for i in range(12)]
++        hp = [('<www mdate="2024-01-01" key="homepages/x/%d">\n<author>A%d</author>\n</www>' % (i, i)).encode()
++              for i in range(12)]
++        mem = hdr + b"\n".join(works + hp) + b"\n</dblp>\n"
++        mrule = dict(RULE)
++        mrule["tiers"] = [{"name": "t-a", "year_from": 2024, "year_to": 2024},
++                          {"name": "t-s", "sample": {"of": "t-a", "n": 5, "order": order}}]
++        mouts = {}
++
++        def mk2(_h):
++            mouts.update({"t-s": io.BytesIO()})
++            mouts["t-s"].write(_h)
++            return mouts
++        ms, _ = make_dblp_subsets.cut(lambda: io.BytesIO(mem), mrule, mk2)
++        low = sorted(("conf/www/K%02d" % i for i in range(12)),
++                     key=lambda x: hashlib.sha256(x.encode("utf-8")).hexdigest())[:5]
++        got = [r[1] for r in dblp_stream.records(io.BytesIO(mouts["t-s"].getvalue())) if r[0] == "inproceedings"]
++        check("in-memory: exactly the 5 lowest-hash keys, in dump order", got == sorted(low), "%s vs %s" % (got, sorted(low)))
++        check("in-memory: counts of the sample", ms["t-s"]["works"] == 5 and ms["t-a"]["works"] == 12)
++        want_auth = {"A%d" % a for k2 in low for a in (int(k2[-2:]), (int(k2[-2:]) + 1) % 12)}
++        check("in-memory: homepages = those naming a sampled author, a subset of the parent's",
++              ms["t-s"]["homepages"] == len(want_auth) and ms["t-s"]["homepages"] <= ms["t-a"]["homepages"],
++              "%d vs %d" % (ms["t-s"]["homepages"], len(want_auth)))
++        mrule["tiers"][1]["sample"]["n"] = 13
++        try:
++            make_dblp_subsets.cut(lambda: io.BytesIO(mem), mrule, None)
++            check("in-memory: n above the parent is refused", False)
++        except SystemExit as e:
++            check("in-memory: n above the parent is refused", "has only 12" in str(e), str(e))
++
+         # Refusals.
+         rc, out = run("--input", SAMPLE, "--rule", rule_path)
+         check("sample without --fixture-sha256 is refused", rc != 0 and "not the pinned DBLP dump" in out, "rc=%d" % rc)
+diff --git a/datasets/subsets/rule.yaml b/datasets/subsets/rule.yaml
+index 6ce66d4..c22753e 100644
+--- a/datasets/subsets/rule.yaml
++++ b/datasets/subsets/rule.yaml
+@@ -2,7 +2,7 @@
+ # Applied to the single pinned snapshot dblp.xml.2026-11-01. Status: APPROVED by decision P4-5 (Option D, data and AI,
+ # 85 venue keys, nested year tiers; docs/agent-runs/phase-04/decisions.md). The venue list is the union of options A
+ # and B of datasets/subsets/venue-options.yaml; the counts were measured in datasets/subsets/venue-proposal.md.
+-rule_version: dblp-subset-v2   # replaces dblp-subset-v1 (hash-sorted first-N) of the Phase 3 manifest
++rule_version: dblp-subset-v3   # v3 adds the sampled tier-tiny (D1, phase 15); the year tiers are unchanged from dblp-subset-v2 (which replaced v1, hash-sorted first-N, of the Phase 3 manifest)
+ snapshot: dblp.xml.2026-11-01
+ 
+ # A work is selected when its record type is listed, its venue key prefix is in venues.keys, and its year
+@@ -114,3 +114,11 @@ tiers:
+   - {name: tier-small, year_from: 2024, year_to: 2024}
+   - {name: tier-main, year_from: 2023, year_to: 2024}
+   - {name: tier-large, year_from: 2010, year_to: 2024}
++
++# Sampled tier (decision D1, phase 15; human-approved 2026-11-26). tier-tiny is NOT a year tier. It is the n works of
++# tier-small whose DBLP record key has the lowest sha256 (the UTF-8 bytes of the key, hex digest, ascending; ties by key),
++# written in dump order. n = 10000 exactly. tier-tiny is therefore a subset of tier-small, tier-main and tier-large.
++# Its homepages follow the P4-4 rule against the sampled works' authors, a subset of tier-small's homepages.
++# The three year tiers above are never rewritten; this tier is cut alone with --only tier-tiny.
++  - name: tier-tiny
++    sample: {of: tier-small, n: 10000, order: sha256-of-key-ascending}

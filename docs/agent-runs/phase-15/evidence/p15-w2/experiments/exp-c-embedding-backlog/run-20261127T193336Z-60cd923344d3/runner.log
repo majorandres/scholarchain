@@ -1,0 +1,17 @@
+STEP 1/8 context: run settings and read-only checks
+STEP 2/8 sampler: queue depth and task counts every 30s
+STEP 3/8 seed: 30 test markers (AWS write: send-message-batch)
+STEP 4/8 scale-out: until running reaches 2 or 1200s
+STEP 5/8 purge: the experiment's own messages (AWS write, once)
+
+aws: [ERROR]: Read timeout on endpoint URL: "https://sqs.us-east-1.amazonaws.com/"
+STEP 6/8 scale-in: until desired and running are 0, or 2400s
+STEP 7/8 reset: set the desired count to 0 if the policy did not
+
+aws: [ERROR]: Read timeout on endpoint URL: "https://ecs.us-east-1.amazonaws.com/"
+STEP 8/8 collect: CloudWatch, scaling activities and alarms (read-only)
+
+aws: [ERROR]: Read timeout on endpoint URL: "https://monitoring.us-east-1.amazonaws.com/"
+
+aws: [ERROR]: Read timeout on endpoint URL: "https://monitoring.us-east-1.amazonaws.com/"
+RESULT: FAIL experiment C recorded: purge-failed scale-in-not-by-policy reset-failed (all recorded in events.jsonl and the samples; raw results stay)

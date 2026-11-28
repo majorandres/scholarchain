@@ -1,0 +1,551 @@
+{
+    "Steps": [
+        {
+            "Id": "s-0002800WWTN6MYFU9W3",
+            "Name": "exports",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "spark-submit",
+                    "--deploy-mode",
+                    "cluster",
+                    "--class",
+                    "org.scholarchain.spark.ExportsMain",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_AWS_REGION=us-east-1",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAW=scholarchain-course-<account-id>-raw",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_CURATED=scholarchain-course-<account-id>-curated",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_GRAPH=scholarchain-course-<account-id>-graph",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAG=scholarchain-course-<account-id>-rag",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_ARTIFACTS=scholarchain-course-<account-id>-artifacts",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_LOGS=scholarchain-course-<account-id>-logs",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_REPORTS=scholarchain-course-<account-id>-reports",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_VECTOR_BUCKET=scholarchain-course-<account-id>-vectors",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_TABLE_PREFIX=scholarchain-course",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_ENDPOINT=not-used-by-the-spark-stage.invalid",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN=not-used-by-the-spark-stage",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_ANTHROPIC_SECRET_ID=not-used-by-the-spark-stage",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_VOYAGE_SECRET_ID=not-used-by-the-spark-stage",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_SPARK_CHECKPOINT_DIR=hdfs:///user/hadoop/scholarchain-checkpoints",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-spark-0.1.0-SNAPSHOT.jar",
+                    "--out",
+                    "s3://scholarchain-course-<account-id>-graph/graph",
+                    "--j09",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j09-graph-candidate-export/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--er",
+                    "s3://scholarchain-course-<account-id>-curated/resolved/er-resolve/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--shuffle-partitions",
+                    "64"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:56:02.024000-06:00",
+                    "StartDateTime": "2026-11-27T10:56:02.730000-06:00",
+                    "EndDateTime": "2026-11-27T10:59:14.794000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-09694393TOQ6EE2IXB1H",
+            "Name": "spark",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "spark-submit",
+                    "--deploy-mode",
+                    "cluster",
+                    "--class",
+                    "org.scholarchain.spark.Main",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_AWS_REGION=us-east-1",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAW=scholarchain-course-<account-id>-raw",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_CURATED=scholarchain-course-<account-id>-curated",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_GRAPH=scholarchain-course-<account-id>-graph",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_RAG=scholarchain-course-<account-id>-rag",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_ARTIFACTS=scholarchain-course-<account-id>-artifacts",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_LOGS=scholarchain-course-<account-id>-logs",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_BUCKET_REPORTS=scholarchain-course-<account-id>-reports",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_VECTOR_BUCKET=scholarchain-course-<account-id>-vectors",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_TABLE_PREFIX=scholarchain-course",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_ENDPOINT=not-used-by-the-spark-stage.invalid",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_NEPTUNE_LOAD_ROLE_ARN=not-used-by-the-spark-stage",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_ANTHROPIC_SECRET_ID=not-used-by-the-spark-stage",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_VOYAGE_SECRET_ID=not-used-by-the-spark-stage",
+                    "--conf",
+                    "spark.yarn.appMasterEnv.SCHOLARCHAIN_SPARK_CHECKPOINT_DIR=hdfs:///user/hadoop/scholarchain-checkpoints",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-spark-0.1.0-SNAPSHOT.jar",
+                    "--j09",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j09-graph-candidate-export/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--er",
+                    "s3://scholarchain-course-<account-id>-curated/resolved/er-resolve/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--out",
+                    "s3://scholarchain-course-<account-id>-graph/graph",
+                    "--shuffle-partitions",
+                    "64",
+                    "--commit-sha",
+                    "69d41a6272678060617ff7b56dc90823460e9497"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:41:56.843000-06:00",
+                    "StartDateTime": "2026-11-27T10:41:57.605000-06:00",
+                    "EndDateTime": "2026-11-27T10:55:59.718000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-091975415JGTCCFKC6EJ",
+            "Name": "entity-resolution",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/er-resolve.sh",
+                    "e9f6807978f5b6d754f14281642f91247e91ae39d9addfd5c9c98a6c21248aca",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-entity-resolution-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "a20af84a27ebff3e0a19870f84f3ae6784e876de3da5def8c52f565497cfa88b",
+                    "--source-prefix",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-seg",
+                    "sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--jobs",
+                    "j01-dblp-extract,j04-exact-identifier-join,j05-blocking-key,j06-candidate-join,j07-publication-team",
+                    "--out-s3",
+                    "s3://scholarchain-course-<account-id>-curated/resolved/er-resolve/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:40:03.452000-06:00",
+                    "StartDateTime": "2026-11-27T10:40:03.921000-06:00",
+                    "EndDateTime": "2026-11-27T10:41:00.002000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-09200731E81LP5PWYV73",
+            "Name": "j09-graph-candidate-export",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.GraphCandidateExportJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--j01",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--j04",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j04-exact-identifier-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--j06",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j06-candidate-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--j07",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--j08",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j08-coauthor-pair-expansion/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:38:11.043000-06:00",
+                    "StartDateTime": "2026-11-27T10:38:11.293000-06:00",
+                    "EndDateTime": "2026-11-27T10:39:57.397000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-06092411U65M3AF86DAX",
+            "Name": "j06-candidate-join",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.CandidateJoinJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--j05-output",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j05-blocking-key/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:37:04.630000-06:00",
+                    "StartDateTime": "2026-11-27T10:37:05.151000-06:00",
+                    "EndDateTime": "2026-11-27T10:37:41.237000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-052601716CHDZC63Q3H1",
+            "Name": "j05-blocking-key",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.BlockingKeyJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--mention-inputs",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/mention-blocking-inputs",
+                    "--work-inputs",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/work-blocking-inputs",
+                    "--venues",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/venues",
+                    "--j04-output",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j04-exact-identifier-join/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:34:57.216000-06:00",
+                    "StartDateTime": "2026-11-27T10:34:58.022000-06:00",
+                    "EndDateTime": "2026-11-27T10:36:52.126000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-0378309Z9FC4S1PITM7",
+            "Name": "j08-coauthor-pair-expansion",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.CoauthorPairExpansionJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--teams",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j07-publication-team/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/publication-teams"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:32:56.803000-06:00",
+                    "StartDateTime": "2026-11-27T10:32:57.326000-06:00",
+                    "EndDateTime": "2026-11-27T10:34:01.417000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-1034825B337XPU46WUZ",
+            "Name": "j07-publication-team",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.PublicationTeamJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--works",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/works",
+                    "--mentions",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/author-mentions"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:31:56.504000-06:00",
+                    "StartDateTime": "2026-11-27T10:31:57.199000-06:00",
+                    "EndDateTime": "2026-11-27T10:32:47.298000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-03796852U5UPT5SBRHK5",
+            "Name": "j04-exact-identifier-join",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.ExactIdentifierJoinJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--index",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j03-exact-identifier-index/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/identifier-index"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:29:57.104000-06:00",
+                    "StartDateTime": "2026-11-27T10:29:57.492000-06:00",
+                    "EndDateTime": "2026-11-27T10:30:57.582000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-0986051B91IL9SORC9X",
+            "Name": "j03-exact-identifier-index",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.ExactIdentifierIndexJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--works",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/works",
+                    "--mentions",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/author-mentions",
+                    "--researchers",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/researchers",
+                    "--non-person-homepages",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/non-person-homepages",
+                    "--work-links",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop/j01-dblp-extract/snapshot=dblp.xml.2026-11-01/run=sc-run-v1-a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519/work-links"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:29:03.788000-06:00",
+                    "StartDateTime": "2026-11-27T10:29:04.315000-06:00",
+                    "EndDateTime": "2026-11-27T10:29:56.475000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-09526692Y1PO2I9PC51D",
+            "Name": "j02-source-normalize",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "echo 'STEP 1/1 skip: the dblp-only profile has no enrichment inputs, so J02 does not run'; echo 'RESULT: PASS j02-source-normalize skipped by the profile'"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:27:57.476000-06:00",
+                    "StartDateTime": "2026-11-27T10:27:58.023000-06:00",
+                    "EndDateTime": "2026-11-27T10:28:00.153000-06:00"
+                }
+            }
+        },
+        {
+            "Id": "s-01165111CI1E0RLWQKR1",
+            "Name": "j01-dblp-extract",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\n# fetch-and-run.sh: the text of the `bash -c` bootstrap of every wrapper step of the EMR pipeline.\n# scripts/run-bounded-pipeline.sh reads this file and puts its text, as one argument, in front of the\n# wrapper arguments of a step, so a step is:\n#   command-runner.jar  bash -c \"<this text>\" emr-stage <s3 uri of the wrapper> <wrapper sha256> <wrapper arguments...>\n# It is never run from the repository and never fetched. Under `bash -c TEXT NAME ARG...` the\n# positional parameters are $0 = emr-stage, $1 = the wrapper's S3 URI, $2 = its sha256, $@ after\n# `shift 2` = the arguments of the wrapper. It copies the wrapper to a private temporary directory,\n# refuses it unless its sha256 is the one the pipeline script computed from the committed file, and\n# runs it with bash. This text holds no secret, no account number and no bucket name.\n#\n# Reads only: the copy is retried (up to three tries, each under a timeout). Nothing is written to S3.\n# Exit codes: the wrapper's own, or 1 for a failed fetch or a sha256 mismatch, or 2 inside an agent session.\n#\n# Credentials and the agent refusal (decisions U1, review finding 9): this text runs on the EMR node,\n# where the AWS CLI uses the node's instance profile. AWS_PROFILE is therefore EMPTY on the node, and\n# that is legitimate: no profile is required or checked. It refuses only when CLAUDECODE is set.\n\nset -euo pipefail\nif [ -n \"${CLAUDECODE:-}\" ]; then\n  echo \"RESULT: REFUSED run on the EMR node, not inside an agent session\" >&2\n  exit 2\nfi\nwork_dir=\"$(mktemp -d)\"\ntrap 'rm -rf \"${work_dir}\"' EXIT\nuri=\"$1\"\nwant_sha=\"$2\"\nshift 2\necho \"STEP 1/2 fetch: copying the wrapper from the artifacts bucket\"\ntries=0\nuntil timeout 120 aws --cli-read-timeout 30 --cli-connect-timeout 10 s3 cp --only-show-errors \"${uri}\" \"${work_dir}/wrapper.sh\"; do\n  tries=$((tries + 1))\n  if [ \"${tries}\" -ge 3 ]; then\n    echo \"RESULT: FAIL could not fetch the wrapper after 3 tries\" >&2\n    exit 1\n  fi\n  sleep $((tries * 2))\ndone\ngot_sha=\"$(sha256sum \"${work_dir}/wrapper.sh\" | cut -d' ' -f1)\"\nif [ \"${got_sha}\" != \"${want_sha}\" ]; then\n  echo \"RESULT: FAIL the wrapper's sha256 differs from the committed one: refusing to run it\" >&2\n  exit 1\nfi\necho \"STEP 2/2 run: the wrapper's sha256 matches\"\nbash \"${work_dir}/wrapper.sh\" \"$@\"",
+                    "emr-stage",
+                    "s3://scholarchain-course-<account-id>-artifacts/wrappers/69d41a627267/hadoop-job.sh",
+                    "8d822e4a9e5cc5d137c2458cb6b5c403e4d7e5e125e4f32e73a79bbecaec02d7",
+                    "--jar",
+                    "s3://scholarchain-course-<account-id>-artifacts/jars/69d41a627267/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+                    "--jar-sha256",
+                    "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+                    "--class",
+                    "org.scholarchain.hadoop.DblpExtractJob",
+                    "--",
+                    "--snapshot",
+                    "dblp.xml.2026-11-01",
+                    "--run-id",
+                    "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+                    "--output-base",
+                    "s3://scholarchain-course-<account-id>-curated/hadoop",
+                    "--input",
+                    "s3://scholarchain-course-<account-id>-raw/raw/dblp/dblp.xml.2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2",
+                    "--input-snapshots",
+                    "dblp.xml.2026-11-01"
+                ]
+            },
+            "ActionOnFailure": "CANCEL_AND_WAIT",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-27T10:25:51.061000-06:00",
+                    "StartDateTime": "2026-11-27T10:25:51.431000-06:00",
+                    "EndDateTime": "2026-11-27T10:27:45.983000-06:00"
+                }
+            }
+        }
+    ]
+}

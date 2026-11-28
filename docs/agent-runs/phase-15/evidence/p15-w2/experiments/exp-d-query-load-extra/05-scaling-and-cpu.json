@@ -1,0 +1,806 @@
+{
+ "ecsService": {
+  "desired": 1,
+  "running": 1,
+  "pending": 0,
+  "taskDefinition": "scholarchain-course-api:6",
+  "deployments": [
+   [
+    "PRIMARY",
+    "COMPLETED",
+    1,
+    1
+   ]
+  ],
+  "events_all_returned": [
+   {
+    "createdAt": "2026-11-27T11:30:14.497000-06:00",
+    "message": "(service api) has reached a steady state."
+   },
+   {
+    "createdAt": "2026-11-27T11:30:14.496000-06:00",
+    "message": "(service api) (deployment ecs-svc/6942354224311597042) deployment completed."
+   },
+   {
+    "createdAt": "2026-11-27T11:28:54.654000-06:00",
+    "message": "(service api) has started 1 tasks: (task bc820b80d7e3416198195f65fc548db9)."
+   }
+  ]
+ },
+ "runnerSamples": [
+  {
+   "utc": "2026-11-27T19:53:50Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:54:07Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:54:21Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:54:36Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:54:52Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:55:07Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:55:23Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:55:38Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:55:54Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:56:09Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:56:25Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:56:40Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:56:56Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  },
+  {
+   "utc": "2026-11-27T19:57:12Z",
+   "value": {
+    "desired": 1,
+    "running": 1,
+    "pending": 0,
+    "deployments": 1
+   }
+  }
+ ],
+ "scalableTargets": [
+  {
+   "ResourceId": "service/scholarchain-course-cluster/api",
+   "MinCapacity": 1,
+   "MaxCapacity": 2
+  },
+  {
+   "ResourceId": "service/scholarchain-course-cluster/worker-service",
+   "MinCapacity": 0,
+   "MaxCapacity": 2
+  }
+ ],
+ "scalingPolicies": [
+  {
+   "name": "scholarchain-course-api-cpu",
+   "resource": "service/scholarchain-course-cluster/api",
+   "config": {
+    "TargetValue": 60.0,
+    "PredefinedMetricSpecification": {
+     "PredefinedMetricType": "ECSServiceAverageCPUUtilization"
+    },
+    "ScaleOutCooldown": 60,
+    "ScaleInCooldown": 120,
+    "DisableScaleIn": false
+   }
+  },
+  {
+   "name": "scholarchain-course-worker-service-queue",
+   "resource": "service/scholarchain-course-cluster/worker-service",
+   "config": {
+    "TargetValue": 10.0,
+    "CustomizedMetricSpecification": {
+     "MetricName": "ApproximateNumberOfMessagesVisible",
+     "Namespace": "AWS/SQS",
+     "Dimensions": [
+      {
+       "Name": "QueueName",
+       "Value": "scholarchain-course-embedding-work"
+      }
+     ],
+     "Statistic": "Average"
+    },
+    "ScaleOutCooldown": 60,
+    "ScaleInCooldown": 300,
+    "DisableScaleIn": false
+   }
+  }
+ ],
+ "scalingActivitiesApi": {
+  "ScalingActivities": []
+ },
+ "alarmsNote": "AlarmHigh (target tracking, api): CPUUtilization Average, period 60 s, 3 evaluation periods, threshold 60, state OK since 17:32:14Z (no change in the window); AlarmLow (api): threshold 54, 15 periods, ALARM since 17:46:43Z (idle, normal at min capacity); scholarchain-course-api-cpu-high: threshold 85, period 300, 3 periods, OK; describe-alarm-history for both target-tracking alarms 19:00Z to 20:30Z: no items",
+ "cloudwatch1min": {
+  "cpuavg": [
+   [
+    "19:45",
+    0.5
+   ],
+   [
+    "19:46",
+    0.49
+   ],
+   [
+    "19:47",
+    0.59
+   ],
+   [
+    "19:48",
+    0.5
+   ],
+   [
+    "19:49",
+    0.49
+   ],
+   [
+    "19:50",
+    0.49
+   ],
+   [
+    "19:51",
+    0.5
+   ],
+   [
+    "19:52",
+    0.48
+   ],
+   [
+    "19:53",
+    3.56
+   ],
+   [
+    "19:54",
+    8.97
+   ],
+   [
+    "19:55",
+    3.42
+   ],
+   [
+    "19:56",
+    13.32
+   ],
+   [
+    "19:57",
+    16.3
+   ],
+   [
+    "19:58",
+    6.21
+   ],
+   [
+    "19:59",
+    0.5
+   ],
+   [
+    "20:00",
+    0.49
+   ]
+  ],
+  "cpumax": [
+   [
+    "19:45",
+    1.07
+   ],
+   [
+    "19:46",
+    1.04
+   ],
+   [
+    "19:47",
+    1.38
+   ],
+   [
+    "19:48",
+    1.08
+   ],
+   [
+    "19:49",
+    1.04
+   ],
+   [
+    "19:50",
+    1.06
+   ],
+   [
+    "19:51",
+    1.09
+   ],
+   [
+    "19:52",
+    1.02
+   ],
+   [
+    "19:53",
+    10.26
+   ],
+   [
+    "19:54",
+    10.13
+   ],
+   [
+    "19:55",
+    3.62
+   ],
+   [
+    "19:56",
+    20.03
+   ],
+   [
+    "19:57",
+    22.15
+   ],
+   [
+    "19:58",
+    14.33
+   ],
+   [
+    "19:59",
+    1.09
+   ],
+   [
+    "20:00",
+    1.03
+   ]
+  ],
+  "memavg": [
+   [
+    "19:45",
+    27.64
+   ],
+   [
+    "19:46",
+    27.64
+   ],
+   [
+    "19:47",
+    27.64
+   ],
+   [
+    "19:48",
+    27.64
+   ],
+   [
+    "19:49",
+    27.64
+   ],
+   [
+    "19:50",
+    27.64
+   ],
+   [
+    "19:51",
+    27.64
+   ],
+   [
+    "19:52",
+    27.64
+   ],
+   [
+    "19:53",
+    27.78
+   ],
+   [
+    "19:54",
+    27.85
+   ],
+   [
+    "19:55",
+    27.96
+   ],
+   [
+    "19:56",
+    28.01
+   ],
+   [
+    "19:57",
+    28.32
+   ],
+   [
+    "19:58",
+    28.43
+   ],
+   [
+    "19:59",
+    28.4
+   ],
+   [
+    "20:00",
+    28.32
+   ]
+  ],
+  "memmax": [
+   [
+    "19:45",
+    27.64
+   ],
+   [
+    "19:46",
+    27.64
+   ],
+   [
+    "19:47",
+    27.64
+   ],
+   [
+    "19:48",
+    27.64
+   ],
+   [
+    "19:49",
+    27.64
+   ],
+   [
+    "19:50",
+    27.64
+   ],
+   [
+    "19:51",
+    27.64
+   ],
+   [
+    "19:52",
+    27.64
+   ],
+   [
+    "19:53",
+    28.08
+   ],
+   [
+    "19:54",
+    27.88
+   ],
+   [
+    "19:55",
+    28.03
+   ],
+   [
+    "19:56",
+    28.08
+   ],
+   [
+    "19:57",
+    28.37
+   ],
+   [
+    "19:58",
+    28.47
+   ],
+   [
+    "19:59",
+    28.42
+   ],
+   [
+    "20:00",
+    28.32
+   ]
+  ],
+  "gwcount": [
+   [
+    "19:53",
+    1.0
+   ],
+   [
+    "19:54",
+    5.0
+   ],
+   [
+    "19:55",
+    2.0
+   ],
+   [
+    "19:56",
+    60.0
+   ],
+   [
+    "19:57",
+    198.0
+   ]
+  ],
+  "gw4xx": [
+   [
+    "19:53",
+    0.0
+   ],
+   [
+    "19:54",
+    0.0
+   ],
+   [
+    "19:55",
+    0.0
+   ],
+   [
+    "19:56",
+    36.0
+   ],
+   [
+    "19:57",
+    188.0
+   ]
+  ],
+  "gw5xx": [
+   [
+    "19:53",
+    0.0
+   ],
+   [
+    "19:54",
+    0.0
+   ],
+   [
+    "19:55",
+    0.0
+   ],
+   [
+    "19:56",
+    0.0
+   ],
+   [
+    "19:57",
+    0.0
+   ]
+  ],
+  "gwlat50": [
+   [
+    "19:53",
+    15573.0
+   ],
+   [
+    "19:54",
+    15524.21
+   ],
+   [
+    "19:55",
+    16674.54
+   ],
+   [
+    "19:56",
+    56.66
+   ],
+   [
+    "19:57",
+    48.3
+   ]
+  ],
+  "gwlat95": [
+   [
+    "19:53",
+    15573.0
+   ],
+   [
+    "19:54",
+    20746.38
+   ],
+   [
+    "19:55",
+    21140.99
+   ],
+   [
+    "19:56",
+    13780.61
+   ],
+   [
+    "19:57",
+    79.04
+   ]
+  ],
+  "gwlatmax": [
+   [
+    "19:53",
+    15573.0
+   ],
+   [
+    "19:54",
+    20940.0
+   ],
+   [
+    "19:55",
+    21251.0
+   ],
+   [
+    "19:56",
+    25215.0
+   ],
+   [
+    "19:57",
+    128.0
+   ]
+  ],
+  "gwint50": [
+   [
+    "19:53",
+    15518.0
+   ],
+   [
+    "19:54",
+    15524.21
+   ],
+   [
+    "19:55",
+    16674.54
+   ],
+   [
+    "19:56",
+    5.01
+   ],
+   [
+    "19:57",
+    5.68
+   ]
+  ],
+  "gwint95": [
+   [
+    "19:53",
+    15518.0
+   ],
+   [
+    "19:54",
+    20707.73
+   ],
+   [
+    "19:55",
+    21121.29
+   ],
+   [
+    "19:56",
+    13780.61
+   ],
+   [
+    "19:57",
+    34.33
+   ]
+  ],
+  "gwintmax": [
+   [
+    "19:53",
+    15518.0
+   ],
+   [
+    "19:54",
+    20888.0
+   ],
+   [
+    "19:55",
+    21229.0
+   ],
+   [
+    "19:56",
+    25167.0
+   ],
+   [
+    "19:57",
+    76.0
+   ]
+  ],
+  "nepcpu": [
+   [
+    "19:45",
+    11.17
+   ],
+   [
+    "19:46",
+    10.33
+   ],
+   [
+    "19:47",
+    10.29
+   ],
+   [
+    "19:48",
+    10.47
+   ],
+   [
+    "19:49",
+    10.78
+   ],
+   [
+    "19:50",
+    11.05
+   ],
+   [
+    "19:51",
+    10.63
+   ],
+   [
+    "19:52",
+    10.63
+   ],
+   [
+    "19:53",
+    10.48
+   ],
+   [
+    "19:54",
+    23.69
+   ],
+   [
+    "19:55",
+    19.11
+   ],
+   [
+    "19:56",
+    36.98
+   ],
+   [
+    "19:57",
+    54.11
+   ],
+   [
+    "19:58",
+    24.58
+   ],
+   [
+    "19:59",
+    26.93
+   ],
+   [
+    "20:00",
+    12.05
+   ]
+  ],
+  "nepcpumax": [
+   [
+    "19:45",
+    11.17
+   ],
+   [
+    "19:46",
+    10.33
+   ],
+   [
+    "19:47",
+    10.29
+   ],
+   [
+    "19:48",
+    10.47
+   ],
+   [
+    "19:49",
+    10.78
+   ],
+   [
+    "19:50",
+    11.05
+   ],
+   [
+    "19:51",
+    10.63
+   ],
+   [
+    "19:52",
+    10.63
+   ],
+   [
+    "19:53",
+    10.48
+   ],
+   [
+    "19:54",
+    23.69
+   ],
+   [
+    "19:55",
+    19.11
+   ],
+   [
+    "19:56",
+    36.98
+   ],
+   [
+    "19:57",
+    54.11
+   ],
+   [
+    "19:58",
+    24.58
+   ],
+   [
+    "19:59",
+    26.93
+   ],
+   [
+    "20:00",
+    12.05
+   ]
+  ]
+ }
+}

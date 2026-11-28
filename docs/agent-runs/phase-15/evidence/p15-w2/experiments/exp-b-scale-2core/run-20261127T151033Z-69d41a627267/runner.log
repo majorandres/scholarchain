@@ -1,0 +1,177 @@
+STEP 1/5 context: run settings
+STEP 2/5 scaling-policy: the live managed-scaling policy against the manifest limits
+live policy read: 0 bytes (the CLI's answer for a cluster with no managed-scaling policy); treated as no policy
+live policy: min=-1 max=-1; manifest: min=2 max=2
+fixed size verified: no managed-scaling policy, CORE requested = running = 2, no TASK group, no fleets
+STEP 3/5 sampling: capacity every 30s until the pipeline ends
+STEP 4/5 pipeline: scripts/run-bounded-pipeline.sh, once, never retried
+STEP 1/8 preflight: agent session, profile, tools, inputs
+matches the bootstrap state bucket: yes
+STEP 2/8 dataset: snapshot of datasets/dataset-manifest.yaml and the storage prefixes
+manifest sha256=b7c3d74561a8dd4778cfd4a5b0daef6cf72b6e5321543c8e37db250be921e237 dblp_snapshot=dblp.xml.2026-11-01 tier_main_input_sha256=778929998703d95f52df20b63075fe9e432130ad27d48b55be2f9e8a8ff862ad
+prefixes raw=raw hadoop=hadoop resolved=resolved graph=graph
+STEP 3/8 terraform: outputs: cluster, state machine, stages, buckets
+EMR cluster state: WAITING
+STEP 4/8 upload: jars and wrappers to the artifacts bucket (skipped when already there with the same size)
+jar hadoop: already in the artifacts bucket under jars/69d41a627267/ (same size); not uploaded
+jar er: already in the artifacts bucket under jars/69d41a627267/ (same size); not uploaded
+jar spark: already in the artifacts bucket under jars/69d41a627267/ (same size); not uploaded
+wrapper hadoop-job.sh: already in the artifacts bucket under wrappers/69d41a627267/ (same size); not uploaded
+wrapper er-resolve.sh: already in the artifacts bucket under wrappers/69d41a627267/ (same size); not uploaded
+STEP 5/8 input: substituting placeholders in memory, checking the inputs, writing the execution input
+run ID sc-run:v1:bd9bb52081d1f20a8d128e5c781cf9f5826a0a52fb613394f2d1def17930dd3e
+input ok: raw/dblp/dblp.xml.2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2 (7189056 bytes)
+stage ready: j01-dblp-extract (23 arguments)
+stage ready: j02-source-normalize (3 arguments)
+stage ready: j03-exact-identifier-index (29 arguments)
+stage ready: j04-exact-identifier-join (21 arguments)
+stage ready: j07-publication-team (23 arguments)
+stage ready: j08-coauthor-pair-expansion (21 arguments)
+stage ready: j05-blocking-key (27 arguments)
+stage ready: j06-candidate-join (21 arguments)
+stage ready: j09-graph-candidate-export (29 arguments)
+stage ready: entity-resolution (20 arguments)
+stage ready: spark (46 arguments)
+stage ready: exports (44 arguments)
+configuration hash (sha256 of the canonical execution input) = f68bad60f713996b1a79c97377961151b2666192789ccd00a22bfb463980e7d7
+STEP 6/8 start: starting the state machine execution
+execution started: pipeline-69d41a627267-20261127T151110Z (the ARN is not printed)
+STEP 7/8 wait: polling every 30s for at most 4800s
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z RUNNING
+STATUS pipeline-69d41a627267-20261127T151110Z SUCCEEDED
+STEP 8/8 record: writing pipeline-record.json
+Spark graph runs written by this execution: 1 (all graph run prefixes in the bucket: 4)
+PIPELINE-RECORD /tmp/claude-1001/phase-15-w2-results/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/pipeline/pipeline-record.json finalState=SUCCEEDED
+NEXT-STEP (human): load the run into the stores. The exact commands are in infra/terraform/README.md,
+"Phase 14 AP7 command sequence" (steps after the pipeline).
+  0. Check the export report of the run: s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/export/export-report.json
+     (read notExported and export.mentions.*). A WARNING above about load-manifest.phase6.json means the
+     exports stage did not finish for that run: do not load it.
+  1. Apply a signed runtime-on plan (scripts/plan.sh --runtime on, then scripts/deploy.sh), which creates
+     Neptune and the ECS cluster. The loader task definition is already registered by that apply.
+  2. Run the loader as a one-off Fargate task of the "loader" task definition with the command override
+       ["plan","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/load-manifest.json"]
+     first, then
+       ["load","--manifest","s3://<graph-bucket>/<graph prefix>/run=<RUN_ID>/load-manifest.json","--stores","s3,dynamodb,neptune"]
+     (modules/storage/README.md, "Loader command"). RUN_ID is the single entry of runIdsFound in
+     pipeline-record.json: the Spark graph run this execution wrote (not the pipelineRunId, which names
+     the Hadoop and entity-resolution outputs; graphPrefixes lists every graph run in the bucket).
+RESULT: PASS execution pipeline-69d41a627267-20261127T151110Z SUCCEEDED
+pipeline exit code: 0
+STEP 5/5 collect: steps, CloudWatch metrics and the cost inputs (read-only calls)
+RESULT: PASS experiment exp-b-scale-2core (scale) collected

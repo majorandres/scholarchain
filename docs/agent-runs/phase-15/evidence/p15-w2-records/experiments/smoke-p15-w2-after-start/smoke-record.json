@@ -1,0 +1,47 @@
+{
+  "schema": "smoke-record@1",
+  "mode": "aws",
+  "url": "https://5nqkbs8lfk.execute-api.us-east-1.amazonaws.com",
+  "commit": "60cd923344d34b43970a589ba991d8bcc4400810",
+  "createdUtc": "2026-11-28T03:21:34Z",
+  "healthOnly": false,
+  "result": "FAIL",
+  "checks": [
+    {
+      "n": 1,
+      "name": "healthz",
+      "result": "PASS",
+      "detail": "status=200"
+    },
+    {
+      "n": 2,
+      "name": "readyz",
+      "result": "PASS",
+      "detail": "status=200"
+    },
+    {
+      "n": 3,
+      "name": "query",
+      "result": "FAIL",
+      "detail": "status=200 (needs 200 with a VERIFIED claim that cites evidence) requestId=43089b4a-bf7e-4458-855a-2a484893dd42"
+    },
+    {
+      "n": 4,
+      "name": "evidence",
+      "result": "FAIL",
+      "detail": "no cited evidence ID from check 3"
+    },
+    {
+      "n": 5,
+      "name": "idempotency",
+      "result": "PASS",
+      "detail": "status=200 Idempotent-Replayed=true"
+    },
+    {
+      "n": 6,
+      "name": "invalid-json",
+      "result": "PASS",
+      "detail": "status=400 code=INVALID_JSON traceId=1-6b0a48bd-1b10b40f71493d9061be80d4"
+    }
+  ]
+}

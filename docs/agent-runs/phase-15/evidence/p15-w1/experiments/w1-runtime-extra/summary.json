@@ -1,0 +1,57 @@
+{
+  "windowStartUtc": "2026-11-26T18:53:03Z",
+  "windowStartSource": "startedUtc of deploy-record.json for p15-w1-runtime-on (deploy start; the runtime API was up only at the end of the deploy, 2026-11-26T19:07:53Z)",
+  "windowEnd": "time of this scan (2026-11-26 about 19:50 UTC)",
+  "exclusionRule": "audit rows with createdAt before the window start are excluded (they are Phase 14 rows of 2026-11-25); evidence-item rows are not audit rows and are counted separately; QuerySession rows are idempotency records, not audit rows",
+  "evidenceBundleTable": {
+    "totalRows": 47,
+    "byType": {
+      "evidence-item (sc-evidence:v1, item#v1)": 38,
+      "audit (sc-query:v1, bundle sc-bundle:v1)": 9
+    }
+  },
+  "evidenceBundleInWindow": {
+    "auditRows": 7,
+    "evidenceItemRows": 20
+  },
+  "evidenceBundleExcludedBeforeWindow": {
+    "auditRows": 2,
+    "auditCreatedAt": [
+      "2026-11-25T22:35:43.392Z",
+      "2026-11-25T22:51:22.657Z"
+    ]
+  },
+  "querySessionTable": {
+    "totalRows": 27,
+    "recordTypes": {
+      "sc-idem:v1 payloadKeys=bodyHash,callerHash,createdAt,idempotencyKey,jobId,queryId,recordKey,schemaVersi": 9,
+      "sc-query:v1 payloadKeys=abstention,answerStatus,auditSha256,bundleId,queryId,responseId": 9,
+      "sc-job:v1 payloadKeys=createdAt,error,jobId,queryId,requestId,result,schemaVersion,stage,state,traceId": 9
+    },
+    "createdAtEpochRange": [
+      1795646142.0,
+      1795722158.0
+    ]
+  },
+  "window1Totals": {
+    "queries": 7,
+    "models": [
+      "claude-haiku-5-5"
+    ],
+    "inputTokens": 84995,
+    "outputTokens": 21366,
+    "semanticQueryEmbeddingTokens": 77,
+    "answerStatus": {
+      "VERIFIED": 3,
+      "None": 3,
+      "PARTIALLY_SUPPORTED": 1
+    },
+    "plannerCalls": 7,
+    "synthesisCalls": 7,
+    "callOutcomes": {
+      "ok": 14
+    },
+    "modelSpendUsd": null,
+    "modelSpendNote": "The audit rows hold tokens only: no price or cost field, and no retrievalMode field. Spend is not stated by the records; prices are an assumption of the caller (tokens are summed above). retrieveMs=0 on 3 rows is the only retrieval-mode signal (graph retrieve step not run)."
+  }
+}

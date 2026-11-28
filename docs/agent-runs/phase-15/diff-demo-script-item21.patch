@@ -1,0 +1,69 @@
+diff --git a/docs/demo-script.md b/docs/demo-script.md
+index 827e726..888b926 100644
+--- a/docs/demo-script.md
++++ b/docs/demo-script.md
+@@ -44,7 +44,7 @@ checked here, and `CLAUDE.md` names upstream commit `a139f4a`), decision Z8 in
+ | B. Batch evidence | 9, 10 | LIVE for the EMR console view; ARCHIVED for local counters | while the stack is up |
+ | C. Stores and API | 11 to 16 | LIVE (16 can be LOCAL) | while the stack is up, one session |
+ | D. Reproduction and infrastructure | 17, 18 | partly LIVE | 18 while the stack is up |
+-| E. Elasticity | 19, 20, 21 | LIVE (and the experiment records) | while the stack is up |
++| E. Elasticity | 19, 20, 21 | 19, 20: LIVE (and the experiment records); 21: no live stack needed (ARCHIVED F-api records) | 19, 20 while the stack is up; 21 any time |
+ | F. Cleanup | 22 | the before listing LIVE, the after inventory after cleanup | the human records the after inventory last |
+ 
+ ## The 22 items
+@@ -243,14 +243,48 @@ evidence the Part B version will cite.
+ - **Live AWS stack:** yes for the live view; no for the archived run records.
+ 
+ ### 21. One failure and recovery example
+-- **Show (LIVE and the run record):** experiment F
+-  ([exp-f-failure-recovery.json](../experiments/manifests/exp-f-failure-recovery.json)): stop one embedding task
+-  part-way with `ecs stop-task`, rerun the same job, and read from the recorded counts that units already
+-  written are skipped and nothing is duplicated. The manifest states that a poison message or dead-letter
+-  demonstration is not possible, because nothing consumes the queue.
++- **Show (ARCHIVED, with LOCAL commands over the records):** experiment F-api
++  ([exp-f-api-task-stop.json](../experiments/manifests/exp-f-api-task-stop.json)). During a light async load,
++  the human stopped the one running api task with `aws ecs stop-task`. Read the results with local commands over
++  the archived report, for example
++  `grep -n "Outage as ECS\|Layer of every 5xx\|In flight at the stop\|True job outcome" docs/agent-runs/phase-15/agent-report-experiment-engineer-exp-f-api-collection.md`.
++  - Runs: attempt 2 is `run-20261128T033117Z-60cd923344d3`, PASS. Attempt 1,
++    `run-20261128T032630Z-60cd923344d3`, was a runner fault with nothing stopped (the human-action block reached
++    only `runner.log`). Keep it visible, because failed runs are never hidden.
++  - ECS replaced the task. The outage was 34.0 s at API Gateway (first 500 to first 200) and about 36 to 37 s
++    from ECS STOPPING to the first readyz 200.
++  - All 14 HTTP 500s and the 1 HTTP 503 came from API Gateway ("No target endpoints found"), not from the app.
++  - Of 4 jobs in flight at the stop, 3 finished during the old task's shutdown and 1 was abandoned. It was left
++    RUNNING, and the staleness rule reads it as FAILED `JOB_ABANDONED`.
++  - Idempotent replays returned the same jobs. The 8 requests refused during the outage were replayed into new
++    jobs, and all succeeded.
++  - Measurement flaw, shown plainly: the runner's job-poll counts ("36 non-terminal", "0 abandoned") were not
++    measurements. All polls got HTTP 403, a signing flaw on paths with a colon. The true figures come from the
++    job table (QuerySession).
++  - Evidence: the experiment-engineer collection report
++    ([agent-report-experiment-engineer-exp-f-api-collection.md](agent-runs/phase-15/agent-report-experiment-engineer-exp-f-api-collection.md))
++    and decisions W2-F and W2-X in [decisions.md](agent-runs/phase-15/decisions.md).
++  - Incident record (incident-responder, `docs/incidents/`): planned for the Phase 15 close and not written
++    yet. Link pending; no file name is given here.
++- **Coverage of the specification's Experiment F** ("Trigger one safe failure such as a worker termination,
++  transient downstream failure, or poison message." and "Show retry, dead-letter, idempotency, and recovery
++  behavior."):
++  - Safe failure: yes (an api task termination).
++  - Recovery: yes (ECS replaced the task).
++  - Idempotency: yes (replays returned the same jobs).
++  - Retry: client-side only, by idempotent replay. The service does not retry a graph timeout and does not re-run
++    an abandoned job.
++  - Dead-letter: **not shown, a known gap.** The queues have redrive policies in Terraform
++    (`infra/terraform/modules/messaging`, `maxReceiveCount`), but nothing consumes the queues, so no message
++    ever reached a dead-letter queue.
++- **Not run:** `exp-f-failure-recovery`
++  ([exp-f-failure-recovery.json](../experiments/manifests/exp-f-failure-recovery.json), stop one embedding task)
++  exists as a committed manifest but was not run. The human's cut order of 2026-11-27 dropped it; see
++  [runbook-window2.md](agent-runs/phase-15/runbook-window2.md), W2-4 and the "Not run" line.
+ - **Or** a rollback: `scripts/rollback.sh --list` and the rollback record ([runbook.md](runbook.md), section 7),
+-  run by the human.
+-- **Live AWS stack:** yes.
++  run by the human. This alternative needs the live stack, which was destroyed on 2026-11-28, so it cannot be
++  shown now.
++- **Live AWS stack:** no live stack needed. The F-api records are ARCHIVED.
+ 
+ ### 22. Cleanup or resource inventory evidence
+ - **Show:** `AWS_PROFILE=scholarchain-ro bash scripts/cleanup.sh --list-only` (the DELETE and KEEP listing and

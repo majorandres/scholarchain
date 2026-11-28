@@ -1,0 +1,30 @@
+# W2-I3 (infra-engineer) and W2-E2 (experiment-engineer), verbatim reports, formatting condensed
+
+## W2-I3
+STATUS: COMPLETE
+OWNER: infra-engineer
+WORK ORDER: Phase 15 window-2 prep W2-I3. Wire load-tests/tests/*.sh into scripts/check.sh gate 2.
+FILES CREATED: none
+FILES MODIFIED: /home/majorandres/scholarchain/scripts/check.sh (Edit only). Lines 12-15, header gates list, gate 2 now reads: "`bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh, scripts/tests/*.sh, .claude/hooks/*.sh, and every *.sh under experiments/ and load-tests/ (including their tests/ directories); then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh, experiments/tests/*.sh and load-tests/tests/*.sh; the last bind 127.0.0.1 only)". Lines 129-130, comment above the offline tests, now also names the load client's offline tests in load-tests/tests (127.0.0.1 only, owned by experiment-engineer). Line 133, test loop: was `for t in experiments/tests/*.sh; do`, now `for t in experiments/tests/*.sh load-tests/tests/*.sh; do`; the existing `[[ -f "${t}" ]] || continue` makes a missing directory or an unmatched glob a non-failure; a failing test calls `gate_fail 2 shell "${t}"` as before. No change was needed for lint: line 120 already runs `find experiments load-tests -type f -name '*.sh'` (recursive). stub-query-server.py is Python and is not linted by this set. Exit codes are unchanged.
+AWS-free check (read, not run against AWS): test-provider-limit-stop.sh calls only `load-client.sh --local http://127.0.0.1:PORT`; the stub binds ("127.0.0.1", 0) and is started with `python3 -B -I`; load-client.sh accepts `--local` only for `^http://127\.0\.0\.1:PORT$` (line 194); the `aws` and curl-SigV4 paths run only in `--aws` mode, which also refuses inside an agent session (line 197). No `aws` call, no credential use.
+COMMANDS RUN: `bash -n scripts/check.sh`; `shellcheck -x --source-path=SCRIPTDIR scripts/check.sh`; `shellcheck -x load-tests/tests/test-provider-limit-stop.sh`; `bash load-tests/tests/test-provider-limit-stop.sh`; read-only grep and ls. Not check.sh as a whole, no sbt.
+TEST RESULTS: test-provider-limit-stop.sh: "passed 48, failed 0", exit 0.
+VALIDATION RESULTS: bash -n passed on check.sh; shellcheck clean on check.sh and the test script.
+ASSUMPTIONS: a later retrieval-modes test in load-tests/tests/*.sh is picked up by the lint set and the loop with no further change; it must stay loopback-only (not verified).
+RISKS: the grep for `--profile` in load-client.sh was blocked once by the F1 false block; re-ran with the pattern `aws|local`. Gate 2 now starts a Python stub (a few seconds; python3 already required by gate 4).
+MANUAL ACTION REQUIRED: none. BLOCKED-ON OWNER: none. BLOCKED-ON EVIDENCE: none.
+NEXT GATE: code review of scripts/check.sh; the next full check.sh run exercises the loop.
+
+## W2-E2
+STATUS: COMPLETE
+OWNER: experiment-engineer
+WORK ORDER: Phase 15 W2-E2: add the provider-limit clean stop to experiment E (load-tests/retrieval-modes.sh), matching D.
+FILES CREATED: /home/majorandres/scholarchain/load-tests/modes-loop.sh (51 lines; sourced mode loop); /home/majorandres/scholarchain/load-tests/tests/test-retrieval-modes-stop.sh (107 lines).
+FILES MODIFIED: load-tests/retrieval-modes.sh (new `--stop-on-provider-limit N`, validated 0 to 20, default 0; header text; the mode loop is replaced by the `rm_run_modes` call, with a new exit message); experiments/manifests/exp-e-retrieval-modes.json (runner array gets `"--stop-on-provider-limit", "3"` (the same N as D); metrics gets "stop-record.json"; the last costBasis line rewritten; approvedCommit still the placeholder).
+COMMANDS RUN: bash of the three test scripts, bash -n and shellcheck -x on all 16 .sh files, validate_manifests.py, jq empty on the E manifest. Loopback only, no AWS.
+TEST RESULTS: test-retrieval-modes-stop.sh passed 18, failed 0; test-provider-limit-stop.sh passed 48, failed 0; test-fixed-size.sh passed 48, failed 0.
+VALIDATION RESULTS: bash -n 16 files OK; shellcheck -x 16 files OK (modes-loop.sh needed SC2154 and SC2034 disables for variables shared with its caller); validate_manifests.py PASS, 9 manifests, ceilings 18.50 USD; jq empty OK.
+ASSUMPTIONS: run-experiment.sh treats runner exit 0 as PASS (run-experiment.sh:189-196, exit codes :42-43). D's query-load.sh exits 0 on the stop, with sc_pass and metrics/stop-record.json; E now does the same, so no new exit code. retrieval-modes.sh was not executed end to end.
+RISKS: retrieval-modes.sh cannot run `--local` (exp_init refuses inside an agent session and it targets the signed endpoint); the mode loop was moved into the sourced load-tests/modes-loop.sh and the test sources it with `--local` against the stub. The rest of retrieval-modes.sh (argument parsing, the flag validation, the final message) is covered only by bash -n and shellcheck; the first real run is the evidence. A stopped mode is incomplete (the manifest and stop-record say so; the report must not compare it as equal). A tier-cap or ramp-limit 429 also stops E. D's question file untouched.
+MANUAL ACTION REQUIRED: none new; load-tests/modes-loop.sh, questions-e.txt and the tests are new files to commit (retrieval-modes.sh sources modes-loop.sh).
+Observed: with N = 3, the stopping mode's client exits 10 and writes its stop-record.json and SHA256SUMS; the remaining modes are not started and have no folder; metrics/stop-record.json (schema retrieval-modes-stop@1) records reason, stoppedAtMode, modesRun, modesSkipped, consecutiveThreshold, recordedUtc; the runner exits 0 (RESULT: PASS, "a recorded result"). A mode that did not start before the duration cap, or a client exit other than 0 or 10, still fails (exit 1). Test cases: (1) 400s from the 3rd request: fused stops, graph and vector skipped; (2) normal for 14 requests then 400: fused completes, graph stops, vector skipped; (3) validation MODEL_FAILURE without status: no stop, all three complete; (4) normal run: all three complete, no stop-record.json.

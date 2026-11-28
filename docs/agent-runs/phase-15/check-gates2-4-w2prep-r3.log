@@ -1,0 +1,198 @@
+STEP 2/5 shell: bash -n and shellcheck
+checked 38 shell files
+ok   unit default this[0] 2..4
+ok   unit default legacy this 2..4
+ok   unit fixed 2 no policy
+ok   unit fixed 4 no policy
+ok   unit policy with 4 core
+ok   unit policy min = max
+ok   unit core 3 no policy
+ok   unit legacy this with 4 core
+ok   e2e default this[0] 2..4
+ok   e2e default legacy this 2..4
+ok   e2e fixed 2 no policy
+ok   e2e fixed 4 no policy
+ok   e2e policy with 4 core
+ok   e2e policy min = max
+ok   e2e core 3 no policy
+ok   unit no cluster in state
+SUMMARY: 16 passed, 0 failed
+ok   no policy ({}) + CORE 2/2 -> pass (rc 0)
+ok   policy null + CORE 2/2 -> pass (rc 0)
+ok   no policy + CORE 4/4 for N=4 -> pass (rc 0)
+ok   policy present -> refuse (rc 2)
+ok   CORE 2 requested / 1 running -> refuse (rc 2)
+ok   CORE 2/2 but N=4 -> refuse (rc 2)
+ok   TASK group present -> refuse (rc 2)
+ok   instance fleets -> refuse (rc 2)
+ok   no InstanceGroups key -> refuse (rc 2)
+ok   describe-cluster fails -> refuse (fail closed) (rc 2)
+ok   N=0 -> refuse (rc 2)
+ok   evidence: CORE running 2, policy absent (rc 0)
+ok   sampler value: running sum is 3 (1 MASTER + 2 CORE), not 0 (rc 0)
+ok   sampler failed read is visible (readError, null groups) (rc 0)
+ok   runner and lib do not call list-instance-groups (rc 0)
+ok   stub never saw list-instance-groups (rc 0)
+ok   min = max, no policy -> pass (rc 0)
+ok     ... and no put-managed-scaling-policy call (rc 0)
+ok   min = max, SET_SCALING=yes -> refuse (exit 2) (rc 2)
+ok     ... and no put-managed-scaling-policy call (rc 0)
+ok   min = max, SET_SCALING=yes, policy present -> refuse (exit 2) (rc 2)
+ok     ... and no put-managed-scaling-policy call (rc 0)
+ok   min < max, matching policy -> pass (rc 0)
+ok     ... and no write (rc 0)
+ok   min < max, differing policy, no SET_SCALING -> refuse (exit 2) (rc 2)
+ok     ... and no write (rc 0)
+ok   min < max, no policy, no SET_SCALING -> refuse (exit 2) (rc 2)
+ok   min < max, differing policy, SET_SCALING=yes -> applies once (rc 0)
+ok     ... exactly one put-managed-scaling-policy call (rc 0)
+ok   EMPTY (0 bytes) policy + CORE 2/2 for N=2 -> pass (treated as no policy) (rc 0)
+ok     ... and no put-managed-scaling-policy call (rc 0)
+ok   whitespace-only policy + CORE 4/4 for N=4 -> pass (rc 0)
+ok   EMPTY policy but CORE 2/2 for N=4 -> refuse (the capacity check still runs) (rc 2)
+ok   EMPTY policy, min = max, SET_SCALING=yes -> refuse (exit 2) (rc 2)
+ok   EMPTY policy, min < max, no SET_SCALING -> refuse (no policy differs from 2..4) (rc 2)
+ok     ... and no put-managed-scaling-policy call (rc 0)
+ok   evidence with an EMPTY policy read: policy absent, CORE running 2 (rc 0)
+ok     ... the step prints the 0-byte note (rc 0)
+ok   emr-pipeline.sh calls exp_scaling_step with the cluster and the policy read (non-comment line) (rc 0)
+ok     ... and it comes after the policy read and before the pipeline start (rc 0)
+ok   run-task with a real ARN: ARN on stdout for the caller, launch record holds the short ID only (rc 0)
+ok   run-task answers taskArn None -> rc 3, stops, nothing on stdout, no ARN recorded (rc 0)
+ok   run-task answers taskArn null -> rc 3, stops (rc 0)
+ok   run-task answers no task (failures only) -> rc 3, stops (rc 0)
+ok   run-task answers a task with a reported failure -> rc 1, no ARN recorded (rc 0)
+ok   describe-tasks output: short taskId, no taskArn, no ARN text (rc 0)
+ok   failure-recovery.sh and embedding-backlog.sh stop on rc 3 / None (guard text present, non-comment) (rc 0)
+ok   no experiment runner records or prints a task ARN field (taskArn only in queries that jq converts) (rc 0)
+passed 48, failed 0
+ok   400 credit balance too low: exit 10
+ok   400 credit balance too low: stop-record.json, schema and signal provider-status-400
+ok   400 credit balance too low: run-meta stopped = true, stopReason set, fewer than 12 requests
+ok   400 credit balance too low: SHA256SUMS verifies and lists stop-record.json
+ok   400 credit balance too low: provider_signal provider-status-400 on at least 3 rows, HTTP 200
+ok   400 credit balance too low: raw files are read-only
+ok   429 enforced_spend_limit_reached (array): exit 10
+ok   429 enforced_spend_limit_reached (array): stop-record.json, schema and signal provider-status-429
+ok   429 enforced_spend_limit_reached (array): run-meta stopped = true, stopReason set, fewer than 12 requests
+ok   429 enforced_spend_limit_reached (array): SHA256SUMS verifies and lists stop-record.json
+ok   429 enforced_spend_limit_reached (array): provider_signal provider-status-429 on at least 3 rows, HTTP 200
+ok   429 enforced_spend_limit_reached (array): raw files are read-only
+ok   429 (object shape): exit 10
+ok   429 (object shape): stop-record.json, schema and signal provider-status-429
+ok   429 (object shape): run-meta stopped = true, stopReason set, fewer than 12 requests
+ok   429 (object shape): SHA256SUMS verifies and lists stop-record.json
+ok   429 (object shape): provider_signal provider-status-429 on at least 3 rows, HTTP 200
+ok   429 (object shape): raw files are read-only
+ok   503 llm circuit breaker: exit 10
+ok   503 llm circuit breaker: stop-record.json, schema and signal llm-dependency-unavailable
+ok   503 llm circuit breaker: run-meta stopped = true, stopReason set, fewer than 12 requests
+ok   503 llm circuit breaker: SHA256SUMS verifies and lists stop-record.json
+ok   503 llm circuit breaker: provider_signal llm-dependency-unavailable on at least 3 rows, HTTP 503
+ok   503 llm circuit breaker: raw files are read-only
+ok   validation MODEL_FAILURE without status: exit 0
+ok   validation MODEL_FAILURE without status: no stop-record.json
+ok   validation MODEL_FAILURE without status: all 12 requests recorded, stopped = false, no provider signal
+ok   validation MODEL_FAILURE without status: SHA256SUMS verifies
+ok   validation MODEL_FAILURE without status: failing rows carry error_code MODEL_FAILURE, empty provider_signal
+ok   refusal-shaped abstention: exit 0
+ok   refusal-shaped abstention: no stop-record.json
+ok   refusal-shaped abstention: all 12 requests recorded, stopped = false, no provider signal
+ok   refusal-shaped abstention: SHA256SUMS verifies
+ok   refusal-shaped abstention: failing rows carry error_code MODEL_FAILURE, empty provider_signal
+ok   MODEL_FAILURE with status 503: exit 0
+ok   MODEL_FAILURE with status 503: no stop-record.json
+ok   MODEL_FAILURE with status 503: all 12 requests recorded, stopped = false, no provider signal
+ok   MODEL_FAILURE with status 503: SHA256SUMS verifies
+ok   MODEL_FAILURE with status 503: failing rows carry error_code MODEL_FAILURE, empty provider_signal
+ok   other reason naming status 400: exit 0
+ok   other reason naming status 400: no stop-record.json
+ok   other reason naming status 400: all 12 requests recorded, stopped = false, no provider signal
+ok   other reason naming status 400: SHA256SUMS verifies
+ok   other reason naming status 400: failing rows carry error_code INSUFFICIENT_EVIDENCE, empty provider_signal
+ok   normal answers only: exit 0
+ok   normal answers only: no stop-record.json
+ok   normal answers only: all 12 requests recorded, stopped = false, no provider signal
+ok   normal answers only: SHA256SUMS verifies
+passed 48, failed 0
+ok   stop in the first mode: rm_stopped 1, rm_failed 0
+ok     ... load-fused has the client stop-record.json, SHA256SUMS verifies
+ok     ... load-graph and load-vector were never started (no folder)
+ok     ... metrics/stop-record.json: stoppedAtMode fused, modesRun [fused], modesSkipped [graph,vector], threshold 3
+ok     ... the runner log says a recorded result
+ok   stop in the second mode: rm_stopped 1, rm_failed 0
+ok     ... fused completed (12 requests, not stopped); graph stopped; vector has no folder
+ok     ... metrics/stop-record.json: stoppedAtMode graph, modesRun [fused,graph], modesSkipped [vector]
+ok   validation failures do not stop: rm_stopped 0, rm_failed 0
+ok     ... no stop-record.json
+ok     ... load-fused completed (12 requests, not stopped)
+ok     ... load-graph completed (12 requests, not stopped)
+ok     ... load-vector completed (12 requests, not stopped)
+ok   normal run: rm_stopped 0, rm_failed 0
+ok     ... load-fused: 12 requests, retrievalMode fused, not stopped, SHA256SUMS verifies
+ok     ... load-graph: 12 requests, retrievalMode graph, not stopped, SHA256SUMS verifies
+ok     ... load-vector: 12 requests, retrievalMode vector, not stopped, SHA256SUMS verifies
+ok     ... no stop-record.json in the run folder
+passed 18, failed 0
+CHECK-GATE 2 shell PASS
+STEP 3/5 terraform: fmt -check -recursive, then init -backend=false and validate in every root
+root infra/terraform/bootstrap
+Success! The configuration is valid.
+
+root infra/terraform/envs/course
+Success! The configuration is valid.
+
+root infra/terraform/envs/emulator
+Success! The configuration is valid.
+
+STEP terraform-test modules/emr (scratch copy)
+tests/scaling_mode.tftest.hcl... in progress
+  run "fixed_2_core_has_no_policy"... pass
+  run "fixed_4_core_has_no_policy"... pass
+  run "default_has_policy_2_to_4"... pass
+  run "policy_min_equal_max_is_rejected"... pass
+  run "core_above_4_is_rejected"... pass
+tests/scaling_mode.tftest.hcl... tearing down
+tests/scaling_mode.tftest.hcl... pass
+
+Success! 5 passed, 0 failed.
+STEP terraform-test envs/course (in place)
+tests/emr_wiring.tftest.hcl... in progress
+  run "default_mode_has_policy_and_2_core"... pass
+  run "fixed_2_has_no_policy"... pass
+  run "fixed_4_has_no_policy"... pass
+  run "core_nodes_3_is_rejected"... pass
+tests/emr_wiring.tftest.hcl... tearing down
+tests/emr_wiring.tftest.hcl... pass
+
+Success! 4 passed, 0 failed.
+RESULT: PASS terraform tests
+CHECK-GATE 3 terraform PASS
+STEP 4/5 schemas: dataset manifest and experiment manifests
+OK: manifest valid. datasets=4 samples=5 shared_dois=5 shared_orcids=6
+ok   exp-a-baseline.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-b-scale-2core.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-b-scale-4core.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-c-embedding-backlog.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-d-query-load-c100.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-d-query-load.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-e-retrieval-modes-2rep.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-e-retrieval-modes.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-f-api-task-stop.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+ok   exp-f-failure-recovery.json
+  note: approvedCommit is the placeholder: run-experiment.sh will refuse it until the human fills it
+sum of hard ceilings: 20.50 USD (total ceiling 25 USD)
+RESULT: PASS 10 manifest(s) valid
+stage arguments ok: scripts/emr/stage-args/dblp-only/
+stage arguments ok: scripts/emr/stage-args/enriched/
+CHECK-GATE 4 schemas PASS
+RESULT: PASS gates 2-4

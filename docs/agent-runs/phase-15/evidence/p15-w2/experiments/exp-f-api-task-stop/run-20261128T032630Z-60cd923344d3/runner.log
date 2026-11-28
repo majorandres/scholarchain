@@ -1,0 +1,15 @@
+STEP 1/7 context and baseline: refusals, then read-only checks
+STEP 2/7 load: light async load, readiness loop, job poll loop, ECS sampler
+STEP 3/7 the gate: the human stops one api task; the runner does not
+
+==================== HUMAN ACTION: stop ONE api task now ====================
+Chosen read-only from the tasks whose lastStatus is RUNNING (1 of 1 listed). Short task ID: bc820b80d7e3416198195f65fc548db9
+To re-check the choice yourself (read-only; the ARN is not printed, only its status):
+  AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region us-east-1 --cluster scholarchain-course-cluster --service-name api --desired-status RUNNING --query "length(taskArns[?ends_with(@, '/bc820b80d7e3416198195f65fc548db9')])" --output text
+Run THIS block in a separate terminal with the admin profile (an AWS write, decision F). It looks the ARN up in your
+terminal and refuses when the lookup finds nothing (empty or None):
+  T="$(AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region us-east-1 --cluster scholarchain-course-cluster --service-name api --desired-status RUNNING --query "taskArns[?ends_with(@, '/bc820b80d7e3416198195f65fc548db9')]|[0]" --output text)"; [ -n "$T" ] && [ "$T" != None ] && AWS_PROFILE=scholarchain aws ecs stop-task --region us-east-1 --cluster scholarchain-course-cluster --task "$T" --reason "experiment F-api planned api task stop" --output json --query 'task.{lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > /tmp/claude-1001/phase-15-w2-results/exp-f-api-task-stop/run-20261128T032630Z-60cd923344d3/control/stop-task-response.json && date -u +%Y-%m-%dT%H:%M:%SZ > /tmp/claude-1001/phase-15-w2-results/exp-f-api-task-stop/run-20261128T032630Z-60cd923344d3/control/human-stop-done; unset T
+Do not paste the ARN anywhere. The runner waits up to 150 s for the file /tmp/claude-1001/phase-15-w2-results/exp-f-api-task-stop/run-20261128T032630Z-60cd923344d3/control/human-stop-done. The load keeps running.
+============================================================================
+
+RESULT: FAIL no stop signal within 150s: recorded as 'no stop signalled'; nothing was stopped

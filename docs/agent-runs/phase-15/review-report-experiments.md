@@ -1,0 +1,58 @@
+STATUS: COMPLETE
+OWNER: code-reviewer
+WORK ORDER: Phase 15 preparation. Read-only review of experiment-engineer's uncommitted experiments/** change set: diff-experiments.patch (402 lines), plus the new exp-b-scale-2core.json, exp-b-scale-4core.json and exp-d-query-load-c100.json.
+FILES CREATED: none
+FILES MODIFIED: none
+COMMANDS RUN: none (no shell tool)
+TEST RESULTS: Agent-reported, not observed: validate_manifests.py "PASS 9 manifest(s)"; ceiling sum $18.75 ($15.75 after the git rm); run-experiment.sh --check-only on c100 refused only because the file is untracked. I checked the sum by hand: 1.5+3.0+2.0+2.5+0.75+3.0+3.0+2.0+1.0 = 18.75.
+VALIDATION RESULTS: I read every changed file in full, and the code each one relies on: emr-pipeline.sh, lib.sh, failure-recovery.sh, query-load.sh, run-experiment.sh, set-approved-commit.sh, validate_manifests.py, manifest.schema.json, run-bounded-pipeline.sh, archive-evidence.sh, plan.sh, the EMR Terraform, AuditRecords.scala, Audit.scala, DynamoPorts.scala, EmbeddingQueue.scala, Vectors.scala and enrichment-coverage.md.
+Items that match the decisions or the code:
+- A is on tier-tiny, pinned 2..2.
+- B has a 2-core and a 4-core manifest on tier-small. Both use 5400 s, with ceilings $2.00 and $2.50. Each lists the five comparison fields and the framing "resource scaling, not elasticity". The 4-core run is embedded and loaded; the 2-core run is EMR-only.
+- D is split into 1/10/50 and c100. The stop rule, the start-gap rule and the reporting rule match decisions.md:59-65 word for word.
+- C is framed as the L7 scaling-policy test.
+- The vector budget adds up: 2000 + 7000 (4000 + 3000) + 200 + 300 + 500 = 10,000.
+- The enrichment-coverage label is exact, and the joinable rates match enrichment-coverage.md:30-31.
+- The runner's live-policy check matches plan.sh and Terraform. envs/course/main.tf:201-203 sets min = max = core count = N.
+- tier-tiny passes both slice regexes (emr-pipeline.sh:73, run-bounded-pipeline.sh:162), and profile.json has "slices": null.
+- The runner diff only changes comments, the usage text, the `scale` mode label and the 0.24 default.
+- query-load.sh accepts one level. The level checks pass (50 ≤ 50, 100 ≤ 100). Duration needs are 1020 s ≤ 2400 s and 540 s ≤ 1800 s.
+- All 9 manifests carry the exact placeholder string, and set-approved-commit.sh changes only that value.
+- The audit citations hold: AuditRecords.scala:94, Audit.scala:178 and Audit.scala:114-115. Model prices are labelled as assumptions.
+- No secret, bucket or account value appears. No stale m5.large, tier-main or burst text remains in the active manifests.
+- All changes are inside experiment-engineer's owned paths.
+ASSUMPTIONS: Researcher entity IDs and the window string are the same in the tier-tiny and tier-small runs. That follows from the stable-ID rule and the shared DBLP 2024 year, but I did not trace it. Window 2 runs Neptune db.r6g.large, as D states.
+RISKS: If c100 does not run, D has three levels against the spec's "at least four". The human's rule accepts that as a result. Once the manifests are approved, set-approved-commit.sh refuses whenever any manifest lacks the placeholder (set-approved-commit.sh:48-53), so an L2 repair manifest added later in the phase cannot be approved with it. That script is not part of this diff. If the git rm of exp-b-burst.json is skipped, set-approved-commit.sh will approve the superseded manifest too.
+MANUAL ACTION REQUIRED: The human decides findings 1 and 3. Then route the repairs and review again before the commit batch.
+BLOCKED-ON OWNER: none
+BLOCKED-ON EVIDENCE: none
+NEXT GATE: experiment-engineer repairs findings 1-5, with infra-engineer if a window filter is added to archive-evidence.sh for finding 1. Then code-reviewer re-reviews, then the human commit batch.
+
+VERDICT: REQUEST_CHANGES
+
+FINDINGS (ranked, most severe first)
+
+| # | Severity | File:line | Failing input | Impact | Owning agent | Verification |
+|---|---|---|---|---|---|---|
+| 1 | MAJOR | experiments/manifests/exp-d-query-load.json:72-73; exp-d-query-load-c100.json:70-71 | The human follows the c50 gate: runs `archive-evidence.sh --export-dynamodb`, computes spendSoFar / "number of exported records", then starts c100. | (a) The export is not limited to the window. archive-evidence.sh:257-259 scans the whole EvidenceBundle table. That table also holds one evidence-item row per evidence ID (DynamoPorts.scala:673-680, query_id = evidenceId, with no tokens), plus every audit record since Phase 14. So the denominator counts rows that are not questions, costPerRequest comes out too low, and c100 can pass the L11 check when it should not. The manifest's claim "exported for the window" is false. (b) The export is written to docs/agent-runs/phase-15/evidence/<label>/ (archive-evidence.sh:140-145, 299-301). Those files are untracked and not ignored, so run-experiment.sh:111 refuses c100 ("tree is dirty") until the human commits them. Neither manifest mentions that step, which threatens the "within a few minutes" rule. | experiment-engineer (manifest gate text). infra-engineer only if a window or record-type filter is added to archive-evidence.sh. | I re-read archive-evidence.sh:24-28, 140-145, 255-264 and 299-301, run-experiment.sh:111, common.sh:65-71, DynamoPorts.scala:638-680 and .gitignore. |
+| 2 | MAJOR | experiments/manifests/exp-f-failure-recovery.json:52-56; experiments/runners/lib.sh:180-181 | Run F as committed. | F's manifest says each job runs with `--max-units 200`. Its runner (failure-recovery.sh:68, 97 via lib.sh:181) launches `["run","--units",uri,"--progress"]` with no `--max-units`. Once the flag is required and fails closed (as A and B state), both F launches fail and F cannot run. If F runs before that, nothing caps it, and the L4 reserve depends only on the human picking a file of about 200 lines. F's dependencies (lines 60-65), unlike A's and B's, do not wait for the cap. | experiment-engineer (lib.sh / failure-recovery.sh and the F manifest) | Grep: no `max-units` anywhere in experiments/runners/**. EmbedMain.scala:138 accepts only `--progress` today. |
+| 3 | MAJOR | experiments/manifests/exp-a-baseline.json:76; exp-b-scale-4core.json:78, 85 | A (window 1) embeds researcher-profile.jsonl, then B-4core (window 2) embeds researcher-profile.jsonl of tier-small. tier-tiny is a subset of tier-small. | Vector keys are `documentType:entityId:window` (Vectors.scala:72-73) and are not run-scoped. A key that already exists with different text is rejected, never overwritten (EmbeddingQueue.scala:198-199, 500-501). So B's 50k profiles for researchers A already embedded are rejected, and S3 Vectors keeps serving 10k-era profile text, tagged with A's runId, next to the 50k graph in Neptune. That is a grounding and provenance mismatch, and B's vector count and retrieval check will be wrong. The "first N lines, deterministic" claim is also false: skipped and rejected units do not count toward the cap (EmbeddingQueue.scala:120-121, 526-544), so the cap reaches past line N. The note "loading both would double count" (4core:78) describes the wrong mechanism. D4 applied this key reasoning to the two B runs but not to A versus B. | experiment-engineer (unit-file choice). Human decision on the A/B index split. | I re-read Vectors.scala:71-73, EmbeddingQueue.scala:117-125, 190-209, 480-545. |
+| 4 | MAJOR | experiments/manifests/exp-a-baseline.json:70 | Read the A manifest as the frozen run contract. | "Embedding and loading of A's output is optional" contradicts L3 ("Both the 10k and the 50k runs go through Neptune, DynamoDB, S3 Vectors and the HTTP service"), L12 window 1, and instructor condition A2. Once approved, the manifest cannot be edited. | experiment-engineer | I re-read prompt.md L3, L12 and instructor-approval A2. |
+| 5 | MINOR | experiments/manifests/exp-a-baseline.json:40; exp-b-scale-*.json:40 | Check the pipeline record's "input checksum" against a37c46… (A) or 4f923f… (B). | pipeline-record@2 `dataset` holds only manifestSha256, dblpSnapshotLabel and tierMainInputSha256 (run-bounded-pipeline.sh:509). tierMainInputSha256 is tier-main's 778929… (dataset-manifest.yaml:238). A's "must equal" check can never pass, and the frozen provenance claim is false. | experiment-engineer | I re-read run-bounded-pipeline.sh:199-201 and 507-515. |
+| 6 | MINOR | experiments/manifests/exp-a-baseline.json:82; exp-b-scale-*.json:54-56, 86/90 | Any commit, or any archive-evidence output written into the repository, between A (window 1) and the B runs. | run-bounded-pipeline.sh:175 needs a clean tree, and :191 needs package tag = HEAD. So "package once… never repackage between A and the two B runs" holds only if nothing is committed or archived into the repo between the windows. The manifests do not state that condition. Also, the five compared fields do not include `slice` or `profile`. | experiment-engineer | I re-read run-bounded-pipeline.sh:175 and 191. |
+| 7 | MINOR | experiments/manifests/exp-c-embedding-backlog.json:18; exp-e-retrieval-modes.json:20; exp-f-failure-recovery.json:18 | C, E and F run in window 2 on db.r6g.large. | Their cost bases still use the db.t4g.medium toggle rate of $0.168/h. D uses $0.4037/h for the same window. C's estimate becomes about $0.63, not $0.30, close to its $0.75 ceiling. E and F are understated by about $0.23 and $0.12. These estimates feed the L11 window estimate and the c100 gate's "rest of window 2's estimate". All three files were edited in this diff. | experiment-engineer | I re-read D:21 against C:18, E:20 and F:18. |
+| 8 | MINOR | experiments/manifests/exp-d-query-load.json:60; exp-d-query-load-c100.json:58 | A question that uses the full llm.maxTokensPerQuery budget of 50,000 (enforced at Types.scala:71). | The "worst case" of $0.0075 per query is the worst recorded question (43k tokens), not a bound. At the recorded mix, 50k tokens cost about $0.0087, which gives $2.44 for D and $2.62 for c100. D's ceiling would then be about $3.31 and c100's about $3.06, both above $3.00. The field is named "llmCostCeilingUsd". | experiment-engineer | I re-read the costBasis lines and Types.scala:55-71. |
+| 9 | MINOR | experiments/manifests/exp-a-baseline.json:22; exp-b-scale-4core.json:22 | The cluster runs before the runner starts, during the analytics-off apply, or until idle auto-termination. | The ceilings count only the duration cap. The 4-core margin of $0.47 covers about 21 min at $1.35/h. Adding the 30-minute idle auto-termination gives about $2.70, which is above $2.50. A's costBasis explicitly leaves idle time out. | experiment-engineer | Arithmetic from the manifest prices. |
+| 10 | MINOR | experiments/runners/emr-pipeline.sh:46 | A bad mode argument prints the usage text. | The usage text reads `baseline|scale|burst--profile`, with a missing space. Cosmetic only; behaviour is unchanged. | experiment-engineer | Re-read line 46. |
+
+FINDINGS BY OWNER
+experiment-engineer: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+infra-engineer: 1 (only if the fix chosen is a window or record-type filter in scripts/archive-evidence.sh)
+human (decision): 3 (which index A embeds versus B), 1 (gate procedure: a direct read-only filtered query, or a commit before c100)
+
+---
+Orchestrator notes (not part of the agent's report):
+- The human decided findings 1 and 3 (decisions.md, "After the manifest review"): A embeds paper-abstract, B embeds
+  profiles plus paper-abstract (with a run-independence check first); the c50 gate uses a read-only filtered query
+  saved outside the repo, counting only D's own requests.
+- All ten findings were routed to experiment-engineer in one repair round; then a re-review.

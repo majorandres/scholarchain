@@ -1,0 +1,1225 @@
+diff --git a/experiments/manifests/exp-a-baseline.json b/experiments/manifests/exp-a-baseline.json
+index b5477fe..fc0f34f 100644
+--- a/experiments/manifests/exp-a-baseline.json
++++ b/experiments/manifests/exp-a-baseline.json
+@@ -3,7 +3,7 @@
+   "id": "exp-a-baseline",
+   "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR fixed at 2 core nodes",
+   "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which creates a fixed-size cluster (core_instance_count = 2) with NO managed-scaling policy (AWS rejects a policy with minimum = maximum); the runner verifies that no policy exists and that the CORE group is requested = running = 2 with no TASK group, and never writes a policy (SCHOLARCHAIN_EXP_SET_SCALING=yes is refused). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 2,
+     "emrMaxUnits": 2,
+diff --git a/experiments/manifests/exp-b-scale-2core.json b/experiments/manifests/exp-b-scale-2core.json
+index 83c272a..59fed51 100644
+--- a/experiments/manifests/exp-b-scale-2core.json
++++ b/experiments/manifests/exp-b-scale-2core.json
+@@ -3,7 +3,7 @@
+   "id": "exp-b-scale-2core",
+   "title": "Experiment B (resource scaling), size 1 of 2: 56,345 works on a fixed 2-core EMR cluster",
+   "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 2, decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 2,
+     "emrMaxUnits": 2,
+diff --git a/experiments/manifests/exp-b-scale-4core.json b/experiments/manifests/exp-b-scale-4core.json
+index 9f8aac1..a9b2120 100644
+--- a/experiments/manifests/exp-b-scale-4core.json
++++ b/experiments/manifests/exp-b-scale-4core.json
+@@ -3,7 +3,7 @@
+   "id": "exp-b-scale-4core",
+   "title": "Experiment B (resource scaling), size 2 of 2: 56,345 works on a fixed 4-core EMR cluster",
+   "purpose": "Resource scaling (A6), not elasticity: the 4-core size of the pair whose 2-core size is exp-b-scale-2core. Same input, same jars and same configuration; only the EMR size differs. Slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 4 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 4, decision D3). This is its own analytics-on plan and cluster; analytics is planned off between the two sizes. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee (2 versus 6 was considered and not chosen: only a small extra gain for about twice the cost); single runs with no repeats, so run-to-run noise is unknown; fixed overhead (cluster start, step gaps, ER on the primary node, per-job floors, k-core rounds) does not scale with core nodes; the expectation of a 20 to 30 percent drop in pipeline time is an estimate, not a result. A failure is a recorded result. Cost: about $1.12; hard ceiling $3.00 (see costBasis; raised from $2.50 for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round). This is the one B run that is embedded (cap 7,000) and loaded into Neptune.",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 4,
+     "emrMaxUnits": 4,
+diff --git a/experiments/manifests/exp-c-embedding-backlog.json b/experiments/manifests/exp-c-embedding-backlog.json
+index 25a4b23..43b5b9c 100644
+--- a/experiments/manifests/exp-c-embedding-backlog.json
++++ b/experiments/manifests/exp-c-embedding-backlog.json
+@@ -3,7 +3,7 @@
+   "id": "exp-c-embedding-backlog",
+   "title": "Experiment C: queue-backlog scaling-policy test of the worker-service (decision H1)",
+   "purpose": "Test the scaling policy of the restored queue-scaled worker-service ECS service (desired 0, min 0, max 2, SQS backlog target tracking on the embedding-work queue's ApproximateNumberOfMessagesVisible, target 10 messages, scale-out cooldown 60 s, scale-in cooldown 300 s). Its tasks hold for 30 minutes and never call Voyage: they run sh -c with a sleep, hold no secret and start no application process (infra/terraform/README.md, 'Embedding workers'). Steps: seed the queue with a controlled number of harmless test-marker messages (30, which is a backlog of 3 times the target, above what 2 tasks cover); observe scale-out (queue depth and the desired, running and pending task counts, sampled together every 30 s with one timestamp); purge the seeded messages; observe scale-in. The runner refuses a non-empty queue, so it purges only its own messages. An idle queue stops reporting metrics and target tracking does not scale in on missing data, so scale-in by the policy may not happen; if the service is still above 0 at the end the runner sets the desired count to 0 and records that, and it also does so on exit. MEASURED: queue depth and the task counts, with the scaling activities and the target-tracking alarm states. NOT MEASURED: drain time, because no module consumes the queue (known gap, infra README). The message body is a harmless test marker and no consumer exists. Every AWS write (sqs send-message-batch, sqs purge-queue, ecs update-service desired count 0) is made by the runner, which only the human runs through scripts/run-experiment.sh. The real embedding run (run-task of the worker task definition, which does call Voyage) is not part of C; it would be a separate, separately approved measurement with its own manifest (experiments/runners/embedding-backlog.sh). Cost: about 1.5 h of the runtime toggle plus at most 2 idle tasks, about $0.65 (window 2 on Neptune db.r6g.large); hard ceiling $1.00 (raised from $0.75, approved by the human 2026-11-26, see costBasis).",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+diff --git a/experiments/manifests/exp-d-query-load-c100.json b/experiments/manifests/exp-d-query-load-c100.json
+index 738d37d..7b5f52a 100644
+--- a/experiments/manifests/exp-d-query-load-c100.json
++++ b/experiments/manifests/exp-d-query-load-c100.json
+@@ -3,7 +3,7 @@
+   "id": "exp-d-query-load-c100",
+   "title": "Experiment D (level 100): query load at 100 concurrent clients, run only if the c50 check passes",
+   "purpose": "Level 100 of experiment D, as a separate run (human decision 'D split', 2026-11-26): drive POST /v1/query (sync, fused retrieval) through API Gateway at 100 concurrent clients for 120 s with a request cap of 300, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Same question set, API, request body and configuration as exp-d-query-load; only the level and the cap differ. It runs ONLY if the c50 check of exp-d-query-load passes (configuration.gate). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Runs in window 2 on Neptune db.r6g.large. The Phase 15 report presents the four levels as one experiment and states that this was a separate run, its start time and the gap. Cost: about $0.98 (see costBasis); hard ceiling $3.00.",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -66,9 +66,9 @@
+     "gate": {
+       "description": "This manifest is started only after the c50 check of exp-d-query-load.",
+       "providerLimit": {
+-        "outerCap": "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap (human decision, 'After the manifest repair round').",
++        "outerCap": "The human's prepaid Anthropic credit balance (about $8.52, auto-reload OFF; no separate Console spend limit, decisions.md 'Anthropic hard cap', 2026-11-26) is the hard cap on model spend. Its exhaustion returns HTTP 400 'credit balance is too low', counted by the client (status 400) as a clean stop (exit 10).",
+         "cleanStop": "Same rule as exp-d-query-load (configuration.gate.providerLimit has the full trace): the runner passes --stop-on-provider-limit 3; 3 consecutive responses with the provider signal in one client stop the level cleanly (raw files, stop-record.json and SHA256SUMS written, client exit 10), the runner writes metrics/stop-record.json (reason 'model provider limit') and exits 0. A recorded result, not a crash.",
+-        "signal": "provider_signal in requests-w*.tsv: provider-status-N (abstention MODEL_FAILURE with 'model call failed (status N)', N in 400, 401, 402, 403, 429; HTTP 200) or llm-dependency-unavailable (503 DEPENDENCY_UNAVAILABLE naming the llm dependency). The API cannot tell a spend limit from another refused call; this is the closest signal. Limits: with per-client quotas of 3 requests (300 requests over 100 clients) the threshold-3 stop prevents little, and a provider 429 rate limit also triggers it. The report labels such a stop 'model provider refusal or rate limit (closest signal)'. The client logic was tested against a loopback stub only."
++        "signal": "provider_signal in requests-w*.tsv: provider-status-N (abstention MODEL_FAILURE with 'model call failed (status N)', N in 400, 401, 402, 403, 429; HTTP 200) or llm-dependency-unavailable (503 DEPENDENCY_UNAVAILABLE naming the llm dependency). The provider tells the limit cases apart (400 usage limit or credit balance too low; 429 enforced_spend_limit_reached or ramp_limit_exceeded) but the runtime keeps only the status number, so the client counts by status alone; this is the closest signal. Limits: with per-client quotas of 3 requests (300 requests over 100 clients) the threshold-3 stop prevents little, and a provider 429 rate limit also triggers it. The report labels such a stop 'model provider refusal or rate limit (closest signal)'. The client logic is tested offline against the committed loopback stub (load-tests/tests/test-provider-limit-stop.sh: 400, 429, 503 stop; validation, refusal, status 503 do not)."
+       },
+       "rule": "After c50 finishes, read D's actual model spend from the ledger and compute cost-per-request x 300. Run c100 only if (spend so far + that projection + the rest of window 2's estimate) keeps the course total within the L11 limit; otherwise stop D at c50 and record it as the result. (The human's stop rule, 2026-11-26, verbatim.)",
+       "c100RunsOnlyIfRulePasses": true,
+@@ -94,7 +94,7 @@
+   "dependencies": [
+     "Run only after exp-d-query-load AND its c50 check passed (configuration.gate); otherwise do not run it and record that D stopped at c50",
+     "Start within a few minutes of the c50 check, in the same window 2, with the API still deployed on the same revision",
+-    "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap; a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
++    "The human's prepaid Anthropic balance (about $8.52, auto-reload off) is the hard cap on model spend; its exhaustion returns HTTP 400; a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
+     "Human confirmation that the model-provider rate limits allow 100 concurrent clients (a 429 or timeout is recorded as a result)",
+     "Window 2 runs on Neptune db.r6g.large (signed plan with --neptune-instance-class db.r6g.large); the cost basis assumes it",
+     "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)"
+diff --git a/experiments/manifests/exp-d-query-load.json b/experiments/manifests/exp-d-query-load.json
+index 36bdef1..b90a085 100644
+--- a/experiments/manifests/exp-d-query-load.json
++++ b/experiments/manifests/exp-d-query-load.json
+@@ -3,7 +3,7 @@
+   "id": "exp-d-query-load",
+   "title": "Experiment D (levels 1, 10 and 50): query load at 1, 10 and 50 concurrent clients; level 100 is exp-d-query-load-c100",
+   "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10 and 50 concurrent clients, 120 s per level with a per-level request cap (20, 60, 200; 280 requests), and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. The spec's fourth level, 100 concurrent clients, is the separate manifest exp-d-query-load-c100 (human decision 'D split', 2026-11-26): it runs only if the c50 check below passes, and the Phase 15 report presents the four levels as ONE experiment and states that c100 was a separate run, its start time and the gap. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). Runs in window 2 on Neptune db.r6g.large, not db.t4g.medium (a difference to the plan note of L8). Model spend is capped explicitly (configuration.llmSpendCap). Cost: about $1.14 (see costBasis); hard ceiling $3.00.",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -68,10 +68,10 @@
+     "gate": {
+       "description": "The c50 check that decides whether exp-d-query-load-c100 is started. It happens after this run's c50 level has finished.",
+       "providerLimit": {
+-        "outerCap": "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap, on top of the request caps and this gate (human decision, 'After the manifest repair round').",
++        "outerCap": "The human's prepaid Anthropic credit balance (about $8.52, auto-reload OFF; no separate Console spend limit, decisions.md 'Anthropic hard cap', 2026-11-26) is the hard cap on model spend, on top of the request caps and this gate. Its exhaustion makes the provider return HTTP 400 'credit balance is too low', which the runtime keeps as 'model call failed (status 400)'; the client counts status 400 (and 401, 402, 403, 429) and the llm breaker's 503, so the exhaustion is a clean stop (exit 10), not a crash.",
+         "cleanStop": "A refused or limited model call is a CLEAN STOP, a recorded result, not a crash. The runner passes --stop-on-provider-limit 3: when one client sees 3 consecutive responses with the provider signal, the level stops (in-flight requests finish), the client writes its raw files, stop-record.json and SHA256SUMS (exit 10), the runner writes metrics/stop-record.json (reason 'model provider limit', the level, the levels skipped), skips the remaining levels, still collects CloudWatch, and exits 0. If the stop happens in this run, c50 or an earlier level did not finish: the gate is not reached and c100 is not started.",
+         "whatTheClientSees": "The provider error does not appear as an HTTP error. A refused call (Anthropic 4xx) or a 429 whose SDK retries are exhausted becomes LlmFailure.Api(status, kind) (Llm.scala:148, :65), then an abstention MODEL_FAILURE with the message 'model call failed (status N) (stage S)' (Types.scala:101-106; the answer text is that message, Runtime.scala:396-398), returned as HTTP 200 with answer.abstention (an Option, so a one-element array in the JSON). After 5 consecutive failures the service's llm circuit breaker opens for 30 s (scholarchain-defaults.conf:256) and the answer is 503 DEPENDENCY_UNAVAILABLE with the message 'the llm dependency is unavailable' (Resilience.scala:263; HttpLayer.scala:41-44; ErrorModel.scala:29). The service's own 429 OVERLOADED (ErrorModel.scala:26) is its capacity limit, not the provider's.",
+-        "signal": "provider_signal per request in requests-w*.tsv (load-client.sh): provider-status-N for MODEL_FAILURE with N in 400, 401, 402, 403, 429, or llm-dependency-unavailable. The API cannot tell a spend or credit limit from another refused call (a provider 5xx also shows only as a status in the message, and a validation MODEL_FAILURE has none), so this is the closest signal, not proof. The wire shape of answer.abstention was read from the code, not from a recorded response, and the stop path was not run end to end.",
++        "signal": "provider_signal per request in requests-w*.tsv (load-client.sh): provider-status-N for MODEL_FAILURE with N in 400, 401, 402, 403, 429, or llm-dependency-unavailable. The provider distinguishes the cases (400 'You have reached your specified API usage limits' or 'credit balance is too low'; 429 error_code enforced_spend_limit_reached or ramp_limit_exceeded), but the runtime keeps only the status number, so the client counts by status number alone (a provider 5xx shows only as a status and is not counted; a validation MODEL_FAILURE or a provider refusal has none) and the signal is the closest one, not proof. The wire shape of answer.abstention was read from the code, not from a recorded response. The stop path is tested offline against a committed loopback stub (127.0.0.1 only): load-tests/tests/test-provider-limit-stop.sh asserts a clean stop (exit 10, stop-record.json, SHA256SUMS) for an abstention 400, an abstention 429 (array and object shapes) and the 503 llm-breaker, and no stop for a validation MODEL_FAILURE, a refusal-shaped abstention, a status 503 abstention, another reason naming 400, and normal answers. Whether the Anthropic SDK's statusCode() carries the 400 is covered by the rag-engineer module test, not here.",
+         "threshold": "3 consecutive signals in one client (any client, then all stop). At concurrency 1 that is 3 requests; at c50 one client's 3 in a row. The service breaker would open at 5 consecutive failures service-wide, so 3 per client is reached before or about the same time. Limits of this threshold: with per-client quotas of 3 to 4 requests (c50: 200 requests over 50 clients) the stop prevents little, because a client may finish its quota before it sees 3 in a row; and a provider 429 rate limit (not only a spend or credit limit) also triggers it, which skips the later levels. The report labels such a stop 'model provider refusal or rate limit (closest signal)' and does not call it a spend limit unless the provider's own usage page says so."
+       },
+       "rule": "After c50 finishes, read D's actual model spend from the ledger and compute cost-per-request x 300. Run c100 only if (spend so far + that projection + the rest of window 2's estimate) keeps the course total within the L11 limit; otherwise stop D at c50 and record it as the result. (The human's stop rule, 2026-11-26, verbatim.)",
+@@ -102,8 +102,8 @@
+     "Phase 14: signed runtime-on deploy, loaded stores, filled Anthropic and Voyage secrets, a passing smoke test",
+     "Window 2 runs on Neptune db.r6g.large (signed plan with --neptune-instance-class db.r6g.large); the cost basis above assumes it",
+     "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
+-    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot",
+-    "Before window 2 the human sets an Anthropic console spend limit (the month's spend plus about $5) as a hard outer cap; a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
++    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot: retargeted on 2026-11-26 (human decision 'Option 1') to the tier-small data, which holds DBLP works of 2024 only; the 12 questions keep their types, every window is 2024 or absent, and the only entity named is the researcher Radu Timofte (51 slice entries, rank 2 in run 8's researcher-profile.jsonl). The header of the file records the checks; request caps, costs and the c50 gate are unchanged",
++    "The human's prepaid Anthropic balance (about $8.52, auto-reload off) is the hard cap on model spend; its exhaustion returns HTTP 400 and a refused or limited model call is then a clean stop (runner argument --stop-on-provider-limit 3, metrics/stop-record.json), not a crash",
+     "The c50 check (configuration.gate) is made by the human after this run ends; exp-d-query-load-c100 is its own run of scripts/run-experiment.sh with its own approved ceiling"
+   ],
+   "requiredEnvironment": [
+diff --git a/experiments/manifests/exp-e-retrieval-modes.json b/experiments/manifests/exp-e-retrieval-modes.json
+index a2a0fb6..78c421c 100644
+--- a/experiments/manifests/exp-e-retrieval-modes.json
++++ b/experiments/manifests/exp-e-retrieval-modes.json
+@@ -2,8 +2,8 @@
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-e-retrieval-modes",
+   "title": "Experiment E: graph-only, vector-only and fused retrieval",
+-  "purpose": "Send the same 12 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the new optional retrievalMode body field, at concurrency 2, and record per-request latency and status per mode. For each request the load client also records the answer status and the claim count read from the response (never the body), so that answer quality can be compared per mode; fuller comparison uses the audit records exported for the window. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.79 (see costBasis; window 2 on Neptune db.r6g.large); hard ceiling $2.00.",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "purpose": "Send 16 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the optional retrievalMode body field, at concurrency 2: 64 requests per mode, 192 in all. The 16 questions are two groups that the report keeps apart and never pools: G, 8 graph questions (question_index 0 to 7), and T, 8 descriptive topic questions about researchers whose profile vectors B writes (question_index 8 to 15). Both groups are in one committed file, load-tests/questions-e.txt, G first and then T, so there is one run, one run ID and one time window; the load client records question_index, so the report maps 0 to 7 to G and 8 to 15 to T from the committed file. Why this mix: window 1 showed that vector-only retrieval returns INSUFFICIENT_EVIDENCE for a graph question by design (no graph facts, and vector similarity is never proof of an edge), and that vector-only can reach at most PARTIALLY_SUPPORTED, with descriptive claims over semantic items only. So G measures graph versus fused (and shows what vector-only cannot do), and T measures what vector-only can do. For each request the load client records the HTTP status, the answer status and the claim count (never the body). The report gives per mode and per group the request count, the HTTP status counts, the answerStatus distribution (VERIFIED, PARTIALLY_SUPPORTED, INSUFFICIENT_EVIDENCE, other) and the latency percentiles, never one pooled success rate; a SUCCEEDED answer with 0 claims counts as failed quality. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.92 (see costBasis; window 2 on Neptune db.r6g.large); hard ceiling $2.00.",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -11,58 +11,78 @@
+     "maxConcurrency": 2
+   },
+   "cost": {
+-    "estimateUsd": 0.79,
++    "estimateUsd": 0.92,
+     "hardCeilingUsd": 2.0
+   },
+   "costBasis": [
+-    "Requests: 12 questions x 4 repeats x 3 modes = 144.",
+-    "LLM cost per query (ASSUMPTION, Phase 9 final report): typical $0.0025, worst RECORDED $0.0075 (derivation in exp-d-query-load.json; the worst recorded is not a bound: the per-question token budget allows more, see that manifest's llmSpendCap). Typical 144 x $0.0025 = $0.36; worst recorded 144 x $0.0075 = $1.08. Graph-only and vector-only answers use less context, so this is conservative.",
+-    "Infrastructure recomputed for window 2 on Neptune db.r6g.large (the earlier $0.168 per hour was for db.t4g.medium): Neptune $0.3287 + api tasks (up to 2) $0.05 + NAT $0.05 = about $0.43 per hour. Window 1 h: $0.43.",
+-    "Estimate: $0.36 + $0.43 = $0.79 (was $0.53).",
+-    "Hard ceiling $2.00 (unchanged, checked): worst recorded LLM $1.08 + 2 h of infrastructure at $0.43 = $0.86 is $1.94, under $2.00 with a thin margin; a call above the worst recorded cost would exceed it."
++    "Requests: 16 questions x 4 repeats = 64 per mode; x 3 modes = 192 in all.",
++    "LLM cost per query, measured in window 1 (vector-only: about 10.3k input and 0.67k output tokens per query, the mean of 3 window-1 audit rows at 10,317 in and 628, 680, 705 out; fused: about 13.5k input and 4.8k output tokens per query, from the 4 window-1 fused audit rows at 13,507, 13,507, 13,507 and 13,523 in and 5,021, 5,664, 4,735 and 3,933 out, which average 4,838 out, source docs/agent-runs/phase-15/agent-report-experiment-engineer-w1-runtime-collection.md; at $0.10 per M input tokens and $0.50 per M output tokens): vector-only about $0.00137 (10,317 x $0.10/M + 671 x $0.50/M = $0.001367), fused about $0.0038. Graph-only was not measured; the Phase 9 assumption of $0.0025 is kept for it (ASSUMPTION).",
++    "LLM per mode: vector 64 x $0.001367 = $0.0875; fused 64 x $0.0038 = $0.243; graph 64 x $0.0025 = $0.160 (assumed). Total $0.4905, about $0.49 (unchanged by the rounding fix).",
++    "Query embedding: each vector-mode and fused request makes one Voyage QUERY embedding call (128 requests at most, about $0.00002 each, about $0.003 in all); not a stored vector.",
++    "Infrastructure recomputed for window 2 on Neptune db.r6g.large (the earlier $0.168 per hour was for db.t4g.medium): Neptune $0.3287 + api tasks (up to 2) $0.05 + NAT $0.05 = about $0.43 per hour. Runtime of E: 64 requests per mode at about 25 s per answer and concurrency 2 is about 800 s per mode, so about 40 minutes for three modes; 1 h with start and checks: $0.43.",
++    "Estimate: $0.49 + $0.43 = $0.92.",
++    "Hard ceiling $2.00 (kept): (a) with the measured per-query costs, even if all 192 requests cost the fused rate, 192 x $0.0038 = $0.73, plus 2 h of infrastructure $0.86, is $1.59; (b) with the worst RECORDED cost per query of $0.0075 (derivation in exp-d-query-load.json; not a bound), 192 x $0.0075 = $1.44, plus 1 h of infrastructure $0.43, is $1.87; (c) the same worst recorded LLM cost plus 2 h of infrastructure is $2.30 and does NOT fit under $2.00. The runner's durationCapSeconds 3600 bounds E's own run to 1 h, so only idle time before or after the run could add to (b); the human decides whether the ceiling should cover (c).",
++    "The human's prepaid Anthropic balance (about $8.52, auto-reload off) is the hard cap on model spend: if it is exhausted the provider returns HTTP 400 ('credit balance is too low'), which the client counts by status number. The runner passes --stop-on-provider-limit 3 (the same N as D) to every mode: 3 consecutive provider-limit signals in one client stop that mode cleanly (client exit 10), the remaining modes are NOT started, and the runner writes metrics/stop-record.json (retrieval-modes-stop@1: stoppedAtMode, modesRun, modesSkipped) and exits 0, a recorded result like D's (run-experiment.sh then records PASS, exit 0). The stopped mode is incomplete; the report states which modes ran and which were skipped, and never compares an incomplete mode with a complete one as if equal. The provider also returns 429 for the tier cap or ramp limit, which stops the run the same way."
+   ],
+   "durationCapSeconds": 3600,
+   "metrics": [
+     "context.json",
+     "load-fused",
+     "load-graph",
+-    "load-vector"
++    "load-vector",
++    "stop-record.json"
+   ],
+   "outputPrefix": "exp-e-retrieval-modes",
+   "runner": [
+     "load-tests/retrieval-modes.sh",
+     "--modes", "fused,graph,vector",
+-    "--questions-file", "load-tests/questions-default.txt",
++    "--questions-file", "load-tests/questions-e.txt",
+     "--repeats", "4",
+     "--concurrency", "2",
+-    "--request-timeout", "90"
++    "--request-timeout", "90",
++    "--stop-on-provider-limit", "3"
+   ],
+   "datasetSnapshot": {
+     "manifest": "datasets/dataset-manifest.yaml",
+-    "note": "The bounded snapshot loaded in Phase 14."
++    "note": "The bounded snapshot loaded in window 2 (the B-4core run: slice tier-small, profile dblp-only)."
+   },
+   "configuration": {
+     "modes": ["fused", "graph", "vector"],
+-    "questions": 12,
+-    "repeatsPerQuestion": 4,
+-    "concurrency": 2,
++    "questions": 16,
++    "questionGroups": {
++      "G": "question_index 0 to 7: graph questions about Radu Timofte (in the tier-small slice, 51 works; rank 2 in run 8's researcher-profile.jsonl), Masaki Adachi (in the slice, 5 works; window 1 verified him in A's data, and A's 10,000 works are a subset of the slice) and the whole graph, with windows 2024 or none (the slice holds DBLP works of 2024 only). The Radu Timofte and Masaki Adachi counts were read from the local slice file, whose sha256 equals the manifest's 4f923f3a...f128.",
++      "T": "question_index 8 to 15: descriptive questions, 'What does <researcher> work on?' and 'What is the research of <researcher> about?', alternating, about 8 researchers picked by a committed rule (experiments/scripts/generate_e_questions.py) from run 8's researcher-profile.jsonl. The questions name no number, coauthor or relation, because vector-only retrieval can only make descriptive claims over semantic items (PARTIALLY_SUPPORTED at best).",
++      "separation": "The report keeps G and T apart and never pools them. A request's group is question_index (0 to 7 G, 8 to 15 T), read from the committed load-tests/questions-e.txt. With concurrency 2 each worker takes every second question, so both groups are spread over both workers. If a mode ends early on the 900 s cap, the recorded request counts per group say so."
++    },
++    "questionsFileChoice": "One file, G first and then T, rather than two files and two runs: one run ID and one time window, no second runner command, and 64 requests per mode fit the 900 s per-mode cap at about 25 s per answer and concurrency 2 (if answers average above about 28 s the cap ends a mode before its 64th request, and that is recorded). load-tests/questions-default.txt is NOT extended: experiment D uses it at 12 questions.",
++    "tSelection": {
++      "generator": "experiments/scripts/generate_e_questions.py (run with --check to verify the committed file)",
++      "source": "export/semantic-units/researcher-profile.jsonl of Phase 14 run 8 (ap7-tier-small-8, tier-small, dblp-only): runId sc-run:v1:9177977c448d5776ba4654f6dbf41e95b8244a404756de1bf298397a5de56f92, pipeline commit 89712b4e3e3998966dddd40e5d2ebcb1e05fe818, units file sha256 616a823a34a2280293434504c354d4295e0c516735b13f55a03a72fde2477a71, 4,000 units. Read read-only with scholarchain-ro on 2026-11-26.",
++      "whyRun8StandsForB": "B (exp-b-scale-4core, slice tier-small, dblp-only) runs the same pipeline on the same slice as run 8. git diff 89712b4..HEAD shows NO change to unit selection or rendering: modules/spark/.../SemanticUnits.scala, ExportJob.scala, ExportIo.scala, modules/rag/.../Templates.scala and modules/core/src/main/resources (which holds the summarySplit config) are unchanged, and so are modules/hadoop, modules/entity-resolution and scripts/emr (stage arguments). The slice file is unchanged (sha256 4f923f3a...f128 in both runs; the 2026-11-26 dataset changes add tier-tiny only). Selection is deterministic (W_r descending, then nodeId), so B's researcher-profile.jsonl should hold the same 4,000 researchers. This is an expectation until the pre-E check below confirms it.",
++      "rule": "Candidates: resolved window-all profiles whose displayName is plain ASCII letters with no digits (a DBLP disambiguation suffix such as 0005 is excluded), unique in the file (case-insensitive) and not a G name. Order: byte order of the vector key documentType:entityId:window. Stride floor(candidates / 8), offset stride // 2, picks at positions offset + k x stride, k = 0 to 7. Fixed templates by k parity. Run 8's file gave 2,464 candidates, stride 308, offset 154.",
++      "ifUnitSelectionChanged": "FALLBACK, not needed on the current evidence: if the pre-E check finds a T target missing from B's researcher-profile.jsonl, or the diff above is no longer empty at B's commit, the T block is regenerated in window 2 from B's own researcher-profile.jsonl (the generator with B's run ID, units file and sha256), which means a new commit of load-tests/questions-e.txt, a new approvedCommit for this manifest through experiments/scripts/set-approved-commit.sh (it needs every manifest to carry the placeholder, then all are re-pinned), and a new package and deploy only if the human's rules require one. Targets that are absent are reported separately and never counted as answered or unanswered."
++    },
+     "requestBody": "POST /v1/query, mode sync, retrievalMode set explicitly for every request (fused included), a distinct Idempotency-Key per request",
+     "openSearch": "not implemented, no fourth mode",
+     "vectorBudget": {
+       "rule": "L4",
+       "thisRunVectors": 0,
+       "reserveForCFAndDemo": 500,
+-      "note": "E stores no vectors. It reads vectors embedded earlier (only the B run's are visible in window 2, see visibleVectors). Each vector-mode and fused request makes one Voyage QUERY embedding call (144 requests at most, about $0.00002 each, in costBasis), which is not a stored vector and not part of the 10,000 stored-vector budget.",
+-      "visibleVectors": "E runs in window 2 against the B-4core graph with restrictSemanticToRun = true (SemanticStage.scala:108-110, scholarchain-defaults.conf:167, no Terraform override), so the vector and fused modes see ONLY vectors tagged with B's run: B's researcher-profile units (up to 4,000) and the up to 3,000 paper-abstract units B wrote. A's 2,000 papers and the 500 collaboration-community vectors of Phase 14 (run 8) are INVISIBLE there, even where they exist in the index.",
+-      "questionVisibility": "Before E runs (read-only), the questions of load-tests/questions-default.txt are checked against visibility: (1) list the B-tagged keys: the keys whose vector metadata runId equals B's run ID, listed read-only from the vector index (S3 Vectors list-vectors with metadata, key pattern documentType:entityId:window). The units files of B's export are NOT a substitute: a paper in B's file may have been skipped (A-tagged), rejected, or lie past the cap and have no vector. The embed runs do not record the written keys alone: the chunk manifest also lists skipped units under their old text (EmbeddingQueue.scala:489-497) and the reject file lists only rejected keys (EmbedMain.scala:454), so they cannot give the B-tagged set. CHECK BEFORE E (unverified; the reviewer's assumption): that scholarchain-ro may list S3 Vectors vectors with their metadata; if it may not, the human runs the listing with the admin profile or E's report states that visibility was not checked; (2) for each question that names a paper or a researcher, mark whether its entity is in that list; (3) E's report separates semantic and fused results for questions about visible (B-tagged) entities from those about invisible A-tagged or run-8 entities, so recall is not understated for the wrong reason. Demo questions are checked the same way. This check was not done yet; the question file was reviewed only against the loaded graph in Phase 14.",
++      "note": "E stores no vectors. It reads vectors embedded earlier (only the B run's are visible in window 2, see visibleVectors). Each vector-mode and fused request makes one Voyage QUERY embedding call (128 at most, about $0.00002 each, in costBasis), which is not a stored vector and not part of the 10,000 stored-vector budget.",
++      "visibleVectors": "E runs in window 2 against the B-4core graph with restrictSemanticToRun = true (SemanticStage.scala:108-110, scholarchain-defaults.conf:167, no Terraform override), so the vector and fused modes see ONLY vectors whose metadata runId is B's run: B's researcher-profile units (up to 4,000, all embedded under --max-units 4000) and the paper-abstract units B wrote (up to 3,000). A's 2,000 papers (A embedded only papers) and the 500 collaboration-community vectors of Phase 14 run 8 (runId sc-run:v1:9177977c..., not B's) are INVISIBLE there, even where they exist in the index. Paper-abstract units are compact summaries (title, venue, year, topics, authors) with NO abstract text, in every profile (Templates.scala:236-306). The index names carry a -v1 suffix (researcher-profile-v1, paper-abstract-v1, collaboration-community-v1, collaboration-path-v1, topic-institution-summary-v1). S3 Vectors metadata fields: communityId, documentType, embeddingModel, runId, templateVersion, textHash, textS3Uri, windowEndYear, windowStartYear. The metadata runId is the COLON form sc-run:v1:<hex>, while paths and the run folder name use the dash form sc-run-v1-<hex>: convert before comparing.",
++      "preECheck": "Before E runs, read-only, no commit. Step 1 (after B's export, before B's embed): the human checks that every T target key of load-tests/questions-e.txt (the lines '#   T0' to '#   T7') exists in B's export/semantic-units/researcher-profile.jsonl, as the key researcher-profile:<entityId>:all, and that the file's sha256 equals run 8's (616a823a...a71); the result goes into the run notes outside the repository. Step 2 (after B's embed): the human lists B's researcher-profile vectors and checks that every T target key is among those whose metadata runId equals B's run ID in the colon form. The listing is HUMAN-RUN, because the guard blocks the key field name in an agent's --query: aws s3vectors list-vectors --vector-bucket-name <vector bucket> --index-name researcher-profile-v1 --return-metadata --page-size 1000 --max-items 5000 --region <region> --profile scholarchain-ro, saved to a file in the run notes, then filtered with jq on the metadata runId. scholarchain-ro may list with --return-metadata (window 1: rc 0; it has the S3 Vectors Get* and List* actions, and GetVectors is what metadata needs). list-vectors has NO --max-results and NO --next-token: use --page-size (maps to maxResults, at most 1,000) and --max-items; the CLI paginator follows nextToken itself, and with --max-items a resume token for --starting-token is printed. There is no server-side filter on runId: filter on the returned metadata. Targets missing at step 1 or step 2 are reported separately (they can still be asked, and the answer is then expected to lack the profile), and never pooled with the visible targets.",
++      "questionVisibility": "The G questions need only the graph, which B loads into Neptune, so vector visibility does not bear on them in graph mode; in fused mode they also see the B-tagged semantic items. The T questions name researchers whose profile units are among B's 4,000 and are embedded under B's cap, so they are visible in window 2 whatever the overlap of B's paper units with A's. The paper-abstract vectors are not used to choose any question. The unit files of B's export are NOT a substitute for the listing in step 2: a unit in B's file may have been skipped, rejected, or lie past the cap and have no vector; the chunk manifest lists skipped units under their old text (EmbeddingQueue.scala:489-497) and the reject file lists only rejected keys (EmbedMain.scala:454), so neither gives the B-tagged set. Demo questions are checked the same way. E's report separates, within T, the targets that the listing shows as B-tagged from any that it does not.",
+       "embedCapFlag": "not applicable (no embedding of stored vectors)"
+     }
+   },
+   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+   "dependencies": [
+-    "Phase 14: signed runtime-on deploy, loaded stores, filled secrets, a passing smoke test, and embedded vectors with the current model ID (Phase 11 G5)",
++    "B-4core ran, its export exists, and it is the run embedded and loaded for window 2 (the final loaded graph and the vectors E reads)",
++    "Phase 14 and window 2: signed runtime-on deploy, loaded stores, filled secrets, a passing smoke test, and embedded vectors with the current model ID (Phase 11 G5)",
+     "The retrievalMode field of Phase 13 wave 1 deployed in the image",
+-    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot"
++    "load-tests/questions-e.txt committed (retrieval-modes.sh refuses an untracked file) and equal to the output of experiments/scripts/generate_e_questions.py --check",
++    "The pre-E check of vectorBudget.preECheck done by the human: B's export holds every T target, and after B's embed the human-run listing shows every T target under B's run ID (colon form); missing targets recorded separately",
++    "G questions reviewed against the loaded graph: Radu Timofte and Masaki Adachi resolve to one researcher each (window 1 verified Adachi in A's data)"
+   ],
+   "requiredEnvironment": [
+     "AWS_PROFILE",
+diff --git a/experiments/manifests/exp-f-api-task-stop.json b/experiments/manifests/exp-f-api-task-stop.json
+index 3a7bf9c..717d21d 100644
+--- a/experiments/manifests/exp-f-api-task-stop.json
++++ b/experiments/manifests/exp-f-api-task-stop.json
+@@ -3,7 +3,7 @@
+   "id": "exp-f-api-task-stop",
+   "title": "Experiment F-api (L10): stop one running api task during a light async load",
+   "purpose": "The safe failure of L10 (decision 'F versus L10', 2026-11-26): the human stops ONE running api task with `aws ecs stop-task` during a light async load on POST /v1/query. Records when ECS starts the replacement task, when readiness (/readyz) returns, what happens to the in-flight jobs (FAILED JOB_ABANDONED, observed; a job in flight when its task dies reads as abandoned only after services.jobs.staleAfterMs, 300000 ms), and what an idempotent replay of every affected request returns (same Idempotency-Key, same body; the replay behaviour is a known limit, Phase 10 G3, reported as observed). THE RUNNER MAKES NO AWS WRITE: the stop-task is the human's command (decision F). The runner chooses the task read-only, prints the short task ID and the exact block to run in a separate terminal with the admin profile, and waits for a marker file. Everything else is read-only. This is the REQUIRED failure experiment of window 2; the worker interruption of exp-f-failure-recovery is the first thing dropped if window 2 runs long. incident-responder writes the incident report (L10) from the raw files listed in configuration.incidentReport. Cost: about $0.30; hard ceiling $1.50 (see costBasis).",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -69,9 +69,9 @@
+     "gate": {
+       "afterLoadStartSeconds": 25,
+       "waitSeconds": 150,
+-      "whoStops": "the human. The runner prints the short task ID of one running api task (listed read-only, first by task ID) and this block to run in a separate terminal with the admin profile: aws ecs stop-task --region <SC_REGION> --cluster <cluster> --task <short task ID> --reason 'experiment F-api planned api task stop' --output json --query 'task.{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > <run folder>/control/stop-task-response.json && date -u +%Y-%m-%dT%H:%M:%SZ > <run folder>/control/human-stop-done",
++      "whoStops": "the human. The runner prints the SHORT task ID of one api task whose lastStatus is RUNNING (chosen read-only: list-tasks --desired-status RUNNING, then describe-tasks for each task's lastStatus; first by short task ID) and this block to run in a separate terminal with the admin profile. The block resolves the full task ARN INSIDE THE HUMAN'S TERMINAL when it runs, so the ARN (which holds the account number) is never printed, never recorded and never written to a file: T=\"$(AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region <SC_REGION> --cluster <cluster> --service-name <api service> --desired-status RUNNING --query \"taskArns[?ends_with(@, '/<short task ID>')]|[0]\" --output text)\"; [ -n \"$T\" ] && [ \"$T\" != None ] && AWS_PROFILE=scholarchain aws ecs stop-task --region <SC_REGION> --cluster <cluster> --task \"$T\" --reason 'experiment F-api planned api task stop' --output json --query 'task.{lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > <run folder>/control/stop-task-response.json && date -u +%Y-%m-%dT%H:%M:%SZ > <run folder>/control/human-stop-done; unset T. The ECS API documents the stop-task argument as the full ARN, so the short ID is not passed to it; the lookup refuses to stop when it finds nothing (empty or None). If no listed task has lastStatus RUNNING the runner refuses at the gate (event no-running-task-at-gate, exit 1) and prints no block.",
+       "signal": "the marker file <run folder>/control/human-stop-done (its content is the UTC time the stop-task command returned); the runner polls for it every 2 s for at most 150 s. Chosen because it is scriptable, needs no terminal sharing and carries the human's own timestamp. If it does not appear, the run records 'no stop signalled' and exits 1; nothing is stopped.",
+-      "readOnlyChoice": "AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region <SC_REGION> --cluster <cluster> --service-name <api service> --desired-status RUNNING --query 'taskArns[]' --output text (the runner prints it with the real names; the short ID is the last path segment)"
++      "readOnlyChoice": "AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region <SC_REGION> --cluster <cluster> --service-name <api service> --desired-status RUNNING --query \"length(taskArns[?ends_with(@, '/<short task ID>')])\" --output text (the runner prints it with the real names; it prints a count, 1 expected, never the ARN). The chosen task's lastStatus is read with describe-tasks and recorded in the gate-printed event (chosenLastStatus RUNNING, taskStatuses)."
+     },
+     "recovery": {
+       "replacementTask": "the first running task ID not in the baseline set, from ecs-samples.jsonl (every 5 s)",
+@@ -104,10 +104,10 @@
+     "incidentReport": {
+       "writer": "incident-responder (L10), from the frozen raw files below",
+       "rawFiles": [
+-        "events.jsonl: gate-printed (chosenTaskId, runningTasks), stop-signalled (humanStopReturnedAtUtc, stoppedTaskId), replacement-started (replacementTaskId: first SEEN in list-tasks RUNNING, which also lists PENDING tasks; the running time is startedAt in tasks-final.json), readiness-returned (secondConsecutive200Utc, first200Utc, readinessLost), no-in-flight-jobs (loadRunningAtStop, nonTerminalJobsAtStop), jobs-polled (abandonedJobsObserved), replacement-not-seen and readiness-not-back, jobs-polled, replay-start, replay-end; each with its UTC time; also load-start and baseline",
+-        "stop-task-response.json and stop-marker.txt: the human's stop-task result and its return time",
+-        "ecs-samples.jsonl: every 5 s, desired, running, pending, deployments, running task IDs, the latest service events (the time ECS notices the stop, starts the replacement, registers it)",
+-        "service-baseline.json, service-final.json (service events, up to 50) and tasks-final.json (start, stop, stopCode and stoppedReason of every task)",
++        "events.jsonl: gate-printed (chosenTaskId, chosenLastStatus, runningTasks, listedDesiredRunning, taskStatuses), no-running-task-at-gate (when no listed task is RUNNING), stop-signalled (humanStopReturnedAtUtc, stoppedTaskId), replacement-started (replacementTaskId: first SEEN in list-tasks RUNNING, which also lists PENDING tasks; the sample's taskStatuses in ecs-samples.jsonl give its lastStatus at each sample, and the running time is startedAt in tasks-final.json), readiness-returned (secondConsecutive200Utc, first200Utc, readinessLost), no-in-flight-jobs (loadRunningAtStop, nonTerminalJobsAtStop), jobs-polled (abandonedJobsObserved), replacement-not-seen and readiness-not-back, jobs-polled, replay-start, replay-end; each with its UTC time; also load-start and baseline",
++        "stop-task-response.json and stop-marker.txt: the human's stop-task result (short stoppedTaskId, no ARN) and its return time",
++        "ecs-samples.jsonl: every 5 s, desired, running, pending, deployments, running task IDs, taskStatuses (each listed task's short ID and lastStatus: PROVISIONING, PENDING or RUNNING, so the replacement reaching RUNNING is observed, not inferred), the latest service events (the time ECS notices the stop, starts the replacement, registers it)",
++        "service-baseline.json, service-final.json (service events, up to 50) and tasks-final.json (start, stop, stopCode and stoppedReason of every task, by short taskId; no task ARN is recorded in any raw file. ECS stoppedReason and service event messages are kept verbatim and may name the registry host or role ARNs, which scripts/archive-evidence.sh masks later, never by editing the raw file)",
+         "api-probe/ready-samples.tsv: /readyz status every 5 s (the outage window and the return of readiness)",
+         "api-probe/requests-w*.tsv: every async request with its start time, HTTP status, curl exit, job ID and state (the requests that failed during the outage)",
+         "api-probe/job-polls.tsv: the state and error code of every job over time (RUNNING to FAILED JOB_ABANDONED, SUCCEEDED before the stop)",
+diff --git a/experiments/manifests/exp-f-failure-recovery.json b/experiments/manifests/exp-f-failure-recovery.json
+index c9889f1..6970602 100644
+--- a/experiments/manifests/exp-f-failure-recovery.json
++++ b/experiments/manifests/exp-f-failure-recovery.json
+@@ -3,7 +3,7 @@
+   "id": "exp-f-failure-recovery",
+   "title": "Experiment F: worker termination and idempotent recovery",
+   "purpose": "One safe failure: start one embedding job (run-task, a small units file: the collaboration-path file of the B run, about 50 units in run 8, with the cap kept at 200), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.25 (see costBasis; window 2 on Neptune db.r6g.large); hard ceiling $1.00.",
+-  "approvedCommit": "403cf38e549becaf3a114d37c49c4d1ffbb9aef3",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -40,6 +40,7 @@
+   "configuration": {
+     "failure": "ecs stop-task on the first embedding task, 60 seconds after it reaches RUNNING (or at the first progress line, whichever is later, within 180 s)",
+     "recovery": "the same job, the same units file, started again after the first task is STOPPED",
++    "taskIdentifiers": "No raw file carries a task ARN (it holds the account number). task-launch.jsonl, task-samples.jsonl, task-final.json and stop-task.json record the SHORT task ID (taskId); the ARN lives only in the runner's shell variables, where run-task's answer and stop-task's --task argument need it. If run-task returns no task (an empty ARN or the text None) the runner stops at once, prints only the short task ID when there is one, and polls and stops nothing; the launch record says launched false.",
+     "windowPriority": "LOWER PRIORITY than exp-f-api-task-stop in window 2. The api-task stop (L10) is required; this worker interruption is the first thing dropped if window 2 runs long (human decision 'F versus L10', 2026-11-26). Run exp-f-api-task-stop first.",
+     "l10Alignment": "RESOLVED by decision 'F versus L10' (2026-11-26): the L10 api-task stop is the separate manifest exp-f-api-task-stop; this manifest stays as the worker part. Earlier note: L10 in docs/agent-runs/phase-15/prompt.md:87 says experiment F is the human stopping ONE RUNNING API TASK (aws ecs stop-task) during a light async load, recording when ECS starts the replacement, when readiness returns, what happens to in-flight jobs (JOB_ABANDONED) and what an idempotent replay does. This manifest instead tests a WORKER (embedding job) interruption and idempotent resume. It covers the idempotent-replay idea for embeddings only; it does not test the api task, JOB_ABANDONED or readiness. Proposed minimal change (a design change, NOT made here, for the orchestrator and the human to decide): keep this manifest as the worker part and add a second manifest, for example exp-f-api-task-stop, with a small runner that starts a light async load (load-tests/load-client.sh --request-mode async, a few clients), stops one api task with ecs stop-task after N seconds (an AWS write the human runs), samples ECS desired/running/pending and the readiness endpoint every few seconds, and replays the in-flight idempotency keys afterwards; incident-responder writes the incident report (L10).",
+     "units": "about 50 (collaboration-path of the B run); the --max-units cap stays 200 and is not expected to bind",
+diff --git a/experiments/runners/api-task-stop.sh b/experiments/runners/api-task-stop.sh
+index 14e80c9..24032fd 100644
+--- a/experiments/runners/api-task-stop.sh
++++ b/experiments/runners/api-task-stop.sh
+@@ -22,8 +22,12 @@
+ #      The load OUTLASTS the gate wait (load seconds >= G + W + 30, enforced), so jobs are in flight whenever the
+ #      human stops the task within W. The stop-signalled event records loadRunningAtStop and the number of jobs
+ #      not yet terminal at the stop; a stop with no such jobs is labelled "no in-flight jobs" (recorded, exit 1).
+-#   3. THE GATE, G seconds after the load starts (so jobs are in flight): the runner lists the running api tasks
+-#      (read-only), picks the first one by task ID, and PRINTS the stop block with that short task ID. The human
++#   3. THE GATE, G seconds after the load starts (so jobs are in flight): the runner lists the api tasks whose desired
++#      status is RUNNING, reads each one's lastStatus with describe-tasks (read-only), keeps only those whose
++#      lastStatus is RUNNING (a PENDING or PROVISIONING task is never chosen), picks the first by short task ID, and
++#      REFUSES (records no-running-task-at-gate, exit 1) when there is none. It PRINTS the stop block with that short
++#      task ID only: the block looks the full task ARN up inside the human's own terminal when it runs, so the ARN
++#      (which holds the account number) is never printed, recorded or written to a file. The human
+ #      runs the block in a separate terminal with the admin profile. The block writes the stop-task response and
+ #      a marker file whose content is the UTC time the command returned. The runner polls for the marker every 2 s
+ #      for at most W seconds. No marker: recorded as "no stop signalled", the run ends (exit 1), nothing is
+@@ -42,10 +46,11 @@
+ #      with start and stop times and stop codes. Make every raw file read-only and write SHA256SUMS.
+ #
+ # Raw files under $SC_RUN_DIR/metrics: context.json, events.jsonl (every step with its UTC time),
+-#   ecs-samples.jsonl (every S2 s: desired, running, pending, deployments, running task IDs, the latest service
+-#   events), api-probe/ (requests-w*.tsv, ready-samples.tsv, job-polls.tsv, replays.tsv, probe-meta.json),
+-#   stop-task-response.json (copied from the human's block), stop-marker.txt, service-final.json,
+-#   tasks-final.json, SHA256SUMS. The control files (marker, stop files) are in $SC_RUN_DIR/control, outside
++#   ecs-samples.jsonl (every S2 s: desired, running, pending, deployments, running task IDs, taskStatuses = each
++#   listed task's short ID and lastStatus, the latest service events),
++#   api-probe/ (requests-w*.tsv, ready-samples.tsv, job-polls.tsv, replays.tsv, probe-meta.json),
++#   stop-task-response.json (the human's block response with the short task ID, never an ARN), stop-marker.txt,
++#   service-final.json, tasks-final.json (short taskId, never an ARN), SHA256SUMS. The control files (marker, stop files) are in $SC_RUN_DIR/control, outside
+ #   metrics. The run folder is outside the repository (scripts/run-experiment.sh default results directory).
+ #
+ # Required environment (names only): AWS_PROFILE (scholarchain, the human's), SCHOLARCHAIN_STATE_BUCKET,
+@@ -165,6 +170,21 @@ running_ids() { # short task IDs of running tasks, sorted, one per line
+     | tr '\t' '\n' | sed 's#.*/##' | sed '/^$/d' | sort
+ }
+ 
++running_status_json() { # JSON array [{taskId, lastStatus}] sorted by short task ID, for the tasks list-tasks reports as desired RUNNING
++  # list-tasks --desired-status RUNNING also lists tasks whose lastStatus is still PROVISIONING or PENDING, so the
++  # status comes from describe-tasks (read-only, one try each). Only short task IDs leave this function.
++  local arns
++  arns="$(exp_aws_once ecs list-tasks --cluster "${cluster}" --service-name "${service}" --desired-status RUNNING --output text --query 'taskArns[]' \
++    | tr '\t' '\n' | sed '/^$/d' | head -n 50)" || return 1
++  if [[ -z "${arns}" ]]; then
++    printf '[]\n'
++    return 0
++  fi
++  # shellcheck disable=SC2086
++  exp_aws_once ecs describe-tasks --cluster "${cluster}" --tasks ${arns} --output json --query 'tasks[].{taskArn: taskArn, lastStatus: lastStatus}' \
++    | jq -c 'map({taskId: (.taskArn | split("/") | last), lastStatus: .lastStatus}) | sort_by(.taskId)'
++}
++
+ sc_step "1/7 context and baseline" "refusals, then read-only checks"
+ exp_context "$(jq -cn --arg c "${cluster}" --arg s "${service}" --argjson n "${clients}" --argjson i "${interval}" --argjson d "${load_seconds}" \
+   --argjson m "${max_requests}" --argjson g "${gate_after}" --argjson w "${gate_wait}" --argjson r "${recovery_wait}" --argjson a "${abandon_wait}" \
+@@ -206,11 +226,15 @@ bash "${probe}" --aws "${api_url}" --phase poll-loop --out-dir "${probe_dir}" --
+ poll_pid=$!
+ 
+ sample_ecs() { # one ECS sample line with the running task IDs
+-  local d ids
++  local d ids st
+   d="$(ecs_desc 2> /dev/null)" || d='{"error":"describe-services failed"}'
+   ids="$(running_ids 2> /dev/null | jq -R . | jq -cs . 2> /dev/null)" || ids="null"
+   [[ -n "${ids}" ]] || ids="null"
+-  exp_log_line ecs-samples.jsonl "$(jq -cn --arg t "$(sc_utc_now)" --argjson d "${d}" --argjson ids "${ids}" '{utc: $t, service: $d, runningTaskIds: $ids}')"
++  # lastStatus per listed task (PROVISIONING, PENDING, RUNNING ...), so "replacement RUNNING" is observed, not inferred
++  st="$(running_status_json 2> /dev/null)" || st="null"
++  [[ -n "${st}" ]] || st="null"
++  exp_log_line ecs-samples.jsonl "$(jq -cn --arg t "$(sc_utc_now)" --argjson d "${d}" --argjson ids "${ids}" --argjson st "${st}" \
++    '{utc: $t, service: $d, runningTaskIds: $ids, taskStatuses: $st}')"
+   printf '%s\n' "${ids}"
+ }
+ 
+@@ -221,20 +245,33 @@ while [[ "$(date +%s)" -lt $((load_start + gate_after)) ]]; do
+ done
+ 
+ sc_step "3/7 the gate" "the human stops one api task; the runner does not"
+-mapfile -t gate_ids < <(running_ids)
+-[[ "${#gate_ids[@]}" -ge 1 ]] || sc_fail "no running api task at the gate"
++# Only a task whose lastStatus is RUNNING is chosen (list-tasks --desired-status RUNNING also lists PROVISIONING and
++# PENDING tasks, and stopping one of those would test nothing). The status comes from describe-tasks.
++gate_status="$(running_status_json 2> /dev/null)" || gate_status=""
++jq -e 'type == "array"' > /dev/null 2>&1 <<< "${gate_status}" || gate_status="[]"
++gate_listed="$(jq 'length' <<< "${gate_status}")"
++mapfile -t gate_ids < <(jq -r '.[] | select(.lastStatus == "RUNNING") | .taskId' <<< "${gate_status}" | sort)
++if [[ "${#gate_ids[@]}" -lt 1 ]]; then
++  ev no-running-task-at-gate "$(jq -cn --argjson n "${gate_listed}" --argjson s "${gate_status}" '{listedDesiredRunning: $n, taskStatuses: $s, note: "no listed task has lastStatus RUNNING (or the read failed): nothing is offered to stop"}')"
++  sc_fail "no api task with lastStatus RUNNING at the gate (${gate_listed} listed as desired RUNNING): refused, nothing was offered to stop"
++fi
+ chosen="${gate_ids[0]}"
+ [[ "${chosen}" =~ ^[a-f0-9]{16,64}$ ]] || sc_fail "the chosen task ID has an unexpected form"
+-ev gate-printed "$(jq -cn --arg t "${chosen}" --argjson n "${#gate_ids[@]}" '{chosenTaskId: $t, runningTasks: $n}')"
++ev gate-printed "$(jq -cn --arg t "${chosen}" --argjson n "${#gate_ids[@]}" --argjson l "${gate_listed}" --argjson s "${gate_status}" \
++  '{chosenTaskId: $t, runningTasks: $n, listedDesiredRunning: $l, chosenLastStatus: "RUNNING", taskStatuses: $s}')"
++# The block resolves the task ARN INSIDE THE HUMAN'S TERMINAL when it runs: the ARN holds the account number, so it is
++# never printed here, never written to a file and never part of a recorded command text. The escaped dollar signs and
++# quotes below print literally; the human's shell expands them.
+ cat << EOF
+ 
+ ==================== HUMAN ACTION: stop ONE api task now ====================
+-Chosen read-only (running api tasks: ${#gate_ids[@]}). Short task ID: ${chosen}
+-To re-check the choice yourself (read-only):
+-  AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region ${SC_REGION} --cluster ${cluster} --service-name ${service} --desired-status RUNNING --query 'taskArns[]' --output text
+-Run THIS block in a separate terminal with the admin profile (an AWS write, decision F):
+-  AWS_PROFILE=scholarchain aws ecs stop-task --region ${SC_REGION} --cluster ${cluster} --task ${chosen} --reason "experiment F-api planned api task stop" --output json --query 'task.{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > ${stop_resp} && date -u +%Y-%m-%dT%H:%M:%SZ > ${marker}
+-The runner waits up to ${gate_wait} s for the file ${marker}. The load keeps running.
++Chosen read-only from the tasks whose lastStatus is RUNNING (${#gate_ids[@]} of ${gate_listed} listed). Short task ID: ${chosen}
++To re-check the choice yourself (read-only; the ARN is not printed, only its status):
++  AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region ${SC_REGION} --cluster ${cluster} --service-name ${service} --desired-status RUNNING --query "length(taskArns[?ends_with(@, '/${chosen}')])" --output text
++Run THIS block in a separate terminal with the admin profile (an AWS write, decision F). It looks the ARN up in your
++terminal and refuses when the lookup finds nothing (empty or None):
++  T="\$(AWS_PROFILE=scholarchain-ro aws ecs list-tasks --region ${SC_REGION} --cluster ${cluster} --service-name ${service} --desired-status RUNNING --query "taskArns[?ends_with(@, '/${chosen}')]|[0]" --output text)"; [ -n "\$T" ] && [ "\$T" != None ] && AWS_PROFILE=scholarchain aws ecs stop-task --region ${SC_REGION} --cluster ${cluster} --task "\$T" --reason "experiment F-api planned api task stop" --output json --query 'task.{lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode}' > ${stop_resp} && date -u +%Y-%m-%dT%H:%M:%SZ > ${marker}; unset T
++Do not paste the ARN anywhere. The runner waits up to ${gate_wait} s for the file ${marker}. The load keeps running.
+ ============================================================================
+ 
+ EOF
+@@ -260,7 +297,15 @@ fi
+ stop_time="$(tr -d '[:space:]' < "${marker}")"
+ stop_epoch="$(date -d "${stop_time}" +%s 2> /dev/null || date +%s)"
+ printf '%s\n' "${stop_time}" | exp_put stop-marker.txt
+-[[ ! -s "${stop_resp}" ]] || exp_put stop-task-response.json < "${stop_resp}"
++# The human's block asks for no ARN. Whatever the file holds, a task ARN field is dropped and the short task ID of the
++# chosen task is added, so no raw file carries the account number.
++if [[ -s "${stop_resp}" ]]; then
++  if jq -e 'type == "object"' "${stop_resp}" > /dev/null 2>&1; then
++    jq --arg id "${chosen}" 'del(.taskArn, .taskId) | {stoppedTaskId: $id, response: .}' "${stop_resp}" | exp_put stop-task-response.json
++  else
++    jq -n --arg id "${chosen}" '{stoppedTaskId: $id, response: null, note: "the stop response file was not a JSON object; its text is not copied"}' | exp_put stop-task-response.json
++  fi
++fi
+ load_running="no"
+ if kill -0 "${load_pid}" 2> /dev/null && [[ ! -e "${probe_dir}/load-finished.txt" ]]; then
+   load_running="yes"
+@@ -350,7 +395,8 @@ all_arns="$( (
+ if [[ -n "${all_arns}" ]]; then
+   # shellcheck disable=SC2086
+   exp_aws_once ecs describe-tasks --cluster "${cluster}" --tasks ${all_arns} --output json \
+-    --query 'tasks[].{taskId: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}' \
++    --query 'tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}' \
++    | jq 'map(.taskId = (.taskArn | split("/") | last) | del(.taskArn))' \
+     | exp_put tasks-final.json || sc_fail "tasks-final.json was not written"
+ else
+   printf '[]\n' | exp_put tasks-final.json
+diff --git a/experiments/runners/embedding-backlog.sh b/experiments/runners/embedding-backlog.sh
+index 0947674..a6c1cb6 100644
+--- a/experiments/runners/embedding-backlog.sh
++++ b/experiments/runners/embedding-backlog.sh
+@@ -82,12 +82,19 @@ arns=()
+ launch_failed=0
+ t0="$(sc_utc_now)"
+ for i in "${!uris[@]}"; do
+-  if arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))" "${max_units}")"; then
++  launch_rc=0
++  arn="$(exp_ecs_run_job "${uris[${i}]}" "job-$((i + 1))" "${max_units}")" || launch_rc=$?
++  if [[ "${launch_rc}" -eq 0 && -n "${arn}" && "${arn}" != "None" ]]; then
+     arns+=("${arn}")
+-    echo "launched job-$((i + 1))"
++    echo "launched job-$((i + 1)), task ID ${arn##*/}"
+   else
+     launch_failed=$((launch_failed + 1))
+-    echo "launch of job-$((i + 1)) failed (recorded in task-launch.jsonl)" >&2
++    echo "launch of job-$((i + 1)) failed (code ${launch_rc}; recorded in task-launch.jsonl)" >&2
++    if [[ "${launch_rc}" -eq 3 || "${arn}" == "None" ]]; then
++      # run-task returned no task (empty ARN or None): stop launching at once, the later jobs are not started
++      echo "run-task returned no task: the remaining jobs are not started" >&2
++      break
++    fi
+   fi
+ done
+ 
+diff --git a/experiments/runners/failure-recovery.sh b/experiments/runners/failure-recovery.sh
+index 1dbb51c..0e71a17 100644
+--- a/experiments/runners/failure-recovery.sh
++++ b/experiments/runners/failure-recovery.sh
+@@ -74,7 +74,11 @@ exp_new_log task-launch.jsonl
+ exp_new_log task-samples.jsonl
+ 
+ sc_step "2/6 start" "the first embedding job (an AWS write, one attempt)"
+-first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped" "${max_units}")" || sc_fail "the first run-task failed (recorded in task-launch.jsonl)"
++first_rc=0
++first="$(exp_ecs_run_job "${uri}" "run-1-to-be-stopped" "${max_units}")" || first_rc=$?
++# Stop at once, before any polling or stop-task, when run-task returned no task (empty ARN or None, rc 3) or failed.
++[[ "${first_rc}" -eq 0 && -n "${first}" && "${first}" != "None" ]] || sc_fail "the first run-task returned no task (code ${first_rc}; recorded in task-launch.jsonl): nothing is polled or stopped"
++echo "first task ID: ${first##*/}"
+ 
+ sc_step "3/6 wait" "until the first task is RUNNING, then ${stop_after}s (bounded to 180s)"
+ running_deadline=$(($(date +%s) + 180))
+@@ -91,9 +95,10 @@ sc_step "4/6 failure" "stop that one task (a planned worker termination)"
+ stop_rc=0
+ stop_out="$(sc_aws_write ecs stop-task --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --task "${first}" \
+   --reason "experiment F planned termination" --output json \
+-  --query 'task.{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode, stoppedReason: stoppedReason}')" || stop_rc=$?
++  --query 'task.{lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode: stopCode, stoppedReason: stoppedReason}')" || stop_rc=$?
+ if [[ "${stop_rc}" -eq 0 ]]; then
+-  jq --arg t "$(sc_utc_now)" '{stoppedByExperimentAtUtc: $t, result: .}' <<< "${stop_out}" | exp_put stop-task.json
++  # the query leaves out the task ARN (it holds the account number); the short task ID is recorded instead
++  jq --arg t "$(sc_utc_now)" --arg id "${first##*/}" '{stoppedByExperimentAtUtc: $t, taskId: $id, result: .}' <<< "${stop_out}" | exp_put stop-task.json
+ else
+   jq -n --arg t "$(sc_utc_now)" --argjson rc "${stop_rc}" '{attemptedAtUtc: $t, error: "stop-task failed", exitCode: $rc}' | exp_put stop-task.json
+ fi
+@@ -103,7 +108,10 @@ exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${first}" || wait_rc=$?
+ sc_step "5/6 recovery" "the same job, the same units file, started again"
+ second=""
+ if [[ "${wait_rc}" -eq 0 ]]; then
++  # an empty or None task from run-task (rc 3) or any failure leaves second empty: it is never polled
+   second="$(exp_ecs_run_job "${uri}" "run-2-recovery" "${max_units}")" || second=""
++  [[ "${second}" != "None" ]] || second=""
++  [[ -z "${second}" ]] || echo "second task ID: ${second##*/}"
+ fi
+ if [[ -n "${second}" ]]; then
+   exp_ecs_wait_stopped "${sample_seconds}" "${deadline}" "${second}" || wait_rc=$?
+@@ -118,7 +126,7 @@ logs_json="$(jq -cn --argjson a "$(exp_ecs_logs run-1-stopped "${first}")" '[$a]
+ [[ -z "${second}" ]] || logs_json="$(jq -c --argjson b "$(exp_ecs_logs run-2-recovery "${second}")" '. + [$b]' <<< "${logs_json}")"
+ printf '%s\n' "${logs_json}" | exp_put worker-logs.json
+ 
+-second_ok="$(jq -r --arg a "${second}" 'if $a == "" then "no" else ([.tasks[]? | select(.taskArn == $a) | (.exitCodes // []) | all(. == 0)] | first // false | tostring) end' <<< "${final}" 2> /dev/null || echo no)"
++second_ok="$(jq -r --arg a "${second}" 'if $a == "" then "no" else ([.tasks[]? | select(.taskId == ($a | split("/") | last)) | (.exitCodes // []) | all(. == 0)] | first // false | tostring) end' <<< "${final}" 2> /dev/null || echo no)"
+ if [[ "${stop_rc}" -ne 0 || "${wait_rc}" -ne 0 || -z "${second}" || "${second_ok}" != "true" ]]; then
+   recovery_state="not started"
+   [[ -z "${second}" ]] || recovery_state="started"
+diff --git a/experiments/runners/lib.sh b/experiments/runners/lib.sh
+index c7409a4..b6650c7 100644
+--- a/experiments/runners/lib.sh
++++ b/experiments/runners/lib.sh
+@@ -7,8 +7,9 @@
+ #   - refuse inside an agent session (CLAUDECODE) and without the SC_* variables run-experiment.sh exports;
+ #   - write raw files only under $SC_RUN_DIR/metrics, each created once (noclobber) and then made read-only;
+ #     a sample file that grows is created once and only appended to;
+-#   - never print a credential, a response body or the account number; ARNs may sit in raw files (the
+-#     account ID is redacted later by scripts/archive-evidence.sh, never by editing the raw file);
++#   - never print a credential, a response body or the account number; ECS task ARNs are never printed or
++#     recorded (they hold the account number): raw files carry the SHORT task ID. Other ARNs that may still sit in
++#     raw files are redacted later by scripts/archive-evidence.sh, never by editing the raw file;
+ #   - every loop is bounded by the duration cap, and every background sampler is stopped on exit.
+ 
+ _exp_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+@@ -172,13 +173,18 @@ exp_ecs_env() {
+   [[ "${exp_worker_container}" =~ ^[A-Za-z0-9_-]+$ ]] || sc_refuse "SCHOLARCHAIN_WORKER_CONTAINER has unexpected characters"
+ }
+ 
+-# exp_ecs_run_job UNITS_URI LABEL MAX_UNITS: starts one embedding job (an AWS write) and prints its task ARN.
++# exp_ecs_run_job UNITS_URI LABEL MAX_UNITS: starts one embedding job (an AWS write) and prints its task ARN on
++# standard output, for the caller's variable only (a caller never prints it). The ARN holds the account number, so
++# no file and no message here carries it: task-launch.jsonl records the SHORT task ID (taskId), and messages print
++# the short ID only.
+ # MAX_UNITS is the per-run vector budget passed as `--max-units N` (phase-15 L4; EmbedMain requires the flag
+ # and fails closed without it). It is required here too: a missing or non-numeric value refuses before any
+ # AWS call.
+ # One attempt only. The launch is recorded in task-launch.jsonl (created by the caller with exp_new_log).
++# Returns 1 when the call failed or reported failures, and 3 when the call returned no task: an empty task ARN or
++# the text "None" (the CLI prints None for a missing value). In both cases the caller must stop and never poll.
+ exp_ecs_run_job() {
+-  local uri="$1" label="$2" max_units="${3:-}" overrides netcfg out arn nfail
++  local uri="$1" label="$2" max_units="${3:-}" overrides netcfg out arn short nfail
+   [[ "${uri}" =~ ^s3://[a-z0-9.-]+/[A-Za-z0-9._/=:-]+$ ]] || sc_refuse "the units location must be an s3:// URI"
+   [[ "${max_units}" =~ ^[0-9]+$ ]] || sc_refuse "the embedding job needs --max-units N (the per-run vector budget)"
+   overrides="$(jq -cn --arg c "${exp_worker_container}" --arg u "${uri}" --arg m "${max_units}" \
+@@ -190,18 +196,27 @@ exp_ecs_run_job() {
+     exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" '{label: $l, utc: $t, launched: false, error: "run-task call failed"}')"
+     return 1
+   }
+-  nfail="$(jq '.failures | length' <<< "${out}")"
+-  arn="$(jq -r '.tasks[0].taskArn // empty' <<< "${out}")"
+-  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${arn}" --arg u "${uri}" --arg m "${max_units}" --argjson f "${nfail}" \
+-    '{label: $l, utc: $t, launched: ($a != ""), taskArn: $a, unitsUri: $u, maxUnits: ($m | tonumber), failures: $f}')"
+-  [[ -n "${arn}" && "${nfail}" -eq 0 ]] || return 1
++  nfail="$(jq '.failures | length' <<< "${out}" 2> /dev/null || echo 0)"
++  [[ "${nfail}" =~ ^[0-9]+$ ]] || nfail=0
++  arn="$(jq -r '.tasks[0].taskArn // empty' <<< "${out}" 2> /dev/null || true)"
++  [[ "${arn}" != "None" && "${arn}" != "null" ]] || arn=""
++  short="${arn##*/}"
++  exp_log_line task-launch.jsonl "$(jq -cn --arg l "${label}" --arg t "$(sc_utc_now)" --arg a "${short}" --arg u "${uri}" --arg m "${max_units}" --argjson f "${nfail}" \
++    '{label: $l, utc: $t, launched: ($a != ""), taskId: $a, unitsUri: $u, maxUnits: ($m | tonumber), failures: $f}')"
++  if [[ -z "${arn}" ]]; then
++    echo "run-task returned no task (empty or None) for ${label}: stopping, nothing is polled (failures reported: ${nfail})" >&2
++    return 3
++  fi
++  [[ "${nfail}" -eq 0 ]] || return 1
+   printf '%s\n' "${arn}"
+ }
+ 
+-# exp_ecs_describe ARN...: a compact JSON description of the tasks (no response is printed).
++# exp_ecs_describe ARN...: a compact JSON description of the tasks (no response is printed). The answer carries the
++# SHORT task ID (taskId), never the ARN: the ARN holds the account number and these answers are raw files.
+ exp_ecs_describe() {
+   exp_aws_once ecs describe-tasks --cluster "${SCHOLARCHAIN_ECS_CLUSTER}" --tasks "$@" --output json \
+-    --query '{tasks: tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}, failures: failures}'
++    --query '{tasks: tasks[].{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, createdAt: createdAt, startedAt: startedAt, stoppedAt: stoppedAt, stopCode: stopCode, stoppedReason: stoppedReason, exitCodes: containers[].exitCode}, failures: failures}' \
++    | jq -c '.tasks |= ((. // []) | map(.taskId = (.taskArn | split("/") | last) | del(.taskArn))) | .failures |= ((. // []) | map(del(.arn)))'
+ }
+ 
+ # exp_ecs_wait_stopped INTERVAL DEADLINE_EPOCH ARN...: sample into task-samples.jsonl until every task is
+@@ -309,6 +324,12 @@ exp_check_fixed_size() {
+ # SCHOLARCHAIN_EXP_SET_SCALING=yes, then apply the manifest limits (one write, not retried).
+ exp_scaling_step() {
+   local cluster="$1" policy="$2" live_min live_max capacity evidence
++  # The real CLI prints 0 bytes (not {}) for get-managed-scaling-policy on a cluster with no policy, and exits 0
++  # (the caller has already checked the exit code). Zero bytes or whitespace only is "no policy", said out loud.
++  if [[ -z "${policy//[[:space:]]/}" ]]; then
++    echo "live policy read: 0 bytes (the CLI's answer for a cluster with no managed-scaling policy); treated as no policy"
++    policy='{}'
++  fi
+   live_min="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MinimumCapacityUnits // -1' <<< "${policy}")"
+   live_max="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits // -1' <<< "${policy}")"
+   echo "live policy: min=${live_min} max=${live_max}; manifest: min=${SC_EMR_MIN_UNITS} max=${SC_EMR_MAX_UNITS}"
+diff --git a/experiments/tests/test-fixed-size.sh b/experiments/tests/test-fixed-size.sh
+index 114a2f1..e194ed0 100644
+--- a/experiments/tests/test-fixed-size.sh
++++ b/experiments/tests/test-fixed-size.sh
+@@ -2,6 +2,9 @@
+ # Offline test of the fixed-size check and the capacity read in experiments/runners/lib.sh (work order W1-K1).
+ # No AWS call: a stub `aws` on PATH answers from fixtures. The stub has NO `emr list-instance-groups` operation, as
+ # in the installed AWS CLI, so a runner that still used it would record null groups and this test would fail.
++# It also covers (phase 15 window-2 prep): the real CLI's 0-byte answer for get-managed-scaling-policy on a cluster with
++# no policy, the runner's call of exp_scaling_step, and the ECS task identifiers (run-task's "None" or empty ARN stops at
++# once, and task-launch.jsonl and describe-tasks output carry the short task ID, never an ARN).
+ # Run: bash experiments/tests/test-fixed-size.sh   (exit 0 when every case passes)
+ set -uo pipefail
+ 
+@@ -27,6 +30,8 @@ case "$*" in
+   *"emr get-managed-scaling-policy"*) cat "${STUB_POLICY}" ;;
+   *"emr put-managed-scaling-policy"*) echo '{}' ;;
+   *"emr list-instance-groups"*) echo "argument operation: Found invalid choice 'list-instance-groups'" >&2; exit 252 ;;
++  *"ecs run-task"*) cat "${STUB_RUNTASK}" ;;
++  *"ecs describe-tasks"*) cat "${STUB_DESCTASKS}" ;;
+   *) echo "stub: unexpected call" >&2; exit 253 ;;
+ esac
+ STUB
+@@ -128,5 +133,83 @@ check "min < max, no policy, no SET_SCALING -> refuse (exit 2)" 2 scale 2 4 "${w
+ check "min < max, differing policy, SET_SCALING=yes -> applies once" 0 scale 1 4 "${work}/policy-present.json" "${work}/d-22.json" yes
+ check "  ... exactly one put-managed-scaling-policy call" 0 bash -c "[[ \$(grep -c 'put-managed-scaling-policy' '${STUB_LOG}') -eq 1 ]]"
+ 
++# The real CLI prints 0 BYTES (not {}) for get-managed-scaling-policy on a cluster with no policy, and exits 0.
++: > "${work}/policy-empty.json"
++printf '\n  \n' > "${work}/policy-blank.json"
++check "EMPTY (0 bytes) policy + CORE 2/2 for N=2 -> pass (treated as no policy)" 0 step2 2 "${work}/policy-empty.json" "${work}/d-22.json"
++check "  ... and no put-managed-scaling-policy call" 0 no_put
++check "whitespace-only policy + CORE 4/4 for N=4 -> pass" 0 step2 4 "${work}/policy-blank.json" "${work}/d-44.json"
++check "EMPTY policy but CORE 2/2 for N=4 -> refuse (the capacity check still runs)" 2 step2 4 "${work}/policy-empty.json" "${work}/d-22.json"
++check "EMPTY policy, min = max, SET_SCALING=yes -> refuse (exit 2)" 2 scale 2 2 "${work}/policy-empty.json" "${work}/d-22.json" yes
++check "EMPTY policy, min < max, no SET_SCALING -> refuse (no policy differs from 2..4)" 2 scale 2 4 "${work}/policy-empty.json" "${work}/d-22.json"
++check "  ... and no put-managed-scaling-policy call" 0 no_put
++ev0="$( (step2 2 "${work}/policy-empty.json" "${work}/d-22.json" > /dev/null 2>&1; cat "${work}/run/metrics/scaling-fixed-size-evidence.json") 2> /dev/null)"
++check "evidence with an EMPTY policy read: policy absent, CORE running 2" 0 jq -e '.managedScalingPolicyPresent == false and ([.instanceGroups[] | select(.type == "CORE")][0].running == 2)' <<< "${ev0}"
++say="$( (step2 2 "${work}/policy-empty.json" "${work}/d-22.json") 2> /dev/null)"
++check "  ... the step prints the 0-byte note" 0 grep -q '0 bytes' <<< "${say}"
++
++# The runner must call exp_scaling_step (review-report-w1k1-r2 finding 2): without this call the fixed-size
++# verification and the SET_SCALING refusal would be skipped and every case above would still pass.
++check "emr-pipeline.sh calls exp_scaling_step with the cluster and the policy read (non-comment line)" 0 bash -c "grep -v '^[[:space:]]*#' '${root}/experiments/runners/emr-pipeline.sh' | grep -q -F 'exp_scaling_step \"\${cluster}\" \"\${policy}\"'"
++check "  ... and it comes after the policy read and before the pipeline start" 0 bash -c "f='${root}/experiments/runners/emr-pipeline.sh'; a=\$(grep -n 'get-managed-scaling-policy' \"\$f\" | head -n1 | cut -d: -f1); b=\$(grep -n -F 'exp_scaling_step \"\${cluster}\"' \"\$f\" | head -n1 | cut -d: -f1); c=\$(grep -n 'run-bounded-pipeline.sh' \"\$f\" | grep -v ':#' | head -n1 | cut -d: -f1); [[ -n \"\$a\" && -n \"\$b\" && -n \"\$c\" && \"\$a\" -lt \"\$b\" && \"\$b\" -lt \"\$c\" ]]"
++
++# ---- ECS task identifiers: run-task "None" guard, short task IDs in raw files --------------------------------------
++export SC_RUN_DIR="${work}/ecsrun" SC_EXPERIMENT_ID="test-exp"
++export SCHOLARCHAIN_ECS_CLUSTER="testcluster" SCHOLARCHAIN_WORKER_TASK_DEF="worker:1" SCHOLARCHAIN_APP_SUBNETS="subnet-aaa"
++export SCHOLARCHAIN_WORKER_SECURITY_GROUP="sg-aaa" exp_worker_container="worker"
++arn_real="arn:aws:ecs:us-east-1:000000000000:task/testcluster/0123456789abcdef0123456789abcdef"
++id_real="0123456789abcdef0123456789abcdef"
++printf '{"tasks":[{"taskArn":"%s"}],"failures":[]}\n' "${arn_real}" > "${work}/rt-real.json"
++echo '{"tasks":[{"taskArn":"None"}],"failures":[]}' > "${work}/rt-none.json"
++echo '{"tasks":[{"taskArn":null}],"failures":[]}' > "${work}/rt-null.json"
++echo '{"tasks":[],"failures":[{"reason":"MISSING"}]}' > "${work}/rt-empty.json"
++printf '{"tasks":[{"taskArn":"%s"}],"failures":[{"reason":"X"}]}\n' "${arn_real}" > "${work}/rt-fail.json"
++launch="${SC_RUN_DIR}/metrics/task-launch.jsonl"
++fresh_run() {
++  rm -rf "${SC_RUN_DIR}"
++  mkdir -p "${SC_RUN_DIR}/metrics"
++  exp_new_log task-launch.jsonl
++}
++# runjob FIXTURE: one exp_ecs_run_job against the stub; stdout and stderr go to ${work}/rj.out and rj.err; returns its code.
++runjob() {
++  export STUB_RUNTASK="$1"
++  fresh_run
++  exp_ecs_run_job "s3://bucket/units/x.jsonl" "job-1" 10 > "${work}/rj.out" 2> "${work}/rj.err"
++}
++case_real() {
++  runjob "${work}/rt-real.json" || return 1
++  [[ "$(cat "${work}/rj.out")" == "${arn_real}" ]] \
++    && jq -e --arg i "${id_real}" '.launched == true and .taskId == $i and (has("taskArn") | not)' "${launch}" > /dev/null \
++    && ! grep -q 'arn:' "${launch}" "${work}/rj.err"
++}
++case_stops() { # FIXTURE: rc 3, no stdout, launched false, no ARN anywhere
++  local rc=0
++  runjob "$1" || rc=$?
++  [[ "${rc}" -eq 3 && ! -s "${work}/rj.out" ]] \
++    && jq -e '.launched == false and .taskId == ""' "${launch}" > /dev/null \
++    && grep -q 'returned no task' "${work}/rj.err" && ! grep -q 'arn:' "${launch}" "${work}/rj.err"
++}
++case_failures() { # a task plus a reported failure: rc 1, nothing printed on stdout
++  local rc=0
++  runjob "${work}/rt-fail.json" || rc=$?
++  [[ "${rc}" -eq 1 && ! -s "${work}/rj.out" ]] && ! grep -q 'arn:' "${launch}"
++}
++check "run-task with a real ARN: ARN on stdout for the caller, launch record holds the short ID only" 0 case_real
++check "run-task answers taskArn None -> rc 3, stops, nothing on stdout, no ARN recorded" 0 case_stops "${work}/rt-none.json"
++check "run-task answers taskArn null -> rc 3, stops" 0 case_stops "${work}/rt-null.json"
++check "run-task answers no task (failures only) -> rc 3, stops" 0 case_stops "${work}/rt-empty.json"
++check "run-task answers a task with a reported failure -> rc 1, no ARN recorded" 0 case_failures
++case_describe() { # describe-tasks output (the stub answers the query's projection, with ARNs) carries taskId, no ARN
++  printf '{"tasks":[{"taskArn":"%s","lastStatus":"STOPPED","exitCodes":[0]}],"failures":[]}\n' "${arn_real}" > "${work}/dt.json"
++  export STUB_DESCTASKS="${work}/dt.json"
++  local out
++  out="$(exp_ecs_describe "${arn_real}")" || return 1
++  jq -e --arg i "${id_real}" '.tasks[0].taskId == $i and (.tasks[0] | has("taskArn") | not) and .tasks[0].lastStatus == "STOPPED"' <<< "${out}" > /dev/null \
++    && ! grep -q 'arn:' <<< "${out}"
++}
++check "describe-tasks output: short taskId, no taskArn, no ARN text" 0 case_describe
++check "failure-recovery.sh and embedding-backlog.sh stop on rc 3 / None (guard text present, non-comment)" 0 bash -c "grep -v '^[[:space:]]*#' '${root}/experiments/runners/embedding-backlog.sh' | grep -q 'launch_rc}\" -eq 3' && grep -v '^[[:space:]]*#' '${root}/experiments/runners/failure-recovery.sh' | grep -q 'first_rc}\" -eq 0'"
++check "no experiment runner records or prints a task ARN field (taskArn only in queries that jq converts)" 0 bash -c "! grep -n 'taskArn: \$a\|taskId: taskArn\|{taskArn: taskArn, lastStatus: lastStatus, desiredStatus: desiredStatus, stopCode' '${root}/experiments/runners/'*.sh"
++
+ echo "passed ${pass}, failed ${fail}"
+ [[ "${fail}" -eq 0 ]]
+diff --git a/load-tests/load-client.sh b/load-tests/load-client.sh
+index 7d1ca61..20b8bbe 100644
+--- a/load-tests/load-client.sh
++++ b/load-tests/load-client.sh
+@@ -43,15 +43,26 @@
+ #                       (no URL, no credential).
+ #   stop-record.json    only when the client stopped on the provider-limit rule (see below).
+ #   SHA256SUMS          sha256 of the files above, written last (never overwritten).
+-# Provider signal. The API cannot tell a spend or credit limit from another refused model call. A refused or
+-#   rate-limited model call (the SDK has already retried 429 and 5xx) reaches the client as HTTP 200 with an
+-#   abstention MODEL_FAILURE whose message holds "model call failed (status N)" (Llm.scala:148 and :65,
++# Provider signal. The model provider DOES tell the limit cases apart, but our API does not pass that on: the runtime
++#   keeps only the HTTP status number of a refused model call, never the provider's message or error code. At the
++#   provider (Anthropic API documentation, checked 2026-11-26): a usage limit you set returns HTTP 400 with a message
++#   that starts "You have reached your specified API usage limits" (or "... workspace API usage limits"); an
++#   exhausted prepaid balance returns HTTP 400 "Your credit balance is too low ..."; the tier cap and the ramp limit
++#   return HTTP 429 with error.details.error_code enforced_spend_limit_reached or ramp_limit_exceeded. So the client
++#   counts by status number only (400, 401, 402, 403, 429): it cannot tell which of those cases it saw, and it also
++#   counts a 400 for another malformed request. Counting the status alone is on purpose: the runtime stores no
++#   message text, and the stop must work without it. The human's prepaid balance (auto-reload off) is the hard cap
++#   on model spend, and its exhaustion returns the counted 400.
++#   A refused or rate-limited model call (the SDK has already retried 429 and 5xx) reaches the client as HTTP 200 with
++#   an abstention MODEL_FAILURE whose message holds "model call failed (status N)" (Llm.scala:148 and :65,
+ #   Types.scala:101-106, Runtime.scala:396-398); after 5 consecutive failures the service's llm circuit breaker
+ #   opens and the answer is 503 DEPENDENCY_UNAVAILABLE with the message "the llm dependency is unavailable"
+ #   (Resilience.scala:263, HttpLayer.scala:41-44; breaker threshold 5, scholarchain-defaults.conf:256). The
+ #   client sets provider_signal to provider-status-N (N in 400, 401, 402, 403, 429) or llm-dependency-unavailable.
+-#   That is the closest signal, not proof of a spend limit. A MODEL_FAILURE without a status (validation
+-#   failure) and any other status is not counted. Only the status number is recorded, never the message.
++#   That is the closest signal, not proof of a spend limit. A MODEL_FAILURE without a status (validation failure,
++#   or a provider refusal, which is HTTP 200 with stop_reason refusal) and any other status (500, 503, 529) is not
++#   counted. Only the status number is recorded, never the message. Offline test of this rule, with the 400, 429 and
++#   503 cases and the cases that must not stop: load-tests/tests/test-provider-limit-stop.sh.
+ # Derived tables: load-tests/summarize-load.sh DIR (reproducible from the raw files; it writes nothing).
+ # Exit codes: 0 finished (individual request failures are recorded, not hidden, and do not fail the run);
+ #   10 stopped cleanly on the provider-limit rule (a recorded result, not a failure; the caller decides);
+@@ -332,7 +343,7 @@ if [[ -e "${work}/stop" ]]; then
+         rule: "stopped when one client saw N consecutive responses with the provider signal",
+         consecutiveThreshold: $th, triggeredAtUtc: $fu, triggeredByClient: $fw, triggeredAtRequestIndex: $fs,
+         signal: $fsig, concurrency: $c, requestsRecorded: $n, requestsWithSignal: $sg, endedUtc: $e,
+-        note: "The API cannot tell a spend or credit limit from another refused model call; the signal is the closest one (abstention MODEL_FAILURE with a provider status 400/401/402/403/429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency). A stop is a recorded result, not a failure."}' > "${out_dir}/stop-record.json"
++        note: "The provider distinguishes the limit cases (400 usage limit or credit balance too low; 429 enforced_spend_limit_reached or ramp_limit_exceeded) but the API keeps only the status number, so the client counts the status alone and the signal is the closest one, not proof (abstention MODEL_FAILURE with a provider status 400/401/402/403/429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency). A stop is a recorded result, not a failure."}' > "${out_dir}/stop-record.json"
+   )
+ fi
+ (
+diff --git a/load-tests/questions-default.txt b/load-tests/questions-default.txt
+index bc3d6ab..51d1410 100644
+--- a/load-tests/questions-default.txt
++++ b/load-tests/questions-default.txt
+@@ -1,16 +1,23 @@
+-# Questions for experiments D and E, one per line. Blank lines and lines starting with # are skipped.
+-# These are drafts written without access to the loaded snapshot: the human reviews them against the bounded
+-# data before Phase 15 (the manifests list this as a dependency). The first one is the scripts/smoke-test.sh
+-# default AWS question. Keep the file at 12 questions: experiment E's cost arithmetic assumes it.
++# Questions for experiments D and F-api (and the default of load-client.sh and async-probe.sh), one per line. Blank lines and lines starting with # are skipped.
++# Retargeted to the tier-small 2024 data on 2026-11-26 (human decision "Option 1", phase 15 W2-E3). The bounded data of window 2 is the
++# B-4core graph: slice tier-small, DBLP works of 2024 ONLY (56,345 works, all <year>2024</year>), so the graph has the windows 2024 and
++# all. The earlier draft named 2020 to 2023, which that graph does not hold; every window below is now 2024 or absent.
++# Checked on 2026-11-26 against the local slice datasets/raw/dblp/2026-11-01/subsets/tier-small/dblp-tier-small.xml.bz2 (sha256
++# 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) and Phase 14 run 8's export/semantic-units/researcher-profile.jsonl
++# (runId sc-run:v1:9177977c448d5776ba4654f6dbf41e95b8244a404756de1bf298397a5de56f92, units file sha256
++# 616a823a34a2280293434504c354d4295e0c516735b13f55a03a72fde2477a71): the only entity named is the researcher Radu Timofte, with 51 author
++# entries in the slice (all 2024) and, in run 8's graph, selection rank 2, 50 publications and 472 distinct coauthors in window 2024. No
++# venue or topic is named. The first one is the scripts/smoke-test.sh default AWS question. Keep the file at 12 questions: experiment D's
++# request caps and cost arithmetic assume it, and F-api uses it too.
+ Who are Radu Timofte's strongest coauthors?
+ Who are Radu Timofte's direct coauthors?
+-Who had the most distinct coauthors in 2023?
+-Who had the most distinct coauthors in 2022?
+-Which researchers collaborated most often with Radu Timofte between 2020 and 2023?
+-Who are the strongest coauthors of Radu Timofte in 2021?
+-Which researchers act as bridges between collaboration communities in 2023?
+-What collaboration communities are around Radu Timofte in 2022?
++Who had the most distinct coauthors in 2024?
++Who had the most distinct coauthors overall?
++Which researchers collaborated most often with Radu Timofte in 2024?
++Who are the strongest coauthors of Radu Timofte in 2024?
++Which researchers act as bridges between collaboration communities in 2024?
++What collaboration communities are around Radu Timofte in 2024?
+ Which researchers have the most recent collaborations with Radu Timofte?
+ Which of Radu Timofte's coauthors have the most coauthors of their own?
+-Who are the top five researchers by number of coauthors in 2021?
+-Which collaboration between two researchers was strongest in 2023?
++Who are the top five researchers by number of coauthors in 2024?
++Which collaboration between two researchers was strongest in 2024?
+diff --git a/load-tests/retrieval-modes.sh b/load-tests/retrieval-modes.sh
+index 533a5b3..5f86017 100644
+--- a/load-tests/retrieval-modes.sh
++++ b/load-tests/retrieval-modes.sh
+@@ -6,7 +6,14 @@
+ #
+ # Usage (as the manifest's runner array):
+ #   load-tests/retrieval-modes.sh --modes fused,graph,vector --questions-file FILE --repeats N --concurrency C
+-#                                 [--request-timeout 90]
++#                                 [--request-timeout 90] [--stop-on-provider-limit N]
++#
++# --stop-on-provider-limit N (default 0 = off; 1 to 20) is passed to every load-client.sh call, as in D (load-tests/query-load.sh).
++# When one client sees N consecutive responses with the model-provider-limit signal (an abstention MODEL_FAILURE with provider
++# status 400, 401, 402, 403 or 429, or 503 DEPENDENCY_UNAVAILABLE naming the llm dependency), that mode stops cleanly (client
++# exit 10; its raw files, stop-record.json and SHA256SUMS are written), the remaining modes are NOT started, and the runner
++# writes metrics/stop-record.json (retrieval-modes-stop@1: stoppedAtMode, modesRun, modesSkipped) and exits 0, the same as D:
++# a recorded result, not a crash. The mode loop is in load-tests/modes-loop.sh (tested by load-tests/tests/).
+ #
+ # Raw files under $SC_RUN_DIR/metrics (each created once): context.json and one folder per mode,
+ # load-<mode>/ (requests-w*.tsv with start time, latency, HTTP status, answer status and claim count per
+@@ -16,7 +23,7 @@
+ # Per-request requests = (non-blank, non-comment lines of the questions file) x REPEATS, at most 5000.
+ #
+ # Required environment (names only): AWS_PROFILE (scholarchain), SCHOLARCHAIN_STATE_BUCKET, SCHOLARCHAIN_API_URL.
+-# Exit codes: 0 every mode ran; 1 a mode failed to run (request errors are results, not failures); 2 refused;
++# Exit codes: 0 every mode ran, or the run stopped on the provider-limit rule (a recorded result); 1 a mode failed to run (request errors are results, not failures); 2 refused;
+ #   3 bad usage.
+ # Rollback: none.
+ 
+@@ -30,6 +37,7 @@ questions_file=""
+ repeats=""
+ concurrency=""
+ request_timeout=90
++stop_limit=0
+ while [[ $# -gt 0 ]]; do
+   case "$1" in
+     --modes)
+@@ -57,6 +65,11 @@ while [[ $# -gt 0 ]]; do
+       request_timeout="$2"
+       shift 2
+       ;;
++    --stop-on-provider-limit)
++      [[ $# -ge 2 ]] || sc_usage_error "--stop-on-provider-limit needs a value"
++      stop_limit="$2"
++      shift 2
++      ;;
+     *) sc_usage_error "unknown argument: $1" ;;
+   esac
+ done
+@@ -64,6 +77,7 @@ done
+ [[ "${repeats}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--repeats must be a positive integer"
+ [[ "${concurrency}" =~ ^[1-9][0-9]*$ ]] || sc_usage_error "--concurrency must be a positive integer"
+ [[ "${request_timeout}" =~ ^[0-9]+$ ]] || sc_usage_error "--request-timeout must be an integer"
++[[ "${stop_limit}" =~ ^[0-9]+$ && "${stop_limit}" -le 20 ]] || sc_usage_error "--stop-on-provider-limit must be 0 (off) to 20"
+ [[ -n "${questions_file}" ]] || sc_usage_error "--questions-file is required"
+ IFS=',' read -r -a modes <<< "${modes_arg}"
+ 
+@@ -95,23 +109,13 @@ exp_context "$(jq -cn --arg m "${modes_arg}" --arg q "${questions_file}" --argjs
+   '{experiment: "retrieval-modes", modes: $m, questionsFile: $q, questionCount: $nq, repeats: $r, concurrency: $c}')"
+ 
+ sc_step "2/2 modes" "${modes_arg}: ${per_mode} requests each, concurrency ${concurrency}"
+-failed=0
+-for m in "${modes[@]}"; do
+-  end_by=$(($(date +%s) + mode_seconds))
+-  if [[ "${end_by}" -gt $((exp_started_epoch + SC_DURATION_CAP_SECONDS)) ]]; then
+-    echo "mode ${m}: not started, the duration cap would pass (recorded here, not hidden)" >&2
+-    failed=1
+-    continue
+-  fi
+-  rc=0
+-  bash "${exp_repo_root}/load-tests/load-client.sh" --aws "${api_url}" --concurrency "${concurrency}" --duration "${mode_seconds}" \
+-    --max-requests "${per_mode}" --request-timeout "${request_timeout}" --questions-file "${qpath}" --retrieval-mode "${m}" \
+-    --out-dir "${SC_RUN_DIR}/metrics/load-${m}" || rc=$?
+-  if [[ "${rc}" -ne 0 ]]; then
+-    echo "mode ${m}: the client exited ${rc} (recorded in the runner log)" >&2
+-    failed=1
+-  fi
+-done
++# shellcheck source=load-tests/modes-loop.sh
++source "$(dirname "${BASH_SOURCE[0]}")/modes-loop.sh"
++rm_run_modes --aws "${api_url}" "${concurrency}" "${mode_seconds}" "${per_mode}" "${request_timeout}" "${stop_limit}" "${qpath}"
+ 
+-[[ "${failed}" -eq 0 ]] || sc_fail "a mode did not run completely (recorded; raw results stay)"
+-sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#modes[@]} modes run"
++[[ "${rm_failed}" -eq 0 ]] || sc_fail "a mode did not run completely (recorded; raw results stay)"
++if [[ "${rm_stopped}" -eq 1 ]]; then
++  sc_pass "experiment ${SC_EXPERIMENT_ID}: stopped on the provider-limit rule (model provider limit), a recorded result; see metrics/stop-record.json"
++else
++  sc_pass "experiment ${SC_EXPERIMENT_ID}: ${#modes[@]} modes run"
++fi
+diff --git a/modules/storage/README.md b/modules/storage/README.md
+index a6ed7f4..79ca4ad 100644
+--- a/modules/storage/README.md
++++ b/modules/storage/README.md
+@@ -27,7 +27,7 @@ vector keys and metadata).
+ 
+ ```text
+ sbt "storage/runMain org.scholarchain.storage.LoadMain plan --manifest <path|file://|s3://...>/load-manifest.json [--er <dir>]"
+-sbt "storage/runMain org.scholarchain.storage.LoadMain load --manifest <...> --stores s3,dynamodb,neptune --fake <dir> [--reload] [--er <dir>] [--sample N] [--seed N]"
++sbt "storage/runMain org.scholarchain.storage.LoadMain load --manifest <...> --stores s3,dynamodb,neptune --fake <dir> [--reload] [--skip-entity-links] [--er <dir>] [--sample N] [--seed N]"
+ ```
+ 
+ Memory: run the real export with `sbt -J-Xmx4g` (the sbt default heap is about 1 GiB). The file-backed graph keeps
+@@ -46,6 +46,17 @@ the real export yet), plus the index of the EntityLinkCache table file.
+   second load of the same run skips every stage whose ledger record is SUCCEEDED and writes nothing. A stage whose
+   record is FAILED or RUNNING is refused until `--reload`, which redoes every requested stage under
+   `#attemptN` ledger stages (every write is idempotent).
++- `load --skip-entity-links` (phase-15 W2-S1, opt-in) turns off the EntityLinkCache stage
++  (`load#dynamodb#entity-links`) so a run whose ER run differs from the one the table holds can still load its
++  artifacts and graph. The stage prints `SKIPPED-BY-FLAG` and counts as ok. The EntityLinkCache table, its ER
++  guard row and the cache port are neither read nor written, and the stage gets no ledger record (a SUCCEEDED
++  record would make a later load without the flag skip it). The `load#run` record gets the attributes
++  `skipEntityLinks=true` and `skipEntityLinksFlag=--skip-entity-links` whenever the flag is set (the operator's
++  request; written only if some stage loaded or failed). `skippedStage=load#dynamodb#entity-links` and the count
++  `stagesSkippedByFlag` (the number of SKIPPED-BY-FLAG stage results) are written only when the stage was actually
++  reached and skipped; if s3 evidence or artifacts failed first, both are absent. The
++  flag is refused (exit 2) when `--stores` lacks `dynamodb`, and on `load-chunks`. `--reload` applies to the other
++  stages. `--er` is ignored with the flag. Without the flag nothing changes.
+ - `--fake <dir>` keeps objects under `<dir>/objects/<bucket>/`, tables under `<dir>/tables/*.jsonl`, and the graph
+   state in `<dir>/graph/jobs.jsonl`. The graph loads straight from the export directory (`file://` sources). Bucket
+   and table names are placeholders (`LoadMain.FakeEnv`); real `SCHOLARCHAIN_*` variables override them.
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala b/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+index 4819309..b7bfb3d 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/LoadMain.scala
+@@ -20,7 +20,7 @@ import scala.util.control.NonFatal
+   * {{{
+   * LoadMain plan --manifest <uri|path> [--er <dir>]
+   * LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload]
+-  *               [--er <dir>] [--sample <n>] [--seed <n>]
++  *               [--skip-entity-links] [--er <dir>] [--sample <n>] [--seed <n>]
+   * }}}
+   *
+   * `plan` validates the manifest (schemaVersion, then the rows, bytes and sha256 of every file) and
+@@ -35,6 +35,13 @@ import scala.util.control.NonFatal
+   * directory, so nothing touches AWS. Without `--fake` it uses AWS with the default credential
+   * chain, which is a human action (the loader role writes). Vectors load in Phase 8.
+   *
++  * `--skip-entity-links` (phase-15 W2-S1, opt-in) turns off stage (2b), the EntityLinkCache load,
++  * for an operator who loads a run whose ER run differs from the one the table holds (the table and
++  * its ER guard row are neither read nor written, and the stage gets no ledger record, so a later
++  * load without the flag still runs it). It prints `SKIPPED-BY-FLAG`, counts as ok, and is recorded
++  * on the `load#run` record. It is refused (exit 2) when `--stores` lacks `dynamodb` and on
++  * `load-chunks`; `--reload` applies to the other stages; `--er` is ignored with it.
++  *
+   * Exit codes: 0 ok (or nothing to do), 1 a stage failed or was refused, 2 bad arguments or an
+   * invalid manifest.
+   */
+@@ -78,7 +85,7 @@ object LoadMain {
+ 
+   private def parse(args: List[String]): (String, Map[String, String], Set[String]) = {
+     val valued = Set("--manifest", "--stores", "--fake", "--er", "--sample", "--seed")
+-    val flags = Set("--reload", "--confirm-no-neptune-job")
++    val flags = Set("--reload", "--confirm-no-neptune-job", LoadStages.SkipEntityLinksFlag)
+     args match {
+       case Nil         => throw new Usage("missing command: plan or load")
+       case cmd :: rest =>
+@@ -122,6 +129,10 @@ object LoadMain {
+       ) throw new Usage("plan-chunks takes only --manifest and --fake")
+       if (cmd == "load-chunks" && opts.keys.exists(k => k != "--manifest" && k != "--fake"))
+         throw new Usage("load-chunks takes only --manifest, --fake and --reload")
++      if (cmd == "load-chunks" && flags.contains(LoadStages.SkipEntityLinksFlag))
++        throw new Usage(
++          "load-chunks does not take " + LoadStages.SkipEntityLinksFlag + " (it loads no EntityLinkCache)"
++        )
+       // G11: `plan` on a local manifest reads files only and opens no store, so it needs no
+       // SCHOLARCHAIN_* variable: the placeholders of --fake fill what the environment lacks, and a
+       // variable that is set still wins. An s3:// manifest opens the AWS object store, so it keeps
+@@ -156,6 +167,11 @@ object LoadMain {
+             .filter(_.nonEmpty)
+             .toSet
+           if (stores.isEmpty) throw new Usage("--stores is empty")
++          val skipLinks = flags.contains(LoadStages.SkipEntityLinksFlag)
++          if (skipLinks && !stores.contains("dynamodb"))
++            throw new Usage(
++              "refused: " + LoadStages.SkipEntityLinksFlag + " needs dynamodb in --stores (it turns off the EntityLinkCache stage of the dynamodb store); remove the flag or add dynamodb"
++            )
+           val sample = opts.get("--sample").map(_.toInt).getOrElse(cfg.storage.load.verifySample)
+           if (sample < 1) throw new Usage("--sample must be at least 1")
+           val env = fakeDir.map(fakeEnv(cfg, _)).getOrElse(awsEnv(cfg))
+@@ -169,7 +185,8 @@ object LoadMain {
+                 opts.get("--er"),
+                 sample,
+                 opts.get("--seed").map(_.toLong),
+-                flags.contains("--confirm-no-neptune-job")
++                flags.contains("--confirm-no-neptune-job"),
++                skipLinks
+               )
+             )
+             .exitCode
+@@ -179,7 +196,7 @@ object LoadMain {
+         out("error: " + u.getMessage)
+         out("usage: LoadMain plan --manifest <uri|path> [--er <dir>]")
+         out(
+-          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload [--confirm-no-neptune-job]] [--er <dir>] [--sample <n>] [--seed <n>]"
++          "       LoadMain load --manifest <uri|path> --stores s3,dynamodb,neptune [--fake <dir>] [--reload [--confirm-no-neptune-job]] [--skip-entity-links] [--er <dir>] [--sample <n>] [--seed <n>]"
+         )
+         out(
+           "       LoadMain plan-chunks --manifest <uri|path>/embedding-load-manifest.json [--fake <dir>]"
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala b/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+index 5334f63..9b376c2 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/LoadService.scala
+@@ -36,6 +36,7 @@ object LoadStages {
+   val NeptuneVerify = "load#neptune#verify"
+   val Run = "load#run"
+   val Stores: Set[String] = Set("s3", "dynamodb", "neptune")
++  val SkipEntityLinksFlag = "--skip-entity-links"
+ 
+   /** Stages of loading an embedding run's TextChunk set (phase-08 D10): `load#chunks#<set>#<part>`
+     * with `part` one of `vertices`, `edges`, `verify`, `run`. The set ID is in the name, so loading
+@@ -62,16 +63,23 @@ final case class LoadOptions(
+     er: Option[String],
+     sample: Int,
+     seed: Option[Long],
+-    confirmNoNeptuneJob: Boolean = false
++    confirmNoNeptuneJob: Boolean = false,
++    /** The operator's `--skip-entity-links` (phase-15 W2-S1): the EntityLinkCache stage is not run.
++      * Opt-in; false keeps every behavior unchanged.
++      */
++    skipEntityLinks: Boolean = false
+ )
+ 
+ /** How one stage ended. `Skipped` means the RunLedger already has it SUCCEEDED and nothing was
+-  * written (a second load of the same run).
++  * written (a second load of the same run). `SkippedByFlag` means the operator turned the stage off
++  * (`--skip-entity-links`): nothing was read or written and no ledger record exists for it. It
++  * counts as ok.
+   */
+ sealed trait StageStatus
+ object StageStatus {
+   case object Loaded extends StageStatus
+   case object Skipped extends StageStatus
++  case object SkippedByFlag extends StageStatus
+   case object Failed extends StageStatus
+   case object Refused extends StageStatus
+ }
+@@ -85,7 +93,10 @@ final case class StageResult(
+ 
+ final case class LoadOutcome(stages: List[StageResult]) {
+   def ok: Boolean =
+-    stages.forall(s => s.status == StageStatus.Loaded || s.status == StageStatus.Skipped)
++    stages.forall(s =>
++      s.status == StageStatus.Loaded || s.status == StageStatus.Skipped ||
++        s.status == StageStatus.SkippedByFlag
++    )
+   def exitCode: Int = if (ok) 0 else 1
+   def written: Long =
+     stages.filter(_.status == StageStatus.Loaded).flatMap(_.counts.get("written")).sum
+@@ -248,7 +259,10 @@ final class LoadService(
+     if (opts.stores.contains("s3") && !stop) add(s3Evidence(m, root, opts.reload))
+     if (opts.stores.contains("dynamodb") && !stop) {
+       add(artifacts(m, root, manifestSha, opts.reload))
+-      if (!stop) add(entityLinks(m, root, opts.er, opts.reload))
++      if (!stop) {
++        if (opts.skipEntityLinks) add(entityLinksSkippedByFlag)
++        else add(entityLinks(m, root, opts.er, opts.reload))
++      }
+     }
+     if (opts.stores.contains("neptune") && !stop) neptune(m, root, opts).foreach(add)
+ 
+@@ -256,19 +270,33 @@ final class LoadService(
+     val skipped = results.count(_.status == StageStatus.Skipped)
+     val failed =
+       results.count(r => r.status == StageStatus.Failed || r.status == StageStatus.Refused)
++    val skippedByFlag = results.count(_.status == StageStatus.SkippedByFlag)
+     if (ran + failed > 0) {
+       // (5) the run record: one line for the whole invocation
+       val stage = nextStage(m.runId, LoadStages.Run, reload = true)
+       val problem = record(
+         m.runId,
+         stage,
+-        Map("stores" -> opts.stores.toList.sorted.mkString(","), "reload" -> opts.reload.toString),
++        Map(
++          "stores" -> opts.stores.toList.sorted.mkString(","),
++          "reload" -> opts.reload.toString
++        ) ++
++          (if (opts.skipEntityLinks)
++             Map(
++               "skipEntityLinks" -> "true",
++               "skipEntityLinksFlag" -> LoadStages.SkipEntityLinksFlag
++             )
++           else Map.empty[String, String]) ++
++          (if (skippedByFlag > 0) Map("skippedStage" -> LoadStages.EntityLinks)
++           else Map.empty[String, String]),
+         if (failed == 0) RunStatus.Succeeded else RunStatus.Failed,
+         Map(
+           "stagesLoaded" -> ran.toLong,
+           "stagesSkipped" -> skipped.toLong,
+           "stagesFailed" -> failed.toLong
+-        ),
++        ) ++
++          (if (skippedByFlag > 0) Map("stagesSkippedByFlag" -> skippedByFlag.toLong)
++           else Map.empty[String, Long]),
+         if (failed == 0) None
+         else
+           Some(
+@@ -543,7 +571,9 @@ final class LoadService(
+     }
+ 
+   private def describe(r: StageResult): String =
+-    r.stage + ": " + r.status.toString.toUpperCase + r.message.map(" - " + _).getOrElse("") +
++    r.stage + ": " +
++      (if (r.status == StageStatus.SkippedByFlag) "SKIPPED-BY-FLAG"
++       else r.status.toString.toUpperCase) + r.message.map(" - " + _).getOrElse("") +
+       (if (r.counts.isEmpty) ""
+        else " " + r.counts.toList.sortBy(_._1).map { case (k, v) => k + "=" + v }.mkString(" "))
+ 
+@@ -867,6 +897,21 @@ final class LoadService(
+       .finishProblem(r, EntityLinkCacheGuard.LedgerRunId + "/" + EntityLinkCacheGuard.Stage)
+       .foreach(p => out("WARNING the EntityLinkCache guard was not updated: " + p))
+ 
++  /** The operator turned this stage off. It reads and writes nothing: no cache port, no
++    * [[EntityLinkCacheGuard]], and no ledger record (a SUCCEEDED record would make a later load
++    * without the flag treat the stage as done).
++    */
++  private def entityLinksSkippedByFlag: StageResult =
++    StageResult(
++      LoadStages.EntityLinks,
++      StageStatus.SkippedByFlag,
++      Map.empty,
++      Some(
++        "skipped by " + LoadStages.SkipEntityLinksFlag +
++          " (operator opt-in; EntityLinkCache and its ER guard row not read or written, no ledger record for this stage)"
++      )
++    )
++
+   private def entityLinks(
+       m: LoadManifest,
+       root: String,
+diff --git a/scripts/check.sh b/scripts/check.sh
+index 9db1009..ae0b8eb 100644
+--- a/scripts/check.sh
++++ b/scripts/check.sh
+@@ -10,8 +10,9 @@
+ #   1 agent system   .claude/hooks/validate-agent-files.sh; JSON validity of .claude/settings.json and
+ #                    .mcp.json; the guard's own case tests (.claude/hooks/tests/run-hook-tests.py)
+ #   2 shell          `bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh, scripts/tests/*.sh
+-#                    and .claude/hooks/*.sh; then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh
+-#                    and experiments/tests/*.sh)
++#                    .claude/hooks/*.sh, and every *.sh under experiments/ and load-tests/ (including their tests/
++#                    directories); then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh,
++#                    experiments/tests/*.sh and load-tests/tests/*.sh; the last bind 127.0.0.1 only)
+ #   3 terraform      `terraform fmt -check -recursive` on infra/terraform, then `terraform init
+ #                    -backend=false` and `terraform validate` in every root (bootstrap, envs/*), then the offline
+ #                    `terraform test` suites (scripts/tests/run-terraform-tests.sh)
+@@ -29,7 +30,11 @@
+ #   XDG_RUNTIME_DIR                   sbt needs it; set here only when unset and /run/user/<uid> is missing
+ #   SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
+ #   Prerequisites (host tools, not project dependencies): bash, git, jq, shellcheck, terraform (1.11 or
+-#   newer, with network access to the provider registry for `init -backend=false` the first time),
++#   newer; the provider registry is needed on every run: the lock-file-less scratch module copy in
++#   scripts/tests/run-terraform-tests.sh contacts it for version metadata on each init, and downloads again
++#   when a newer hashicorp/aws 6.x is released; the plugin cache in TF_PLUGIN_CACHE_DIR only avoids
++#   re-downloading a version it already holds, so the module test may run on a newer 6.x than the root's
++#   locked version; the in-place root init uses its committed lock file and its own git-ignored .terraform/),
+ #   python3 with PyYAML and jsonschema, sbt, a JDK 17, sha256sum, timeout.
+ #
+ # Output: OUT_DIR/check-record.json. Markers: STEP, CHECK-GATE n name PASS|FAIL, CHECK-RECORD, RESULT.
+@@ -123,9 +128,12 @@ done
+ shellcheck -x --source-path=SCRIPTDIR "${shell_files[@]}" || gate_fail 2 shell "shellcheck"
+ printf 'checked %s shell files\n' "${#shell_files[@]}"
+ # Offline shell tests (stubbed terraform and aws on PATH; no AWS call): the cleanup EMR precheck (owned
+-# here) and the experiment runner's fixed-size check (experiments/tests, owned by experiment-engineer).
++# here), the experiment runner's fixed-size check (experiments/tests) and the load client's offline tests
++# (load-tests/tests, which bind 127.0.0.1 only; both owned by experiment-engineer).
++unset SC_PRECHECK_LIB_OVERRIDE # the gate must test the real library, never an inherited override
++unset LOAD_CLIENT # likewise: load-tests/tests must test the repository's load-client.sh, not an inherited copy
+ bash scripts/tests/test-cleanup-emr-precheck.sh || gate_fail 2 shell "scripts/tests/test-cleanup-emr-precheck.sh"
+-for t in experiments/tests/*.sh; do
++for t in experiments/tests/*.sh load-tests/tests/*.sh; do
+   [[ -f "${t}" ]] || continue
+   bash "${t}" || gate_fail 2 shell "${t}"
+ done
+diff --git a/scripts/tests/run-terraform-tests.sh b/scripts/tests/run-terraform-tests.sh
+index 1271eff..cbc8d00 100644
+--- a/scripts/tests/run-terraform-tests.sh
++++ b/scripts/tests/run-terraform-tests.sh
+@@ -1,12 +1,22 @@
+ #!/usr/bin/env bash
+-# run-terraform-tests.sh: runs the offline `terraform test` suites (mock AWS provider, plan only; no AWS call,
+-# no credentials). Called by scripts/check.sh gate 3, and runnable by hand.
++# run-terraform-tests.sh: runs the `terraform test` suites (mock AWS provider, plan only; no AWS resource call,
++# no credentials; `terraform init` does need the provider registry, see Network). Called by scripts/check.sh
++# gate 3, and runnable by hand.
+ #   modules/emr  scaling_mode.tftest.hcl   the module's fixed-size and default shapes
+ #   envs/course  emr_wiring.tftest.hcl     the root's `managed_scaling_enabled = var.emr_core_nodes == null` wiring
+ # The module is tested in a scratch COPY (mktemp, outside the repository), so `init -backend=false` leaves
+-# no .terraform directory or .terraform.lock.hcl behind in infra/terraform/modules/emr. If a lock file is
+-# committed in the module it is copied along and pins the provider. The root is tested in place: its lock
+-# file is committed and `.terraform/` is git-ignored, so nothing untracked is left.
++# no .terraform directory or .terraform.lock.hcl behind in infra/terraform/modules/emr. The module's
++# git-ignored .terraform/ is not copied. If a lock file is committed in the module it is copied along and
++# pins the provider; none is committed today, so the scratch init sets
++# TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true (Terraform 1.4+ otherwise skips the cache when there
++# is no lock file). That applies to the scratch init only. The root is tested in place: its lock file is
++# committed, so its init uses the cache normally, and `.terraform/` is git-ignored, so nothing untracked is left.
++# Network: every run needs access to the provider registry. The scratch module copy has no lock file, so its init
++# contacts the registry for version metadata on each run, and downloads the provider again when a newer
++# hashicorp/aws 6.x is released. The plugin cache, TF_PLUGIN_CACHE_DIR (default
++# ${XDG_CACHE_HOME:-$HOME/.cache}/scholarchain/terraform-plugin-cache), only avoids re-downloading a version it
++# already holds. The module test may therefore run on a newer 6.x than the root's locked version (6.73.0 when
++# written; 6.74.0 was current). The in-place root init uses its committed lock file.
+ # Exit codes: 0 pass, 1 a suite failed.
+ set -euo pipefail
+ 
+@@ -14,11 +24,20 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ repo_root="$(cd "${script_dir}/../.." && pwd)"
+ work="$(mktemp -d)"
+ trap 'rm -rf "${work}"' EXIT
++# Provider plugin cache (outside the repository): the scratch copy has no lock file or .terraform, so each
++# `init` would otherwise download the AWS provider again. The cache only avoids re-downloading a version it
++# already holds; every init still contacts the provider registry (see Network above).
++TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/scholarchain/terraform-plugin-cache}"
++mkdir -p "${TF_PLUGIN_CACHE_DIR}"
++export TF_PLUGIN_CACHE_DIR
+ 
+ echo "STEP terraform-test modules/emr (scratch copy)"
+-cp -r "${repo_root}/infra/terraform/modules/emr" "${work}/emr"
+-rm -rf "${work}/emr/.terraform"
+-terraform -chdir="${work}/emr" init -backend=false -input=false -no-color > /dev/null
++mkdir "${work}/emr"
++# copy the module without its git-ignored .terraform/ (tar exclude; dotfiles such as a lock file are kept)
++tar -C "${repo_root}/infra/terraform/modules/emr" --exclude=./.terraform -cf - . | tar -C "${work}/emr" -xf -
++# no lock file in the scratch copy: let the plugin cache supply an already-held provider version (scratch init only)
++TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true \
++  terraform -chdir="${work}/emr" init -backend=false -input=false -no-color > /dev/null
+ terraform -chdir="${work}/emr" test -no-color
+ 
+ echo "STEP terraform-test envs/course (in place)"

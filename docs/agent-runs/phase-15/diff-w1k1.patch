@@ -1,0 +1,435 @@
+diff --git a/experiments/manifests/exp-a-baseline.json b/experiments/manifests/exp-a-baseline.json
+index 22b364a..9574819 100644
+--- a/experiments/manifests/exp-a-baseline.json
++++ b/experiments/manifests/exp-a-baseline.json
+@@ -1,8 +1,8 @@
+ {
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-a-baseline",
+-  "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR pinned at 2 core nodes",
+-  "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which pins the managed-scaling policy at minimum = maximum = 2, so the live policy equals the manifest limits and the runner needs no put-managed-scaling-policy (SCHOLARCHAIN_EXP_SET_SCALING is not needed). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
++  "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR fixed at 2 core nodes",
++  "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which creates a fixed-size cluster (core_instance_count = 2) with NO managed-scaling policy (AWS rejects a policy with minimum = maximum); the runner verifies that no policy exists and that the CORE group is requested = running = 2 with no TASK group, and never writes a policy (SCHOLARCHAIN_EXP_SET_SCALING=yes is refused). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $2.00 (see costBasis; the approved $1.50 is raised for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round).",
+   "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
+   "limits": {
+     "emrMinUnits": 2,
+@@ -27,6 +27,7 @@
+     "context.json",
+     "scaling-policy-before.json",
+     "scaling-policy-after.json",
++    "scaling-fixed-size-evidence.json",
+     "pipeline",
+     "emr-capacity-samples.jsonl",
+     "emr-steps.json",
+@@ -49,7 +50,7 @@
+     "sliceRunnerCheck": "tier-tiny matches the runner's ^tier-[a-z]+$ slice check (checked in bash); run-bounded-pipeline.sh accepts lower-case letters, digits and hyphens",
+     "inputChoice": "The 10k point of the scalability series, DBLP only, a subset of tier-small by construction; the j02 step is a recorded no-op in this profile.",
+     "emrNodeType": "m5.xlarge (primary and core)",
+-    "emrScaling": "FIXED at 1 primary + 2 core, no autoscaling (decision D5): plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --require-clean, which pins the managed-scaling policy at 2..2. The runner reads the live policy and refuses if it differs from limits 2..2; no put is needed, so the run makes no change to the policy outside Terraform.",
++    "emrScaling": "FIXED at 1 primary + 2 core, no autoscaling (decision D5): plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --require-clean, which gives a fixed size and NO managed-scaling policy. With limits 2..2 the runner requires that no policy exists, CORE requested = running = 2, no TASK group and no fleets (scaling-fixed-size-evidence.json), and refuses otherwise; it never puts a policy, so the run makes no change outside Terraform.",
+     "samplingIntervalSeconds": 30,
+     "runCommandEnvironment": {
+       "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY": "0.24"
+@@ -82,7 +83,7 @@
+   "dependencies": [
+     "Human: upload the tier-tiny file (datasets/raw/dblp/2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) to the raw bucket under the subsets/tier-tiny/ prefix (dataset-manifest.yaml s3_prefixes). Not uploaded yet.",
+     "Package ONCE at the final HEAD (scripts/package.sh) and upload the jars and wrappers once (run-bounded-pipeline.sh --upload-only); A and both B runs use that same package record without repackaging (comparability, L2). This holds ONLY if nothing is committed or archived into the repository between A and the B runs: run-bounded-pipeline.sh requires a clean tree and a package record whose tag equals HEAD (lines 175 and 191), so any commit in between forces a repackage and a different `commit` field. Keep run records, evidence and the c50 files outside the repository (/tmp) until the last EMR run has finished, and archive them afterwards.",
+-    "A signed analytics-on, runtime-off plan made with --emr-core-nodes 2 and applied by the human; the live managed-scaling policy is then 2..2, so no SCHOLARCHAIN_EXP_SET_SCALING write is needed",
++    "A signed analytics-on, runtime-off plan made with --emr-core-nodes 2 and applied by the human; the cluster is then a fixed size of 2 core nodes with no managed-scaling policy; SCHOLARCHAIN_EXP_SET_SCALING must not be set",
+     "Run command sets SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 (m5.xlarge)",
+     "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
+     "Embedding of A's output (2,000 paper-abstract units) needs the deployed image to carry the --max-units cap (implemented by rag-engineer and storage-engineer; its review and the human's look at the stop-before-Voyage test come first); A's load into Neptune, DynamoDB, S3 Vectors and the HTTP service is required (L3, L12, A2)"
+diff --git a/experiments/manifests/exp-b-scale-2core.json b/experiments/manifests/exp-b-scale-2core.json
+index 2499f5f..f5be5db 100644
+--- a/experiments/manifests/exp-b-scale-2core.json
++++ b/experiments/manifests/exp-b-scale-2core.json
+@@ -2,7 +2,7 @@
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-b-scale-2core",
+   "title": "Experiment B (resource scaling), size 1 of 2: 56,345 works on a fixed 2-core EMR cluster",
+-  "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, managed scaling pinned at 2..2 by scripts/plan.sh --emr-core-nodes 2 (decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: managed scaling cannot act because minimum = maximum. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
++  "purpose": "Resource scaling (A6), not elasticity: run the same input, the same jars and the same configuration at two FIXED EMR sizes and compare the pipeline times. This manifest is the 2-core size: slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 2 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 2, decision D3). The other size is exp-b-scale-4core. Each size is its own analytics-on plan and cluster; analytics is planned off between them. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee; the runs are single (no repeats), so run-to-run noise is unknown; a fixed overhead (cluster start about 4.5 min, step gaps about 4 min, ER on the primary node, per-job floors of 42 to 140 s, k-core rounds) does not scale with core nodes, so a modest speed-up of about 20 to 30 percent is expected, and that expectation is an estimate, not a result. Run 8 (3 to 4 nodes) and run 7 are not B sizes. A failure is a recorded result. Cost: about $0.83; hard ceiling $2.00 (see costBasis).",
+   "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
+   "limits": {
+     "emrMinUnits": 2,
+@@ -27,6 +27,7 @@
+     "context.json",
+     "scaling-policy-before.json",
+     "scaling-policy-after.json",
++    "scaling-fixed-size-evidence.json",
+     "pipeline",
+     "emr-capacity-samples.jsonl",
+     "emr-steps.json",
+@@ -48,7 +49,7 @@
+     "framing": "resource scaling (A6), not elasticity",
+     "emrNodeType": "m5.xlarge (primary and core)",
+     "emrCoreNodes": 2,
+-    "emrScaling": "FIXED at 1 primary + 2 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --name <name for this size> --require-clean, which pins the policy at 2..2; the runner reads the live policy, refuses a mismatch, and needs no put. No task nodes.",
++    "emrScaling": "FIXED at 1 primary + 2 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --name <name for this size> --require-clean, which gives a fixed size and no managed-scaling policy; with limits 2..2 the runner requires no policy and CORE requested = running = 2 (scaling-fixed-size-evidence.json), refuses a mismatch, and never puts a policy. No task nodes.",
+     "pairedManifest": "exp-b-scale-4core",
+     "comparisonRule": {
+       "rule": "Same input, same jars, same configuration; only the EMR size differs (A6). Both runs use the same commit, the same SCHOLARCHAIN_PACKAGE_RECORD and upload (package once at the final HEAD, upload once, never repackage between A and the two B runs), the same stage-argument directory (scripts/emr/stage-args/dblp-only) and the same slice file. The run label differs, which sets the pipeline run ID (D4); the labels are <id>-<commit12>-<UTC>.",
+diff --git a/experiments/manifests/exp-b-scale-4core.json b/experiments/manifests/exp-b-scale-4core.json
+index 1b796d3..82dafb8 100644
+--- a/experiments/manifests/exp-b-scale-4core.json
++++ b/experiments/manifests/exp-b-scale-4core.json
+@@ -2,7 +2,7 @@
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-b-scale-4core",
+   "title": "Experiment B (resource scaling), size 2 of 2: 56,345 works on a fixed 4-core EMR cluster",
+-  "purpose": "Resource scaling (A6), not elasticity: the 4-core size of the pair whose 2-core size is exp-b-scale-2core. Same input, same jars and same configuration; only the EMR size differs. Slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 4 core m5.xlarge, managed scaling pinned at 4..4 by scripts/plan.sh --emr-core-nodes 4 (decision D3). This is its own analytics-on plan and cluster; analytics is planned off between the two sizes. Nothing is claimed about elasticity: managed scaling cannot act because minimum = maximum. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee (2 versus 6 was considered and not chosen: only a small extra gain for about twice the cost); single runs with no repeats, so run-to-run noise is unknown; fixed overhead (cluster start, step gaps, ER on the primary node, per-job floors, k-core rounds) does not scale with core nodes; the expectation of a 20 to 30 percent drop in pipeline time is an estimate, not a result. A failure is a recorded result. Cost: about $1.12; hard ceiling $3.00 (see costBasis; raised from $2.50 for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round). This is the one B run that is embedded (cap 7,000) and loaded into Neptune.",
++  "purpose": "Resource scaling (A6), not elasticity: the 4-core size of the pair whose 2-core size is exp-b-scale-2core. Same input, same jars and same configuration; only the EMR size differs. Slice tier-small (profile dblp-only, 56,345 works, about the 50k point, sha256 4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128) on 1 primary + 4 core m5.xlarge, fixed size with no managed-scaling policy (scripts/plan.sh --emr-core-nodes 4, decision D3). This is its own analytics-on plan and cluster; analytics is planned off between the two sizes. Nothing is claimed about elasticity: there is no managed-scaling policy, so nothing can scale. Limits of the design, stated up front: only two sizes (a 2x step), so it gives one speed-up ratio and no scaling curve, no efficiency curve and no knee (2 versus 6 was considered and not chosen: only a small extra gain for about twice the cost); single runs with no repeats, so run-to-run noise is unknown; fixed overhead (cluster start, step gaps, ER on the primary node, per-job floors, k-core rounds) does not scale with core nodes; the expectation of a 20 to 30 percent drop in pipeline time is an estimate, not a result. A failure is a recorded result. Cost: about $1.12; hard ceiling $3.00 (see costBasis; raised from $2.50 for the idle and pre-runner time; approved by the human 2026-11-26, decisions.md, After the manifest repair round). This is the one B run that is embedded (cap 7,000) and loaded into Neptune.",
+   "approvedCommit": "3a15d71b83c8158102b8a67b86eca601463ab28b",
+   "limits": {
+     "emrMinUnits": 4,
+@@ -27,6 +27,7 @@
+     "context.json",
+     "scaling-policy-before.json",
+     "scaling-policy-after.json",
++    "scaling-fixed-size-evidence.json",
+     "pipeline",
+     "emr-capacity-samples.jsonl",
+     "emr-steps.json",
+@@ -48,7 +49,7 @@
+     "framing": "resource scaling (A6), not elasticity",
+     "emrNodeType": "m5.xlarge (primary and core)",
+     "emrCoreNodes": 4,
+-    "emrScaling": "FIXED at 1 primary + 4 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 4 --name <name for this size> --require-clean, which pins the policy at 4..4 (4 core nodes exist from cluster creation, so no waiting for managed scaling); the runner reads the live policy, refuses a mismatch, and needs no put. No task nodes.",
++    "emrScaling": "FIXED at 1 primary + 4 core: plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 4 --name <name for this size> --require-clean, which gives a fixed size and no managed-scaling policy (4 core nodes exist from cluster creation); with limits 4..4 the runner requires no policy and CORE requested = running = 4 (scaling-fixed-size-evidence.json), refuses a mismatch, and never puts a policy. No task nodes.",
+     "pairedManifest": "exp-b-scale-2core",
+     "comparisonRule": {
+       "rule": "Same input, same jars, same configuration; only the EMR size differs (A6). Both runs use the same commit, the same SCHOLARCHAIN_PACKAGE_RECORD and upload (package once at the final HEAD, upload once, never repackage between A and the two B runs), the same stage-argument directory (scripts/emr/stage-args/dblp-only) and the same slice file. The run label differs, which sets the pipeline run ID (D4); the labels are <id>-<commit12>-<UTC>.",
+diff --git a/experiments/runners/emr-pipeline.sh b/experiments/runners/emr-pipeline.sh
+index f0e3d5f..36a69b2 100644
+--- a/experiments/runners/emr-pipeline.sh
++++ b/experiments/runners/emr-pipeline.sh
+@@ -11,13 +11,21 @@
+ #
+ # What it does, in order. Raw files go under $SC_RUN_DIR/metrics, each created once:
+ #   1. context.json: commit, Region, limits, dataset manifest sha256.
+-#   2. Reads the live EMR managed-scaling policy (scaling-policy-before.json). If it differs from the manifest's
+-#      emrMinUnits and emrMaxUnits it refuses, unless SCHOLARCHAIN_EXP_SET_SCALING=yes: then it applies exactly
+-#      the manifest's limits (an AWS write that Terraform will show as drift) and records the policy after
+-#      (scaling-policy-after.json). The limits are never exceeded and the policy is not restored.
++#   2. Reads the live EMR managed-scaling policy (scaling-policy-before.json). Two modes:
++#      - Fixed size (manifest emrMinUnits = emrMaxUnits = N, experiments A and B): AWS rejects a managed-scaling
++#        policy with min = max, so the cluster has NO policy (get-managed-scaling-policy returns an empty object
++#        or no ManagedScalingPolicy key; both accepted). The runner requires no policy, one CORE group with
++#        requested = running = N, no TASK group and no instance fleets (read from describe-cluster), records
++#        scaling-fixed-size-evidence.json, and refuses otherwise. SCHOLARCHAIN_EXP_SET_SCALING=yes is refused: it
++#        never puts a policy in this mode.
++#      - Policy mode (emrMinUnits < emrMaxUnits): if the live policy differs from the manifest's limits it
++#        refuses, unless SCHOLARCHAIN_EXP_SET_SCALING=yes: then it applies exactly the manifest's limits (an AWS
++#        write that Terraform will show as drift). The limits are never exceeded and the policy is not restored.
++#      scaling-policy-after.json is a second raw read in both modes.
+ #   3. Samples cluster state and instance-group counts every SCHOLARCHAIN_EXP_SAMPLE_SECONDS (default 30)
+ #      into emr-capacity-samples.jsonl (requested and running capacity over time, so scale-out and scale-in
+-#      show), until the pipeline ends.
++#      show), until the pipeline ends. The groups come from one describe-cluster call (the installed AWS CLI has
++#      no list-instance-groups); a failed read is a sample with readError and instanceGroups null.
+ #   4. Runs scripts/run-bounded-pipeline.sh once (never retried) with the stage argument files; its
+ #      pipeline-record.json lands in metrics/pipeline/.
+ #   5. Collects emr-steps.json (steps with their timings), emr-cloudwatch.json (EMR CloudWatch metrics for the
+@@ -100,7 +108,15 @@ printf '%s\n' "${policy}" | exp_put scaling-policy-before.json
+ live_min="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MinimumCapacityUnits // -1' <<< "${policy}")"
+ live_max="$(jq -r '.ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits // -1' <<< "${policy}")"
+ echo "live policy: min=${live_min} max=${live_max}; manifest: min=${SC_EMR_MIN_UNITS} max=${SC_EMR_MAX_UNITS}"
+-if [[ "${live_min}" != "${SC_EMR_MIN_UNITS}" || "${live_max}" != "${SC_EMR_MAX_UNITS}" ]]; then
++if [[ "${SC_EMR_MIN_UNITS}" == "${SC_EMR_MAX_UNITS}" ]]; then
++  # Fixed size: AWS rejects a policy with min = max, so the cluster has none. Verify, never write.
++  [[ "${SCHOLARCHAIN_EXP_SET_SCALING:-}" != "yes" ]] \
++    || sc_refuse "SCHOLARCHAIN_EXP_SET_SCALING=yes is refused in fixed-size mode (emrMinUnits = emrMaxUnits = ${SC_EMR_MAX_UNITS}): AWS rejects a policy with min = max and the cluster must have none"
++  capacity="$(exp_emr_capacity "${cluster}")"
++  evidence="$(exp_check_fixed_size "${SC_EMR_MAX_UNITS}" "${policy}" "${capacity}")" || exit $?
++  printf '%s\n' "${evidence}" | exp_put scaling-fixed-size-evidence.json
++  echo "fixed size verified: no managed-scaling policy, CORE requested = running = ${SC_EMR_MAX_UNITS}, no TASK group, no fleets"
++elif [[ "${live_min}" != "${SC_EMR_MIN_UNITS}" || "${live_max}" != "${SC_EMR_MAX_UNITS}" ]]; then
+   [[ "${SCHOLARCHAIN_EXP_SET_SCALING:-}" == "yes" ]] \
+     || sc_refuse "the live policy (${live_min}..${live_max}) differs from the manifest limits (${SC_EMR_MIN_UNITS}..${SC_EMR_MAX_UNITS}); set SCHOLARCHAIN_EXP_SET_SCALING=yes to apply the manifest limits, or fix the cluster"
+   work="$(mktemp -d)"
+@@ -119,13 +135,9 @@ fi
+ sc_aws_read emr get-managed-scaling-policy --cluster-id "${cluster}" --output json | exp_put scaling-policy-after.json
+ 
+ emr_snapshot() {
+-  local groups fleets state
+-  state="$(exp_aws_once emr describe-cluster --cluster-id "${cluster}" --query 'Cluster.Status.State' --output text)" || state="unknown"
+-  groups="$(exp_aws_once emr list-instance-groups --cluster-id "${cluster}" --output json \
+-    --query 'InstanceGroups[].{type: InstanceGroupType, requested: RequestedInstanceCount, running: RunningInstanceCount, state: Status.State}' 2> /dev/null)" || groups="null"
+-  fleets="$(exp_aws_once emr list-instance-fleets --cluster-id "${cluster}" --output json \
+-    --query 'InstanceFleets[].{type: InstanceFleetType, target: TargetOnDemandCapacity, provisioned: ProvisionedOnDemandCapacity, state: Status.State}' 2> /dev/null)" || fleets="null"
+-  jq -cn --arg s "${state}" --argjson g "${groups:-null}" --argjson f "${fleets:-null}" '{clusterState: $s, instanceGroups: $g, instanceFleets: $f}'
++  # One describe-cluster call (the installed CLI has no list-instance-groups). A failed read is visible: the
++  # sample carries readError and instanceGroups null instead of a silent null.
++  exp_emr_capacity "${cluster}"
+ }
+ 
+ sc_step "3/5 sampling" "capacity every ${sample_seconds}s until the pipeline ends"
+@@ -165,6 +177,7 @@ jq -s --arg ws "${window_start}" --arg we "${window_end}" --argjson hourly "${no
+   ([.[] | select(.value != null) | ([.value.instanceGroups[]? | .running] | add // 0)]) as $n
+   | {windowStart: $ws, windowEnd: $we, sampleIntervalSeconds: $interval, samples: ($n | length),
+      nodeHours: ((($n | add // 0) * $interval) / 3600),
++     samplesWithoutInstanceGroups: ([.[] | select(.value == null or .value.instanceGroups == null)] | length),
+      assumedNodeHourlyUsd: $hourly,
+      estimatedEmrUsd: (((($n | add // 0) * $interval) / 3600) * $hourly),
+      note: "An estimate from sampled running instances (EC2 plus EMR fee; excludes EBS, NAT and the other toggles). The measured cost is read from Cost Explorer."}
+diff --git a/experiments/runners/lib.sh b/experiments/runners/lib.sh
+index d19ecac..80983bd 100644
+--- a/experiments/runners/lib.sh
++++ b/experiments/runners/lib.sh
+@@ -249,3 +249,55 @@ tested by experiment C (experiments/runners/queue-scaling.sh), which is a separa
+ a dead-letter count cannot be shown, because nothing reads the queue.
+ EOF
+ }
++
++# exp_emr_capacity_json DESCRIBE_CLUSTER_JSON: pure. Reads the instance groups and fleets from the output of
++# `aws emr describe-cluster` (Cluster.InstanceGroups, Cluster.InstanceFleets, Cluster.InstanceCollectionType). The
++# installed AWS CLI has no `emr list-instance-groups` operation (ParamValidation: invalid choice), so
++# describe-cluster is the one source for the capacity sampler and for the fixed-size check. instanceGroups is
++# null, never silently empty, when the key is missing.
++exp_emr_capacity_json() {
++  jq -c '{
++    clusterState: (.Cluster.Status.State // "unknown"),
++    collectionType: (.Cluster.InstanceCollectionType // null),
++    instanceGroups: (if (.Cluster.InstanceGroups // null) == null then null
++      else [.Cluster.InstanceGroups[] | {type: .InstanceGroupType, requested: .RequestedInstanceCount, running: .RunningInstanceCount, state: .Status.State}] end),
++    instanceFleets: (if (.Cluster.InstanceFleets // null) == null then null
++      else [.Cluster.InstanceFleets[] | {type: .InstanceFleetType, target: .TargetOnDemandCapacity, provisioned: .ProvisionedOnDemandCapacity, state: .Status.State}] end)
++  }' <<< "$1"
++}
++
++# exp_emr_capacity CLUSTER_ID: one describe-cluster call (no retry), printed as exp_emr_capacity_json. A failed
++# read is visible: it prints {clusterState: "unknown", instanceGroups: null, readError: ...} and returns 0.
++exp_emr_capacity() {
++  local out
++  if out="$(exp_aws_once emr describe-cluster --cluster-id "$1" --output json 2> /dev/null)" && [[ -n "${out}" ]]; then
++    exp_emr_capacity_json "${out}" 2> /dev/null && return 0
++  fi
++  jq -cn '{clusterState: "unknown", instanceGroups: null, instanceFleets: null, readError: "emr describe-cluster failed or returned unreadable JSON"}'
++}
++
++# exp_check_fixed_size N POLICY_JSON CAPACITY_JSON: fixed-size mode (manifest emrMinUnits = emrMaxUnits = N). Requires NO
++# managed-scaling policy ({} or a missing ManagedScalingPolicy key; AWS rejects a policy with min = max), exactly one
++# CORE group with requested = running = N, no TASK group and no instance fleets. Refuses (exit 2 through sc_refuse,
++# nothing written) otherwise and when the groups cannot be read. On success prints the evidence JSON.
++exp_check_fixed_size() {
++  local n="$1" policy="$2" cap="$3"
++  [[ "${n}" =~ ^[0-9]+$ && "${n}" -ge 1 ]] || sc_refuse "fixed-size mode needs emrMinUnits = emrMaxUnits >= 1"
++  jq -e . > /dev/null 2>&1 <<< "${policy}" || sc_refuse "the managed-scaling policy read is not JSON; refusing (fixed size needs proof that no policy exists)"
++  jq -e . > /dev/null 2>&1 <<< "${cap}" || sc_refuse "the instance-group read is not JSON; refusing"
++  if jq -e '.readError != null or .instanceGroups == null or (.instanceGroups | length) == 0' > /dev/null <<< "${cap}"; then
++    sc_refuse "the instance groups could not be read from describe-cluster; fixed size cannot be verified"
++  fi
++  jq -e '(.ManagedScalingPolicy // null) == null' > /dev/null <<< "${policy}" \
++    || sc_refuse "a managed-scaling policy exists on the cluster; fixed size requires none (plan with --emr-core-nodes ${n}, which creates no policy). SCHOLARCHAIN_EXP_SET_SCALING never applies in fixed mode"
++  jq -e '((.instanceFleets // []) | length) == 0 and (.collectionType // "INSTANCE_GROUP") != "INSTANCE_FLEET"' > /dev/null <<< "${cap}" \
++    || sc_refuse "the cluster uses instance fleets; fixed size requires instance groups"
++  jq -e '[.instanceGroups[] | select(.type == "TASK")] | length == 0' > /dev/null <<< "${cap}" \
++    || sc_refuse "a TASK instance group exists; fixed size requires none"
++  jq -e --argjson n "${n}" '[.instanceGroups[] | select(.type == "CORE")] | length == 1 and .[0].requested == $n and .[0].running == $n' > /dev/null <<< "${cap}" \
++    || sc_refuse "the CORE group is not requested = running = ${n} (one CORE group expected)"
++  jq -cn --argjson n "${n}" --argjson c "${cap}" '{
++    mode: "fixed-size, no managed-scaling policy", expectedCoreNodes: $n, managedScalingPolicyPresent: false,
++    source: "emr describe-cluster (Cluster.InstanceGroups); raw policy read in scaling-policy-before.json",
++    clusterState: $c.clusterState, instanceGroups: $c.instanceGroups, instanceFleets: ($c.instanceFleets // [])}'
++}
+diff --git a/infra/terraform/README.md b/infra/terraform/README.md
+index b2c3c1f..2f1e216 100644
+--- a/infra/terraform/README.md
++++ b/infra/terraform/README.md
+@@ -118,8 +118,8 @@ Daily figures are 24 hours. A run window of N hours costs about N times the hour
+ | Budgets (1), CloudTrail (1 trail, first management-event copy) | free | $0.00 | $0.00 | $0.00 | $0.00 |
+ | NAT gateway, 1, plus its Elastic IP | $0.045 per hour plus $0.005 per hour for the public IPv4, plus $0.045 per GB processed | $0.00 (not created) | $1.20 | $1.20 | $1.20 (shared) |
+ | EMR: 3 `m5.xlarge` nodes (1 primary, 2 core; decision K9: the only type, because EMR rejects `m5.large`; J1 had chosen `m5.xlarge` for the primary; prices from memory, to be confirmed like the rest) | per node: EC2 $0.192 per hour plus EMR fee $0.048 per hour, so $0.24 per node and $0.72 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $1.20 per hour ($28.80 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $17.28 if left running 24 hours; about $0.83 per hour all-in with the NAT ($0.72 + $0.05) and EBS (3 x $0.02) | $0.00 | $17.28 |
+-| EMR fixed size, used by experiment A and the 2-core run of experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 2`): 1 primary + 2 core `m5.xlarge`, policy pinned 2..2, no task nodes | Hourly rate about $0.83 (3 nodes x $0.24 = $0.72, EBS 3 x $0.02 = $0.06, NAT $0.05). Estimated cost per run, assuming a cluster life of about 1 hour: about $0.83 (approved, D3) | $0.00 | run-window mode, not a full day: about $0.83 per run hour | $0.00 | n/a |
+-| EMR fixed size for experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 4`): 1 primary + 4 core `m5.xlarge`, policy pinned 4..4, no task nodes | Hourly rate about $1.35 (5 nodes x $0.24 = $1.20, EBS 5 x $0.02 = $0.10, NAT $0.05). Estimated cost per run, assuming a cluster life of about 0.83 hour: about $1.12 (approved, D3) | $0.00 | run-window mode, not a full day: about $1.35 per run hour | $0.00 | n/a |
++| EMR fixed size, used by experiment A and the 2-core run of experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 2`): 1 primary + 2 core `m5.xlarge`, fixed size with no managed-scaling policy, no task nodes | Hourly rate about $0.83 (3 nodes x $0.24 = $0.72, EBS 3 x $0.02 = $0.06, NAT $0.05). Estimated cost per run, assuming a cluster life of about 1 hour: about $0.83 (approved, D3) | $0.00 | run-window mode, not a full day: about $0.83 per run hour | $0.00 | n/a |
++| EMR fixed size for experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 4`): 1 primary + 4 core `m5.xlarge`, fixed size with no managed-scaling policy, no task nodes | Hourly rate about $1.35 (5 nodes x $0.24 = $1.20, EBS 5 x $0.02 = $0.10, NAT $0.05). Estimated cost per run, assuming a cluster life of about 0.83 hour: about $1.12 (approved, D3) | $0.00 | run-window mode, not a full day: about $1.35 per run hour | $0.00 | n/a |
+ | Neptune `db.t4g.medium` (pick, price confirmed 2026-11-22) | $0.093 per hour, standard storage ($0.125 per hour if I/O-Optimized, not used); storage $0.10 per GB-month; I/O $0.20 per M. **Plus the T4g unlimited surcharge** when CPU stays above the baseline: $0.15 per vCPU-hour, up to $0.30 per hour for the 2 vCPUs, so up to $0.393 per hour under sustained load (experiment D) | $0.00 | $0.00 | $2.23 (up to $9.43 under sustained load for 24 hours) | $2.23 |
+ | Neptune `db.r6g.large` (bulk-load windows only, decision K31; 16 GiB; price verified: AWS Price List bulk file for Amazon Neptune, us-east-1, publicationDate 2026-09-11, SKU RVRXTXGRCHV39AZZ, recorded in `docs/agent-runs/phase-14/cost-log.md`) | $0.3287 per hour, standard storage ($0.443 per hour if I/O-Optimized, not used) | $0.00 | $0.00 | not a full-day class: plan back to `db.t4g.medium` after the load ($7.89 if left on 24 h) | n/a |
+ | Neptune serverless at 1 NCU minimum (not picked) | $0.1608 per NCU-hour | n/a | n/a | $3.86 | n/a |
+@@ -581,7 +581,7 @@ bash scripts/package.sh
+ AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics on --runtime off --name ap7-analytics-on --require-clean \
+   --emr-primary-type m5.xlarge
+ #    Experiment B (decision D3): add --emr-core-nodes 2 or --emr-core-nodes 4 for a FIXED cluster (that many core
+-#    nodes at creation, managed scaling pinned min = max = N, so no task node is ever added; use a different
++#    nodes at creation, no managed-scaling policy (EMR rejects min = max), so no task node is ever added; use a different
+ #    --name per size). Experiment A (10k) uses --emr-core-nodes 2. Without the option the plan keeps the
+ #    Phase 14 behaviour: 2 core nodes, managed scaling 2..4. The record states emr_core_nodes=2|4|default.
+ #    Switching between 2 and 4 on a live cluster resizes the core group in place; to run both sizes
+@@ -678,8 +678,8 @@ refuses it if it would touch the evidence module. The Neptune writer's current i
+ from the state (read-only `terraform state show`; `db.t4g.medium` or `db.r6g.large`, else the script
+ refuses) and passed as `neptune_instance_class`, so a writer left at `db.r6g.large` after a K31 load
+ window is not resized back before the destroy. The EMR core count and the managed-scaling limits are
+-carried the same way (decision D3): 2 core with 2..4 passes nothing, N core pinned N..N passes
+-`emr_core_nodes`, anything else refuses. This serves a live cluster only. If the cluster has already
++carried the same way (decision D3): 2 core with 2..4 passes nothing, N core (2 or 4) with no policy in
++the state passes `emr_core_nodes`, anything else refuses. This serves a live cluster only. If the cluster has already
+ auto-terminated while `module.emr` is still in the state, the refreshed change plan shows it "will be
+ created" and cleanup refuses at the change plan; first plan and deploy analytics off, then clean up.
+ Both `plan.sh` and `cleanup.sh` refuse when `TF_VAR_emr_core_nodes` is set in the environment.
+diff --git a/infra/terraform/envs/course/main.tf b/infra/terraform/envs/course/main.tf
+index 206f842..fd255b8 100644
+--- a/infra/terraform/envs/course/main.tf
++++ b/infra/terraform/envs/course/main.tf
+@@ -195,12 +195,13 @@ module "emr" {
+   log_prefix                = local.emr_log_prefix
+   master_instance_type      = var.master_instance_type
+ 
+-  # Decision D3: with emr_core_nodes set, the cluster starts with N core nodes and the managed-scaling
+-  # policy is pinned (min = max = N, maximum core = N, maximum on demand = N), so no task node is
+-  # ever added. Null keeps the default: 2 core nodes, scaling 2..4.
++  # Decision D3: with emr_core_nodes set, the cluster is a fixed-size instance-group cluster of N core
++  # nodes with NO managed-scaling policy (EMR rejects min = max), no task group and no automatic
++  # scaling, so it never resizes. Null keeps the default: 2 core nodes, managed scaling 2..4.
+   core_instance_count       = var.emr_core_nodes == null ? 2 : var.emr_core_nodes
+-  managed_scaling_min_units = var.emr_core_nodes == null ? 2 : var.emr_core_nodes
+-  managed_scaling_max_units = var.emr_core_nodes == null ? 4 : var.emr_core_nodes
++  managed_scaling_enabled   = var.emr_core_nodes == null
++  managed_scaling_min_units = 2
++  managed_scaling_max_units = 4
+ }
+ 
+ # ---- runtime_enabled: Neptune, ECS, ingress --------------------------------------------------
+diff --git a/infra/terraform/envs/course/variables.tf b/infra/terraform/envs/course/variables.tf
+index 6cdd604..29b9566 100644
+--- a/infra/terraform/envs/course/variables.tf
++++ b/infra/terraform/envs/course/variables.tf
+@@ -261,7 +261,7 @@ variable "master_instance_type" {
+ }
+ 
+ variable "emr_core_nodes" {
+-  description = "Fixed EMR core node count for experiment B (decision D3; analytics_enabled only): 2 or 4. When set, the cluster is created with that many core nodes and the managed-scaling policy is pinned to minimum = maximum = that count (maximum core and on-demand units equal too), so capacity cannot change during a run. Null (the default) keeps the Phase 14 behaviour: 2 core nodes with managed scaling 2..4. Set it through scripts/plan.sh --emr-core-nodes so the plan record shows it."
++  description = "Fixed EMR core node count for experiment B (decision D3; analytics_enabled only): 2 or 4. When set, the cluster is created with that many core nodes and no managed-scaling policy (EMR rejects a policy with minimum = maximum), no task group and no automatic scaling, so capacity cannot change during a run. Null (the default) keeps the Phase 14 behaviour: 2 core nodes with managed scaling 2..4. Set it through scripts/plan.sh --emr-core-nodes so the plan record shows it."
+   type        = number
+   default     = null
+ 
+diff --git a/infra/terraform/modules/emr/main.tf b/infra/terraform/modules/emr/main.tf
+index 3e149c7..7ddda04 100644
+--- a/infra/terraform/modules/emr/main.tf
++++ b/infra/terraform/modules/emr/main.tf
+@@ -1,7 +1,8 @@
+ # EMR: one cluster with Hadoop and Spark, 1 primary + 2 core on-demand nodes, managed scaling
+ # capped at 4 instances, auto-termination after 30 idle minutes, logs to the log bucket. No spot.
+-# Fixed mode (decision D3, experiment B): the root sets core_instance_count and both scaling limits to
+-# the same N (2 or 4), so the policy is pinned (min = max = maximum core = maximum on demand = N).
++# Fixed mode (decision D3, experiment B): the root sets core_instance_count to N (2 or 4) and
++# managed_scaling_enabled to false, so there is no managed-scaling policy, no task group and no
++# automatic-scaling policy: the cluster stays at 1 primary + N core.
+ # Everything here is hourly-billed: the root creates it only when analytics_enabled is true.
+ 
+ terraform {
+@@ -87,7 +88,12 @@ resource "aws_emr_cluster" "this" {
+   }
+ }
+ 
++# Created only in the default (scaling) mode. In fixed mode there is no policy: EMR rejects a policy
++# whose maximum equals its minimum (400 ValidationException, phase 15 window 1), and an instance-group
++# cluster with no managed-scaling or automatic-scaling policy never resizes. No task group is defined.
+ resource "aws_emr_managed_scaling_policy" "this" {
++  count = var.managed_scaling_enabled ? 1 : 0
++
+   cluster_id = aws_emr_cluster.this.id
+ 
+   compute_limits {
+diff --git a/infra/terraform/modules/emr/variables.tf b/infra/terraform/modules/emr/variables.tf
+index 53f9549..47d6ec2 100644
+--- a/infra/terraform/modules/emr/variables.tf
++++ b/infra/terraform/modules/emr/variables.tf
+@@ -73,14 +73,20 @@ variable "core_instance_count" {
+   }
+ }
+ 
++variable "managed_scaling_enabled" {
++  description = "Create the managed-scaling policy (default mode: min..max, with min strictly below max). False gives a fixed-size cluster of 1 primary + core_instance_count core nodes with no policy (experiment B): EMR rejects a policy with min = max."
++  type        = bool
++  default     = true
++}
++
+ variable "managed_scaling_min_units" {
+-  description = "Managed scaling minimum (instances). Equal to managed_scaling_max_units and core_instance_count for a fixed-size cluster (experiment B)."
++  description = "Managed scaling minimum (instances), used only when managed_scaling_enabled. Must be strictly below managed_scaling_max_units (EMR rejects min = max)."
+   type        = number
+   default     = 2
+ 
+   validation {
+-    condition     = var.managed_scaling_min_units >= 1 && var.managed_scaling_min_units <= var.managed_scaling_max_units
+-    error_message = "managed_scaling_min_units must be at least 1 and no larger than managed_scaling_max_units."
++    condition     = var.managed_scaling_min_units >= 1 && var.managed_scaling_min_units < var.managed_scaling_max_units
++    error_message = "managed_scaling_min_units must be at least 1 and strictly below managed_scaling_max_units (EMR rejects a policy whose maximum is not greater than its minimum)."
+   }
+ }
+ 
+diff --git a/scripts/cleanup.sh b/scripts/cleanup.sh
+index ac84667..be6e353 100755
+--- a/scripts/cleanup.sh
++++ b/scripts/cleanup.sh
+@@ -72,8 +72,8 @@
+ #
+ # EMR size (decision D3): when module.emr is in the state, the script reads the cluster's core count and
+ # the managed-scaling policy limits with read-only `terraform state show`. 2 core with policy 2..4 is the
+-# default and is not passed; N core with policy N..N (N = 2 or 4) is passed as -var emr_core_nodes=N, so
+-# the change plan never resizes or unpins the cluster before the destroy. Any other state is REFUSED.
++# default and is not passed; N core (N = 2 or 4) with no policy in state is passed as -var emr_core_nodes=N,
++# so the change plan never resizes the cluster or adds a policy before the destroy. Any other state is REFUSED.
+ # This serves a live cluster only: if it already auto-terminated, cleanup still refuses at the change
+ # plan (the cluster "will be created"); plan and deploy analytics off first.
+ #
+@@ -330,14 +330,15 @@ if [[ -n "${neptune_writer}" ]]; then
+ fi
+ 
+ # The EMR core count and scaling policy currently in the state (decision D3, experiment B: a fixed
+-# cluster of 2 or 4 core nodes with the policy pinned min = max). Without it the change plan would
+-# resize the cluster or unpin the policy before the destroy. This carry serves a LIVE cluster. After
++# cluster of 2 or 4 core nodes with no managed-scaling policy). Without it the change plan would
++# resize the cluster or add a policy before the destroy. This carry serves a LIVE cluster. After
+ # the cluster has auto-terminated (30 idle minutes) while module.emr is still in the state, the
+ # refreshed change plan shows the cluster "will be created", and cleanup still REFUSES at step 5
+ # (as in the Phase 14 plans 7 to 9): the human first plans and deploys analytics off, which removes
+ # module.emr from the state, and then runs cleanup. Read-only `terraform state show`; refuse on any combination the plans cannot
+-# reproduce. 2 core with policy 2..4 is the default (nothing is passed); N core with policy N..N
+-# passes -var emr_core_nodes=N.
++# reproduce. 2 core with policy 2..4 is the default (nothing is passed); N core (2 or 4) with no
++# policy in state passes -var emr_core_nodes=N. A policy with N core in fixed shape, or a policy
++# with min = max, is refused.
+ emr_cluster="$(grep -E '^module\.emr\[[0-9]+\]\.aws_emr_cluster\.this$' "${before_file}" || true)"
+ emr_policy="$(grep -E '^module\.emr\[[0-9]+\]\.aws_emr_managed_scaling_policy\.this$' "${before_file}" || true)"
+ if [[ -n "${emr_cluster}" ]]; then
+@@ -352,11 +353,11 @@ if [[ -n "${emr_cluster}" ]]; then
+   fi
+   if [[ "${emr_core}" == "2" && "${emr_pmin}" == "2" && "${emr_pmax}" == "4" ]]; then
+     printf 'PRECHECK emr: 2 core nodes, managed scaling 2..4 in state (the default; nothing carried)\n'
+-  elif [[ ( "${emr_core}" == "2" || "${emr_core}" == "4" ) && "${emr_pmin}" == "${emr_core}" && "${emr_pmax}" == "${emr_core}" ]]; then
++  elif [[ ( "${emr_core}" == "2" || "${emr_core}" == "4" ) && -z "${emr_policy}" ]]; then
+     tf_vars+=(-var "emr_core_nodes=${emr_core}")
+-    printf 'PRECHECK emr: %s core nodes, managed scaling pinned %s..%s in state (carried into the plans as emr_core_nodes)\n' "${emr_core}" "${emr_pmin}" "${emr_pmax}"
++    printf 'PRECHECK emr: %s core nodes, fixed size, no managed-scaling policy in state (carried into the plans as emr_core_nodes)\n' "${emr_core}"
+   else
+-    refuse "emr cluster in state has core count '${emr_core}' and scaling policy '${emr_pmin}..${emr_pmax}', which is neither 2 core with 2..4 nor N core pinned N..N for N in 2 or 4; nothing was changed"
++    refuse "emr cluster in state has core count '${emr_core}' and scaling policy '${emr_pmin}..${emr_pmax}' (policy in state: '${emr_policy:-none}'), which is neither 2 core with policy 2..4 nor N core (2 or 4) with no policy; nothing was changed"
+   fi
+ fi
+ 
+diff --git a/scripts/plan.sh b/scripts/plan.sh
+index fb0a1df..8bfa2d5 100755
+--- a/scripts/plan.sh
++++ b/scripts/plan.sh
+@@ -18,8 +18,8 @@
+ #   PLAN-SUMMARY. Default db.t4g.medium. db.r6g.large (16 GiB) is for a bulk-load window only: plan
+ #   again with the default (or with the runtime off) afterwards. Any other value is refused (exit 3).
+ # --emr-core-nodes 2|4: a FIXED EMR size for experiment B (decision D3). Passed as -var emr_core_nodes,
+-#   which starts the cluster with that many core nodes and pins the managed-scaling policy to minimum =
+-#   maximum = N (maximum core and on-demand units = N too), so capacity cannot change during a run.
++#   which starts the cluster with that many core nodes at a fixed size, with no managed-scaling policy
++#   (EMR rejects min = max), no task group and no automatic scaling, so capacity cannot change.
+ #   Written to the record as emr_core_nodes=2|4 and shown on the PLAN-SUMMARY. When the option is
+ #   omitted nothing is passed (emr_core_nodes stays null): 2 core nodes with managed scaling 2..4, the
+ #   Phase 14 behaviour, and the record says emr_core_nodes=default. Any other value is refused (exit 3)
+@@ -231,7 +231,7 @@ account_match="$(sc_account_matches_bootstrap)"
+ region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
+ region="${region:-default}"
+ echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
+-echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); emr_core_nodes=${emr_core_nodes} (2 or 4 = fixed and pinned; default = 2 core with managed scaling 2..4; used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
++echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); emr_core_nodes=${emr_core_nodes} (2 or 4 = fixed size, no managed-scaling policy; default = 2 core with managed scaling 2..4; used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
+ 
+ {
+   echo "name=${name}"

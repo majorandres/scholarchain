@@ -1,0 +1,44 @@
+Q4: attempt-2 requests with a job id and start_epoch <= stop epoch (03:33:38Z, runner clock): 36
+polls attempt1 174 attempt2 670; polls with non-empty state: 0; with ':' in job_id: 844 of 844
+poll http status: {'403': 844}
+attempt-2 polls up to stop: 90; distinct jobs polled up to stop 30
+last poll 2026-11-28T03:39:44.204Z ; stop epoch + 360 s = 2026-11-28T03:39:38+00:00
+replay of 75e8b9da: {'utc': '2026-11-28T03:40:10.445Z', 'idempotency_key': 'fapi-20261128T033122-3888221-w0-17', 'original_job_id': 'sc-job:v1:75e8b9da46633cf84fef4a79d2d45358f14cfd05cbff76698585b64e6b927a8d', 'http_status': '202', 'curl_exit': '0', 'idempotent_replayed': 'true', 'job_id': 'sc-job:v1:75e8b9da46633cf84fef4a79d2d45358f14cfd05cbff76698585b64e6b927a8d', 'state': 'FAILED', 'error_code': '', 'same_job': 'yes'}
+500 requests: 8; keys: ['-w0-18', '-w0-19', '-w0-20', '-w0-21', '-w1-18', '-w1-19', '-w1-20', '-w1-21']
+  500 req -w0-18 -> replay http 202 replayed= state QUEUED same_job=n/a job 251c6fc6
+  500 req -w0-19 -> replay http 202 replayed= state QUEUED same_job=n/a job 125a0f36
+  500 req -w0-20 -> replay http 202 replayed= state QUEUED same_job=n/a job df3d08de
+  500 req -w0-21 -> replay http 202 replayed= state QUEUED same_job=n/a job 8cc394c2
+  500 req -w1-18 -> replay http 202 replayed= state QUEUED same_job=n/a job b40bd572
+  500 req -w1-19 -> replay http 202 replayed= state QUEUED same_job=n/a job 0bef7aaf
+  500 req -w1-20 -> replay http 202 replayed= state QUEUED same_job=n/a job ed05e896
+  500 req -w1-21 -> replay http 202 replayed= state QUEUED same_job=n/a job f30fccf5
+replays by (http, replayed, state, same_job): {('200', 'true', 'SUCCEEDED', 'yes'): 51, ('202', 'true', 'FAILED', 'yes'): 1, ('202', '', 'QUEUED', 'n/a'): 8}
+replay error codes: {'': 60}
+replay rows time range 2026-11-28T03:40:03.257Z - 2026-11-28T03:40:25.779Z
+
+Q5: abstentions (bundle latencyMs per stage)
+attempt1 job e6aeea89 qi=2 created 03:26:40.694 reason=INSUFFICIENT_EVIDENCE msg=The graph read for the ranking did not finish within 10000 ms, so no answer is g | latencyMs={"plan": 960, "resolve": 0, "retrieve": 10001} | calls=[["planner", "ok", 960]]
+attempt1 job ad001e97 qi=3 created 03:26:40.726 reason=INSUFFICIENT_EVIDENCE msg=The graph read for the ranking did not finish within 10000 ms, so no answer is g | latencyMs={"plan": 1024, "resolve": 1, "retrieve": 10002} | calls=[["planner", "ok", 1024]]
+attempt1 job 58bf7db1 qi=9 created 03:28:35.905 reason=NO_VALID_PLAN msg=The question cannot be answered with the allowed operations. | latencyMs={"plan": 1637} | calls=[["planner", "ok", 1637]]
+attempt1 job 356b8a3e qi=11 created 03:29:29.726 reason=NO_VALID_PLAN msg=The question cannot be answered with the allowed operations. | latencyMs={"plan": 2724} | calls=[["planner", "ok", 2723]]
+attempt1 job 103e919c qi=9 created 03:30:08.139 reason=INSUFFICIENT_EVIDENCE msg=No claim of the answer could be verified against the evidence, so no answer is g | latencyMs={"plan": 7901, "resolve": 3178, "retrieve": 5651, "semantic": 752, "evidence": 2, "synthesis": 3791, "verify": 1} | calls=[["planner", "ok", 7900], ["synthesis", "ok", 3791]]
+attempt2 job 5fdb1195 qi=11 created 03:32:45.677 reason=NO_VALID_PLAN msg=The question cannot be answered with the allowed operations. | latencyMs={"plan": 2211} | calls=[["planner", "ok", 2211]]
+attempt2 job 6c5205af qi=11 created 03:33:31.775 reason=NO_VALID_PLAN msg=The question cannot be answered with the allowed operations. | latencyMs={"plan": 2391} | calls=[["planner", "ok", 2391]]
+attempt2 job 75e8b9da qi=10 created 03:33:31.798 reason=None msg= | latencyMs=NO BUNDLE | calls=
+all stages >= 9000 ms across tracked jobs: [('attempt1', 'e6aeea89', 'retrieve', 10001), ('attempt1', 'ad001e97', 'retrieve', 10002)]
+max synthesis ms: 19599
+
+Q6: spend (tokens.input / tokens.output from the EvidenceBundle audit rows; haiku $0.10/M in, $0.50/M out; Voyage $0.18/M on semanticQueryEmbedding)
+attempt1 n=60 input=915707 output=144072 embed=793 haiku=$0.163607 voyage=$0.0001427
+attempt2-request n=51 input=794749 output=120402 embed=694 haiku=$0.139676 voyage=$0.0001249
+attempt2-replay-created n=8 input=129296 output=18335 embed=108 haiku=$0.022097 voyage=$0.0000194
+all tracked n=119 input=1839752 output=282809 embed=1595 haiku=$0.325380 voyage=$0.0002871
+attempt2 total n=59 input=924045 output=138737 embed=802 haiku=$0.161773 voyage=$0.0001444
+UNTRACKED bundle 2ee08bd8 createdAt 2026-11-28T03:21:21.339Z status None tokens {'input': 2906, 'output': 93, 'budget': 50000, 'semanticQueryEmbedding': 0} model claude-haiku-5-5 reqId 43089b4a-bf7e-4458-855a-2a484893dd42
+UNTRACKED bundle 0eb93569 createdAt 2026-11-28T03:23:22.661Z status VERIFIED tokens {'input': 17556, 'output': 3397, 'budget': 50000, 'semanticQueryEmbedding': 15} model claude-haiku-5-5 reqId fee0fe2f-a49c-4730-baff-4d7ff6719ab4
+UNTRACKED bundle 8790844c createdAt 2026-11-28T03:41:12.608Z status VERIFIED tokens {'input': 16761, 'output': 3970, 'budget': 50000, 'semanticQueryEmbedding': 10} model claude-haiku-5-5 reqId 0dd9a629-5ce5-40c3-af68-524c9a1576be
+UNTRACKED bundle b42de944 createdAt 2026-11-28T03:41:37.054Z status VERIFIED tokens {'input': 16631, 'output': 1651, 'budget': 50000, 'semanticQueryEmbedding': 14} model claude-haiku-5-5 reqId e0d5ba73-efa8-42fe-af74-739addc549c0
+UNTRACKED bundle d9330a00 createdAt 2026-11-28T03:41:53.156Z status PARTIALLY_SUPPORTED tokens {'input': 15189, 'output': 4838, 'budget': 50000, 'semanticQueryEmbedding': 16} model claude-haiku-5-5 reqId 1c386ddf-1578-4dca-a11d-ef79cd12b7f6
+all 124 bundles 03:20-03:59: input=1908795 output=296758 haiku=$0.339259
+models: {'claude-haiku-5-5': 124}

@@ -1,0 +1,17 @@
+{
+ "taskDefinition": "scholarchain-course-api:6 (task cpu 512, memory 1024)",
+ "environmentOverrides_SERVICES_only": {
+  "SCHOLARCHAIN_SERVICES_HTTP_PORT": "8080",
+  "SCHOLARCHAIN_SERVICES_AUTH_MODE": "gateway",
+  "SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS": "25000"
+ },
+ "other_env_names_not_printed": "bucket, queue, Neptune and secret-id values withheld (they contain account numbers or are secret references)",
+ "defaultsFile_modules/core/src/main/resources/scholarchain-defaults.conf:243-250": "query { threads = 4, queue = 16, syncTimeoutMs = 60000 }; jobs { staleAfterMs = 300000 }; evidence { threads = 4, queue = 64 }; graph { threads = 2, queue = 16 }; http requestReadTimeoutMs = 5000",
+ "effective": {
+  "query.threads": 4,
+  "query.queue": 16,
+  "admission permits (threads+queue)": 20,
+  "query.syncTimeoutMs": 25000,
+  "note": "threads and queue are not overridden in the task definition, so the defaults apply (derived)"
+ }
+}

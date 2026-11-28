@@ -1,0 +1,90 @@
+16 Spark and YARN evidence: B-4core vs B-2core (read-only; masked excerpts; account numbers masked as <account-id>, bucket names as <bucket>)
+Sources read: describe-cluster (03), list-steps (04), EMR step logs (steps/<spark step id>/stderr.gz, controller.gz), YARN container logs of the Spark application (containers/application_*_0011/*/stderr.gz), CloudWatch (05), the Spark job's own run-manifest.json timingsMillis, modules/spark source (read-only).
+Clusters: B-4core j-002092136G6ORTC5SN8P, Spark step s-09694393TOQ6EE2IXB1H, YARN application application_1795796588450_0011. B-2core j-06567512EDCHZ6YGWYAE, Spark step s-0952871ET0UC7OLH1C4, application application_1795792146018_0011.
+
+== A. Configuration (describe-cluster, list-steps) ==
+Both clusters: emr-7.14.0, Spark 3.5.8, Hadoop 3.4.2, MASTER 1 + CORE n of m5.xlarge (n = 4 for B-4core, 2 for B-2core), 2 x 32 GB gp2 EBS each. 'Configurations' is an empty list on both clusters, so no spark-defaults, yarn-site or dynamicAllocation override is set: EMR defaults apply.
+Spark step arguments are identical in both runs except the run-ID paths: spark-submit --deploy-mode cluster --class org.scholarchain.spark.Main, --shuffle-partitions 64, same jar (jars/69d41a627267/...), same commit. No --num-executors, --executor-memory, --executor-cores or dynamicAllocation option.
+Defaults actually applied (from the application master log):
+  B4: 26/11/27 16:42:28 INFO ResourceProfile: Default ResourceProfile created, executor resources: Map(executorType -> name: executorType, amount: 1, script: , vendor: , cores -> name: cores, amount: 4, script: , vendor: , memory -> name: memory, amount: 9486, script: , vendor: , offHeap -> name: offHeap, amount: 0, script: , vendor: 
+  B2: 26/11/27 15:30:12 INFO ResourceProfile: Default ResourceProfile created, executor resources: Map(executorType -> name: executorType, amount: 1, script: , vendor: , cores -> name: cores, amount: 4, script: , vendor: , memory -> name: memory, amount: 9486, script: , vendor: , offHeap -> name: offHeap, amount: 0, script: , vendor: 
+  step stderr (both runs, client): 'Verifying our application has not requested more than the maximum memory capability of the cluster (12288 MB per container)' and 'Will allocate AM container, with 2432 MB memory including 384 MB overhead'
+  => YARN NodeManager memory per m5.xlarge = 12288 MB. One executor container = 11264 MB (4 cores, 9486 MB heap + overhead). AM container = 2432 MB.
+  => 2432 + 11264 = 13696 MB > 12288 MB, so a node that hosts the AM cannot also host an executor, and no node can host two executors.
+  => executors possible = (core nodes - 1) = 3 on B-4core, 1 on B-2core, i.e. 12 versus 4 task slots (spark.executor.cores 4 x executors; spark.task.cpus default 1).
+
+== B. Executors granted (AM log, YarnAllocator, BlockManagerMasterEndpoint) ==
+-- B4
+  26/11/27 16:42:30 INFO YarnAllocator: Will request 16 executor container(s) for  ResourceProfile Id: 0, each with 4 core(s) and 11264 MB memory. with custom resources: <memory:11264, max memory:2147483647, vCores:4, max vCores:2147483647>
+  26/11/27 16:42:30 INFO YarnAllocator: Received 3 containers from YARN, launching executors on 3 of them.
+  26/11/27 16:42:30 INFO YarnAllocator: Launching container container_1795796588450_0011_01_000002 on host ip-10-20-33-4.ec2.internal for executor with ID 1 for ResourceProfile Id 0 with resources <memory:11264, max memory:12288, vCores:1, max vCores:4>
+  26/11/27 16:42:30 INFO YarnAllocator: Launching container container_1795796588450_0011_01_000004 on host ip-10-20-35-246.ec2.internal for executor with ID 2 for ResourceProfile Id 0 with resources <memory:11264, max memory:12288, vCores:1, max vCores:4>
+  26/11/27 16:42:30 INFO YarnAllocator: Launching container container_1795796588450_0011_01_000005 on host ip-10-20-42-78.ec2.internal for executor with ID 3 for ResourceProfile Id 0 with resources <memory:11264, max memory:12288, vCores:1, max vCores:4>
+  26/11/27 16:42:29 INFO BlockManagerMasterEndpoint: Registering block manager ip-10-20-40-255.ec2.internal:43347 with 1048.8 MiB RAM, BlockManagerId(driver, ip-10-20-40-255.ec2.internal, 43347, None)
+  26/11/27 16:42:37 INFO BlockManagerMasterEndpoint: Registering block manager ip-10-20-35-246.ec2.internal:37941 with 4.8 GiB RAM, BlockManagerId(2, ip-10-20-35-246.ec2.internal, 37941, None)
+  26/11/27 16:42:37 INFO BlockManagerMasterEndpoint: Registering block manager ip-10-20-33-4.ec2.internal:38603 with 4.8 GiB RAM, BlockManagerId(1, ip-10-20-33-4.ec2.internal, 38603, None)
+  26/11/27 16:42:38 INFO BlockManagerMasterEndpoint: Registering block manager ip-10-20-42-78.ec2.internal:45555 with 4.8 GiB RAM, BlockManagerId(3, ip-10-20-42-78.ec2.internal, 45555, None)
+  ExecutorAllocationManager 'Requesting N new executors' lines: 241; maximum desired total 35
+  Executor containers that ever registered: 3 (driver excluded). Lost/removed executors: 0.
+-- B2
+  26/11/27 15:30:14 INFO YarnAllocator: Will request 16 executor container(s) for  ResourceProfile Id: 0, each with 4 core(s) and 11264 MB memory. with custom resources: <memory:11264, max memory:2147483647, vCores:4, max vCores:2147483647>
+  26/11/27 15:30:14 INFO YarnAllocator: Received 1 containers from YARN, launching executors on 1 of them.
+  26/11/27 15:30:14 INFO YarnAllocator: Launching container container_1795792146018_0011_01_000003 on host ip-10-20-42-223.ec2.internal for executor with ID 1 for ResourceProfile Id 0 with resources <memory:11264, max memory:12288, vCores:1, max vCores:4>
+  26/11/27 15:30:13 INFO BlockManagerMasterEndpoint: Registering block manager ip-10-20-38-208.ec2.internal:41609 with 1048.8 MiB RAM, BlockManagerId(driver, ip-10-20-38-208.ec2.internal, 41609, None)
+  26/11/27 15:30:22 INFO BlockManagerMasterEndpoint: Registering block manager ip-10-20-42-223.ec2.internal:46375 with 4.8 GiB RAM, BlockManagerId(1, ip-10-20-42-223.ec2.internal, 46375, None)
+  ExecutorAllocationManager 'Requesting N new executors' lines: 937; maximum desired total 213
+  Executor containers that ever registered: 1 (driver excluded). Lost/removed executors: 0.
+  Result: B-4core ran with 3 executors (12 cores). B-2core ran with 1 executor (4 cores); dynamic allocation asked for more executors than YARN could place in both runs (maximum desired total 35 on B-4core, 213 on B-2core) and the requests stayed pending.
+
+== C. Spill, GC, OOM, kills, retries (driver and executor container stderr of the Spark application) ==
+-- B4: 3 executor log(s); lines matching 'spill': [859, 997, 853] per executor; distinct kinds {'Aggregation hash map size N reaches threshold capacity (N entries), spilling and falling back to sort based ag': 2709}
+   sample: 26/11/27 16:42:57 INFO ObjectAggregationIterator: Aggregation hash map size 128 reaches threshold capacity (128 entries), spilling and falling back to sort based aggregation. You may change the threshold by adjust option spark.sql.objectHashAggregate.sortBased.fallbackThreshold
+   driver/AM log: lost task 0; task failed 0; executor lost/removed 0; stage failed 0; ERROR lines 0; Final app status SUCCEEDED lines 1
+   executors: OutOfMemoryError / GC overhead / killed / exit status lines: 0; GC log lines (the JVMs log no GC details): 0
+   WARN lines in driver log: 35 (WindowExec 'No Partition Defined for Window operation' 22, large task binary 10, plan truncated 1, adaptive hash join note 1, request-before-AM-registered 1 -- same in both runs)
+-- B2: 1 executor log(s); lines matching 'spill': [2674] per executor; distinct kinds {'Aggregation hash map size N reaches threshold capacity (N entries), spilling and falling back to sort based ag': 2666, 'Thread N spilling sort data of N.N MiB to disk (N  time so far)': 8}
+   sample: 26/11/27 15:30:41 INFO ObjectAggregationIterator: Aggregation hash map size 128 reaches threshold capacity (128 entries), spilling and falling back to sort based aggregation. You may change the threshold by adjust option spark.sql.objectHashAggregate.sortBased.fallbackThreshold
+   driver/AM log: lost task 0; task failed 0; executor lost/removed 0; stage failed 0; ERROR lines 0; Final app status SUCCEEDED lines 1
+   executors: OutOfMemoryError / GC overhead / killed / exit status lines: 0; GC log lines (the JVMs log no GC details): 0
+   WARN lines in driver log: 35 (WindowExec 'No Partition Defined for Window operation' 22, large task binary 10, plan truncated 1, adaptive hash join note 1, request-before-AM-registered 1 -- same in both runs)
+  Almost all 'spill' lines are ObjectAggregationIterator's in-memory 'hash map reaches threshold capacity (128 entries), spilling and falling back to sort based aggregation'. It is a fixed 128-entry threshold, not disk spill (the real disk spills are listed next), and appears in both runs (B-4core 859+997+853 = 2709 lines over 3 executors; B-2core 2674 lines on 1 executor): per-task, not per-cluster.
+  Disk spill and persisted-block writes (executor logs): B-2core logged 8 UnsafeExternalSorter lines 'Thread N spilling sort data of 576.0 MiB to disk' (4 threads at 15:49:54Z and the same 4 at 15:50:59Z, about 4.5 GiB), and 1222 'BlockManager: Writing block rdd_N_N to disk' (MEMORY_AND_DISK persisted blocks evicted to disk) on its single executor. B-4core logged 0 UnsafeExternalSorter spills and 64 rdd-block disk writes in total (4 + 56 + 4 over 3 executors).
+  Each executor has 4.8 GiB of storage memory: 4.8 GiB in B-2core, 14.4 GiB across B-4core. The job persists many DataFrames as MEMORY_AND_DISK (modules/spark: CollaborationMetrics, SemanticSummaries, ExportJob and others).
+  GC pause times are not available: executor JVMs are not started with GC logging, and GC time per task is only in the Spark event log / UI (not reachable).
+
+== D. Work done and time per slot (driver log, 'Finished task' lines) ==
+B-4core: 79358 tasks finished, sum of task run time 7185 s; 12 slots -> 599 s if perfectly packed; step wall time 842 s; so about 243 s is not task time / slots (driver-side planning, serial stages, S3 commits, scheduling gaps).
+B-2core: 76591 tasks finished, sum of task run time 7072 s;  4 slots -> 1768 s if perfectly packed; step wall time 1966 s; so about 198 s is not task time / slots.
+Total task time is nearly equal (7185 s vs 7072 s, 0.98x): the work is the same, it was spread over 3x the slots. Slots ratio 3.0x; wall-time ratio 1966/842 = 2.33x. The fixed remainder (about 200-250 s) accounts for the gap between 3.0x and 2.33x (Amdahl-style).
+Spark job's own timings (run-manifest.json, timingsMillis, ms; written by RunContext.timed):
+job | B4 ms | B2 ms | B2/B4
+[/timingsMillis] sum B4 791196 ms, B2 1922632 ms
+job5-paths | 234606 | 582629 | 2.48
+job4-components | 120330 | 360184 | 2.99
+job8-kcore | 88214 | 252887 | 2.87
+job6-communities | 109151 | 249009 | 2.28
+job11-exports | 68185 | 166342 | 2.44
+job1-canonical | 77806 | 122127 | 1.57
+job2-coauthor-graph | 44188 | 82553 | 1.87
+job10-semantic-summaries | 19563 | 41430 | 2.12
+job9-temporal-comparison | 10855 | 24336 | 2.24
+job3-collaboration-metrics | 10211 | 21516 | 2.11
+job7-bridges | 8087 | 19619 | 2.43
+Stage-level: the sum of stage durations in the driver log is 1220 s (B-4core) vs 3203 s (B-2core), ratio 2.6x; the Pregel checkpoint stages are the longest (B-4core 16.9 s vs B-2core 40.2 s).
+
+== E. CloudWatch over each Spark step window (60 s, Average; B-4core 16:41:57Z-16:55:59Z, B-2core 15:29:55Z-16:02:41Z) ==
+ContainerAllocated: B-4core 4.0 from 16:44 on (= AM + 3 executors); B-2core 2.0 from 15:31 to the end (= AM + 1 executor). Mean 3.65 vs 1.95.
+ContainerPending: B-4core mean 0.76, max 2.42. B-2core mean 5.39, max 26.75 (15:55Z); it rises to 16-27 between 15:54Z and 15:59Z, which matches dynamic allocation's requests for many executors (maximum desired total 213) while only 1 could run.
+YARNMemoryAvailablePercentage: B-4core 16.8 to 36.7 after start (mean 27.9 including the first 100.0 point). B-2core 44.27 on every point after 15:31Z. Check: B-2core (24576 - 2432 - 11264) / 24576 = 44.3%; B-4core (49152 - 2432 - 3 x 11264) / 49152 = 26.3%.
+MemoryTotalMB (sparse): B-4core 49152, B-2core 24576. CoreNodesRunning 4 and 2. CoreNodesRequested has no data in either run (no managed-scaling policy).
+
+== F. Other sources ==
+Spark event log: not found. The EMR LogUri holds containers/, hadoop-mapreduce/history/ (MapReduce job history only), node/ and steps/; the only Spark file besides container logs is node/<master>/applications/spark/spark-history-server.out.gz. EMR's default event-log directory is HDFS (/var/log/spark/apps) on the master, not reachable read-only. No node, UI or persistent app UI was used.
+modules/spark: RunContext.timed records a per-job wall time (used above); it also names each Spark job group. No stage-level, spill or GC metric is logged by the job. The session only sets spark.sql.shuffle.partitions (64 from the step), spark.graphx.pregel.checkpointInterval, and an optional event-log dir (not set by the EMR step arguments).
+
+== HYPOTHESIS (single run each, no repeats) ==
+H1 (strongly supported by the logs): the 2.33x is not 'twice the nodes'. Because the Spark driver (cluster-mode AM, 2432 MB) occupies one core node's memory and each executor needs 11264 of 12288 MB, B-2core had only ONE executor (4 task slots) and B-4core THREE (12 slots): 3.0x the compute slots, not 2.0x. Evidence: YarnAllocator 'Received 1 containers' vs 'Received 3 containers'; 1 vs 3 executor block managers; ContainerAllocated 2 vs 4; YARNMemoryAvailablePercentage 44.27% vs about 26%; total task time equal (7072 s vs 7185 s) so the work did not change.
+H3 (consistent, not isolated; a memory-pressure contribution on B-2core): the single 4.8 GiB-storage executor of B-2core evicted 1222 persisted blocks to disk and spilled 8 x 576 MiB sort buffers; B-4core (14.4 GiB across 3 executors) did 64 block writes and no sort spill. That extra disk I/O would add time on B-2core on top of H1, so part of the 2.33x versus 3.0x is hidden by it, but the logs give no per-stage time for it; the task-time sum of the two runs is nearly equal (7072 s vs 7185 s), which bounds the effect to a small share of the task time.
+H2 (consistent, not isolated): the remaining gap between 3.0x slots and 2.33x wall time is a roughly fixed serial part of about 200-250 s (driver-side planning, single-partition window operations, Pregel checkpoint stages, S3 commit and read latency; job1-canonical scaled only 1.57x). No OOM, killed container, lost executor, task retry or failed stage was logged in either run. GC pressure cannot be judged (no GC logging).
+What the evidence does not show: GC time, per-stage skew, or whether B-2core's single-executor run was slower per task (median task 28 ms vs 34 ms, p99 787 ms vs 798 ms: not slower). To confirm H1/H2: rerun B-2core with a core node more or a smaller AM/executor (for example executor memory <= 4.5 GB so two executors fit, or a driver on the master) and compare slots to time; or enable the Spark event log and read per-stage times. Repeats would be needed to give any variance.
+Implication for the manifest: the expected 20-30% for 2 to 4 core nodes assumed a 2x node ratio; the real executor ratio was 3x on this layout. A fair 'nodes versus time' comparison needs executors per node or slots stated, not node count.

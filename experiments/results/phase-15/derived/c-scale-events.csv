@@ -1,0 +1,32 @@
+label,utc,source,event
+C1,2026-11-27T19:14:54.000Z,runner-event,"start: queue scholarchain-course-embedding-work, service worker-service"
+C2,2026-11-27T19:33:36.000Z,runner-event,"start: queue scholarchain-course-embedding-work, service worker-service"
+C2,2026-11-27T19:33:43.000Z,runner-sample,queue visible=0 inflight=0 / service desired=0 running=0 pending=0
+C2,2026-11-27T19:34:46.000Z,runner-event,baseline-done: two or more samples before the seed
+C2,2026-11-27T19:34:47.000Z,runner-event,seed-start: 30 messages
+C2,2026-11-27T19:34:49.000Z,runner-event,"seed-end: sent 30, failed 0"
+C2,2026-11-27T19:35:44.000Z,runner-sample,queue visible=30 inflight=0 / service desired=0 running=0 pending=0
+C2,2026-11-27T19:37:52.304Z,cloudwatch-alarm,AlarmLow: Alarm updated from ALARM to OK
+C2,2026-11-27T19:39:13.481Z,cloudwatch-alarm,AlarmHigh: Alarm updated from OK to ALARM
+C2,2026-11-27T19:39:13.678Z,scaling-activity,START Setting desired count to 2. (AlarmHigh)
+C2,2026-11-27T19:39:21.000Z,runner-sample,queue visible=30 inflight=0 / service desired=2 running=0 pending=0
+C2,2026-11-27T19:39:45.542Z,scaling-activity,END Setting desired count to 2. status Successful
+C2,2026-11-27T19:39:51.000Z,runner-sample,queue visible=30 inflight=0 / service desired=2 running=2 pending=0
+C2,2026-11-27T19:39:52.000Z,runner-event,scale-out-reached: running reached 2; holding 180s
+C2,2026-11-27T19:42:55.000Z,runner-event,"purge: sqs purge-queue on scholarchain-course-embedding-work (AWS write, one attempt)"
+C2,2026-11-27T19:43:07.000Z,runner-sample,read failed (queue or service null)
+C2,2026-11-27T19:43:21.000Z,runner-event,purge-failed: the human purges the queue: aws sqs purge-queue
+C2,2026-11-27T19:43:21.000Z,runner-event,scale-in-not-observed: desired and running did not reach 0 within 2400s or the deadline (a result)
+C2,2026-11-27T19:43:42.000Z,runner-event,"reset-desired-zero: desired count was unknown; ecs update-service --desired-count 0 (AWS write, one attempt)"
+C2,2026-11-27T19:43:59.000Z,runner-event,reset-failed: the human sets the count to 0: aws ecs update-service --desired-count 0
+C2,2026-11-27T19:44:28.000Z,runner-sample,read failed (queue or service null)
+C2,2026-11-27T19:45:48.000Z,runner-sample,read failed (queue or service null)
+C2,2026-11-27T19:46:50.000Z,runner-sample,read failed (queue or service null)
+C2,2026-11-27T19:48:01.000Z,runner-event,reset-not-confirmed: running did not reach 0 within 240s
+C2,2026-11-27T19:48:01.000Z,runner-event,end: 
+C2,2026-11-27T19:53:13.483Z,cloudwatch-alarm,AlarmHigh: Alarm updated from ALARM to OK
+C2,2026-11-27T20:07:52.302Z,cloudwatch-alarm,AlarmLow: Alarm updated from OK to ALARM
+C2,2026-11-27T20:07:52.511Z,scaling-activity,START Setting desired count to 1. (AlarmLow)
+C2,2026-11-27T20:08:26.412Z,scaling-activity,END Setting desired count to 1. status Successful
+C2,2026-11-27T20:13:52.485Z,scaling-activity,START Setting desired count to 0. (AlarmLow)
+C2,2026-11-27T20:14:27.453Z,scaling-activity,END Setting desired count to 0. status Successful

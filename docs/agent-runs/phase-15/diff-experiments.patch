@@ -1,0 +1,402 @@
+diff --git a/experiments/manifests/exp-a-baseline.json b/experiments/manifests/exp-a-baseline.json
+index 701e21d..971760b 100644
+--- a/experiments/manifests/exp-a-baseline.json
++++ b/experiments/manifests/exp-a-baseline.json
+@@ -1,9 +1,9 @@
+ {
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-a-baseline",
+-  "title": "Experiment A: Hadoop and Spark baseline at minimum EMR capacity",
+-  "purpose": "Run the bounded slice (profile dblp-only, slice tier-small: DBLP 2024, 56,345 works measured, the DBLP-only scalability tier of datasets/dataset-manifest.yaml, and the slice of Phase 14 AP7) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark) with EMR managed scaling held at the minimum (2 units, 2 core nodes). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small. Records input and output records, task counts, duration, shuffle, failures and estimated cost. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap, so it may fail with an out-of-memory exit; a failure is a recorded result, and the runner does not resize the node. Cost: about 1.5 h of the analytics toggle at about $0.47 per hour is about $0.71; hard ceiling $2.00 (see costBasis).",
+-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
++  "title": "Experiment A: Hadoop and Spark baseline on the 10,000-work slice, EMR pinned at 2 core nodes",
++  "purpose": "Run the bounded slice tier-tiny (profile dblp-only; 10,000 works, the 10,000 works of tier-small with the lowest sha256 of their DBLP key, decision D1 of phase 15, rule dblp-subset-v3, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) through the 11-step Step Functions pipeline (Hadoop jobs, entity resolution, Spark, exports) on EMR with a FIXED size: 1 primary and 2 core m5.xlarge nodes, no autoscaling (decision D5). The cluster is planned with scripts/plan.sh --emr-core-nodes 2, which pins the managed-scaling policy at minimum = maximum = 2, so the live policy equals the manifest limits and the runner needs no put-managed-scaling-policy (SCHOLARCHAIN_EXP_SET_SCALING is not needed). Uses the committed stage argument files scripts/emr/stage-args/dblp-only/ through scripts/run-bounded-pipeline.sh. Records input and output records, task counts, duration, shuffle, failures and estimated cost. This is the 10k point of the scalability series; the 50k points are exp-b-scale-2core and exp-b-scale-4core. A failure is a recorded result. Cost: about $0.55; hard ceiling $1.50 (see costBasis).",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 2,
+     "emrMaxUnits": 2,
+@@ -11,17 +11,18 @@
+     "maxConcurrency": 1
+   },
+   "cost": {
+-    "estimateUsd": 0.71,
+-    "hardCeilingUsd": 2.0
++    "estimateUsd": 0.55,
++    "hardCeilingUsd": 1.5
+   },
+   "costBasis": [
+-    "Prices: infra/terraform/README.md cost table (EMR 3 x m5.large $0.36 per hour, EBS 3 x $0.02 per hour, NAT $0.05 per hour): $0.47 per hour all-in.",
+-    "Assumption: the bounded pipeline takes about 1.5 hours (not yet measured; no pipeline has run on EMR).",
+-    "Estimate: 1.5 h x $0.47 = $0.705, rounded to $0.71.",
+-    "Hard ceiling $2.00 is about 4.25 hours at the baseline rate; the duration cap (2 h) plus start-up and idle auto-termination (30 min) stays below it.",
+-    "Real cost is read from Cost Explorer after the run; this estimate is not a measurement."
++    "Prices (infra/terraform/README.md cost table, m5.xlarge): EMR node $0.24 per node-hour including the EMR fee ($0.192 EC2 + $0.048), EBS about $0.02 per node-hour, NAT $0.05 per hour.",
++    "Fixed 2-core cluster: 3 nodes x $0.24 = $0.72 + 3 x $0.02 = $0.06 + NAT $0.05 = about $0.83 per cluster hour.",
++    "Assumption (not measured): cluster life about 40 minutes (0.67 h): cluster start about 4.5 min, Hadoop and ER about 11 to 13 min (floor-bound), Spark about 8 to 12 min, exports about 2 to 3 min. Reference: run 8 on 56,345 works took 2,361 s pipeline wall time on 3 to 4 nodes.",
++    "Estimate: 0.67 h x $0.83 = $0.556, rounded to $0.55.",
++    "Hard ceiling $1.50: the duration cap (5400 s, 1.5 h) at $0.83 per hour is $1.25; idle auto-termination (30 min) is not counted because the human turns analytics off after the run.",
++    "Real cost is read from Cost Explorer after the run (decision L11); this estimate is not a measurement. Set SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 in the run command so cost-inputs.json uses the m5.xlarge rate."
+   ],
+-  "durationCapSeconds": 7200,
++  "durationCapSeconds": 5400,
+   "metrics": [
+     "context.json",
+     "scaling-policy-before.json",
+@@ -33,30 +34,62 @@
+     "cost-inputs.json"
+   ],
+   "outputPrefix": "exp-a-baseline",
+-  "runner": ["experiments/runners/emr-pipeline.sh", "baseline", "--profile", "dblp-only", "--slice", "tier-small"],
++  "runner": ["experiments/runners/emr-pipeline.sh", "baseline", "--profile", "dblp-only", "--slice", "tier-tiny"],
+   "datasetSnapshot": {
+     "manifest": "datasets/dataset-manifest.yaml",
+-    "note": "The bounded snapshot named there; the runner records the sha256 of that file and the pipeline record holds the snapshot label and the input checksum."
++    "note": "The pinned DBLP snapshot dblp.xml.2026-11-01, slice tier-tiny (tiers_estimates entry tier-tiny: 10,000 works, 1,809,697 bytes, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739, rule dblp-subset-v3). The runner records the sha256 of the manifest file; the pipeline record holds the snapshot label and the input checksum, which must equal the sha256 above."
+   },
+   "configuration": {
+-    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-small --run-label <experiment id, commit12, UTC time>",
++    "pipeline": "scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-tiny --run-label <experiment id, commit12, UTC time>",
+     "profile": "dblp-only",
+-    "slice": "tier-small",
+-    "inputChoice": "The smallest tier of the dataset manifest, DBLP only, which is also the Phase 14 AP7 slice; the j02 step is a recorded no-op in this profile.",
+-    "emrScaling": "minimum 2, maximum 2 units; the runner reads the live policy and refuses if it differs, unless SCHOLARCHAIN_EXP_SET_SCALING=yes (then it applies exactly these limits and saves the policy before and after)",
+-    "samplingIntervalSeconds": 30
++    "slice": "tier-tiny",
++    "sliceWorks": 10000,
++    "sliceSha256": "a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739",
++    "sliceRule": "dblp-subset-v3",
++    "sliceRunnerCheck": "tier-tiny matches the runner's ^tier-[a-z]+$ slice check (checked in bash); run-bounded-pipeline.sh accepts lower-case letters, digits and hyphens",
++    "inputChoice": "The 10k point of the scalability series, DBLP only, a subset of tier-small by construction; the j02 step is a recorded no-op in this profile.",
++    "emrNodeType": "m5.xlarge (primary and core)",
++    "emrScaling": "FIXED at 1 primary + 2 core, no autoscaling (decision D5): plan with scripts/plan.sh --analytics on --runtime off --emr-core-nodes 2 --require-clean, which pins the managed-scaling policy at 2..2. The runner reads the live policy and refuses if it differs from limits 2..2; no put is needed, so the run makes no change to the policy outside Terraform.",
++    "samplingIntervalSeconds": 30,
++    "runCommandEnvironment": {
++      "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY": "0.24"
++    },
++    "enrichmentCoverage": {
++      "label": "enrichment coverage of the run's slice (Phase 5 fetch; the AWS run is dblp-only)",
++      "source": "datasets/coverage/enrichment-coverage.md",
++      "rows": "'Joinable rate' rows of the OpenAlex table, column tier-tiny (99.92% of works with a DOI, 71.35% of all works; 7,141 works with a DOI). Crossref is reported there as sampled (not Crossref coverage) and ORCID as author mentions carrying an iD.",
++      "note": "Recorded for the slice only. This run applies no enrichment (profile dblp-only)."
++    },
++    "vectorBudget": {
++      "rule": "L4",
++      "totalVectors": 10000,
++      "usedInPhase14": 500,
++      "remaining": 9500,
++      "thisRunEmbedCap": 2000,
++      "split": {"experimentA": 2000, "experimentB": 7000, "reserveForCFAndDemo": 500},
++      "note": "Embedding and loading of A's output is optional and at most 2,000 units. The exports stage of a ~10k-works run yields fewer units than a tier-small run (run 8: about 9,550 units); the cap applies to what is embedded, not to what is exported.",
++      "embedCapFlag": "--max-units",
++      "embedCapFlagNote": "--max-units N on EmbedMain run: REQUIRED, fails closed when absent, flag only (no environment variable). rag-engineer is adding it and storage-engineer the exit-code change; until both are reported and reviewed, nothing is embedded. The human wants to see where the cap is enforced and a test that it stops BEFORE any Voyage call.",
++      "embedPerRunValue": 2000,
++      "workerOverride": {"containerOverrides": [{"name": "worker", "command": ["run", "--units", "<units-uri>", "--max-units", "2000"]}]},
++      "exitBehaviour": "A run whose only stop reason is the cap exits 0 with stopReason 'unit cap reached ...' and notReached > 0 (storage-engineer change in progress); any other stop exits 1. Record notReached in the result; it is expected, not a failure.",
++      "unitsFileChoice": "export/semantic-units/researcher-profile.jsonl of this run's export (one index only). Units are dispatched per index in first-seen order, so a single-index file makes the 2,000 budget deterministic: the first 2,000 lines of that file. Why researcher-profile: the demo and the C/E/D questions ask about researchers and collaborators, and the profile units carry the most of the answer-bearing text. The line count of this file for tier-tiny was not measured (run 8 on tier-small had 4,000 profile lines); if it holds fewer than 2,000 lines the whole file is embedded and the cap is not reached. This choice is the experiment-engineer's proposal and is not verified against the cap code."
++    }
+   },
+   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+   "dependencies": [
+-    "OPEN HUMAN DECISION: ER primary-node heap (infra report RISKS 1). The entity-resolution step needs about 7 to 8 GB of heap on tier-small, and the primary node is an m5.large with 8 GiB. Choose a bigger primary node (an expensive scale change that needs a cost estimate) or accept that the step may fail; there is no smaller slice than tier-small",
+-    "The DBLP tier-small file uploaded to the raw bucket, the jars and wrappers uploaded (run-bounded-pipeline.sh --upload-only), a signed analytics-on plan applied, and a clean package record for HEAD (scripts/package.sh)",
+-    "Human decision: the runner may change the live EMR managed-scaling policy (an AWS write outside Terraform) when SCHOLARCHAIN_EXP_SET_SCALING=yes"
++    "Human: upload the tier-tiny file (datasets/raw/dblp/2026-11-01/subsets/tier-tiny/dblp-tier-tiny.xml.bz2, sha256 a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739) to the raw bucket under the subsets/tier-tiny/ prefix (dataset-manifest.yaml s3_prefixes). Not uploaded yet.",
++    "Package ONCE at the final HEAD (scripts/package.sh) and upload the jars and wrappers once (run-bounded-pipeline.sh --upload-only); A and both B runs use that same package record without repackaging (comparability, L2).",
++    "A signed analytics-on, runtime-off plan made with --emr-core-nodes 2 and applied by the human; the live managed-scaling policy is then 2..2, so no SCHOLARCHAIN_EXP_SET_SCALING write is needed",
++    "Run command sets SCHOLARCHAIN_EXP_EMR_NODE_HOURLY=0.24 (m5.xlarge)",
++    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
++    "Embedding of A's output (if done) waits for the --max-units cap (rag-engineer, storage-engineer) and its test showing a stop before any Voyage call"
+   ],
+   "requiredEnvironment": [
+     "AWS_PROFILE",
+     "SCHOLARCHAIN_STATE_BUCKET",
+     "SCHOLARCHAIN_EMR_CLUSTER_ID",
+     "SCHOLARCHAIN_PACKAGE_RECORD",
+-    "SCHOLARCHAIN_EXP_SET_SCALING"
++    "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY"
+   ]
+ }
+diff --git a/experiments/manifests/exp-b-burst.json b/experiments/manifests/exp-b-burst.json
+index d9de588..78e2717 100644
+--- a/experiments/manifests/exp-b-burst.json
++++ b/experiments/manifests/exp-b-burst.json
+@@ -1,9 +1,9 @@
+ {
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-b-burst",
+-  "title": "Experiment B: Hadoop and Spark burst under EMR managed scaling",
++  "title": "SUPERSEDED, DO NOT RUN (decision D3, phase 15; replaced by exp-b-scale-2core and exp-b-scale-4core): Experiment B: Hadoop and Spark burst under EMR managed scaling",
+   "purpose": "Run a larger input with EMR managed scaling allowed 2 to 4 units, and record requested, provisioned and released capacity over time, to try to show a scale-out and a scale-in (not guaranteed: whether the load makes managed scaling add nodes is a result, not an assumption). The input is profile dblp-only on slice tier-main (DBLP 2023-2024, 101,934 works measured, about 1.8 times tier-small of experiment A), through scripts/run-bounded-pipeline.sh --profile dblp-only --slice tier-main. Input choice, recorded: the dblp-only profile accepts any tier slice and the enriched profile only tier-main, so the larger input is a slice change, run DBLP-only so that A and B differ in size and scaling limits and not in the enrichment sources. tier-large (394,713 works) was not chosen: about 7 times tier-small, it would not fit the 2.5 h duration cap and the $3.00 ceiling on at most 5 m5.large nodes. A higher partition count was not chosen: the committed stage files pass no --reducers or --shuffle-partitions (configuration defaults), and changing them is the infra-engineer's file. Open human decision (infra report RISKS 1): the entity-resolution step runs on the 8 GiB primary node and needs about 7 to 8 GB of heap on tier-main as well, so it may fail with an out-of-memory exit; a failure is a recorded result. Cost: about 2 h at an average of about $0.65 per hour is about $1.30; hard ceiling $3.00 (see costBasis).",
+-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 2,
+     "emrMaxUnits": 4,
+diff --git a/experiments/manifests/exp-c-embedding-backlog.json b/experiments/manifests/exp-c-embedding-backlog.json
+index 4f72e26..7963bea 100644
+--- a/experiments/manifests/exp-c-embedding-backlog.json
++++ b/experiments/manifests/exp-c-embedding-backlog.json
+@@ -3,7 +3,7 @@
+   "id": "exp-c-embedding-backlog",
+   "title": "Experiment C: queue-backlog scaling-policy test of the worker-service (decision H1)",
+   "purpose": "Test the scaling policy of the restored queue-scaled worker-service ECS service (desired 0, min 0, max 2, SQS backlog target tracking on the embedding-work queue's ApproximateNumberOfMessagesVisible, target 10 messages, scale-out cooldown 60 s, scale-in cooldown 300 s). Its tasks hold for 30 minutes and never call Voyage: they run sh -c with a sleep, hold no secret and start no application process (infra/terraform/README.md, 'Embedding workers'). Steps: seed the queue with a controlled number of harmless test-marker messages (30, which is a backlog of 3 times the target, above what 2 tasks cover); observe scale-out (queue depth and the desired, running and pending task counts, sampled together every 30 s with one timestamp); purge the seeded messages; observe scale-in. The runner refuses a non-empty queue, so it purges only its own messages. An idle queue stops reporting metrics and target tracking does not scale in on missing data, so scale-in by the policy may not happen; if the service is still above 0 at the end the runner sets the desired count to 0 and records that, and it also does so on exit. MEASURED: queue depth and the task counts, with the scaling activities and the target-tracking alarm states. NOT MEASURED: drain time, because no module consumes the queue (known gap, infra README). The message body is a harmless test marker and no consumer exists. Every AWS write (sqs send-message-batch, sqs purge-queue, ecs update-service desired count 0) is made by the runner, which only the human runs through scripts/run-experiment.sh. The real embedding run (run-task of the worker task definition, which does call Voyage) is not part of C; it would be a separate, separately approved measurement with its own manifest (experiments/runners/embedding-backlog.sh). Cost: about 1.5 h of the runtime toggle plus at most 2 idle tasks, about $0.30; hard ceiling $0.75.",
+-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -54,7 +54,15 @@
+     "samplingIntervalSeconds": 30,
+     "timeline": "baseline samples, seed, observe scale-out, hold at the maximum, purge, observe scale-in, reset the desired count to 0 if needed, collect",
+     "taskBehaviour": "each task holds for 30 minutes, then exits and ECS starts a replacement while the desired count is above 0; no Voyage call",
+-    "notMeasured": "drain time: no module consumes the queue"
++    "notMeasured": "drain time: no module consumes the queue",
++    "framing": "L7 scaling-policy test (placeholder messages, scale out, purge, scale in). No deployed service consumes the embedding queue (infra/terraform/modules/runtime_compute/variables.tf:89-91: 'No module consumes that queue'), so this is not an embedding-throughput or backlog-drain measurement, and the scale-in/scale-out evidence the spec asks for comes from this experiment because A and B are pinned.",
++    "vectorBudget": {
++      "rule": "L4",
++      "thisRunVectors": 0,
++      "reserveForCFAndDemo": 500,
++      "note": "0 by design: the messages are placeholder markers, no worker task calls Voyage and no S3 Vectors write happens. Inside the 500 reserve (which F and the demo share).",
++      "embedCapFlag": "not applicable (no embedding)"
++    }
+   },
+   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+   "dependencies": [
+diff --git a/experiments/manifests/exp-d-query-load.json b/experiments/manifests/exp-d-query-load.json
+index d7dae89..a699c94 100644
+--- a/experiments/manifests/exp-d-query-load.json
++++ b/experiments/manifests/exp-d-query-load.json
+@@ -1,43 +1,43 @@
+ {
+   "schemaVersion": "experiment-manifest@1",
+   "id": "exp-d-query-load",
+-  "title": "Experiment D: query load at 1, 10, 50 and 100 concurrent clients",
+-  "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10, 50 and 100 concurrent clients, 120 s per level with a per-level request cap, and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. Concurrency levels are the spec's 1, 10, 50 and 100 and fit the budget; no level was lowered. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). At 100 clients the API Gateway throttle, the service's OVERLOADED 429 or the model provider's rate limits may cap throughput; those are results, not failures to hide. Cost: about $1.95 (see costBasis); hard ceiling $5.50.",
+-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
++  "title": "Experiment D (levels 1, 10 and 50): query load at 1, 10 and 50 concurrent clients; level 100 is exp-d-query-load-c100",
++  "purpose": "Drive POST /v1/query (sync, fused retrieval) through API Gateway at 1, 10 and 50 concurrent clients, 120 s per level with a per-level request cap (20, 60, 200; 280 requests), and record per-request start time, latency and status, plus CloudWatch ECS CPU and memory, ECS running task counts, API Gateway latency and errors, DynamoDB throttles, and Neptune CPU. The spec's fourth level, 100 concurrent clients, is the separate manifest exp-d-query-load-c100 (human decision 'D split', 2026-11-26): it runs only if the c50 check below passes, and the Phase 15 report presents the four levels as ONE experiment and states that c100 was a separate run, its start time and the gap. Application-side LLM, vector and Neptune query latency live in the rag-audit records and are exported by archive-evidence.sh --export-dynamodb for the run window (recorded in context.json). Runs in window 2 on Neptune db.r6g.large, not db.t4g.medium (a difference to the plan note of L8). Model spend is capped explicitly (configuration.llmSpendCap). Cost: about $1.14 (see costBasis); hard ceiling $3.00.",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+     "ecsMaxTasks": 2,
+-    "maxConcurrency": 100
++    "maxConcurrency": 50
+   },
+   "cost": {
+-    "estimateUsd": 1.95,
+-    "hardCeilingUsd": 5.5
++    "estimateUsd": 1.14,
++    "hardCeilingUsd": 3.0
+   },
+   "costBasis": [
+-    "Requests: per-level caps 20, 60, 200 and 300 at concurrency 1, 10, 50 and 100 = 580 requests at most.",
++    "Requests: per-level caps 20, 60 and 200 at concurrency 1, 10 and 50 = 280 requests at most. (Level 100, cap 300, is exp-d-query-load-c100; the pair is 580.)",
+     "LLM cost per query (ASSUMPTION from the Phase 9 final report): claude-haiku-5-5 at $0.10 per M input and $0.50 per M output tokens; the recording averaged $0.0764 / 52 = $0.0015 per question and ask on r4 $0.024 / 10 = $0.0024; budget llm.maxTokensPerQuery 50,000, worst recorded question about 43k tokens, so worst case about 35k input + 8k output = $0.0035 + $0.0041 = $0.0076, rounded to $0.0075.",
+-    "Typical LLM: 580 x $0.0025 = $1.45. Worst case: 580 x $0.0075 = $4.35. Voyage query embeddings: 580 x about $0.00002 = $0.01.",
+-    "Infrastructure (README cost table): runtime toggle with the Neptune T4g surcharge under load: $0.093 + $0.30 + api task $0.025 + NAT $0.05 = $0.468 per hour; a second api task adds $0.025. Window 1 h: $0.49.",
+-    "Estimate: $1.45 + $0.01 + $0.49 = $1.95.",
+-    "Hard ceiling $5.50: worst-case LLM $4.35 + 2 h of infrastructure at $0.52 = $1.04, which is $5.39."
++    "Typical LLM: 280 x $0.0025 = $0.70. Worst case: 280 x $0.0075 = $2.10. Voyage query embeddings: 280 x about $0.00002 = $0.01.",
++    "Infrastructure (README cost table), Neptune db.r6g.large in window 2 (human decision; not db.t4g.medium): Neptune $0.3287 per hour (price verified, AWS Price List 2026-09-11) + api task $0.025 + NAT $0.05 = $0.4037 per hour; a second api task adds $0.025, so $0.43 per hour. The T4g unlimited surcharge does not apply to db.r6g.large. Window 1 h: $0.43. The window is shared with exp-d-query-load-c100, which adds only its own extra time (see that manifest).",
++    "Estimate: $0.70 + $0.01 + $0.43 = $1.14.",
++    "Hard ceiling $3.00: worst-case LLM $2.10 + Voyage $0.01 + 2 h of infrastructure at $0.43 = $0.86, which is $2.97.",
++    "Ceilings of the split pair: this manifest $3.00 + exp-d-query-load-c100 $3.00 = $6.00, which is $0.50 above the former single D ceiling of $5.50, because each manifest now carries its own infrastructure margin. LLM ceilings split the former $4.35 total: $2.10 here and $2.25 there."
+   ],
+-  "durationCapSeconds": 3600,
++  "durationCapSeconds": 2400,
+   "metrics": [
+     "context.json",
+     "load-c1",
+     "load-c10",
+     "load-c50",
+-    "load-c100",
+     "ecs-service-samples.jsonl",
+     "cloudwatch-window.json"
+   ],
+   "outputPrefix": "exp-d-query-load",
+   "runner": [
+     "load-tests/query-load.sh",
+-    "--levels", "1,10,50,100",
++    "--levels", "1,10,50",
+     "--stage-seconds", "120",
+-    "--max-requests", "20,60,200,300",
++    "--max-requests", "20,60,200",
+     "--request-timeout", "90"
+   ],
+   "datasetSnapshot": {
+@@ -45,18 +45,50 @@
+     "note": "The bounded snapshot loaded in Phase 14; the graph run ID is the one the loader recorded."
+   },
+   "configuration": {
+-    "levels": [1, 10, 50, 100],
++    "levels": [1, 10, 50],
+     "stageSeconds": 120,
+-    "maxRequestsPerLevel": [20, 60, 200, 300],
++    "maxRequestsPerLevel": [20, 60, 200],
++    "pairedManifest": "exp-d-query-load-c100 (level 100, cap 300)",
+     "requestBody": "POST /v1/query, mode sync, retrievalMode omitted (fused), a distinct Idempotency-Key per request, questions from load-tests/questions-default.txt",
+     "client": "load-tests/load-client.sh --aws URL, SigV4 through curl, credentials only on standard input",
+-    "apiMaxTasks": 2
++    "apiMaxTasks": 2,
++    "neptuneInstanceClass": "db.r6g.large (window 2; plan with --neptune-instance-class db.r6g.large). Not db.t4g.medium: the T4g burst surcharge of the earlier cost basis does not apply.",
++    "llmSpendCap": {
++      "perLevelRequestCaps": {"1": 20, "10": 60, "50": 200},
++      "totalRequestsMax": 280,
++      "perQueryWorstCaseUsd": 0.0075,
++      "llmCostCeilingUsd": 2.1,
++      "expectedLlmUsd": 0.7,
++      "pairTotalLlmCostCeilingUsd": 4.35,
++      "enforcement": "The request caps are enforced by load-tests/load-client.sh (--max-requests per level, runner arguments above). The ceiling is their product with the worst-case cost per query; it is a manifest-recorded bound, not a metered one. Together with exp-d-query-load-c100 ($2.25) the total stays $4.35."
++    },
++    "gate": {
++      "description": "The c50 check that decides whether exp-d-query-load-c100 is started. It happens after this run's c50 level has finished.",
++      "rule": "After c50 finishes, read D's actual model spend from the ledger and compute cost-per-request x 300. Run c100 only if (spend so far + that projection + the rest of window 2's estimate) keeps the course total within the L11 limit; otherwise stop D at c50 and record it as the result. (The human's stop rule, 2026-11-26, verbatim.)",
++      "c100RunsOnlyIfRulePasses": true,
++      "startGapRequirement": "Start exp-d-query-load-c100 right after the c50 check (within a few minutes), so the API is in a comparable state to the first three levels. (The human's rule, verbatim.)",
++      "reportingRule": "The Phase 15 report presents the four levels as one experiment and states that c100 was a separate run, its start time and the gap. If c100 is not run, stopping at c50 is a recorded result with the reason and the numbers, not a failed run.",
++      "ledger": {
++        "actualModelSpendSource": "The rag-audit records of the window: one record per question, exported for the window by scripts/archive-evidence.sh --export-dynamodb (the window start and end are in context.json and run-record.json). Each record holds the tokens of its model calls: AuditTokens(input, output, budget, semanticQueryEmbedding) in modules/core/src/main/scala/org/scholarchain/core/AuditRecords.scala:94, filled by modules/rag/src/main/scala/org/scholarchain/rag/Audit.scala:178 from the per-call sums at Audit.scala:114-115.",
++        "computation": "spendSoFar = sum over exported records of (tokens.input x $0.10 + tokens.output x $0.50) / 1,000,000 (the claude-haiku-5-5 prices assumed in costBasis; the human confirms them); costPerRequest = spendSoFar / number of exported records (280 expected after c1, c10 and c50 at their caps: 20 + 60 + 200); projection = costPerRequest x 300; c100 runs only if spendSoFar + projection + the rest of window 2's estimate keeps the course total within the L11 limit. The Voyage query embeddings (tokens.semanticQueryEmbedding) are priced separately and are small.",
++        "courseTotalSource": "The course total and the L11 limit are the human's: Cost Explorer and docs/agent-runs/phase-14/cost-log.md. The rest of window 2's estimate is the human's too; no file in experiments/** holds it.",
++        "caveat": "The audit records give tokens, not billed dollars; the prices are an assumption, and Cost Explorer lags. The model provider's own usage page is a cross-check. Whether the exported records are available within minutes of c50 ending, so that the start-gap requirement can be met, was not verified."
++      }
++    },
++    "vectorBudget": {
++      "rule": "L4",
++      "thisRunVectors": 0,
++      "note": "D stores no vectors. Each fused request makes one Voyage query embedding call (not a stored vector).",
++      "embedCapFlag": "not applicable (no embedding of stored vectors)"
++    }
+   },
+   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+   "dependencies": [
+     "Phase 14: signed runtime-on deploy, loaded stores, filled Anthropic and Voyage secrets, a passing smoke test",
+-    "Human confirmation that the model-provider rate limits allow 100 concurrent clients (a 429 or timeout is recorded as a result)",
+-    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot"
++    "Window 2 runs on Neptune db.r6g.large (signed plan with --neptune-instance-class db.r6g.large); the cost basis above assumes it",
++    "approvedCommit is set after the human commits (experiments/scripts/set-approved-commit.sh)",
++    "Questions in load-tests/questions-default.txt reviewed against the loaded snapshot",
++    "The c50 check (configuration.gate) is made by the human after this run ends; exp-d-query-load-c100 is its own run of scripts/run-experiment.sh with its own approved ceiling"
+   ],
+   "requiredEnvironment": [
+     "AWS_PROFILE",
+diff --git a/experiments/manifests/exp-e-retrieval-modes.json b/experiments/manifests/exp-e-retrieval-modes.json
+index d6423d9..768834b 100644
+--- a/experiments/manifests/exp-e-retrieval-modes.json
++++ b/experiments/manifests/exp-e-retrieval-modes.json
+@@ -3,7 +3,7 @@
+   "id": "exp-e-retrieval-modes",
+   "title": "Experiment E: graph-only, vector-only and fused retrieval",
+   "purpose": "Send the same 12 questions, 4 times each, in each of three retrieval modes (graph, vector, fused) to POST /v1/query through the new optional retrievalMode body field, at concurrency 2, and record per-request latency and status per mode. For each request the load client also records the answer status and the claim count read from the response (never the body), so that answer quality can be compared per mode; fuller comparison uses the audit records exported for the window. OpenSearch is not implemented, so there is no fourth mode. Cost: about $0.53 (see costBasis); hard ceiling $2.00.",
+-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -47,7 +47,14 @@
+     "repeatsPerQuestion": 4,
+     "concurrency": 2,
+     "requestBody": "POST /v1/query, mode sync, retrievalMode set explicitly for every request (fused included), a distinct Idempotency-Key per request",
+-    "openSearch": "not implemented, no fourth mode"
++    "openSearch": "not implemented, no fourth mode",
++    "vectorBudget": {
++      "rule": "L4",
++      "thisRunVectors": 0,
++      "reserveForCFAndDemo": 500,
++      "note": "E stores no vectors. It reads vectors embedded earlier (A and the one B run). Each vector-mode and fused request makes one Voyage QUERY embedding call (144 requests at most, about $0.00002 each, in costBasis), which is not a stored vector and not part of the 10,000 stored-vector budget. No change to the manifest was needed.",
++      "embedCapFlag": "not applicable (no embedding of stored vectors)"
++    }
+   },
+   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+   "dependencies": [
+diff --git a/experiments/manifests/exp-f-failure-recovery.json b/experiments/manifests/exp-f-failure-recovery.json
+index 9c12411..b2484e5 100644
+--- a/experiments/manifests/exp-f-failure-recovery.json
++++ b/experiments/manifests/exp-f-failure-recovery.json
+@@ -3,7 +3,7 @@
+   "id": "exp-f-failure-recovery",
+   "title": "Experiment F: worker termination and idempotent recovery",
+   "purpose": "One safe failure: start one embedding job (run-task, a small units file of about 200 chunks), stop that single task part-way with ecs stop-task (a planned worker termination), then start the same job again with the same units file. Records both runs' task states, exit codes and logs, so that retry, resume and idempotency (units already written are skipped, no duplicates) can be read from the recorded counts. It touches only the experiment's own one-off tasks and writes only the idempotent embedding outputs; it deletes nothing and changes no infrastructure, so it is safe in the course account. The restored queue-scaled worker-service (decision H1) does not change this: it holds tasks for 30 minutes and never embeds, so F still uses the run-task job of the worker task definition, and the runner refuses a task definition named worker-service. A poison message or a dead-letter demonstration is still not possible, because no module consumes the queue (infra README, 'Embedding workers', known gap). Cost: about $0.15 (see costBasis); hard ceiling $1.00.",
+-  "approvedCommit": "a35a9195a30f333753e9da94c388c801e7fd908e",
++  "approvedCommit": "0000000000000000000000000000000000000000",
+   "limits": {
+     "emrMinUnits": 0,
+     "emrMaxUnits": 0,
+@@ -42,7 +42,19 @@
+     "recovery": "the same job, the same units file, started again after the first task is STOPPED",
+     "chunks": 200,
+     "samplingIntervalSeconds": 10,
+-    "safety": "only the experiment's own task is stopped; no delete, no scale change, no data repair"
++    "safety": "only the experiment's own task is stopped; no delete, no scale change, no data repair",
++    "vectorBudget": {
++      "rule": "L4",
++      "thisRunVectors": 200,
++      "reserveForCFAndDemo": 500,
++      "remainingForDemoAfterF": 300,
++      "note": "F embeds a units file of about 200 chunks, so it uses at most 200 stored vectors of the 500 reserve (C uses 0). The resumed run re-embeds at most the unwritten part, and units already written are skipped (idempotent keys), so the total stays at most 200. If the chunks were already embedded in A or B, the use is lower. 300 remain for the demo.",
++      "embedCapFlag": "--max-units",
++      "embedPerRunValue": 200,
++      "workerOverride": {"containerOverrides": [{"name": "worker", "command": ["run", "--units", "<units-uri>", "--max-units", "200"]}]},
++      "demoFromReserve": 300,
++      "exitBehaviour": "F stops the first task on purpose, so that run exits non-zero for a reason other than the cap; the resumed run with the same units file and --max-units 200 ends either complete or with the cap as its only stop reason (exit 0, notReached > 0 only if the file holds more than 200 units). The units file is a single-index file of about 200 lines, so the budget is deterministic."
++    }
+   },
+   "region": "recorded by run-experiment.sh from terraform.tfvars (default us-east-1)",
+   "dependencies": [
+diff --git a/experiments/runners/emr-pipeline.sh b/experiments/runners/emr-pipeline.sh
+index d1bf2b2..0dd0661 100644
+--- a/experiments/runners/emr-pipeline.sh
++++ b/experiments/runners/emr-pipeline.sh
+@@ -1,9 +1,10 @@
+ #!/usr/bin/env bash
+-# emr-pipeline.sh: the runner of experiments A (baseline) and B (burst). HUMAN USE ONLY, through
++# emr-pipeline.sh: the runner of experiments A (baseline) and B (scale: two fixed EMR sizes). HUMAN USE ONLY, through
+ # scripts/run-experiment.sh (which sets the SC_* variables, the run folder and the duration cap).
+ #
+ # Usage (as the manifest's runner array):
+-#   experiments/runners/emr-pipeline.sh baseline|burst --profile NAME --slice SLICE
++#   experiments/runners/emr-pipeline.sh baseline|scale|burst --profile NAME --slice SLICE
++# The mode is only a label recorded in context.json; "burst" is the retired label of exp-b-burst.
+ # --profile and --slice are passed to scripts/run-bounded-pipeline.sh (decision H2). Profile dblp-only runs on
+ # any DBLP tier slice; profile enriched only on tier-main. The manifest's runner array and its configuration
+ # name the same values, so the approved manifest decides the input.
+@@ -26,11 +27,12 @@
+ # Required environment (names only): AWS_PROFILE (must be scholarchain), SCHOLARCHAIN_STATE_BUCKET,
+ #   SCHOLARCHAIN_EMR_CLUSTER_ID, SCHOLARCHAIN_PACKAGE_RECORD (a clean package record for HEAD). The stage
+ #   argument files are the committed ones under scripts/emr/stage-args/<profile>/.
+-# ER note (open human decision): the entity-resolution step runs on the primary node (m5.large, 8 GiB) and
+-#   needs about 7 to 8 GB of heap on tier-small and tier-main (infra report RISKS 1). It may fail with an
+-#   out-of-memory exit; that is recorded as a result, and nothing here resizes the node.
++# ER note (superseded): the entity-resolution step runs on the primary node, now an m5.xlarge (16 GiB, decision
++#   K9). Run 8 (tier-small) passed it in 56 s. It may still fail with an out-of-memory exit on a larger slice;
++#   that is recorded as a result, and nothing here resizes the node.
+ # Optional: SCHOLARCHAIN_EXP_SET_SCALING=yes, SCHOLARCHAIN_EXP_SAMPLE_SECONDS, SCHOLARCHAIN_EXP_EMR_NODE_HOURLY
+-#   (default 0.12: m5.large EC2 $0.096 + EMR fee $0.024 per node-hour, infra/terraform/README.md).
++#   (default 0.24: m5.xlarge EC2 $0.192 + EMR fee $0.048 per node-hour, infra/terraform/README.md; it was 0.12 for
++#   m5.large before Phase 15. The run commands also set it explicitly, so the recorded value never depends on the default).
+ # Exit codes: 0 pipeline SUCCEEDED; 2 refused; 3 bad usage; otherwise the pipeline script's code
+ #   (1 failed, 4 execution FAILED or TIMED_OUT, 5 still running).
+ # Rollback: nothing is deleted. The EMR policy change (only with SCHOLARCHAIN_EXP_SET_SCALING=yes) is undone by
+@@ -41,10 +43,10 @@ set -euo pipefail
+ # shellcheck source=experiments/runners/lib.sh
+ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+ 
+-usage="usage: emr-pipeline.sh baseline|burst --profile dblp-only|enriched --slice SLICE"
++usage="usage: emr-pipeline.sh baseline|scale|burst--profile dblp-only|enriched --slice SLICE"
+ mode="${1:-}"
+ case "${mode}" in
+-  baseline | burst) shift ;;
++  baseline | scale | burst) shift ;;
+   *) sc_usage_error "${usage}" ;;
+ esac
+ profile=""
+@@ -82,7 +84,7 @@ package_record="${SCHOLARCHAIN_PACKAGE_RECORD:-}"
+ exp_need_var SCHOLARCHAIN_PACKAGE_RECORD "${package_record}"
+ sample_seconds="${SCHOLARCHAIN_EXP_SAMPLE_SECONDS:-30}"
+ [[ "${sample_seconds}" =~ ^[0-9]+$ && "${sample_seconds}" -ge 10 ]] || sc_usage_error "SCHOLARCHAIN_EXP_SAMPLE_SECONDS must be an integer of at least 10"
+-node_hourly="${SCHOLARCHAIN_EXP_EMR_NODE_HOURLY:-0.12}"
++node_hourly="${SCHOLARCHAIN_EXP_EMR_NODE_HOURLY:-0.24}"
+ [[ "${node_hourly}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || sc_usage_error "SCHOLARCHAIN_EXP_EMR_NODE_HOURLY must be a number"
+ [[ "${SC_DURATION_CAP_SECONDS}" -gt 900 ]] || sc_refuse "the duration cap must exceed 900 seconds for a pipeline run"
+ 

@@ -1,0 +1,909 @@
+diff --git a/modules/rag/README.md b/modules/rag/README.md
+index d37ab61..97b206a 100644
+--- a/modules/rag/README.md
++++ b/modules/rag/README.md
+@@ -196,7 +196,7 @@ it" for the environment).
+ 
+ ```text
+ EmbedMain record-fixture [--out <path>] [--fixture-dir <dir>]
+-EmbedMain run --units <uri|path> [--fake-store <dir>] [--progress]
++EmbedMain run --units <uri|path> --max-units <N> [--fake-store <dir>] [--progress]
+ EmbedMain query --text <q> --index <name> [--top-k N] [--fake-store <dir>] [--json]
+ ```
+ 
+@@ -244,6 +244,23 @@ first unit that has one (the queue rejects a unit of another run), so there is n
+ `<dir>` (`objects/`, `tables/`, `vectors/`); a second run on the same `<dir>` skips every unchanged
+ vector and makes 0 Voyage calls. `--progress` adds one `progress:` line per batch (counts only).
+ 
++`--max-units N` is REQUIRED for every `run`, with a fake store or the real one (phase-15, L4: at most
++10,000 real vectors in total). It is a flag only, with no environment variable, so the command line
++or manifest records the cap. `N` is digits only, 0 to 2147483647 (a sign, a space, a fraction, a
++non-number, an overflow, a missing value or a repeated flag is a usage error). The check runs right
++after the arguments are parsed, so a refusal exits 2 before the configuration is read and before any
++Voyage, S3 or S3 Vectors client is built. The cap is passed as `EmbedOptions.maxUnits = Some(N)`;
++storage's queue enforces it before any request is built (`EmbeddingQueue.processGroup`, before
++`pool.submit`). Skipped units do not count. `--max-units 0` makes no Voyage call. A run stopped only
++by the cap (`unitCapOnly=true`) counts as having no failure: it exits 0, or 3 when some units were
++also rejected. Any other stop, or a failure, exits 1, even when the cap stopped the run first (a
++later token-cap stop is listed in `furtherStops=` and the exit is 1). Read `notReached` and
++`stopReason` to see how much was embedded. The summary prints `maxUnits=N notReached=N
++unitCapOnly=B` and, when the run stopped, `stopReason=...`, then `furtherStops=...` when other
++stops came after the first. Units are selected in batch-fill order per index, so for a deterministic budget per
++document type pass a units file of one index. The worker one-off task is started with
++`["run","--units","<uri>","--max-units","<N>"]`.
++
+ The summary is printed once, at the end, and holds counts, names, URIs and safe reasons, never a
+ unit's text, a vector key or the API key:
+ 
+@@ -264,6 +281,7 @@ unusableTokens=0 billedTokens=400
+ batchesMeans: input batches of up to 128 units of one index, counted whether skipped or not; it is not the call count (voyageCalls is)
+ elapsedSeconds=0.331 unitsPerSecond=120.7 tokensPerSecond=1206.7
+ rateMeans: every unit was embedded, so unitsPerSecond is embedding throughput
++maxUnits=100000 notReached=0 unitCapOnly=false
+ stopReason: none
+ rejectedVectors: none
+ chunkManifest: s3://test-graph-bucket/graph/run=sc-run-v1-fixture/embedding/set=df633ec299e4ae81/embedding-load-manifest.json
+@@ -271,7 +289,12 @@ problems: none
+ result: OK (exit 0)
+ ```
+ 
+-(A sample from a test with a fake port and the test configuration, dimension 4.) What the figures
++(A sample from a test with a fake port and the test configuration, dimension 4, and `--max-units
++100000`.) A run that a cap or a failure stopped adds `stopReason=<first reason>` before the
++`stopReason:` line, and `furtherStops=<other reasons>` when more came later. A run with
++`--max-units 1` and a token cap crossed afterwards prints
++`maxUnits=1 notReached=39 unitCapOnly=false`, `stopReason=unit cap reached: maxUnits=1 ...`, a
++`furtherStops=` line naming the token cap, and `result: FAILED (exit 1)`. What the figures
+ mean:
+ 
+ - `voyageCalls` is the number of `embed` calls the queue sent (`EmbedCounts.calls`, also in the
+@@ -303,10 +326,10 @@ configured index names.
+ 
+ | Code | Meaning |
+ |---|---|
+-| 0 | Done. For `run`: every unit was written or skipped, nothing rejected or failed. |
++| 0 | Done. For `run`: every unit was written or skipped, or the run was stopped only by the `--max-units` cap; nothing rejected or failed. |
+ | 1 | A failure. `run`: an embedding call failed, or a vector lookup or put still failed after its retries (a storage failure: counted in `failures`, toward the consecutive-failure limit, with the stop reason "N operations failed in a row"; the units are also listed in the reject file with the reason), the consecutive-failure limit or the token cap stopped the run (units not reached are counted), or a ledger, reject-file or manifest write had a problem. `record-fixture`: an embedding call failed, a fixture unit did not render, or the output file already exists. `query`: the embedding call failed. Any unexpected exception. |
+ | 2 | Usage, configuration or key problem, found before any embedding call: a bad argument, an invalid configuration, `VOYAGE_API_KEY` missing or malformed, an unknown index, units that cannot be read or have no `runId`. |
+-| 3 | `run` finished and nothing failed, but one or more units were rejected (key reused with other text or another model, invalid vector metadata, a malformed line, a renderer refusal). Keys and reasons are in the `rejectedVectors` file. |
++| 3 | `run` finished and nothing failed (a stop only by the `--max-units` cap is not a failure), but one or more units were rejected (key reused with other text or another model, invalid vector metadata, a malformed line, a renderer refusal). Keys and reasons are in the `rejectedVectors` file. |
+ 
+ The same list is printed with every usage message (`EmbedMain.UsageText`, the `exit codes:` line).
+ Data problems (a reused key with other text, an invalid vector, a duplicate key in a batch) are
+@@ -336,8 +359,8 @@ In a plain shell with `VOYAGE_API_KEY` set, from the repository root:
+    run's `voyageCalls=0` is visible:
+ 
+    ```text
+-   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run1.log
+-   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run2.log
++   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --max-units 100000 --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run1.log
++   sbt "rag/runMain org.scholarchain.rag.EmbedMain run --units modules/spark/target/w3-r4/out/run=sc-run-v1-08187dc437c8d6af50d513c6b44ed4368472efc7430096fbfdc45703cf718231/export/semantic-units --max-units 100000 --fake-store modules/rag/target/w3-store" 2>&1 | tee modules/rag/target/w3-run2.log
+    ```
+ 
+ Expected size and cost (ESTIMATES from the rendered lengths in the wave-1 report; the real numbers are
+diff --git a/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala b/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
+index 120003f..dbe5a0a 100644
+--- a/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
++++ b/modules/rag/src/main/scala/org/scholarchain/rag/EmbedMain.scala
+@@ -36,7 +36,7 @@ import scala.util.control.{ControlThrowable, NonFatal}
+   *
+   * {{{
+   * EmbedMain record-fixture [--out <path>] [--fixture-dir <dir>]
+-  * EmbedMain run --units <uri|path> [--fake-store <dir>] [--progress]
++  * EmbedMain run --units <uri|path> --max-units <N> [--fake-store <dir>] [--progress]
+   * EmbedMain query --text <q> --index <name> [--top-k N] [--fake-store <dir>] [--json]
+   * }}}
+   *
+@@ -44,12 +44,15 @@ import scala.util.control.{ControlThrowable, NonFatal}
+   * (`query`), and writes ONE vectors file ([[FixtureVectors]]). It refuses to overwrite a file. It
+   * is the human's command (wave 3).
+   *
+-  * `run` embeds a semantic-units directory or file through the manifest-driven queue. With
+-  * `--fake-store <dir>` the object store, the RunLedger and the vector index are the file-backed
+-  * fakes under `<dir>`, so nothing touches AWS. Without it the AWS adapters are used with the
+-  * default credential chain, which is a human step (Phase 14). The run ID is the `runId` of the
+-  * units: the first unit that has one gives it, and the queue rejects a unit of another run, so no
+-  * `--run-id` option exists.
++  * `run` embeds a semantic-units directory or file through the manifest-driven queue.
++  * `--max-units N` is required (phase-15 L4 vector budget): the most units this run may send to
++  * Voyage, enforced by storage's queue before any request is built. A missing or bad value is exit
++  * 2 before any client is built. A run stopped only by the cap exits 0, or 3 when units were also
++  * rejected. With `--fake-store <dir>` the object store, the RunLedger and the vector index are the
++  * file-backed fakes under `<dir>`, so nothing touches AWS. Without it the AWS adapters are used
++  * with the default credential chain, which is a human step (Phase 14). The run ID is the `runId`
++  * of the units: the first unit that has one gives it, and the queue rejects a unit of another run,
++  * so no `--run-id` option exists.
+   *
+   * `query` embeds the text as a `query`, searches one index, and prints the hits as a
+   * `semantic-context@1` (the only command whose output holds unit text, which is its purpose).
+@@ -59,7 +62,8 @@ import scala.util.control.{ControlThrowable, NonFatal}
+   * derived from it is.
+   *
+   * Exit codes:
+-  *   - 0: done, nothing rejected and nothing failed (for `run`: every unit was written or skipped);
++  *   - 0: done, nothing rejected and nothing failed (for `run`: every unit was written or skipped,
++  *     or the run was stopped only by the `--max-units` cap);
+   *   - 1: a failure. For `run`: an embedding call failed, a vector lookup or put still failed after
+   *     its retries (it counts as a failure and toward the consecutive-failure limit; the unit is
+   *     also listed in the reject file), the failure limit or the token cap stopped the run, or a
+@@ -93,14 +97,14 @@ object EmbedMain {
+   /** The usage lines, with the exit codes (phase-08 repair R2). */
+   val UsageText: List[String] = List(
+     "usage: EmbedMain record-fixture [--out <path>] [--fixture-dir <dir>]",
+-    "       EmbedMain run --units <uri|path> [--fake-store <dir>] [--progress]",
++    "       EmbedMain run --units <uri|path> --max-units <N> [--fake-store <dir>] [--progress]",
+     "       EmbedMain query --text <q> --index <name> [--top-k N] [--fake-store <dir>] [--json]",
+-    "exit codes: 0 done; " +
+-      "1 failure (an embedding call failed, or a vector lookup or put still failed after " +
+-      "retries, or the consecutive-failure limit or token cap stopped the run, or a ledger, " +
+-      "reject-file or manifest write failed); " +
++    "exit codes: 0 done, or run stopped only by the --max-units cap with nothing rejected; " +
++      "1 failure or any other stop (an embedding call failed, or a vector lookup or put still " +
++      "failed after retries, or the consecutive-failure limit or token cap stopped the run, " +
++      "or a ledger, reject-file or manifest write failed); " +
+       "2 usage, configuration or key problem; " +
+-      "3 run finished with no failure but some units rejected"
++      "3 run finished with no failure (a cap-only stop counts as none) but some units rejected"
+   )
+ 
+   /** Placeholders for the settings that a local run lacks (region, buckets, tables, vector bucket,
+@@ -129,10 +133,27 @@ object EmbedMain {
+ 
+   private val Valued: Map[String, Set[String]] = Map(
+     "record-fixture" -> Set("--out", "--fixture-dir"),
+-    "run" -> Set("--units", "--fake-store"),
++    "run" -> Set("--units", "--fake-store", "--max-units"),
+     "query" -> Set("--text", "--index", "--top-k", "--fake-store")
+   )
+ 
++  /** The per-run unit cap (phase-15 L4: at most 10,000 real vectors in total). REQUIRED for every
++    * `run`, fake store or real, so the behaviour is one and is tested. A flag only: there is no
++    * environment variable, so the manifest or the command line records the cap. Digits only (no
++    * sign, no space), at most `Int.MaxValue`. `0` is allowed and makes no embedding call.
++    */
++  private def parseMaxUnits(opts: Map[String, String]): Int = {
++    val raw = opts.getOrElse(
++      "--max-units",
++      throw new Usage(
++        "--max-units N is required for run (N is the most units to embed in this run; 0 or more)"
++      )
++    )
++    if (!raw.nonEmpty || !raw.forall(c => c >= '0' && c <= '9'))
++      throw new Usage("--max-units must be a whole number of 0 or more, with digits only")
++    raw.toIntOption.getOrElse(throw new Usage("--max-units is too large (at most 2147483647)"))
++  }
++
+   private val Flags: Map[String, Set[String]] = Map(
+     "record-fixture" -> Set.empty[String],
+     "run" -> Set("--progress"),
+@@ -264,6 +285,9 @@ object EmbedMain {
+         return ExitCode.Usage
+       }
+       val (opts, flags) = parse(cmd, args.tail)
++      // The cap is checked here, before the configuration is read and before any port, AWS client
++      // or store is built, so a refusal costs nothing.
++      val maxUnits: Option[Int] = if (cmd == "run") Some(parseMaxUnits(opts)) else None
+       val fakeDir = opts.get("--fake-store").map(d => Paths.get(d).toAbsolutePath.normalize())
+       val cfg =
+         configFor(environment, placeholders = cmd == "record-fixture" || fakeDir.isDefined) match {
+@@ -273,7 +297,7 @@ object EmbedMain {
+       val port = new CountingPort(portFactory(cfg, key))
+       cmd match {
+         case "record-fixture" => recordFixture(opts, cfg, port, out)
+-        case "run"            => runUnits(opts, flags, cfg, port, fakeDir, out)
++        case "run"            => runUnits(opts, flags, cfg, port, fakeDir, maxUnits.get, out)
+         case _                => queryIndex(opts, flags, cfg, port, fakeDir, out)
+       }
+     } catch {
+@@ -329,6 +353,7 @@ object EmbedMain {
+       cfg: ScholarChainConfig,
+       port: CountingPort,
+       fakeDir: Option[Path],
++      maxUnits: Int,
+       out: String => Unit
+   ): Int = {
+     val units = unitsUri(opts.getOrElse("--units", throw new Usage("--units is required")))
+@@ -349,7 +374,12 @@ object EmbedMain {
+     val t0 = System.nanoTime()
+     val outcome =
+       queue.run(
+-        EmbedOptions(runId, units, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures)
++        EmbedOptions(
++          runId,
++          units,
++          maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures,
++          maxUnits = Some(maxUnits)
++        )
+       )
+     val elapsed = System.nanoTime() - t0
+     summary(out, cfg, outcome, units, fakeDir.isDefined, port, elapsed)
+@@ -417,6 +447,12 @@ object EmbedMain {
+         else "every unit was embedded, so unitsPerSecond is embedding throughput"
+       )
+     )
++    out(
++      "maxUnits=" + o.maxUnits.map(_.toString).getOrElse("none") + " notReached=" + c.notReached +
++        " unitCapOnly=" + o.unitCapOnly
++    )
++    o.stopReason.foreach(r => out("stopReason=" + r))
++    if (o.furtherStops.nonEmpty) out("furtherStops=" + o.furtherStops.mkString("; "))
+     out("stopReason: " + o.stopReason.getOrElse("none"))
+     out("rejectedVectors: " + o.rejectedUri.getOrElse("none"))
+     out("chunkManifest: " + o.chunkSet.map(_.manifestUri).getOrElse("none"))
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
+index 0c5a03c..35abc0b 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/EmbedMainSpec.scala
+@@ -42,8 +42,12 @@ class EmbedMainSpec extends munit.FunSuite {
+   private def storeFiles(dir: Path): Map[String, String] =
+     TestFiles.snapshot(dir, List("objects", "vectors"))
+ 
++  /** `run` arguments with a cap far above any test input, so the cap does not bind. */
++  private def runArgs(units: String, store: String, cap: String = "100000"): List[String] =
++    List("run", "--units", units, "--max-units", cap, "--fake-store", store)
++
+   private def runFixture(store: Path, port: FakeEmbeddingPort): (Int, List[String]) =
+-    runMain(List("run", "--units", FixtureUnits, "--fake-store", store.toString), Env, port)
++    runMain(runArgs(FixtureUnits, store.toString), Env, port)
+ 
+   // ---------------------------------------------------------------- run
+ 
+@@ -137,7 +141,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       val lines = ListBuffer.empty[String]
+       val port = newPort()
+       val code = EmbedMain.run(
+-        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
++        runArgs(FixtureUnits, dir.resolve("s").toString),
+         Env,
+         s => lines += s,
+         (_, key) => { seen = Some(key); port }
+@@ -152,7 +156,7 @@ class EmbedMainSpec extends munit.FunSuite {
+     "a missing, empty or malformed VOYAGE_API_KEY exits 2 before any work, for all three commands"
+   ) {
+     val commands = List(
+-      List("run", "--units", FixtureUnits, "--fake-store", "<store>"),
++      runArgs(FixtureUnits, "<store>"),
+       List("record-fixture", "--out", "<store>/v.jsonl"),
+       List("query", "--text", "q", "--index", "researcher-profile-v1", "--fake-store", "<store>")
+     )
+@@ -277,7 +281,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       }
+       val lines = ListBuffer.empty[String]
+       val code = EmbedMain.run(
+-        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
++        runArgs(FixtureUnits, dir.resolve("s").toString),
+         Env,
+         s => lines += s,
+         (c, key) =>
+@@ -313,7 +317,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       )
+       val (code, lines) =
+         runMain(
+-          List("run", "--units", units.toString, "--fake-store", dir.resolve("s").toString),
++          runArgs(units.toString, dir.resolve("s").toString),
+           Env,
+           newPort()
+         )
+@@ -333,7 +337,7 @@ class EmbedMainSpec extends munit.FunSuite {
+         .relativize(new File(FixtureUnits).toPath)
+         .toString
+       val (code, lines) = runMain(
+-        List("run", "--units", rel, "--fake-store", dir.resolve("s").toString),
++        runArgs(rel, dir.resolve("s").toString),
+         Env,
+         newPort()
+       )
+@@ -341,6 +345,178 @@ class EmbedMainSpec extends munit.FunSuite {
+     }
+   }
+ 
++  // ---------------------------------------------------------------- phase-15 per-run unit cap
++
++  /** Runs `args` with a factory that records whether any port was built. */
++  private def runCounting(args: List[String], env: Map[String, String] = Env) = {
++    var built = 0
++    val port = newPort()
++    val lines = ListBuffer.empty[String]
++    val code = EmbedMain.run(args, env, s => lines += s, (_, _) => { built += 1; port })
++    (code, lines.toList, port, built)
++  }
++
++  test("L4: a real (AWS) run without --max-units fails closed, before any client or port") {
++    // no --fake-store: this is the AWS store path. The environment is the key only, so a build of
++    // the AWS adapters would need real settings. Nothing is built, nothing is called.
++    val (code, lines, port, built) =
++      runCounting(List("run", "--units", FixtureUnits), Map(EmbedMain.KeyVariable -> Sentinel))
++    assertEquals(code, 2, lines.mkString("\n"))
++    assert(lines.exists(_.contains("--max-units N is required")), lines.toString)
++    assert(lines.exists(_.startsWith("usage: ")), lines.toString)
++    assertEquals(built, 0)
++    assertEquals(port.calls, 0)
++  }
++
++  test("L4: a fake-store run without --max-units is refused too, with no port call") {
++    withTemp { dir =>
++      val store = dir.resolve("store")
++      val (code, lines, port, built) =
++        runCounting(List("run", "--units", FixtureUnits, "--fake-store", store.toString))
++      assertEquals(code, 2, lines.mkString("\n"))
++      assert(lines.exists(_.contains("--max-units N is required")), lines.toString)
++      assertEquals(built, 0)
++      assertEquals(port.calls, 0)
++      assert(!Files.exists(store), "the store was created before the cap was checked")
++    }
++  }
++
++  test(
++    "L4: a negative, non-numeric, signed, empty, fractional, overflowing or repeated cap is refused"
++  ) {
++    withTemp { dir =>
++      val store = dir.resolve("store").toString
++      List("-1", "abc", "+5", "", " 5", "1.5", "5k", "2147483648", "99999999999999999999").foreach {
++        bad =>
++          val (code, lines, port, built) = runCounting(runArgs(FixtureUnits, store, bad))
++          assertEquals(code, 2, "'" + bad + "': " + lines.mkString("\n"))
++          assert(lines.exists(_.startsWith("error: --max-units")), lines.toString)
++          assertEquals(built, 0, "'" + bad + "' built a port")
++          assertEquals(port.calls, 0)
++      }
++      val (code, lines, port, built) = runCounting(
++        List(
++          "run",
++          "--units",
++          FixtureUnits,
++          "--max-units",
++          "5",
++          "--max-units",
++          "6",
++          "--fake-store",
++          store
++        )
++      )
++      assertEquals(code, 2, lines.mkString("\n"))
++      assert(lines.exists(_.contains("--max-units given twice")), lines.toString)
++      assertEquals(built, 0)
++      assertEquals(port.calls, 0)
++      assert(!Files.exists(dir.resolve("store")))
++    }
++  }
++
++  test("L4: --max-units 0 makes zero Voyage calls, exits 0, and every unit is notReached") {
++    withTemp { dir =>
++      val store = dir.resolve("store")
++      val (code, lines, port, _) = runCounting(runArgs(FixtureUnits, store.toString, "0"))
++      assertEquals(code, 0, lines.mkString("\n"))
++      assertEquals(port.calls, 0)
++      assertEquals(port.texts, 0L)
++      assert(
++        lines.contains(
++          "total: units=40 skipped=0 embedded=0 written=0 rejected=0 failedUnits=0 notReached=40 tokens=0"
++        ),
++        lines.toString
++      )
++      assert(
++        lines.contains("voyageCalls=0 retries=0 failures=0 batches=5 tokens=0"),
++        lines.toString
++      )
++      assert(lines.contains("maxUnits=0 notReached=40 unitCapOnly=true"), lines.toString)
++      assert(
++        lines.exists(l => l.startsWith("stopReason=unit cap reached: maxUnits=0")),
++        lines.toString
++      )
++      assert(lines.last.contains("OK (exit 0)"), lines.toString)
++      assertEquals(new FileVectorBackend(store).count("researcher-profile-v1"), 0)
++    }
++  }
++
++  test("L4: a cap below the input embeds exactly N, exits 0, and the summary says it was the cap") {
++    withTemp { dir =>
++      val store = dir.resolve("store")
++      val (code, lines, port, _) = runCounting(runArgs(FixtureUnits, store.toString, "7"))
++      assertEquals(code, 0, lines.mkString("\n"))
++      assertEquals(port.texts, 7L, "more or fewer units than the cap were sent")
++      assert(port.calls >= 1 && port.calls <= 5, port.calls.toString)
++      assert(
++        lines.contains(
++          "total: units=40 skipped=0 embedded=7 written=7 rejected=0 failedUnits=0 notReached=33 tokens=70"
++        ),
++        lines.toString
++      )
++      assert(lines.contains("maxUnits=7 notReached=33 unitCapOnly=true"), lines.toString)
++      assert(lines.exists(_.startsWith("stopReason=unit cap reached: maxUnits=7")), lines.toString)
++      assert(lines.exists(_.startsWith("stopReason: unit cap reached")), lines.toString)
++      assert(lines.last.contains("OK (exit 0)"), lines.toString)
++    }
++  }
++
++  test("L4: the unit cap stops first and the token cap is crossed later: furtherStops, exit 1") {
++    withTemp { dir =>
++      // 1 unit is sent (cap 1, 10 tokens with the fake port), which crosses the token cap of 10
++      val env = Env +
++        ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "10") +
++        ("SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY" -> "1")
++      val (code, lines, port, _) =
++        runCounting(runArgs(FixtureUnits, dir.resolve("s").toString, "1"), env)
++      assertEquals(code, 1, lines.mkString("\n"))
++      assertEquals(port.texts, 1L)
++      assert(lines.exists(_.startsWith("stopReason=unit cap reached: maxUnits=1")), lines.toString)
++      assert(
++        lines.exists(l => l.startsWith("furtherStops=") && l.contains("token cap")),
++        lines.toString
++      )
++      assert(lines.contains("maxUnits=1 notReached=39 unitCapOnly=false"), lines.toString)
++      assert(lines.last.contains("FAILED (exit 1)"), lines.toString)
++    }
++  }
++
++  test("L4: without a further stop the summary has no furtherStops line") {
++    withTemp { dir =>
++      val (_, lines, _, _) = runCounting(runArgs(FixtureUnits, dir.resolve("s").toString, "7"))
++      assert(!lines.exists(_.startsWith("furtherStops=")), lines.toString)
++    }
++  }
++
++  test("L4: a cap at or above the input does not bind, and the summary shows maxUnits") {
++    withTemp { dir =>
++      val (code, lines, port, _) =
++        runCounting(runArgs(FixtureUnits, dir.resolve("s").toString, "40"))
++      assertEquals(code, 0, lines.mkString("\n"))
++      assertEquals(port.texts, 40L)
++      assert(lines.contains("maxUnits=40 notReached=0 unitCapOnly=false"), lines.toString)
++      assert(!lines.exists(_.startsWith("stopReason=")), lines.toString)
++      assert(lines.contains("stopReason: none"))
++    }
++  }
++
++  test("L4: a capped run followed by a rerun resumes: the skipped units cost nothing") {
++    withTemp { dir =>
++      val store = dir.resolve("store").toString
++      val first = runCounting(runArgs(FixtureUnits, store, "10"))
++      assertEquals(first._1, 0)
++      assertEquals(first._3.texts, 10L)
++      val second = runCounting(runArgs(FixtureUnits, store, "10"))
++      assertEquals(second._1, 0, second._2.mkString("\n"))
++      assertEquals(second._3.texts, 10L) // 10 more, never the first 10 again
++      assert(
++        second._2.exists(_.startsWith("total: units=40 skipped=10 embedded=10 ")),
++        second._2.toString
++      )
++    }
++  }
++
+   // ---------------------------------------------------------------- record-fixture
+ 
+   test(
+@@ -531,7 +707,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       val store = dir.resolve("store")
+       val port = new FakeEmbeddingPort(1024, "voyage-4-lite@1024:float:v1")
+       val (code, lines) = runMain(
+-        List("run", "--units", FixtureUnits, "--fake-store", store.toString),
++        runArgs(FixtureUnits, store.toString),
+         Map(EmbedMain.KeyVariable -> Sentinel),
+         port
+       )
+@@ -577,7 +753,7 @@ class EmbedMainSpec extends munit.FunSuite {
+       }
+       val port = newPort()
+       val (code, lines) = runMain(
+-        List("run", "--units", sample.toString, "--fake-store", dir.resolve("store").toString),
++        runArgs(sample.toString, dir.resolve("store").toString),
+         Env,
+         port
+       )
+diff --git a/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala b/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala
+index a6295b5..2b060fa 100644
+--- a/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala
++++ b/modules/rag/src/test/scala/org/scholarchain/rag/Phase13RagSpec.scala
+@@ -55,7 +55,7 @@ class Phase13RagSpec extends munit.FunSuite {
+   ): (Int, List[String]) = {
+     val lines = ListBuffer.empty[String]
+     val code = EmbedMain.run(
+-      List("run", "--units", FixtureUnits, "--fake-store", store.toString),
++      List("run", "--units", FixtureUnits, "--max-units", "100000", "--fake-store", store.toString),
+       env,
+       s => lines += s,
+       (_, _) => port
+@@ -161,7 +161,15 @@ class Phase13RagSpec extends munit.FunSuite {
+         ("SCHOLARCHAIN_EMBEDDING_MAX_TOKENS_PER_RUN" -> "30") +
+         ("SCHOLARCHAIN_EMBEDDING_MAX_CONCURRENCY" -> "1")
+       val code = EmbedMain.run(
+-        List("run", "--units", FixtureUnits, "--fake-store", dir.resolve("s").toString),
++        List(
++          "run",
++          "--units",
++          FixtureUnits,
++          "--max-units",
++          "100000",
++          "--fake-store",
++          dir.resolve("s").toString
++        ),
+         env,
+         s => lines += s,
+         (_, _) => voyage(c, t)
+diff --git a/modules/storage/README.md b/modules/storage/README.md
+index 6c76a19..a6ed7f4 100644
+--- a/modules/storage/README.md
++++ b/modules/storage/README.md
+@@ -267,7 +267,7 @@ queue, RunLedger holds the state, and the vector store is the authority on what
+ 
+ ```scala
+ new EmbeddingQueue(cfg, objects, files, vectors, ledger, port, render, log = _ => (), owner = uuid)
+-  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures, writeChunkManifest = true)): EmbedOutcome
++  .run(EmbedOptions(runId, unitsUri, maxConsecutiveFailures = cfg.embedding.maxConsecutiveFailures, writeChunkManifest = true, maxUnits = Some(2000))): EmbedOutcome
+ type Renderer = SemanticUnitRecord => Either[String, RenderedUnit]
+ final case class RenderedUnit(text: String, templateVersion: String, supportIds: List[String])
+ ```
+@@ -299,8 +299,22 @@ The value is the configuration key `embedding.maxConsecutiveFailures` (default 3
+ default, so the caller (rag's `EmbedMain`) passes it. The failures are applied to the in-a-row count in BATCH
+ ORDER, in `commit` (the lookup, then the embedding call, then the store writes), so with
+ `embedding.maxConcurrency = 2` a success in a later batch cannot erase an earlier failure, and a failure of a later
+-batch cannot be erased by an earlier success (V-H17). After a stop the remaining batches are still read, skipped
+-and their units that needed embedding are counted `notReached`.
++batch cannot be erased by an earlier success (V-H17). After a stop, a group of batches that starts later is not
++rendered, not looked up in the vector store and gets no ledger stage: its units are counted `notReached` in the
++run totals, with no S3 Vectors, Voyage or ledger call. (The batches of the group in which the stop happens were
++already looked up.) A stop therefore cannot turn into a later lookup failure.
++
++The unit cap (phase-15 L4, `EmbedOptions.maxUnits`, `None` = no cap). At most `maxUnits` units are handed to the
++embedding port in the whole run, in input order (batches in the order they fill, file order inside a batch). It is
++checked before a request is built: the batch that would pass the cap is trimmed to what is left, so a batch can
++never overshoot, and `Some(0)` makes no call. Units skipped as already embedded do not count (no Voyage spend);
++units that were sent and failed do count. The units past the cap are `notReached` and the run stops with the
++reason `unit cap reached: maxUnits=N units sent to the embedding port`. A run stopped by the unit cap and by
++nothing else is OK: `EmbedOutcome.ok` is true, exit code 0, `embed#run` SUCCEEDED, with `stopReason` "unit cap
++reached ...", `notReached > 0`, `unitCapOnly = true` and the attribute `maxUnits`. A run stopped by the cap that
++also crossed the token cap (even after the unit cap stopped it), hit the failure limit, had a failed batch or a
++problem is not ok (exit 1). Later reasons are in `EmbedOutcome.furtherStops` and the run stage attribute
++`furtherStops`. Capped runs resume: the next run skips what exists and embeds the units that were not reached.
+ 
+ The one rule for rejects and failures (V-H17). A REJECT is a data problem with the unit: a bad line, a refused
+ render, an invalid vector, a reused key, a duplicate key, a text conflict. It is counted in `rejected` and listed in
+@@ -318,12 +332,15 @@ RunLedger. `run_id` is the Spark run ID. One stage per batch, `embed#<index>#<ba
+ `embed#researcher-profile-v1#00001`), counts `units, rendered, skipped, embedded, written, rejected, notReached,
+ tokens, retries, failures, textsWritten, textsSkipped, calls, failedUnits, unusableTokens` (`calls` is the
+ embedding, that is Voyage, call count of the batch or run), attributes `index, batchNo, embeddingModel,
+-templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` and `notReached` are 0
+-(unit-level rejects are counts and file lines, not failures), else FAILED with a safe error text. The run summary
++templateVersions, loadMainId` (the queue's owner ID). A batch is SUCCEEDED when `failures` is 0 and any
++`notReached` is caused by the unit cap alone (unit-level rejects are counts and file lines, not failures), else
++FAILED with a safe error text. The cap cause is fixed when the batch is dispatched, so the status does not depend
++on later events; a capped batch carries the note "N unit(s) not reached by the unit cap". The run summary
+ is `embed#run` with the same counts plus `batches` (input batches of up to `embedding.batchSize` units of one
+ index, counted whether skipped or not; not the call count, which is `calls`), and the attributes `embeddingModel, maxTokensPerRun, batchSize,
+-maxConcurrency` and, when set, `stopReason`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped,
+-had a failure, or could not write its outputs.
++maxConcurrency` and, when set, `maxUnits` (also on the RUNNING start record and on the abort path),
++`stopReason`, `furtherStops`, `rejectedUri`, `chunkManifest`. It is FAILED when the run was stopped by anything
++other than the unit cap alone, had a failure, or could not write its outputs.
+ 
+ Resume and repeat. `RunLedger.start` is `attribute_not_exists`, so a stage that exists is never overwritten. The
+ queue uses an attempt suffix as the loader does: `embed#...` first, then `#attempt2`, `#attempt3`... (the first
+diff --git a/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala b/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
+index 5ccdeb6..8a38764 100644
+--- a/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
++++ b/modules/storage/src/main/scala/org/scholarchain/storage/EmbeddingQueue.scala
+@@ -114,19 +114,32 @@ final case class EmbedCounts(
+   *     embedded are counted as not reached. No default: the caller passes the configuration value
+   *     `embedding.maxConsecutiveFailures` (rag's `EmbedMain` does).
+   *   - writeChunkManifest: write the TextChunk and SUPPORTED_BY CSV with the run's own manifest.
++  *   - maxUnits: the per-run vector budget (phase-15 L4). At most this many units are handed to the
++  *     embedding port in the whole run, in input order (batches in the order they fill; units in
++  *     file order inside a batch). It is checked before a request is built, so a batch is trimmed
++  *     to what is left and nothing past the cap is ever sent. Units skipped as already embedded do
++  *     not count (no Voyage spend); units sent but failed do count (they were billed or at risk).
++  *     Units past the cap are counted as `notReached` and the run stops with reason "unit cap
++  *     reached". A run stopped by the cap and nothing else is ok (exit code 0); the cap plus any
++  *     other stop or failure is not. `Some(0)` makes no call at all. `None` is no cap. A negative
++  *     value is refused.
+   */
+ final case class EmbedOptions(
+     runId: String,
+     unitsUri: String,
+     maxConsecutiveFailures: Int,
+-    writeChunkManifest: Boolean = true
++    writeChunkManifest: Boolean = true,
++    maxUnits: Option[Int] = None
+ )
+ 
+ /** How an embedding run ended. `batches` is the number of input batches of up to
+   * `embedding.batchSize` units of one index, counted whether the batch was skipped (nothing to
+-  * embed) or not. It is not the call count: see `counts.calls`. `stopReason` is set when the token
+-  * cap or the failure limit stopped the embedding. `problems` are ledger, reject-file and manifest
+-  * write problems, in safe text (no text of a unit, no vector key).
++  * embed) or not. It is not the call count: see `counts.calls`. `stopReason` is the first reason
++  * that stopped the embedding: the unit cap ("unit cap reached: ..."), the token cap ("token cap
++  * reached: ...") or the failure limit. `furtherStops` are other reasons that came after it (at
++  * most one per kind), for example a token cap crossed after the unit cap. `unitCapOnly` is true
++  * when the unit cap was the only stop; such a run is `ok`. `problems` are ledger, reject-file and
++  * manifest write problems, in safe text (no text of a unit, no vector key).
+   */
+ final case class EmbedOutcome(
+     runId: String,
+@@ -138,10 +151,19 @@ final case class EmbedOutcome(
+     stopReason: Option[String],
+     rejectedUri: Option[String],
+     chunkSet: Option[WrittenChunkSet],
+-    problems: List[String]
++    problems: List[String],
++    maxUnits: Option[Int] = None,
++    unitCapOnly: Boolean = false,
++    furtherStops: List[String] = Nil
+ ) {
++
++  /** A run stopped only by the unit cap is ok (exit 0): the cap is a designed budget, and the units
++    * past it are `counts.notReached` with `stopReason` "unit cap reached ...". Any other stop, a
++    * failure, a problem or an accounting mismatch is not ok.
++    */
+   def ok: Boolean =
+-    stopReason.isEmpty && problems.isEmpty && counts.failures == 0 && counts.accounted
++    (stopReason.isEmpty || unitCapOnly) && problems.isEmpty && counts.failures == 0 &&
++      counts.accounted
+   def exitCode: Int = if (ok) 0 else 1
+ }
+ 
+@@ -156,6 +178,9 @@ object EmbeddingQueue {
+   /** Ledger stage of one batch: `embed#<index>#<batchNo>` (batchNo has 5 digits). */
+   def batchStage(index: String, batchNo: Int): String = "embed#" + index + "#" + f"$batchNo%05d"
+ 
++  /** Start of the stop reason when the per-run unit cap (`EmbedOptions.maxUnits`) ended the run. */
++  val UnitCapReason = "unit cap reached"
++
+   /** Ledger stage of the run summary. */
+   val RunStage = "embed#run"
+ 
+@@ -229,6 +254,11 @@ final class EmbeddingQueue(
+     var embedded: Embedded = NothingToEmbed
+     var storageFailed: Boolean = false
+ 
++    /** Some units of this batch were not reached because the unit cap had stopped the run, fixed
++      * when the batch is dispatched (it does not change with later events).
++      */
++    var capCut: Boolean = false
++
+     /** Failure events found before `commit` (the lookup, the embedding call). `commit` applies them
+       * to the in-a-row count in batch order (V-H17), so the order does not depend on how a group
+       * was processed.
+@@ -250,6 +280,9 @@ final class EmbeddingQueue(
+ 
+     private val tokens = new AtomicLong(0)
+     private var stop: Option[String] = None
++
++    /** Units handed to the embedding port so far. Skipped units never count, failed ones do. */
++    private var unitsSent = 0L
+     private var consecutiveFailures = 0
+     private var total = EmbedCounts()
+     private val perIndex = mutable.LinkedHashMap.empty[String, EmbedCounts]
+@@ -312,7 +345,49 @@ final class EmbeddingQueue(
+     private def addReject(key: String, reason: String): Unit =
+       if (rejects.size < rejectCap) rejects += RejectedVector(key, reason) else rejectsOmitted += 1
+ 
+-    private def setStop(reason: String): Unit = if (stop.isEmpty) stop = Some(reason)
++    /** True once any stop other than the unit cap was asked for, even if the unit cap stopped the
++      * run first (the first reason is the one kept in `stop`).
++      */
++    private var otherStop = false
++
++    /** Stop reasons asked for after the first one, one per kind (at most 5). `stop` keeps the
++      * first. They are in the outcome and in the run stage's `furtherStops` attribute, so a token
++      * cap crossed after the unit cap stopped the run is recorded, not lost.
++      */
++    private val furtherStops = ListBuffer.empty[String]
++
++    private def setStop(reason: String): Unit = {
++      if (!reason.startsWith(UnitCapReason)) otherStop = true
++      stop match {
++        case None        => stop = Some(reason)
++        case Some(first) =>
++          val kind = reason.take(12)
++          if (
++            !first.startsWith(kind) && !furtherStops.exists(_.startsWith(kind)) &&
++            furtherStops.size < 5
++          )
++            furtherStops += reason
++      }
++    }
++
++    /** The token cap is crossed. It is noted even when another stop came first. */
++    private def noteTokenCap(): Unit =
++      if (tokens.get >= cap)
++        setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
++
++    /** The run was stopped by the unit cap and by nothing else. A designed, expected stop. */
++    private def unitCapOnly: Boolean = !otherStop && stop.exists(_.startsWith(UnitCapReason))
++
++    /** The units of a batch that came after the stop: no rendering, no lookup, no ledger stage, no
++      * call. They are counted as not reached.
++      */
++    private def skipBatch(job: Job): Unit = {
++      val n = job.items.size.toLong
++      val c = EmbedCounts(units = n, notReached = n)
++      total = total + c
++      perIndex(job.index) = perIndex.getOrElse(job.index, EmbedCounts()) + c
++      log("batch " + batchStage(job.index, job.batchNo) + " not reached after the stop: " + c.line)
++    }
+ 
+     private def className(e: Throwable): String = e.getClass.getSimpleName
+ 
+@@ -477,19 +552,46 @@ final class EmbeddingQueue(
+       group.clear()
+       if (jobs.nonEmpty) {
+         batches += jobs.size
++        // A group that starts after the run was stopped does no rendering, lookup or ledger write.
++        // (The batches of the group in which the stop happens were already looked up.)
++        if (stop.nonEmpty) jobs.foreach(skipBatch)
++        else dispatchGroup(jobs)
++      }
++    }
++
++    private def dispatchGroup(jobs: List[Job]): Unit = {
++      {
+         jobs.foreach(prepare)
+         // dispatch: at most one call per job, so at most maxConcurrency run at once
+         val futures: List[Option[Future[Either[EmbeddingFailure, EmbeddingResult]]]] =
+           jobs.map { job =>
+             if (job.toEmbed.isEmpty) None
+             else {
+-              if (stop.isEmpty && tokens.get >= cap)
+-                setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
+-              if (stop.nonEmpty) {
++              noteTokenCap()
++              // The unit cap is applied BEFORE any request is built, so a batch can never
++              // overshoot it: the batch is trimmed to what is left, the rest is not reached.
++              var trimmed = false
++              if (stop.isEmpty) opts.maxUnits.foreach { m =>
++                val left = math.max(0L, m.toLong - unitsSent).toInt
++                if (left < job.toEmbed.size) {
++                  val cut = job.toEmbed.size - left
++                  job.toEmbed = job.toEmbed.take(left)
++                  job.counts = job.counts.copy(notReached = job.counts.notReached + cut)
++                  setStop(UnitCapReason + ": maxUnits=" + m + " units sent to the embedding port")
++                  trimmed = true
++                  job.capCut = true
++                }
++              }
++              if (stop.nonEmpty && !trimmed) {
++                job.capCut = stop.exists(_.startsWith(UnitCapReason))
+                 job.embedded = NotSent
+                 job.counts = job.counts.copy(notReached = job.toEmbed.size.toLong)
+                 None
++              } else if (job.toEmbed.isEmpty) {
++                job.embedded = NotSent
++                None
+               } else {
++                unitsSent += job.toEmbed.size
+                 val texts = job.toEmbed.map(_.text)
+                 job.counts = job.counts.copy(calls = job.counts.calls + 1)
+                 Some(pool.submit(new Callable[Either[EmbeddingFailure, EmbeddingResult]] {
+@@ -567,8 +669,7 @@ final class EmbeddingQueue(
+             // the streak resets in commit, once the vectors of this batch are stored too
+             job.embedded = Got(r.vectors)
+             job.counts = job.counts.copy(embedded = job.counts.embedded + r.vectors.size)
+-            if (stop.isEmpty && tokens.get >= cap)
+-              setStop("token cap reached: " + tokens.get + " of " + cap + " tokens used")
++            noteTokenCap()
+           }
+       }
+     }
+@@ -611,10 +712,17 @@ final class EmbeddingQueue(
+         case NotSent | NothingToEmbed => ()
+       }
+       val c = job.counts
+-      val status = if (c.failures > 0 || c.notReached > 0) RunStatus.Failed else RunStatus.Succeeded
++      // Batch status rule: Failed when the batch had a failure, or when units were not reached for
++      // a reason other than the unit cap. Units left by the unit cap are a designed stop. `capCut`
++      // is fixed at dispatch, so the status does not depend on events after this batch.
++      val status =
++        if (c.failures > 0 || (c.notReached > 0 && !job.capCut)) RunStatus.Failed
++        else RunStatus.Succeeded
+       val notes =
+         job.errors.toList ++
+-          (if (c.notReached > 0)
++          (if (c.notReached > 0 && job.capCut)
++             List(s"${c.notReached} unit(s) not reached by the unit cap")
++           else if (c.notReached > 0)
+              List(s"${c.notReached} unit(s) not reached: ${stop.getOrElse("stopped")}")
+            else Nil)
+       finishStage(
+@@ -736,6 +844,8 @@ final class EmbeddingQueue(
+     def execute(): EmbedOutcome = {
+       if (opts.maxConsecutiveFailures < 1)
+         throw new MalformedItem("maxConsecutiveFailures must be at least 1")
++      if (opts.maxUnits.exists(_ < 0))
++        throw new MalformedItem("maxUnits must be 0 or more")
+       val (runStage, runAttempt) = startStage(
+         RunStage,
+         Map(
+@@ -743,7 +853,7 @@ final class EmbeddingQueue(
+           "maxTokensPerRun" -> cap.toString,
+           "batchSize" -> emb.batchSize.toString,
+           "maxConcurrency" -> emb.maxConcurrency.toString
+-        )
++        ) ++ opts.maxUnits.map("maxUnits" -> _.toString)
+       )
+       val counter = new AtomicInteger(0)
+       pool = Executors.newFixedThreadPool(
+@@ -770,7 +880,7 @@ final class EmbeddingQueue(
+             total,
+             Some(batches),
+             Some("the run was aborted (" + className(e) + ")"),
+-            Map.empty
++            Map.empty[String, String] ++ opts.maxUnits.map("maxUnits" -> _.toString)
+           )
+           throw e
+       } finally pool.shutdown()
+@@ -803,9 +913,12 @@ final class EmbeddingQueue(
+         stop,
+         rejectedUri,
+         chunkSet,
+-        problems.toList
++        problems.toList,
++        opts.maxUnits,
++        unitCapOnly,
++        furtherStops.toList
+       )
+-      val notes = stop.toList ++ problems.toList ++
++      val notes = stop.toList ++ furtherStops.toList ++ problems.toList ++
+         (if (total.failures > 0) List(s"${total.failures} failure(s)") else Nil)
+       finishStage(
+         runStage,
+@@ -814,7 +927,10 @@ final class EmbeddingQueue(
+         Some(batches),
+         if (outcome.ok) None else Some(notes.mkString("; ")),
+         Map.empty[String, String] ++
++          opts.maxUnits.map("maxUnits" -> _.toString) ++
+           stop.map("stopReason" -> _.take(1000)) ++
++          (if (furtherStops.isEmpty) None
++           else Some("furtherStops" -> furtherStops.mkString("; ").take(1000))) ++
+           rejectedUri.map("rejectedUri" -> _) ++
+           chunkSet.map("chunkManifest" -> _.manifestUri)
+       )
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala b/modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala
+index f3ecf2f..66aed99 100644
+--- a/modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/EmbedFixture.scala
+@@ -107,10 +107,16 @@ final class EmbedFixture(
+       units: Path,
+       render: EmbeddingQueue.Renderer = defaultRender,
+       runId: String = Run,
+-      maxConsecutiveFailures: Int = 3
++      maxConsecutiveFailures: Int = 3,
++      maxUnits: Option[Int] = None
+   ): EmbedOutcome =
+     queue(port, render).run(
+-      EmbedOptions(runId, units.toAbsolutePath.toString, maxConsecutiveFailures)
++      EmbedOptions(
++        runId,
++        units.toAbsolutePath.toString,
++        maxConsecutiveFailures,
++        maxUnits = maxUnits
++      )
+     )
+ 
+   def stages(runId: String = Run): Map[String, LedgerRecord] =
+diff --git a/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala b/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
+index 2a4e134..5c175b3 100644
+--- a/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
++++ b/modules/storage/src/test/scala/org/scholarchain/storage/EmbeddingQueueSpec.scala
+@@ -253,10 +253,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     assertEquals(run.status, RunStatus.Failed)
+     assert(run.attributes("stopReason").contains("token cap"), run.attributes.toString)
+     assertEquals(run.counts("notReached"), 2L)
+-    val third = st("embed#researcher-profile-v1#00003")
+-    assertEquals(third.status, RunStatus.Failed)
+-    assertEquals(third.counts("notReached"), 2L)
+-    assert(third.error.exists(_.contains("not reached")), third.error.toString)
++    // the batch after the stop is not rendered, looked up or ledgered: only the run stage counts it
++    assert(!st.contains("embed#researcher-profile-v1#00003"), st.keySet.toString)
+ 
+     // a run with a larger cap resumes: only the two units that were not reached are embedded
+     val fx2 = new EmbedFixture(
+@@ -511,7 +509,8 @@ class EmbeddingQueueSpec extends munit.FunSuite {
+     val o = fx.run(port, researchers((1 to 8).map("R" + _)), maxConsecutiveFailures = 2)
+     accounted(o)
+     assertEquals(port.calls, 0)
+-    assertEquals(o.counts.failures, 4L, "after the stop the remaining batches are still read")
++    assertEquals(o.counts.failures, 2L, "after the stop the remaining batches are not looked up")
++    assertEquals(o.counts.notReached, 4L)
+     assert(
+       o.stopReason.exists(_.contains("2 operations failed in a row")),
+       "the stop applies to lookups too: " + o.stopReason

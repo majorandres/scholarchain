@@ -1,0 +1,284 @@
+diff --git a/infra/terraform/README.md b/infra/terraform/README.md
+index dc7b9cf..bfb2de6 100644
+--- a/infra/terraform/README.md
++++ b/infra/terraform/README.md
+@@ -118,6 +118,8 @@ Daily figures are 24 hours. A run window of N hours costs about N times the hour
+ | Budgets (1), CloudTrail (1 trail, first management-event copy) | free | $0.00 | $0.00 | $0.00 | $0.00 |
+ | NAT gateway, 1, plus its Elastic IP | $0.045 per hour plus $0.005 per hour for the public IPv4, plus $0.045 per GB processed | $0.00 (not created) | $1.20 | $1.20 | $1.20 (shared) |
+ | EMR: 3 `m5.xlarge` nodes (1 primary, 2 core; decision K9: the only type, because EMR rejects `m5.large`; J1 had chosen `m5.xlarge` for the primary; prices from memory, to be confirmed like the rest) | per node: EC2 $0.192 per hour plus EMR fee $0.048 per hour, so $0.24 per node and $0.72 per hour for the cluster. The managed-scaling cap (`maximum_capacity_units` 4) is the total of core and task nodes, so EMR can add only 2 beyond the 2 core nodes: 1 primary plus 4 is 5 nodes, $1.20 per hour ($28.80 per 24 hours) at the cap; EBS about $0.02 per hour per node on top | $0.00 | $17.28 if left running 24 hours; about $0.83 per hour all-in with the NAT ($0.72 + $0.05) and EBS (3 x $0.02) | $0.00 | $17.28 |
++| EMR fixed size, used by experiment A and the 2-core run of experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 2`): 1 primary + 2 core `m5.xlarge`, policy pinned 2..2, no task nodes | Hourly rate about $0.83 (3 nodes x $0.24 = $0.72, EBS 3 x $0.02 = $0.06, NAT $0.05). Estimated cost per run, assuming a cluster life of about 1 hour: about $0.83 (approved, D3) | $0.00 | run-window mode, not a full day: about $0.83 per run hour | $0.00 | n/a |
++| EMR fixed size for experiment B (decision D3, `scripts/plan.sh --emr-core-nodes 4`): 1 primary + 4 core `m5.xlarge`, policy pinned 4..4, no task nodes | Hourly rate about $1.35 (5 nodes x $0.24 = $1.20, EBS 5 x $0.02 = $0.10, NAT $0.05). Estimated cost per run, assuming a cluster life of about 0.83 hour: about $1.12 (approved, D3) | $0.00 | run-window mode, not a full day: about $1.35 per run hour | $0.00 | n/a |
+ | Neptune `db.t4g.medium` (pick, price confirmed 2026-11-22) | $0.093 per hour, standard storage ($0.125 per hour if I/O-Optimized, not used); storage $0.10 per GB-month; I/O $0.20 per M. **Plus the T4g unlimited surcharge** when CPU stays above the baseline: $0.15 per vCPU-hour, up to $0.30 per hour for the 2 vCPUs, so up to $0.393 per hour under sustained load (experiment D) | $0.00 | $0.00 | $2.23 (up to $9.43 under sustained load for 24 hours) | $2.23 |
+ | Neptune `db.r6g.large` (bulk-load windows only, decision K31; 16 GiB; price verified: AWS Price List bulk file for Amazon Neptune, us-east-1, publicationDate 2026-09-11, SKU RVRXTXGRCHV39AZZ, recorded in `docs/agent-runs/phase-14/cost-log.md`) | $0.3287 per hour, standard storage ($0.443 per hour if I/O-Optimized, not used) | $0.00 | $0.00 | not a full-day class: plan back to `db.t4g.medium` after the load ($7.89 if left on 24 h) | n/a |
+ | Neptune serverless at 1 NCU minimum (not picked) | $0.1608 per NCU-hour | n/a | n/a | $3.86 | n/a |
+@@ -577,6 +579,12 @@ bash scripts/package.sh
+ # 2. EMR on: a signed analytics-on, runtime-off plan, then apply exactly that plan
+ AWS_PROFILE=scholarchain-ro bash scripts/plan.sh --analytics on --runtime off --name ap7-analytics-on --require-clean \
+   --emr-primary-type m5.xlarge
++#    Experiment B (decision D3): add --emr-core-nodes 2 or --emr-core-nodes 4 for a FIXED cluster (that many core
++#    nodes at creation, managed scaling pinned min = max = N, so no task node is ever added; use a different
++#    --name per size). Experiment A (10k) uses --emr-core-nodes 2. Without the option the plan keeps the
++#    Phase 14 behaviour: 2 core nodes, managed scaling 2..4. The record states emr_core_nodes=2|4|default.
++#    Switching between 2 and 4 on a live cluster resizes the core group in place; to run both sizes
++#    cleanly, plan analytics off between them. Any other value is refused (exit 3) before any AWS call.
+ #    read the plan (the account number is masked on screen; the raw text is /tmp/scholarchain-plans/ap7-analytics-on.txt), then:
+ AWS_PROFILE=scholarchain bash scripts/deploy.sh --plan-record /tmp/scholarchain-plans/ap7-analytics-on.record \
+   --approved-sha256 <sha256 that plan.sh printed> --no-push
+@@ -668,7 +676,12 @@ plan file. The destroy is also a saved plan, printed in full and applied as that
+ refuses it if it would touch the evidence module. The Neptune writer's current instance class is read
+ from the state (read-only `terraform state show`; `db.t4g.medium` or `db.r6g.large`, else the script
+ refuses) and passed as `neptune_instance_class`, so a writer left at `db.r6g.large` after a K31 load
+-window is not resized back before the destroy.
++window is not resized back before the destroy. The EMR core count and the managed-scaling limits are
++carried the same way (decision D3): 2 core with 2..4 passes nothing, N core pinned N..N passes
++`emr_core_nodes`, anything else refuses. This serves a live cluster only. If the cluster has already
++auto-terminated while `module.emr` is still in the state, the refreshed change plan shows it "will be
++created" and cleanup refuses at the change plan; first plan and deploy analytics off, then clean up.
++Both `plan.sh` and `cleanup.sh` refuse when `TF_VAR_emr_core_nodes` is set in the environment.
+ 
+ The archive check (what the script verifies, and only that): `--archive-location` is non-empty text
+ (recorded, not contacted); `--archive-manifest` is a non-empty file where every line is in `sha256sum`
+diff --git a/infra/terraform/envs/course/main.tf b/infra/terraform/envs/course/main.tf
+index 5458656..206f842 100644
+--- a/infra/terraform/envs/course/main.tf
++++ b/infra/terraform/envs/course/main.tf
+@@ -194,6 +194,13 @@ module "emr" {
+   log_bucket_name           = local.bucket_names["logs"]
+   log_prefix                = local.emr_log_prefix
+   master_instance_type      = var.master_instance_type
++
++  # Decision D3: with emr_core_nodes set, the cluster starts with N core nodes and the managed-scaling
++  # policy is pinned (min = max = N, maximum core = N, maximum on demand = N), so no task node is
++  # ever added. Null keeps the default: 2 core nodes, scaling 2..4.
++  core_instance_count       = var.emr_core_nodes == null ? 2 : var.emr_core_nodes
++  managed_scaling_min_units = var.emr_core_nodes == null ? 2 : var.emr_core_nodes
++  managed_scaling_max_units = var.emr_core_nodes == null ? 4 : var.emr_core_nodes
+ }
+ 
+ # ---- runtime_enabled: Neptune, ECS, ingress --------------------------------------------------
+diff --git a/infra/terraform/envs/course/variables.tf b/infra/terraform/envs/course/variables.tf
+index ba05ee7..6cdd604 100644
+--- a/infra/terraform/envs/course/variables.tf
++++ b/infra/terraform/envs/course/variables.tf
+@@ -260,6 +260,17 @@ variable "master_instance_type" {
+   }
+ }
+ 
++variable "emr_core_nodes" {
++  description = "Fixed EMR core node count for experiment B (decision D3; analytics_enabled only): 2 or 4. When set, the cluster is created with that many core nodes and the managed-scaling policy is pinned to minimum = maximum = that count (maximum core and on-demand units equal too), so capacity cannot change during a run. Null (the default) keeps the Phase 14 behaviour: 2 core nodes with managed scaling 2..4. Set it through scripts/plan.sh --emr-core-nodes so the plan record shows it."
++  type        = number
++  default     = null
++
++  validation {
++    condition     = var.emr_core_nodes == null ? true : contains([2, 4], var.emr_core_nodes)
++    error_message = "emr_core_nodes must be 2 or 4 (an allowlist: more nodes is a cost change that needs approval) or null."
++  }
++}
++
+ variable "interface_endpoints" {
+   description = "Interface VPC endpoints to create. Each is billed per AZ-hour. Empty by default (see README cost table)."
+   type        = list(string)
+diff --git a/infra/terraform/modules/emr/main.tf b/infra/terraform/modules/emr/main.tf
+index 0a0d612..3e149c7 100644
+--- a/infra/terraform/modules/emr/main.tf
++++ b/infra/terraform/modules/emr/main.tf
+@@ -1,5 +1,7 @@
+ # EMR: one cluster with Hadoop and Spark, 1 primary + 2 core on-demand nodes, managed scaling
+ # capped at 4 instances, auto-termination after 30 idle minutes, logs to the log bucket. No spot.
++# Fixed mode (decision D3, experiment B): the root sets core_instance_count and both scaling limits to
++# the same N (2 or 4), so the policy is pinned (min = max = maximum core = maximum on demand = N).
+ # Everything here is hourly-billed: the root creates it only when analytics_enabled is true.
+ 
+ terraform {
+diff --git a/infra/terraform/modules/emr/variables.tf b/infra/terraform/modules/emr/variables.tf
+index 07408cd..53f9549 100644
+--- a/infra/terraform/modules/emr/variables.tf
++++ b/infra/terraform/modules/emr/variables.tf
+@@ -68,15 +68,20 @@ variable "core_instance_count" {
+   default     = 2
+ 
+   validation {
+-    condition     = var.core_instance_count >= 1 && var.core_instance_count <= 2
+-    error_message = "core_instance_count above 2 is an expensive scale change that needs human approval and a change to this guard."
++    condition     = var.core_instance_count >= 1 && var.core_instance_count <= 4
++    error_message = "core_instance_count above 4 is an expensive scale change that needs human approval and a change to this guard (raised from 2 to 4 for the fixed-size experiment B, decision D3, approved 2026-11-26)."
+   }
+ }
+ 
+ variable "managed_scaling_min_units" {
+-  description = "Managed scaling minimum (instances)."
++  description = "Managed scaling minimum (instances). Equal to managed_scaling_max_units and core_instance_count for a fixed-size cluster (experiment B)."
+   type        = number
+   default     = 2
++
++  validation {
++    condition     = var.managed_scaling_min_units >= 1 && var.managed_scaling_min_units <= var.managed_scaling_max_units
++    error_message = "managed_scaling_min_units must be at least 1 and no larger than managed_scaling_max_units."
++  }
+ }
+ 
+ variable "managed_scaling_max_units" {
+diff --git a/scripts/cleanup.sh b/scripts/cleanup.sh
+index 3743212..ac84667 100755
+--- a/scripts/cleanup.sh
++++ b/scripts/cleanup.sh
+@@ -70,6 +70,13 @@
+ # serverless is skipped) and passes -var neptune_instance_class=<it>, so the change plan never resizes
+ # the writer back to the default class before the destroy.
+ #
++# EMR size (decision D3): when module.emr is in the state, the script reads the cluster's core count and
++# the managed-scaling policy limits with read-only `terraform state show`. 2 core with policy 2..4 is the
++# default and is not passed; N core with policy N..N (N = 2 or 4) is passed as -var emr_core_nodes=N, so
++# the change plan never resizes or unpins the cluster before the destroy. Any other state is REFUSED.
++# This serves a live cluster only: if it already auto-terminated, cleanup still refuses at the change
++# plan (the cluster "will be created"); plan and deploy analytics off first.
++#
+ # The terminal copy of every plan and apply output, and of the bucket names, has the account number
+ # masked as <account-id>. The raw plan text is kept in the 0600 files of --out-dir.
+ # SCHOLARCHAIN_TF_TIMEOUT_SECONDS (default 7200) bounds each Terraform call that reaches AWS.
+@@ -198,6 +205,8 @@ step "1/9 preflight" "mode=${mode} delete_evidence_buckets=${delete_evidence}"
+ command -v terraform > /dev/null || fail "terraform not found"
+ [[ -n "${SCHOLARCHAIN_STATE_BUCKET:-}" ]] || fail "SCHOLARCHAIN_STATE_BUCKET is not set"
+ [[ -n "${TF_VAR_budget_email:-}" ]] || fail "TF_VAR_budget_email is not set"
++# Terraform would read it behind the script's back and the carried EMR size would be overridden.
++[[ -z "${TF_VAR_emr_core_nodes+x}" ]] || refuse "TF_VAR_emr_core_nodes is set in the environment: unset it; cleanup carries the EMR size from the state itself"
+ [[ -d "${env_dir}" ]] || fail "missing ${env_dir}"
+ 
+ if [[ "${mode}" == "destroy" ]]; then
+@@ -320,6 +329,37 @@ if [[ -n "${neptune_writer}" ]]; then
+   esac
+ fi
+ 
++# The EMR core count and scaling policy currently in the state (decision D3, experiment B: a fixed
++# cluster of 2 or 4 core nodes with the policy pinned min = max). Without it the change plan would
++# resize the cluster or unpin the policy before the destroy. This carry serves a LIVE cluster. After
++# the cluster has auto-terminated (30 idle minutes) while module.emr is still in the state, the
++# refreshed change plan shows the cluster "will be created", and cleanup still REFUSES at step 5
++# (as in the Phase 14 plans 7 to 9): the human first plans and deploys analytics off, which removes
++# module.emr from the state, and then runs cleanup. Read-only `terraform state show`; refuse on any combination the plans cannot
++# reproduce. 2 core with policy 2..4 is the default (nothing is passed); N core with policy N..N
++# passes -var emr_core_nodes=N.
++emr_cluster="$(grep -E '^module\.emr\[[0-9]+\]\.aws_emr_cluster\.this$' "${before_file}" || true)"
++emr_policy="$(grep -E '^module\.emr\[[0-9]+\]\.aws_emr_managed_scaling_policy\.this$' "${before_file}" || true)"
++if [[ -n "${emr_cluster}" ]]; then
++  emr_core="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state show -no-color "${emr_cluster}" \
++    | sed -n '/^ *core_instance_group {/,/^ *}/ s/^ *instance_count *= *\([0-9][0-9]*\).*$/\1/p' | head -n 1)"
++  emr_pmin=""
++  emr_pmax=""
++  if [[ -n "${emr_policy}" ]]; then
++    emr_policy_text="$(timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" state show -no-color "${emr_policy}")"
++    emr_pmin="$(printf '%s\n' "${emr_policy_text}" | sed -n 's/^ *minimum_capacity_units *= *\([0-9][0-9]*\).*$/\1/p' | head -n 1)"
++    emr_pmax="$(printf '%s\n' "${emr_policy_text}" | sed -n 's/^ *maximum_capacity_units *= *\([0-9][0-9]*\).*$/\1/p' | head -n 1)"
++  fi
++  if [[ "${emr_core}" == "2" && "${emr_pmin}" == "2" && "${emr_pmax}" == "4" ]]; then
++    printf 'PRECHECK emr: 2 core nodes, managed scaling 2..4 in state (the default; nothing carried)\n'
++  elif [[ ( "${emr_core}" == "2" || "${emr_core}" == "4" ) && "${emr_pmin}" == "${emr_core}" && "${emr_pmax}" == "${emr_core}" ]]; then
++    tf_vars+=(-var "emr_core_nodes=${emr_core}")
++    printf 'PRECHECK emr: %s core nodes, managed scaling pinned %s..%s in state (carried into the plans as emr_core_nodes)\n' "${emr_core}" "${emr_pmin}" "${emr_pmax}"
++  else
++    refuse "emr cluster in state has core count '${emr_core}' and scaling policy '${emr_pmin}..${emr_pmax}', which is neither 2 core with 2..4 nor N core pinned N..N for N in 2 or 4; nothing was changed"
++  fi
++fi
++
+ # plan_counts FILE: prints "ADD CHANGE DESTROY" from a plan text, or "0 0 0" for no changes.
+ plan_counts() {
+   local re='Plan: ([0-9]+) to add, ([0-9]+) to change, ([0-9]+) to destroy'
+diff --git a/scripts/plan.sh b/scripts/plan.sh
+index 3c67138..fb0a1df 100755
+--- a/scripts/plan.sh
++++ b/scripts/plan.sh
+@@ -5,7 +5,7 @@
+ # Usage:
+ #   scripts/plan.sh [--analytics on|off] [--runtime on|off] [--name NAME]
+ #                   [--out-dir DIR] [--require-clean] [--emr-primary-type m5.xlarge]
+-#                   [--neptune-instance-class db.t4g.medium|db.r6g.large]
++#                   [--neptune-instance-class db.t4g.medium|db.r6g.large] [--emr-core-nodes 2|4]
+ #
+ # --require-clean: refuse when the tree has uncommitted or untracked changes (infra, scripts or anywhere). A plan that is meant to be
+ #   deployed MUST be made with it: scripts/deploy.sh refuses any plan record whose tree_infra_scripts or
+@@ -17,6 +17,14 @@
+ #   -var neptune_instance_class and written to the record (neptune_instance_class) and to the
+ #   PLAN-SUMMARY. Default db.t4g.medium. db.r6g.large (16 GiB) is for a bulk-load window only: plan
+ #   again with the default (or with the runtime off) afterwards. Any other value is refused (exit 3).
++# --emr-core-nodes 2|4: a FIXED EMR size for experiment B (decision D3). Passed as -var emr_core_nodes,
++#   which starts the cluster with that many core nodes and pins the managed-scaling policy to minimum =
++#   maximum = N (maximum core and on-demand units = N too), so capacity cannot change during a run.
++#   Written to the record as emr_core_nodes=2|4 and shown on the PLAN-SUMMARY. When the option is
++#   omitted nothing is passed (emr_core_nodes stays null): 2 core nodes with managed scaling 2..4, the
++#   Phase 14 behaviour, and the record says emr_core_nodes=default. Any other value is refused (exit 3)
++#   before any AWS call. It applies only with --analytics on. Cost (m5.xlarge $0.24 per node-hour):
++#   about $0.83 for the 2-core run, about $1.12 for the 4-core run.
+ #
+ # Required environment (names only; values are never printed):
+ #   AWS_PROFILE                 must be scholarchain-ro (read-only)
+@@ -57,6 +65,8 @@ out_dir="/tmp/scholarchain-plans"
+ require_clean="no"
+ emr_primary_type="m5.xlarge"
+ neptune_instance_class="db.t4g.medium"
++emr_core_nodes="default"
++emr_core_given="no"
+ 
+ while [[ $# -gt 0 ]]; do
+   case "$1" in
+@@ -94,6 +104,12 @@ while [[ $# -gt 0 ]]; do
+       neptune_instance_class="$2"
+       shift 2
+       ;;
++    --emr-core-nodes)
++      [[ $# -ge 2 ]] || sc_usage_error "--emr-core-nodes needs 2 or 4"
++      emr_core_nodes="$2"
++      emr_core_given="yes"
++      shift 2
++      ;;
+     -h | --help)
+       sc_usage "${BASH_SOURCE[0]}"
+       exit 0
+@@ -113,6 +129,12 @@ runtime_tf="false"
+   || sc_usage_error "--emr-primary-type must be m5.xlarge"
+ [[ "${neptune_instance_class}" == "db.t4g.medium" || "${neptune_instance_class}" == "db.r6g.large" ]] \
+   || sc_usage_error "--neptune-instance-class must be db.t4g.medium or db.r6g.large"
++# Terraform reads TF_VAR_emr_core_nodes itself, so a value set in the environment would change the plan
++# while the record and PLAN-SUMMARY said "default": refuse it, whether or not the option is given.
++[[ -z "${TF_VAR_emr_core_nodes+x}" ]] || sc_usage_error "TF_VAR_emr_core_nodes is set in the environment: unset it and use --emr-core-nodes 2|4"
++if [[ "${emr_core_given}" == "yes" ]]; then
++  [[ "${emr_core_nodes}" == "2" || "${emr_core_nodes}" == "4" ]] || sc_usage_error "--emr-core-nodes must be 2 or 4"
++fi
+ if [[ "${analytics}" == "on" ]]; then analytics_tf="true"; fi
+ if [[ "${runtime}" == "on" ]]; then runtime_tf="true"; fi
+ if [[ -z "${name}" ]]; then
+@@ -162,7 +184,9 @@ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" init -input=false -reco
+ sc_step "4/6 validate" "terraform validate"
+ terraform -chdir="${env_dir}" validate
+ 
+-sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} neptune_instance_class=${neptune_instance_class} (-lock=false, full output follows, account number masked)"
++sc_step "5/6 plan" "analytics_enabled=${analytics_tf} runtime_enabled=${runtime_tf} image_tag=${image_tag} emr_primary_instance_type=${emr_primary_type} neptune_instance_class=${neptune_instance_class} emr_core_nodes=${emr_core_nodes} (-lock=false, full output follows, account number masked)"
++core_var=()
++if [[ "${emr_core_given}" == "yes" ]]; then core_var=(-var "emr_core_nodes=${emr_core_nodes}"); fi
+ plan_rc=0
+ # The raw text goes to NAME.txt (0600); the terminal copy is masked.
+ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock=false -no-color -detailed-exitcode \
+@@ -171,6 +195,7 @@ timeout "${SC_TF_TIMEOUT}" terraform -chdir="${env_dir}" plan -input=false -lock
+   -var "image_tag=${image_tag}" \
+   -var "master_instance_type=${emr_primary_type}" \
+   -var "neptune_instance_class=${neptune_instance_class}" \
++  ${core_var[@]+"${core_var[@]}"} \
+   -out="${plan_file}" 2> >(sc_mask_registry >&2) | tee "${text_file}" | sc_mask_registry || plan_rc="${PIPESTATUS[0]}"
+ if [[ "${plan_rc}" != "0" && "${plan_rc}" != "2" ]]; then
+   sc_fail "terraform plan failed with exit code ${plan_rc} (124 means the SCHOLARCHAIN_TF_TIMEOUT_SECONDS bound was hit)"
+@@ -206,7 +231,7 @@ account_match="$(sc_account_matches_bootstrap)"
+ region="$(sed -n 's/^region *= *"\(.*\)"/\1/p' "${env_dir}/terraform.tfvars" | head -n 1)"
+ region="${region:-default}"
+ echo "PLAN-SUMMARY target Region: ${region}; caller account matches the bootstrap state bucket: ${account_match}"
+-echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
++echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only when analytics is on); Neptune instance class: ${neptune_instance_class} (used only when runtime is on); emr_core_nodes=${emr_core_nodes} (2 or 4 = fixed and pinned; default = 2 core with managed scaling 2..4; used only when analytics is on); tree(infra,scripts)=${tree_state} tree(all)=${tree_all} (a plan on a dirty tree is for review only: deploy.sh refuses it)"
+ 
+ {
+   echo "name=${name}"
+@@ -218,6 +243,7 @@ echo "PLAN-SUMMARY EMR primary instance type: ${emr_primary_type} (used only whe
+   echo "runtime_enabled=${runtime_tf}"
+   echo "emr_primary_instance_type=${emr_primary_type}"
+   echo "neptune_instance_class=${neptune_instance_class}"
++  echo "emr_core_nodes=${emr_core_nodes}"
+   echo "region=${region}"
+   echo "account_matches_bootstrap=${account_match}"
+   echo "${counts}"

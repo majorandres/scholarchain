@@ -1,0 +1,60 @@
+Item 15: determinism across cluster sizes, B-4core vs B-2core
+B-4core graph run sc-run-v1-2966a78ff0e066035784d40f8b3e44fee6825eb6fa2c44d050e835fe1f4998fe
+B-2core graph run sc-run-v1-de7347186012a2636e641d1f8ad57211d41b26210a37de93d7f32fc1d1f64af3
+Method: parse each line as JSON, drop the top-level field "runId" (the only field dropped; no other field removed or altered), re-serialise with key order preserved (json.dumps ensure_ascii=False, separators (',',':')), hash all lines joined with \n in file order (sha256).
+Second check: count lines in which a run ID string (either run, dash or colon form) still occurs after dropping runId.
+
+Export report: 73 leaf values (B-4core), 73 (B-2core); differing leaves: 10
+  /runId: B4='sc-run:v1:2966a78ff0e066035784d40f8b3e44fee6825eb6fa2c44d050e835fe1f4998fe' B2='sc-run:v1:de7347186012a2636e641d1f8ad57211d41b26210a37de93d7f32fc1d1f64af3'
+  /timingsMillis/export-build: B4=4310 B2=4367
+  /timingsMillis/export-count: B4=32500 B2=64001
+  /timingsMillis/export-csv: B4=29833 B2=40791
+  /timingsMillis/export-evidence: B4=15114 B2=41259
+  /timingsMillis/export-invariants: B4=11859 B2=13990
+  /timingsMillis/export-mentions: B4=12592 B2=13917
+  /timingsMillis/export-units: B4=21608 B2=32256
+  /timingsMillis/export-units-build: B4=1492 B2=1541
+  /timingsMillis/export-units-invariants: B4=12080 B2=15488
+Differing leaves excluding run-ID/path/time-like names: 9
+  /timingsMillis/export-build: B4=4310 B2=4367
+  /timingsMillis/export-count: B4=32500 B2=64001
+  /timingsMillis/export-csv: B4=29833 B2=40791
+  /timingsMillis/export-evidence: B4=15114 B2=41259
+  /timingsMillis/export-invariants: B4=11859 B2=13990
+  /timingsMillis/export-mentions: B4=12592 B2=13917
+  /timingsMillis/export-units: B4=21608 B2=32256
+  /timingsMillis/export-units-build: B4=1492 B2=1541
+  /timingsMillis/export-units-invariants: B4=12080 B2=15488
+
+collaboration-community.jsonl: lines B4 500 B2 500 equal True ; bytes B4 719702 B2 719702
+  entityId present on 500/500 B4 lines; entityId sets equal True (B4 500, B2 500); entityId sequence equal in file order True
+  sha256 after dropping runId, file order: B4 fcf8baabc42cbd3ac02c2e70bc4d3ee37994c7dbd424780f1da9052242391a45
+                                           B2 fcf8baabc42cbd3ac02c2e70bc4d3ee37994c7dbd424780f1da9052242391a45
+  identical in file order: True ; identical as multisets of lines (order ignored): True
+  lines still containing a run ID string after drop: B4 0, B2 0
+collaboration-path.jsonl: lines B4 50 B2 50 equal True ; bytes B4 142278 B2 142278
+  entityId present on 50/50 B4 lines; entityId sets equal True (B4 50, B2 50); entityId sequence equal in file order True
+  sha256 after dropping runId, file order: B4 3aa09eb9e175de6942f45785eed23748ac0b07dfb9e98d518b49d443bb3ad061
+                                           B2 3aa09eb9e175de6942f45785eed23748ac0b07dfb9e98d518b49d443bb3ad061
+  identical in file order: True ; identical as multisets of lines (order ignored): True
+  lines still containing a run ID string after drop: B4 0, B2 0
+paper-abstract.jsonl: lines B4 4000 B2 4000 equal True ; bytes B4 4700479 B2 4700479
+  entityId present on 4000/4000 B4 lines; entityId sets equal True (B4 4000, B2 4000); entityId sequence equal in file order True
+  sha256 after dropping runId, file order: B4 1f0b4e98556a8da9bc3e890d0c43679672969eabc7d985d5da681edfc425d754
+                                           B2 1f0b4e98556a8da9bc3e890d0c43679672969eabc7d985d5da681edfc425d754
+  identical in file order: True ; identical as multisets of lines (order ignored): True
+  lines still containing a run ID string after drop: B4 0, B2 0
+researcher-profile.jsonl: lines B4 4000 B2 4000 equal True ; bytes B4 10399785 B2 10399785
+  entityId present on 4000/4000 B4 lines; entityId sets equal True (B4 4000, B2 4000); entityId sequence equal in file order True
+  sha256 after dropping runId, file order: B4 5721227db9ecb2fc208152d12cf1585444daef88a1bc24c1e1eb58e48dc51a70
+                                           B2 5721227db9ecb2fc208152d12cf1585444daef88a1bc24c1e1eb58e48dc51a70
+  identical in file order: True ; identical as multisets of lines (order ignored): True
+  lines still containing a run ID string after drop: B4 0, B2 0
+topic-institution-summary.jsonl: lines B4 1000 B2 1000 equal True ; bytes B4 1605302 B2 1605302
+  entityId present on 1000/1000 B4 lines; entityId sets equal True (B4 1000, B2 1000); entityId sequence equal in file order True
+  sha256 after dropping runId, file order: B4 7817b2d567daa21637c6fe4e09523ea5b17df0065d12f7cff9886a4af8fbe10f
+                                           B2 7817b2d567daa21637c6fe4e09523ea5b17df0065d12f7cff9886a4af8fbe10f
+  identical in file order: True ; identical as multisets of lines (order ignored): True
+  lines still containing a run ID string after drop: B4 0, B2 0
+
+OVERALL: all five units files identical after dropping runId: True
