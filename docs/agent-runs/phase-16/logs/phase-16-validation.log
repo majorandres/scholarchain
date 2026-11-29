@@ -1,0 +1,110 @@
+Phase 16 validation log (orchestrator). Written with the Write tool. Each section quotes observed output only.
+
+== 1. Clean-checkout build and tests (Y8, Wave 1b, H-9) ==
+Source tree: /tmp/claude-1001/p16-clean, created by the human with `git archive HEAD` of commit 062bc7b (the
+  Phase 15 close). Preflight (test-engineer): build.sbt, project/ and modules/ present; no target/ directory; no .git.
+Toolchain: openjdk 17.0.21.1 (2026-11-17); sbt.version=1.13.1 (project/build.properties).
+Command: cd /tmp/claude-1001/p16-clean && sbt -batch clean check > /tmp/claude-1001/p16-clean-check.log 2>&1
+  It was the only sbt process. It never ran in the main checkout.
+Exit code: 0 (/tmp/claude-1001/p16-exit.txt: "exit=0")
+Start 2026-11-28 23:21:45, end 2026-11-29 00:08:37 local (CST), about 46 min 52 s.
+Full log: /tmp/claude-1001/p16-clean-check.log, 5,840 lines,
+  sha256 10c94065b113fee7d6d54bdea1c85ac54f3b008310eb0f0704528e00a8964bc5 (recomputed by the orchestrator).
+  The full log is outside the repository and is not committed. The human may archive it.
+  Archived at the gate (H-23): the human copied it to docs/agent-runs/phase-16/logs/p16-clean-check.log. Orchestrator
+  check: sha256 10c94065b113fee7d6d54bdea1c85ac54f3b008310eb0f0704528e00a8964bc5 (equal), 5,840 lines. Scan: 0 email
+  addresses, 0 12-digit numbers, 0 /home/ paths, 0 AWS key IDs. Lines 1085 and 3890 read "ANTHROPIC_API_KEY is not
+  set; ...", which names the variable without a value.
+Key lines (quoted from the log; line number first):
+  26   [success] Total time: 36 s, completed Nov 28, 2026, 11:23:41 PM        (scalafmt check of the module sources; lines 27-29 check the build files)
+  80   [success] Total time: 252 s (0:04:12.0), completed Nov 28, 2026, 11:27:54 PM   (compile)
+  2944 [success] Total time: 1271 s (0:21:11.0), completed Nov 28, 2026, 11:49:05 PM  (first test pass)
+  2972 [info] Passed: Total 50, Failed 0, Errors 0, Passed 50, Ignored 1   (AWS-free contract tests; AwsStoresContractSuite ignored)
+  2973 [success] Total time: 2 s, completed Nov 28, 2026, 11:49:07 PM
+  5133-5838 the nine test-task summaries of the check's own pass:
+       360, 57, 450 (448 passed, 2 skipped, 1 ignored), 212, 463 (457 passed, 6 skipped), 123, 534, 201, 375
+       Total 2,775; Failed 0; Errors 0; Skipped 8; Ignored 1.
+  5839 [info] Test marker updated after 9 passing test tasks   (the copy's own marker)
+  5840 [success] Total time: 1169 s (0:19:29.0), completed Nov 29, 2026, 12:08:36 AM
+[error] lines in the log: 0 (grep -c '^\[error\]').
+Result: PASS. A clean file tree of HEAD 062bc7b builds, passes the format check, and passes all tests and the
+  AWS-free contract tests.
+Observations:
+  - The tests run twice in one `sbt check`: lines 2091 to 2944 and 5133 to 5838. This is for build-engineer to
+    confirm as intended. Phase 17, observation only.
+  - The log does not name the sbt project on its "Passed: Total" lines, so the mapping per project is partly
+    inferred (test-engineer report).
+  - The final totals 534, 201 and 375 equal the Phase 15 block-A sbt check (phase-15/human-gate.md:27).
+
+== 2. Regeneration of tables and plots (Y8) ==
+Pre-freeze run (W1-D, 2026-11-29, HEAD 062bc7b, experiments/evaluation/ and experiments/results/phase-16/ untracked):
+  Command: python3 -B experiments/evaluation/regenerate.py pre-freeze-1 --against tree
+  Exit code 0. Stdout, verbatim (agent-report-experiment-engineer-w1-d.md):
+    regenerate: label=pre-freeze-1 against=tree groups=g1,g2,g3,g4,g5,g6,g7
+    g1: g1_entity_resolution.py rc=0
+    g2: g2_graph.py rc=0
+    g3: g3_retrieval.py rc=0
+    g4: g4_answers.py rc=0
+    g5: g5_performance.py rc=0
+    g6: g6_factory.py rc=0
+    g7: g7_reproducibility.py rc=0
+    files regenerated: 80
+    files in baseline (tree): 80
+    equal: 80
+    differing: 0
+    missing in baseline (regenerated only): 0
+    missing in regenerated (baseline only): 0
+    RESULT: ALL EQUAL
+  Inputs at that point: INPUTS.sha256 1,812 entries. `inputs.py check`: 0 differences. The orchestrator's own
+    `sha256sum -c --quiet` passed.
+  Each script also showed byte-identical output across two /tmp out-roots in its own run (W1-A, W1-B, W1-C, W1-D).
+Pre-freeze run 2 (W1-E, after the ratings join, the human repair-round counts and the masked-join audit):
+  Command: python3 -B experiments/evaluation/regenerate.py pre-freeze-2 --against tree
+  Result (agent-report-experiment-engineer-w1-e.md): files regenerated 85, equal 85, differing 0, missing 0/0,
+    RESULT: ALL EQUAL. INPUTS.sha256 1,814 entries, `inputs.py check` 0 differences.
+Pre-freeze run 3 (W1-F, after the masked-key cross-check):
+  Command: python3 -B experiments/evaluation/regenerate.py pre-freeze-3 --against tree
+  Stdout, verbatim (agent-report-experiment-engineer-w1-f.md):
+    regenerate: label=pre-freeze-3 against=tree groups=g1,g2,g3,g4,g5,g6,g7
+    g1: g1_entity_resolution.py rc=0
+    g2: g2_graph.py rc=0
+    g3: g3_retrieval.py rc=0
+    g4: g4_answers.py rc=0
+    g5: g5_performance.py rc=0
+    g6: g6_factory.py rc=0
+    g7: g7_reproducibility.py rc=0
+    files regenerated: 86
+    files in baseline (tree): 86
+    equal: 86
+    differing: 0
+    missing in baseline (regenerated only): 0
+    missing in regenerated (baseline only): 0
+    RESULT: ALL EQUAL
+The freeze (Y9, W1-F):
+  Command: python3 -B experiments/evaluation/freeze.py
+  Stdout: freeze: 88 files -> <repo>/experiments/results/phase-16/SHA256SUMS
+  SHA256SUMS: 88 lines, sha256 b7caaad4d0869ff4b90a921571730df7be32137fa10160930f5958c4b0ec71fa.
+  Orchestrator check: the sha256 recomputes to the value above, and `sha256sum -c --quiet SHA256SUMS` run in
+    experiments/results/phase-16/ passes.
+Post-freeze run 1 (W1-F), against SHA256SUMS:
+  Command: python3 -B experiments/evaluation/regenerate.py post-freeze-1 --against sha256sums
+  Stdout, verbatim (agent-report-experiment-engineer-w1-f.md):
+    regenerate: label=post-freeze-1 against=sha256sums groups=g1,g2,g3,g4,g5,g6,g7
+    g1: g1_entity_resolution.py rc=0
+    g2: g2_graph.py rc=0
+    g3: g3_retrieval.py rc=0
+    g4: g4_answers.py rc=0
+    g5: g5_performance.py rc=0
+    g6: g6_factory.py rc=0
+    g7: g7_reproducibility.py rc=0
+    files regenerated: 86
+    files in baseline (sha256sums): 86
+    equal: 86
+    differing: 0
+    missing in baseline (regenerated only): 0
+    missing in regenerated (baseline only): 0
+    RESULT: ALL EQUAL
+  The 86 compared files are the 88 frozen files minus INPUTS.sha256 and ENVIRONMENT.txt, which the scripts do not
+    regenerate.
+Result: PASS. Every reported table and plot regenerates byte for byte from the listed inputs, before and after the
+  freeze.

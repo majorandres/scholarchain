@@ -1,0 +1,58 @@
+{
+ "coauthor_edge_validity": {
+  "claim_types": [
+   "METRIC",
+   "PATH_HOP"
+  ],
+  "rule_audit_sets": "the claim cites at least one COAUTHOR_EDGE evidence item of its own bundle (a joint-publication count or a one-hop path claim reads that item). The verifier has no separate claim type for an edge: singleHop() at modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:550 reads CoauthorEdge items, and the edge-weight form of metric() (auxMetric, :396) reads 'edge' facts.",
+  "rule_replay": "the replay log does not list the cited evidence, so only PATH_HOP claims with a one-hop reason (hop-in-evidence, hop-not-in-bundle) count: a lower bound that leaves out edge-weight METRIC claims"
+ },
+ "contradiction_rate": {
+  "definition": "claims with status CONFLICTING / all claims. modules/core/src/main/scala/org/scholarchain/core/Enums.scala:166 (strength 0, 'a conflicting claim contradicts the evidence'). Field: verification[].status in the audit bundle, the claim status in the replay log."
+ },
+ "extra_types_reported_per_type": {
+  "COMMUNITY": "modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:579 community()",
+  "DESCRIPTIVE": "modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:733 descriptive(): semantic-only is PARTIALLY_SUPPORTED, never VERIFIED without graph evidence",
+  "WINDOW": "modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:702 window()"
+ },
+ "graph_path_validity": {
+  "claim_types": [
+   "PATH_HOP"
+  ],
+  "form_by_reason": {
+   "edge_hop": [
+    "hop-in-evidence",
+    "hop-not-in-bundle"
+   ],
+   "undetermined": "any other reason (value-differs, window-differs, missing-field, no-matching-evidence, core-validation-failed)",
+   "whole_path": [
+    "path-length-equals-record",
+    "no-path-within-bound",
+    "path-found-in-evidence",
+    "path-not-found-in-evidence"
+   ]
+  },
+  "rule": "modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:508 hop(): a whole path (pathLength or noPathWithin, wholePath() at :517) or one hop (singleHop() at :550)"
+ },
+ "identifier_accuracy": {
+  "claim_types": [
+   "IDENTITY"
+  ],
+  "rule": "modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:372 identity(): VERIFIED only if every subject id is in an Identity evidence item"
+ },
+ "numerical_accuracy": {
+  "claim_types": [
+   "METRIC",
+   "BRIDGE",
+   "TEAM_SIZE"
+  ],
+  "rule": "METRIC and BRIDGE: modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:386 metric(); TEAM_SIZE: modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:472 teamSize(). A value must equal the stored record in the stated window."
+ },
+ "source": "claim types: modules/core/src/main/scala/org/scholarchain/core/Enums.scala:193; verdict rules by type: modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:357 (byType)",
+ "supporting_publication_validity": {
+  "claim_types": [
+   "PUBLICATION"
+  ],
+  "rule": "modules/rag/src/main/scala/org/scholarchain/rag/Verifier.scala:689 publication(): VERIFIED only if the work id is in a Publication evidence item"
+ }
+}

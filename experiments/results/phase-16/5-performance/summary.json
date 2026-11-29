@@ -1,0 +1,1914 @@
+[
+ {
+  "id": "c.manual_purge.first_visible_zero_minute_utc",
+  "interval": null,
+  "label": "aws",
+  "method": "first minute of the CloudWatch SQS Visible series with value 0 after the series reached 30",
+  "n": 1,
+  "note": "The purge was a manual action by the human (disclosed intervention W2-C2): the runner's purge failed on a read timeout. The purge took effect inside the preceding minute, so the human's 'about 19:51Z' is consistent.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/04-cloudwatch-window.json"
+  ],
+  "unit": "UTC minute",
+  "value": "2026-11-27T19:51:00.000Z"
+ },
+ {
+  "id": "c.queue_not_drained",
+  "interval": null,
+  "label": "aws",
+  "method": "all runner samples with 2 running tasks before the purge show visible = 30 and in-flight = 0",
+  "n": 7,
+  "note": "C measures the scaling policy, not drain time (phase-13 H1): the seeded messages are markers that the workers do not consume, so the queue stayed at 30 until the manual purge. No drain time is reported.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl"
+  ],
+  "unit": "boolean",
+  "value": true
+ },
+ {
+  "id": "c.run1",
+  "interval": null,
+  "label": "aws",
+  "method": "run 1 (run-20261127T191454Z-69d41a627267)",
+  "n": 1,
+  "note": "run 1 failed with a runner fault: state RUNNER-FAILED, exit 1, 2026-11-27T19:14:54Z to 2026-11-27T19:14:58Z. Cause (Phase 15 summary.md:66, W2-C1): the sampler file already existed and the runner refused to overwrite it; no samples, no seed, no AWS write. Kept as a failed run.",
+  "scope": "experiment C run 1",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T191454Z-69d41a627267/run-record.json"
+  ],
+  "status": "failed run (runner fault); no measurement",
+  "unit": "n/a",
+  "value": null
+ },
+ {
+  "id": "c.run2.state",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json state of run 2",
+  "n": 1,
+  "note": "RUNNER-FAILED, exit 1: the runner's purge and reset hit read timeouts (about 19:43Z to 19:47Z) and step 6 ended in 0 s. The scale-in was observed afterwards by read-only polls; no desired-count reset was made. Not the C result the runner intended.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/run-record.json"
+  ],
+  "unit": "run state",
+  "value": "RUNNER-FAILED"
+ },
+ {
+  "id": "c.scale_in.activity_desired1_to_desired0_start_s",
+  "interval": null,
+  "label": "aws",
+  "method": "activity start (to 0) minus activity start (to 1)",
+  "n": 1,
+  "note": "",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 359.974
+ },
+ {
+  "id": "c.scale_in.alarm_high_ok_to_alarm_low_s",
+  "interval": null,
+  "label": "aws",
+  "method": "AlarmLow OK to ALARM minus AlarmHigh ALARM to OK (the queue was emptied by the manual purge)",
+  "n": 1,
+  "note": "AlarmHigh returned to OK at 19:53:13Z, after the human's purge.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 878.819
+ },
+ {
+  "id": "c.scale_in.alarm_low_to_activity_desired0_start_s",
+  "interval": null,
+  "label": "aws",
+  "method": "scaling activity 'Setting desired count to 0' start minus AlarmLow OK to ALARM",
+  "n": 1,
+  "note": "Scale-in delay from the alarm to desired 0 (the policy stepped 2 to 1 to 0; the alarm stayed in ALARM).",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 360.183
+ },
+ {
+  "id": "c.scale_in.alarm_low_to_activity_desired1_start_s",
+  "interval": null,
+  "label": "aws",
+  "method": "scaling activity 'Setting desired count to 1' start minus AlarmLow OK to ALARM",
+  "n": 1,
+  "note": "Scale-in delay from the alarm to desired 1.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 0.209
+ },
+ {
+  "id": "c.scale_in.alarm_low_to_ecs_stopped_first_task_s",
+  "interval": null,
+  "label": "aws",
+  "method": "ECS 'has stopped 1 running tasks' event minus AlarmLow",
+  "n": 1,
+  "note": "",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 10.676
+ },
+ {
+  "id": "c.scale_in.alarm_low_to_ecs_stopped_last_task_s",
+  "interval": null,
+  "label": "aws",
+  "method": "ECS 'has stopped 1 running tasks' event of the second step minus AlarmLow",
+  "n": 1,
+  "note": "",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 363.463
+ },
+ {
+  "id": "c.scale_in.alarm_low_to_first_poll_desired0_running0_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first read-only poll with desired 0 and running 0 minus AlarmLow",
+  "n": 1,
+  "note": "Upper bound by the poll interval.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 404.698
+ },
+ {
+  "id": "c.scale_in.alarm_low_to_first_poll_desired1_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first read-only poll with desired 1 minus AlarmLow",
+  "n": 1,
+  "note": "Upper bound: polls ran about every 150 s.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 110.698
+ },
+ {
+  "id": "c.scale_out.alarm_high_to_activity_desired2_start_s",
+  "interval": null,
+  "label": "aws",
+  "method": "scaling activity 'Setting desired count to 2' start minus AlarmHigh OK to ALARM",
+  "n": 1,
+  "note": "Scaling delay from the alarm breach to desired count 2.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 0.197
+ },
+ {
+  "id": "c.scale_out.alarm_high_to_activity_end_s",
+  "interval": null,
+  "label": "aws",
+  "method": "scaling activity end minus AlarmHigh",
+  "n": 1,
+  "note": "",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 32.061
+ },
+ {
+  "id": "c.scale_out.alarm_high_to_ecs_started_2_tasks_s",
+  "interval": null,
+  "label": "aws",
+  "method": "ECS service event 'has started 2 tasks' minus AlarmHigh OK to ALARM",
+  "n": 1,
+  "note": "Tasks were created; the event does not say they were RUNNING.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 6.452
+ },
+ {
+  "id": "c.scale_out.alarm_high_to_first_sample_desired2_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first runner sample with desired >= 2 minus AlarmHigh",
+  "n": 1,
+  "note": "Upper bound for desired count 2 as the runner saw it. Upper bound: the runner sampled every 30 s.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 7.519
+ },
+ {
+  "id": "c.scale_out.alarm_high_to_first_sample_running2_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first runner sample with running >= 2 minus AlarmHigh (the new tasks running)",
+  "n": 1,
+  "note": "The task RUNNING time was not read directly; this is the first sample that showed 2 running. Upper bound: the runner sampled every 30 s.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 37.519
+ },
+ {
+  "id": "c.scale_out.seed_end_to_alarm_high_s",
+  "interval": null,
+  "label": "aws",
+  "method": "AlarmHigh OK to ALARM minus the end of seeding (30 messages sent 19:34:47Z to 19:34:49Z)",
+  "n": 1,
+  "note": "Detection delay of the target-tracking alarm: the queue read 30 (target 10) from the 19:35Z minute.",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/events.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/metrics/queue-and-service-samples.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/02-polls.jsonl",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog-extra/05-alarm-history.json"
+  ],
+  "unit": "s",
+  "value": 264.481
+ },
+ {
+  "id": "cost.A_EMR.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 2 USD",
+  "scope": "estimated cost of A (EMR) (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.55
+ },
+ {
+  "id": "cost.B2_EMR.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 2 USD",
+  "scope": "estimated cost of B2 (EMR) (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.83
+ },
+ {
+  "id": "cost.B4_EMR.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 3 USD",
+  "scope": "estimated cost of B4 (EMR) (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 1.12
+ },
+ {
+  "id": "cost.C_run_2.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 1 USD",
+  "scope": "estimated cost of C run 2 (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-c-embedding-backlog/run-20261127T193336Z-60cd923344d3/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.65
+ },
+ {
+  "id": "cost.D.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 3 USD",
+  "scope": "estimated cost of D (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 1.14
+ },
+ {
+  "id": "cost.E.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 2 USD",
+  "scope": "estimated cost of E (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-e-retrieval-modes-2rep/run-20261127T192158Z-69d41a627267/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.68
+ },
+ {
+  "id": "cost.F-api_attempt_2.manifest_estimate_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json cost.estimateUsd, the manifest's pre-run estimate",
+  "n": 1,
+  "note": "ceiling 1.5 USD",
+  "scope": "estimated cost of F-api attempt 2 (manifest estimate and run-record ceiling; not billed)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/run-record.json#/cost"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.3
+ },
+ {
+  "id": "cost.billed_total",
+  "interval": null,
+  "label": "aws",
+  "method": "Cost Explorer or invoice",
+  "n": 0,
+  "note": "billed totals are added by the human at the gate (decision H-5); every figure in this folder is an estimate",
+  "scope": "Phase 15 windows 1 and 2",
+  "sources": [
+   "docs/agent-runs/phase-15/cost-log.md"
+  ],
+  "status": "added by the human at the gate (H-5)",
+  "unit": "USD",
+  "value": null
+ },
+ {
+  "id": "cost.model_spend.D",
+  "interval": null,
+  "label": "aws",
+  "method": "audit tokens x manifest price, from the Phase 15 collection (04-spend-D-and-jobs-summary.json)",
+  "n": 42,
+  "note": "only 42 of 280 requests were admitted; Voyage excluded; estimated",
+  "scope": "experiment D, 42 admitted jobs",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/04-spend-D-and-jobs-summary.json#/total"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.115916
+ },
+ {
+  "id": "cost.model_spend.E",
+  "interval": null,
+  "label": "aws",
+  "method": "audit tokens x manifest price, from the Phase 15 collection (04-spend-E.json)",
+  "n": 96,
+  "note": "Voyage excluded; estimated",
+  "scope": "experiment E, 96 requests",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-e-retrieval-modes-2rep-extra/04-spend-E.json#/total"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.202645
+ },
+ {
+  "id": "d.api_cpu_max_percent",
+  "interval": null,
+  "label": "aws",
+  "method": "maximum of the 1-minute CPUUtilization Maximum series, 19:53 to 19:58 UTC",
+  "n": 6,
+  "note": "api task 0.5 vCPU, 1 GiB; CloudWatch export read by Phase 15, not recomputed from the raw datapoints",
+  "scope": "experiment D, api service",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/05-scaling-and-cpu.json#/cloudwatch1min/cpumax",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/ecs-service-samples.jsonl"
+  ],
+  "unit": "percent",
+  "value": 22.15
+ },
+ {
+  "id": "d.api_scaling_delay",
+  "interval": null,
+  "label": "aws",
+  "method": "alarm breach to new task running",
+  "n": 14,
+  "note": "not observed: the API did not scale out. desired = running = 1 on all 14 runner samples (all samples); no scaling activity (scalingActivitiesApi: 0). Maximum 1-minute CPU 22.15 percent at 19:57Z, against a target-tracking value of 60.0; AlarmHigh stayed OK. The load ended before CPU could stay above target for the 3 x 60 s the policy needs.",
+  "scope": "experiment D, api service",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/05-scaling-and-cpu.json#/cloudwatch1min/cpumax",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/ecs-service-samples.jsonl"
+  ],
+  "status": "not observed: the API did not scale out",
+  "unit": "s",
+  "value": null
+ },
+ {
+  "id": "d.c1.error_rate.app_429",
+  "interval": {
+   "high": 0.324408,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 8 requests: HTTP 429 with error_code OVERLOADED (the application's admission limit)",
+  "n": 8,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c1.error_rate.gateway_429",
+  "interval": {
+   "high": 0.324408,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 8 requests: HTTP 429 with an empty error_code (API Gateway throttling; the gateway log shows these as 31-byte bodies)",
+  "n": 8,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c1.error_rate.http_000",
+  "interval": {
+   "high": 0.324408,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 8 requests: no HTTP status (curl exit code not 0)",
+  "n": 8,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c1.error_rate.non_2xx",
+  "interval": {
+   "high": 0.324408,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 8 requests: all non-2xx responses and failures",
+  "n": 8,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c1.error_rate.other_non_2xx",
+  "interval": {
+   "high": 0.324408,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 8 requests: any other non-2xx status",
+  "n": 8,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c1.latency.all_completed.p50",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 8,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=8 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (22.969). One run per level: no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 17.43091
+ },
+ {
+  "id": "d.c1.latency.all_completed.p95",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 8,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=8 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (22.969). One run per level: no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 22.854922
+ },
+ {
+  "id": "d.c1.latency.all_completed.p99",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 8,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=8 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (22.969). One run per level: no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 22.946124
+ },
+ {
+  "id": "d.c1.latency.http200.p50",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 8,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=8 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (22.969). One run per level: no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 17.43091
+ },
+ {
+  "id": "d.c1.latency.http200.p95",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 8,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=8 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (22.969). One run per level: no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 22.854922
+ },
+ {
+  "id": "d.c1.latency.http200.p99",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 8,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=8 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (22.969). One run per level: no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 22.946124
+ },
+ {
+  "id": "d.c1.requests",
+  "interval": null,
+  "label": "aws",
+  "method": "rows of requests-w*.tsv",
+  "n": 8,
+  "note": "HTTP status counts: {\"200\": 8}; request cap 20, duration cap 120 s",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "requests",
+  "value": 8
+ },
+ {
+  "id": "d.c1.throughput.attempted_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "all requests recorded / wall time (the definition of Phase 15 attemptedPerS)",
+  "n": 8,
+  "note": "",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.063545
+ },
+ {
+  "id": "d.c1.throughput.completed_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "completed requests / wall time. Completed = an HTTP status was received (curl exit 0, status other than 000), whatever the status.",
+  "n": 8,
+  "note": "This is admission-limited traffic: most requests at c10 and c50 were refused with 429 within seconds, so this figure measures the refusal rate, not served throughput. Single run, no interval.",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.063545
+ },
+ {
+  "id": "d.c1.throughput.http200_answers_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "HTTP 200 responses (a full answer in the response) / wall time",
+  "n": 8,
+  "note": "",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.063545
+ },
+ {
+  "id": "d.c1.throughput.http2xx_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "HTTP 2xx responses (200 answers and 202 accepted jobs) / wall time",
+  "n": 8,
+  "note": "202 means a job was accepted, not that an answer was served",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.063545
+ },
+ {
+  "id": "d.c1.wall_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first request start to last response end: max(start_epoch_s + time_total_s) - min(start_epoch_s), client clock",
+  "n": 8,
+  "note": "",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c1/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 125.895754
+ },
+ {
+  "id": "d.c10.error_rate.app_429",
+  "interval": {
+   "high": 0.714305,
+   "level": 0.95,
+   "low": 0.473661,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "36 of 60 requests: HTTP 429 with error_code OVERLOADED (the application's admission limit)",
+  "n": 60,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.6
+ },
+ {
+  "id": "d.c10.error_rate.gateway_429",
+  "interval": {
+   "high": 0.060172,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 60 requests: HTTP 429 with an empty error_code (API Gateway throttling; the gateway log shows these as 31-byte bodies)",
+  "n": 60,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c10.error_rate.http_000",
+  "interval": {
+   "high": 0.060172,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 60 requests: no HTTP status (curl exit code not 0)",
+  "n": 60,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c10.error_rate.non_2xx",
+  "interval": {
+   "high": 0.714305,
+   "level": 0.95,
+   "low": 0.473661,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "36 of 60 requests: all non-2xx responses and failures",
+  "n": 60,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.6
+ },
+ {
+  "id": "d.c10.error_rate.other_non_2xx",
+  "interval": {
+   "high": 0.060172,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 60 requests: any other non-2xx status",
+  "n": 60,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c10.latency.all_completed.p50",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 60,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=60 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (27.344). One run per level: no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 0.330763
+ },
+ {
+  "id": "d.c10.latency.all_completed.p95",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 60,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=60 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (27.344). One run per level: no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 15.211608
+ },
+ {
+  "id": "d.c10.latency.all_completed.p99",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 60,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=60 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (27.344). One run per level: no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 22.998081
+ },
+ {
+  "id": "d.c10.latency.http200.p50",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 3,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=3 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (19.978). One run per level: no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 18.864971
+ },
+ {
+  "id": "d.c10.latency.http200.p95",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 3,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=3 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (19.978). One run per level: no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 19.866711
+ },
+ {
+  "id": "d.c10.latency.http200.p99",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 3,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). n=3 is below 100, so p99 is an interpolation between the two largest observations and says no more than the maximum (19.978). One run per level: no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 19.955754
+ },
+ {
+  "id": "d.c10.requests",
+  "interval": null,
+  "label": "aws",
+  "method": "rows of requests-w*.tsv",
+  "n": 60,
+  "note": "HTTP status counts: {\"200\": 3, \"202\": 21, \"429\": 36}; request cap 60, duration cap 120 s",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "requests",
+  "value": 60
+ },
+ {
+  "id": "d.c10.throughput.attempted_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "all requests recorded / wall time (the definition of Phase 15 attemptedPerS)",
+  "n": 60,
+  "note": "",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 2.194071
+ },
+ {
+  "id": "d.c10.throughput.completed_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "completed requests / wall time. Completed = an HTTP status was received (curl exit 0, status other than 000), whatever the status.",
+  "n": 60,
+  "note": "This is admission-limited traffic: most requests at c10 and c50 were refused with 429 within seconds, so this figure measures the refusal rate, not served throughput. Single run, no interval.",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 2.194071
+ },
+ {
+  "id": "d.c10.throughput.http200_answers_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "HTTP 200 responses (a full answer in the response) / wall time",
+  "n": 3,
+  "note": "",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.109704
+ },
+ {
+  "id": "d.c10.throughput.http2xx_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "HTTP 2xx responses (200 answers and 202 accepted jobs) / wall time",
+  "n": 24,
+  "note": "202 means a job was accepted, not that an answer was served",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.877629
+ },
+ {
+  "id": "d.c10.wall_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first request start to last response end: max(start_epoch_s + time_total_s) - min(start_epoch_s), client clock",
+  "n": 60,
+  "note": "",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c10/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 27.34642
+ },
+ {
+  "id": "d.c100",
+  "interval": null,
+  "label": "aws",
+  "method": "concurrency level 100",
+  "n": 0,
+  "note": "not run, by decision (Phase 15). D has three levels, one fewer than the spec's 'at least four'.",
+  "scope": "experiment D",
+  "sources": [
+   "experiments/results/phase-15/summary.md:210"
+  ],
+  "status": "not measured: not run, by decision",
+  "unit": "n/a",
+  "value": null
+ },
+ {
+  "id": "d.c50.error_rate.app_429",
+  "interval": {
+   "high": 0.884326,
+   "level": 0.95,
+   "low": 0.782859,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "168 of 200 requests: HTTP 429 with error_code OVERLOADED (the application's admission limit)",
+  "n": 200,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.84
+ },
+ {
+  "id": "d.c50.error_rate.gateway_429",
+  "interval": {
+   "high": 0.149406,
+   "level": 0.95,
+   "low": 0.06567,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "20 of 200 requests: HTTP 429 with an empty error_code (API Gateway throttling; the gateway log shows these as 31-byte bodies)",
+  "n": 200,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.1
+ },
+ {
+  "id": "d.c50.error_rate.http_000",
+  "interval": {
+   "high": 0.035722,
+   "level": 0.95,
+   "low": 0.002747,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "2 of 200 requests: no HTTP status (curl exit code not 0)",
+  "n": 200,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.01
+ },
+ {
+  "id": "d.c50.error_rate.non_2xx",
+  "interval": {
+   "high": 0.972617,
+   "level": 0.95,
+   "low": 0.910422,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "190 of 200 requests: all non-2xx responses and failures",
+  "n": 200,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.95
+ },
+ {
+  "id": "d.c50.error_rate.other_non_2xx",
+  "interval": {
+   "high": 0.018845,
+   "level": 0.95,
+   "low": 0.0,
+   "method": "Wilson score, requests treated as independent"
+  },
+  "label": "aws",
+  "method": "0 of 200 requests: any other non-2xx status",
+  "n": 200,
+  "note": "Wilson interval treats requests as independent; at c10 and c50 they were not (a burst against one admission limit).",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "share of requests",
+  "value": 0.0
+ },
+ {
+  "id": "d.c50.latency.all_completed.p50",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 198,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). One run per level: no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 1.756733
+ },
+ {
+  "id": "d.c50.latency.all_completed.p95",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 198,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). One run per level: no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 7.518982
+ },
+ {
+  "id": "d.c50.latency.all_completed.p99",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over all completed requests (including fast 429 refusals)",
+  "n": 198,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). One run per level: no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 11.706627
+ },
+ {
+  "id": "d.c50.latency.http200.p50",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 0,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). One run per level: no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "status": "not measured: no HTTP 200 responses at this level",
+  "unit": "s",
+  "value": null
+ },
+ {
+  "id": "d.c50.latency.http200.p95",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 0,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). One run per level: no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "status": "not measured: no HTTP 200 responses at this level",
+  "unit": "s",
+  "value": null
+ },
+ {
+  "id": "d.c50.latency.http200.p99",
+  "interval": null,
+  "label": "aws",
+  "method": "percentile of time_total_s over HTTP 200 responses",
+  "n": 0,
+  "note": "latency is the client's curl time_total_s (includes connect and TLS). Linear interpolation between order statistics (numpy default). One run per level: no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "status": "not measured: no HTTP 200 responses at this level",
+  "unit": "s",
+  "value": null
+ },
+ {
+  "id": "d.c50.requests",
+  "interval": null,
+  "label": "aws",
+  "method": "rows of requests-w*.tsv",
+  "n": 200,
+  "note": "HTTP status counts: {\"000\": 2, \"202\": 10, \"429\": 188}; request cap 200, duration cap 120 s",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "requests",
+  "value": 200
+ },
+ {
+  "id": "d.c50.throughput.attempted_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "all requests recorded / wall time (the definition of Phase 15 attemptedPerS)",
+  "n": 200,
+  "note": "",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 13.802885
+ },
+ {
+  "id": "d.c50.throughput.completed_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "completed requests / wall time. Completed = an HTTP status was received (curl exit 0, status other than 000), whatever the status.",
+  "n": 198,
+  "note": "This is admission-limited traffic: most requests at c10 and c50 were refused with 429 within seconds, so this figure measures the refusal rate, not served throughput. Single run, no interval.",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 13.664856
+ },
+ {
+  "id": "d.c50.throughput.http200_answers_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "HTTP 200 responses (a full answer in the response) / wall time",
+  "n": 0,
+  "note": "",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.0
+ },
+ {
+  "id": "d.c50.throughput.http2xx_per_s",
+  "interval": null,
+  "label": "aws",
+  "method": "HTTP 2xx responses (200 answers and 202 accepted jobs) / wall time",
+  "n": 10,
+  "note": "202 means a job was accepted, not that an answer was served",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "requests/s",
+  "value": 0.690144
+ },
+ {
+  "id": "d.c50.wall_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first request start to last response end: max(start_epoch_s + time_total_s) - min(start_epoch_s), client clock",
+  "n": 200,
+  "note": "",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/requests-w*.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load/run-20261127T195349Z-60cd923344d3/metrics/load-c50/run-meta.json"
+  ],
+  "unit": "s",
+  "value": 14.489725
+ },
+ {
+  "id": "emr.A.estimated_emr_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "runner's cost-inputs.json: node-hours from capacity samples x assumed $0.24 per node-hour (EC2 plus EMR fee)",
+  "n": 82,
+  "note": "node-hours 2.050 over the pipeline window only; excludes EBS, NAT and cluster time outside the pipeline. Estimated, not billed.",
+  "scope": "experiment A, 10k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/cost-inputs.json"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.492
+ },
+ {
+  "id": "emr.A.pipeline_s",
+  "interval": null,
+  "label": "aws",
+  "method": "pipeline-record endedUtc minus startedUtc",
+  "n": 1,
+  "note": "core nodes running: 2. Resource scaling, not automatic elasticity (A6): the cluster was fixed-size, managed scaling was never exercised (summary.md:150).",
+  "scope": "experiment A, 10k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 2453.0
+ },
+ {
+  "id": "emr.A.spark_step_s",
+  "interval": null,
+  "label": "aws",
+  "method": "EMR step Timeline EndDateTime minus StartDateTime of the 'spark' step",
+  "n": 1,
+  "note": "all 12 steps COMPLETED: True",
+  "scope": "experiment A, 10k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 1200.117
+ },
+ {
+  "id": "emr.A.steps_sum_s",
+  "interval": null,
+  "label": "aws",
+  "method": "sum of the 12 step durations",
+  "n": 12,
+  "note": "",
+  "scope": "experiment A, 10k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 1843.692
+ },
+ {
+  "id": "emr.B2.estimated_emr_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "runner's cost-inputs.json: node-hours from capacity samples x assumed $0.24 per node-hour (EC2 plus EMR fee)",
+  "n": 116,
+  "note": "node-hours 2.900 over the pipeline window only; excludes EBS, NAT and cluster time outside the pipeline. Estimated, not billed.",
+  "scope": "experiment B, about 56k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/cost-inputs.json"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.696
+ },
+ {
+  "id": "emr.B2.pipeline_s",
+  "interval": null,
+  "label": "aws",
+  "method": "pipeline-record endedUtc minus startedUtc",
+  "n": 1,
+  "note": "core nodes running: 2. Resource scaling, not automatic elasticity (A6): the cluster was fixed-size, managed scaling was never exercised (summary.md:150).",
+  "scope": "experiment B, about 56k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 3467.0
+ },
+ {
+  "id": "emr.B2.spark_step_s",
+  "interval": null,
+  "label": "aws",
+  "method": "EMR step Timeline EndDateTime minus StartDateTime of the 'spark' step",
+  "n": 1,
+  "note": "all 12 steps COMPLETED: True",
+  "scope": "experiment B, about 56k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 1966.202
+ },
+ {
+  "id": "emr.B2.steps_sum_s",
+  "interval": null,
+  "label": "aws",
+  "method": "sum of the 12 step durations",
+  "n": 12,
+  "note": "",
+  "scope": "experiment B, about 56k works, 2 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 2967.825
+ },
+ {
+  "id": "emr.B4.estimated_emr_usd",
+  "interval": null,
+  "label": "aws",
+  "method": "runner's cost-inputs.json: node-hours from capacity samples x assumed $0.24 per node-hour (EC2 plus EMR fee)",
+  "n": 70,
+  "note": "node-hours 2.917 over the pipeline window only; excludes EBS, NAT and cluster time outside the pipeline. Estimated, not billed.",
+  "scope": "experiment B, about 56k works, 4 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/cost-inputs.json"
+  ],
+  "unit": "USD (estimated)",
+  "value": 0.7
+ },
+ {
+  "id": "emr.B4.pipeline_s",
+  "interval": null,
+  "label": "aws",
+  "method": "pipeline-record endedUtc minus startedUtc",
+  "n": 1,
+  "note": "core nodes running: 4. Resource scaling, not automatic elasticity (A6): the cluster was fixed-size, managed scaling was never exercised (summary.md:150).",
+  "scope": "experiment B, about 56k works, 4 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 2069.0
+ },
+ {
+  "id": "emr.B4.spark_step_s",
+  "interval": null,
+  "label": "aws",
+  "method": "EMR step Timeline EndDateTime minus StartDateTime of the 'spark' step",
+  "n": 1,
+  "note": "all 12 steps COMPLETED: True",
+  "scope": "experiment B, about 56k works, 4 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 842.113
+ },
+ {
+  "id": "emr.B4.steps_sum_s",
+  "interval": null,
+  "label": "aws",
+  "method": "sum of the 12 step durations",
+  "n": 12,
+  "note": "",
+  "scope": "experiment B, about 56k works, 4 core nodes, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "s",
+  "value": 1689.674
+ },
+ {
+  "id": "emr.a_to_b2.pipeline_ratio",
+  "interval": null,
+  "label": "aws",
+  "method": "pipeline seconds B2 / A (10k to about 56k works, both 2 core nodes)",
+  "n": 2,
+  "note": "not a clean comparison: A ran at a different commit and with a different entity-resolution jar (Phase 15 summary.md:147)",
+  "scope": "experiments A and B2",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/pipeline/pipeline-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/pipeline/pipeline-record.json"
+  ],
+  "unit": "ratio",
+  "value": 1.413371
+ },
+ {
+  "id": "emr.b2_over_b4.pipeline_ratio",
+  "interval": null,
+  "label": "aws",
+  "method": "pipeline seconds B2 / B4 (same input, jar and stage arguments, two core node counts)",
+  "n": 2,
+  "note": "Resource scaling, not automatic elasticity (A6): the cluster was fixed-size, managed scaling was never exercised (summary.md:150). One run per size: no variance. The curve between and beyond the two sizes is unknown.",
+  "scope": "experiment B, two points",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/emr-steps.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "ratio",
+  "value": 1.675689
+ },
+ {
+  "id": "emr.b2_over_b4.spark_ratio",
+  "interval": null,
+  "label": "aws",
+  "method": "Spark step seconds B2 / B4",
+  "n": 2,
+  "note": "HYPOTHESIS H1 (executor slots, summary.md:142): the 2.33x Spark speed-up exceeds the 2x node ratio because B2 had 1 executor (4 slots) and B4 had 3 (12 slots). An inference from one run per size, not established. Resource scaling, not automatic elasticity (A6): the cluster was fixed-size, managed scaling was never exercised (summary.md:150).",
+  "scope": "experiment B, two points",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core/run-20261127T151033Z-69d41a627267/metrics/emr-steps.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core/run-20261127T162519Z-69d41a627267/metrics/emr-steps.json"
+  ],
+  "unit": "ratio",
+  "value": 2.334843
+ },
+ {
+  "id": "f.attempt1",
+  "interval": null,
+  "label": "aws",
+  "method": "attempt 1 (run-20261128T032630Z-60cd923344d3)",
+  "n": 1,
+  "note": "attempt 1 failed: state RUNNER-FAILED, exit 1, 2026-11-28T03:26:30Z to 2026-11-28T03:30:24Z. The 'stop one task' block went only to runner.log, the 150 s gate timed out, nothing was stopped (the only stopped task has stoppingAt 2026-11-28T03:33:36.287Z, after attempt 1 ended). Its 60 jobs are still answers and are counted in group 4.",
+  "scope": "experiment F-api attempt 1",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T032630Z-60cd923344d3/run-record.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json"
+  ],
+  "status": "failed run; no recovery measurement",
+  "unit": "n/a",
+  "value": null
+ },
+ {
+  "id": "f.attempt2.state",
+  "interval": null,
+  "label": "aws",
+  "method": "run-record.json state of attempt 2",
+  "n": 1,
+  "note": "exit 0, 2026-11-28T03:31:17Z to 2026-11-28T03:40:31Z",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/run-record.json"
+  ],
+  "unit": "run state",
+  "value": "COMPLETED"
+ },
+ {
+  "id": "f.gateway_outage_by_completion_s",
+  "interval": null,
+  "label": "aws",
+  "method": "completion time (start + gateway latency) of the first 5xx to the completion of the first 2xx after the last 5xx (a 202 included)",
+  "n": 1,
+  "note": "2 POST request(s) accepted with 202 after the last 5xx but before the first 200 were held by the gateway for 2640/2628 ms (they started 2026-11-28T03:34:10.068Z/2026-11-28T03:34:10.079Z)",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/03-apigw-access-log.json"
+  ],
+  "unit": "s",
+  "value": 34.434
+ },
+ {
+  "id": "f.gateway_outage_s",
+  "interval": null,
+  "label": "aws",
+  "method": "start of the first API Gateway 5xx to the start of the first 200 after the last 5xx, from the gateway access log (AWS-side clock; the Phase 15 definition)",
+  "n": 1,
+  "note": "15 gateway 5xx (statuses {\"500\": 14, \"503\": 1}) between 2026-11-28T03:33:38.044Z and 2026-11-28T03:34:07.260Z; first 200 2026-11-28T03:34:12.077Z. The log also holds 403 job polls, which are a client signing flaw and are ignored here.",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/03-apigw-access-log.json"
+  ],
+  "unit": "s",
+  "value": 34.033
+ },
+ {
+  "id": "f.job_poll_403_flaw",
+  "interval": null,
+  "label": "aws",
+  "method": "job polls (attempt 1 and attempt 2) with HTTP status 403",
+  "n": 844,
+  "note": "all 844 of 844 polls returned 403 (174 attempt 1, 670 attempt 2), none with a job state (0 with a non-empty state). Measurement limit: the job observation of the runner is not valid; the colon in the job path signed by curl --aws-sigv4 is the HYPOTHESIS (Phase 15, by elimination, not reproduced). Job outcomes above come from QuerySession rows read afterwards.",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T032630Z-60cd923344d3/metrics/api-probe/job-polls.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/api-probe/job-polls.tsv"
+  ],
+  "unit": "polls",
+  "value": 844
+ },
+ {
+  "id": "f.jobs_in_flight_at_stop",
+  "interval": null,
+  "label": "aws",
+  "method": "attempt-2 jobs created before stoppingAt whose QuerySession row was updated after it or is not SUCCEEDED (QuerySession rows read after the run)",
+  "n": 52,
+  "note": "3 stored SUCCEEDED, 1 not (75e8b9da: stored RUNNING; a read shows 'FAILED JOB_ABANDONED (derived at read time; stored row unchanged)'; it has no audit row). The runner's own count (36 non-terminal at the stop, 0 abandoned) is not a measurement: every job poll returned 403 (see f.job_poll_403_flaw).",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/11-job-rows.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json"
+  ],
+  "unit": "jobs",
+  "value": 4
+ },
+ {
+  "id": "f.jobs_tracked",
+  "interval": null,
+  "label": "aws",
+  "method": "all QuerySession job rows read for attempts 1 and 2",
+  "n": 120,
+  "note": "{\"attempt1/request\": 60, \"attempt2/replay-created\": 8, \"attempt2/request\": 52}",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/11-job-rows.json"
+  ],
+  "unit": "jobs",
+  "value": 120
+ },
+ {
+  "id": "f.load_requests",
+  "interval": null,
+  "label": "aws",
+  "method": "rows of requests-w*.tsv (async mode, 2 clients every 8 s)",
+  "n": 60,
+  "note": "HTTP status counts {\"202\": 52, \"500\": 8}: the 500 responses were refused by API Gateway during the outage and were replayed into new jobs afterwards",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/api-probe/requests-w*.tsv"
+  ],
+  "unit": "requests",
+  "value": 60
+ },
+ {
+  "id": "f.replacement_created_to_started_s",
+  "interval": null,
+  "label": "aws",
+  "method": "replacement task startedAt minus createdAt",
+  "n": 1,
+  "note": "startedAt 2026-11-28T03:34:13.066Z",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/01-ecs-service-events.json"
+  ],
+  "unit": "s",
+  "value": 32.021
+ },
+ {
+  "id": "f.replays",
+  "interval": null,
+  "label": "aws",
+  "method": "rows of replays.tsv (same idempotency key and body, once each)",
+  "n": 60,
+  "note": "(http, state, same job): {\"200 SUCCEEDED yes\": 51, \"202 FAILED yes\": 1, \"202 QUEUED n/a\": 8}",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/api-probe/replays.tsv"
+  ],
+  "unit": "requests",
+  "value": 60
+ },
+ {
+  "id": "f.runner_first_non200_to_first_200_s",
+  "interval": null,
+  "label": "aws",
+  "method": "runner readiness samples (every about 5 s, client clock): first non-200 after the stop to the next 200",
+  "n": 1,
+  "note": "last 200 2026-11-28T03:33:34.534Z, first non-200 2026-11-28T03:33:39.808Z, first 200 2026-11-28T03:34:14.920Z; non-200 codes {\"500\": 6, \"503\": 1}. Client clock is 0.4 to 2.8 s off the AWS clock (Phase 15).",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/api-probe/ready-samples.tsv"
+  ],
+  "unit": "s",
+  "value": 35.112
+ },
+ {
+  "id": "f.runner_last_good_to_first_200_s",
+  "interval": null,
+  "label": "aws",
+  "method": "last 200 before the failure to the first 200 after it (upper bound)",
+  "n": 1,
+  "note": "upper bound by the sample interval",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/api-probe/ready-samples.tsv"
+  ],
+  "unit": "s",
+  "value": 40.386
+ },
+ {
+  "id": "f.runner_stop_marker_to_first_200_s",
+  "interval": null,
+  "label": "aws",
+  "method": "human's stop marker (2026-11-28T03:33:38.000Z, WSL clock) to the first 200 sample",
+  "n": 1,
+  "note": "",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/api-probe/ready-samples.tsv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop/run-20261128T033117Z-60cd923344d3/metrics/stop-marker.txt"
+  ],
+  "unit": "s",
+  "value": 36.92
+ },
+ {
+  "id": "f.stop_to_first_app_readyz_200_s",
+  "interval": null,
+  "label": "aws",
+  "method": "ECS stoppingAt to the first 'GET /readyz' 200 in the replacement task's application log",
+  "n": 1,
+  "note": "first readyz 200 at 2026-11-28T03:34:12.519Z",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/01-ecs-service-events.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/04-api-log.json"
+  ],
+  "unit": "s",
+  "value": 36.232
+ },
+ {
+  "id": "f.stop_to_replacement_created_s",
+  "interval": null,
+  "label": "aws",
+  "method": "replacement task createdAt minus old task stoppingAt (ECS describe-tasks)",
+  "n": 1,
+  "note": "stoppingAt 2026-11-28T03:33:36.287Z, createdAt 2026-11-28T03:33:41.045Z",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/01-ecs-service-events.json"
+  ],
+  "unit": "s",
+  "value": 4.758
+ },
+ {
+  "id": "f.stop_to_replacement_started_s",
+  "interval": null,
+  "label": "aws",
+  "method": "replacement task startedAt minus old task stoppingAt",
+  "n": 1,
+  "note": "",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/01-ecs-service-events.json"
+  ],
+  "unit": "s",
+  "value": 36.779
+ },
+ {
+  "id": "f.stop_to_service_steady_state_s",
+  "interval": null,
+  "label": "aws",
+  "method": "first ECS 'has reached a steady state' event after the stop minus stoppingAt",
+  "n": 1,
+  "note": "steady state at 2026-11-28T03:34:49.964Z",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/02-ecs-describe-tasks.json",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-f-api-task-stop-extra/01-ecs-service-events.json"
+  ],
+  "unit": "s",
+  "value": 73.677
+ },
+ {
+  "id": "recon.c.durations",
+  "interval": null,
+  "label": "aws",
+  "method": "five intervals of derived/c-scale-durations.csv recomputed from 02-polls.jsonl, 05-alarm-history.json and events.jsonl (1-decimal rounding)",
+  "n": 5,
+  "note": "equal",
+  "scope": "experiment C run 2 (run-20261127T193336Z-60cd923344d3), the L7 scaling-policy test, one run",
+  "sources": [
+   "experiments/results/phase-15/derived/c-scale-durations.csv"
+  ],
+  "unit": "boolean (recomputed equals Phase 15)",
+  "value": true
+ },
+ {
+  "id": "recon.d.429_attribution",
+  "interval": null,
+  "label": "aws",
+  "method": "client-side split of 429 by error_code compared with the API Gateway access log counts by response length (190 bytes application, 31 bytes gateway)",
+  "n": 224,
+  "note": "client: application 204, gateway 20; gateway log: 204 application, 20 gateway (Phase 15 summary.md:220)",
+  "scope": "experiment D, all levels",
+  "sources": [
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/03-gateway-attribution.json#/counts"
+  ],
+  "unit": "boolean (recomputed equals the gateway log counts)",
+  "value": true
+ },
+ {
+  "id": "recon.d.c1",
+  "interval": null,
+  "label": "aws",
+  "method": "latency percentiles of HTTP 200 responses, span and attempted/s recomputed from the raw request files and compared with derived/d-per-level.csv (2-decimal rounding) and 02-per-level-stats.json",
+  "n": 8,
+  "note": "lat200_p50_s 17.43 vs 17.43; lat200_p95_s 22.85 vs 22.85; lat200_p99_s 22.95 vs 22.95; span 125.90 vs 125.90; attempted/s 0.064 vs 0.064; request count 8 vs 8; status counts equal 02-per-level-stats.json: True",
+  "scope": "experiment D, concurrency 1, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "experiments/results/phase-15/derived/d-per-level.csv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/02-per-level-stats.json"
+  ],
+  "unit": "boolean (recomputed equals Phase 15)",
+  "value": true
+ },
+ {
+  "id": "recon.d.c10",
+  "interval": null,
+  "label": "aws",
+  "method": "latency percentiles of HTTP 200 responses, span and attempted/s recomputed from the raw request files and compared with derived/d-per-level.csv (2-decimal rounding) and 02-per-level-stats.json",
+  "n": 60,
+  "note": "lat200_p50_s 18.86 vs 18.86; lat200_p95_s 19.87 vs 19.87; lat200_p99_s 19.96 vs 19.96; span 27.35 vs 27.35; attempted/s 2.194 vs 2.194; request count 60 vs 60; status counts equal 02-per-level-stats.json: True",
+  "scope": "experiment D, concurrency 10, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "experiments/results/phase-15/derived/d-per-level.csv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/02-per-level-stats.json"
+  ],
+  "unit": "boolean (recomputed equals Phase 15)",
+  "value": true
+ },
+ {
+  "id": "recon.d.c50",
+  "interval": null,
+  "label": "aws",
+  "method": "latency percentiles of HTTP 200 responses, span and attempted/s recomputed from the raw request files and compared with derived/d-per-level.csv (2-decimal rounding) and 02-per-level-stats.json",
+  "n": 200,
+  "note": "lat200_p50_s none vs none; lat200_p95_s none vs none; lat200_p99_s none vs none; span 14.49 vs 14.49; attempted/s 13.803 vs 13.803; request count 200 vs 200; status counts equal 02-per-level-stats.json: True",
+  "scope": "experiment D, concurrency 50, sync request mode, one run (19:53:49Z to 19:57:17Z)",
+  "sources": [
+   "experiments/results/phase-15/derived/d-per-level.csv",
+   "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-d-query-load-extra/02-per-level-stats.json"
+  ],
+  "unit": "boolean (recomputed equals Phase 15)",
+  "value": true
+ },
+ {
+  "id": "recon.emr",
+  "interval": null,
+  "label": "aws",
+  "method": "pipeline seconds and 12 step seconds per run recomputed from the raw records, compared with derived/emr-run-summary.csv and emr-steps.csv",
+  "n": 39,
+  "note": "equal (pipeline 2453.0, 3467.0, 2069.0; spark 1200.1, 1966.2, 842.1)",
+  "scope": "experiments A, B2, B4",
+  "sources": [
+   "experiments/results/phase-15/derived/emr-run-summary.csv",
+   "experiments/results/phase-15/derived/emr-steps.csv"
+  ],
+  "unit": "boolean (recomputed equals Phase 15)",
+  "value": true
+ },
+ {
+  "id": "recon.f.outage",
+  "interval": null,
+  "label": "aws",
+  "method": "gateway outage, stop to readyz 200 and stop to started recomputed from the AWS-side records and the runner samples",
+  "n": 1,
+  "note": "gateway 34.033 (34.0), readyz 36.232 (36.2), started 36.779 (36.8) against the text of summary.md:302; runner 35.11 (35.10) and 36.92 (36.90) against f-outage-and-jobs.csv F2",
+  "scope": "experiment F-api attempt 2 (run-20261128T033117Z-60cd923344d3), one api task stopped by the human, one run",
+  "sources": [
+   "experiments/results/phase-15/summary.md:302",
+   "experiments/results/phase-15/derived/f-outage-and-jobs.csv"
+  ],
+  "unit": "boolean (recomputed equals Phase 15)",
+  "value": true
+ },
+ {
+  "id": "variability",
+  "interval": null,
+  "label": "aws",
+  "method": "run-to-run variability",
+  "n": 0,
+  "note": "one run per concurrency level, per EMR size, one successful C run (run 2) and one successful F-api run (attempt 2): no interval is given for any latency, delay, throughput or cost",
+  "scope": "all of group 5",
+  "sources": [],
+  "status": "not measured: one run per level",
+  "unit": "n/a",
+  "value": null
+ }
+]

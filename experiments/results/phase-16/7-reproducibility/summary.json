@@ -1,0 +1,259 @@
+{
+  "group": "7-reproducibility",
+  "measures": [
+    {
+      "id": "g7.clean_checkout_build",
+      "interval": null,
+      "label": "local",
+      "method": "not computed by this script",
+      "n": null,
+      "note": "see validation log: docs/agent-runs/phase-16/logs/phase-16-validation.log (the Wave 1b sbt clean check summary)",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "docs/agent-runs/phase-16/logs/phase-16-validation.log"
+      ],
+      "status": "see validation log",
+      "unit": "n/a",
+      "value": null
+    },
+    {
+      "id": "g7.deploy.phase14_plan_sha_match",
+      "interval": null,
+      "label": "aws",
+      "method": "deploy record approvedPlanSha256 against the plan record plan_sha256 (plan p14-toggles-off-17)",
+      "n": 1,
+      "note": "commit equal: yes; plan record tree fields: infra_scripts=clean all=clean; the deploy record has no clean-tree field (deploy_has_clean_tree_field=no)",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/deploy-checks.csv",
+        "docs/agent-runs/phase-14/evidence/phase-14-close/records/deploy-record.json",
+        "docs/agent-runs/phase-14/evidence/phase-14-close/plans/p14-toggles-off-17.record"
+      ],
+      "unit": "boolean",
+      "value": 1
+    },
+    {
+      "id": "g7.deploy.phase15_plan_sha_match",
+      "interval": null,
+      "label": "aws",
+      "method": "same check for each Phase 15 deploy record",
+      "n": 6,
+      "note": "commit equal 6 of 6; clean tree per plan record 6 of 6; deploys whose result is not PASS: p15-w1-analytics-on=FAIL, p15-w2-runtime-on=DEPLOYED-SMOKE-FAILED",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/deploy-checks.csv"
+      ],
+      "unit": "deploys",
+      "value": 6
+    },
+    {
+      "id": "g7.masked.affected_keys_resolved_uniquely",
+      "interval": null,
+      "label": "local",
+      "method": "masked key values of the affected joins that match exactly one full value on the other side of the join, with the mask token read as 12 unknown characters",
+      "n": 8,
+      "note": "8 of 8. One row per masked key value: masked-key-resolution.csv (decision D-W1E-2)",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-key-resolution.csv"
+      ],
+      "unit": "masked key values",
+      "value": 8
+    },
+    {
+      "id": "g7.masked.hex_adjacent_occurrences",
+      "interval": null,
+      "label": "local",
+      "method": "mask tokens with a hex digit directly before or after them: the mask broke a hash or a hex ID",
+      "n": 4,
+      "note": "files: docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-e-retrieval-modes-2rep-extra/02-per-mode-group.json, docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-e-retrieval-modes-2rep-extra/04-spend-E-per-request.tsv, docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-e-retrieval-modes-2rep-extra/04-spend-E.json, docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-e-retrieval-modes-2rep-extra/05-audit-scan-masked.json. One row per occurrence: masked-values-hex.csv",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-values-hex.csv"
+      ],
+      "unit": "occurrences",
+      "value": 162
+    },
+    {
+      "id": "g7.masked.joins_affected",
+      "interval": null,
+      "label": "local",
+      "method": "inventoried joins with at least one key value that holds a mask token (key values extracted from the data)",
+      "n": 68,
+      "note": "affected: g3-02 (group 3, g3_retrieval.py:156, 6 masked key values) -> affected, handled (the masked hash is read as a pattern with the token as 12 unknown characters and must match exactly one question hash (qidx_of, W1-A)); g4-06 (group 4, g4_answers.py:358, 2 masked key values) -> affected, handled (a spend row whose queryId is not in the scan is linked to an unattributed bundle by the nearest request start time inside the E run window (5 s tolerance), join g4-07; group 4 measure aws.e.masked_queryid_fallback_agrees_with_wildcard shows the wildcard match equals that bundle (2 of 2), and masked-key-resolution.csv lists each key)",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-joins.csv"
+      ],
+      "unit": "joins",
+      "value": 2
+    },
+    {
+      "id": "g7.masked.joins_exposed",
+      "interval": null,
+      "label": "local",
+      "method": "inventoried joins with a mask token in at least one input file of either side (computed from the data)",
+      "n": 68,
+      "note": "exposed means a token is in an input, not that a key is masked",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-joins.csv"
+      ],
+      "unit": "joins",
+      "value": 34
+    },
+    {
+      "id": "g7.masked.joins_inventoried",
+      "interval": null,
+      "label": "local",
+      "method": "MANUAL inventory of the joins in g1_*.py to g7_*.py and their helpers (read from the code); not a computed list",
+      "n": 68,
+      "note": "outcomes: {\"affected, handled\": 2, \"exposed, no masked key\": 32, \"not exposed\": 34}. Within-file grouping and de-duplication, and citations of lines found by a text search, are not joins. Per join: masked-joins.csv",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-joins.csv"
+      ],
+      "unit": "joins",
+      "value": 68
+    },
+    {
+      "id": "g7.masked.occurrences",
+      "interval": null,
+      "label": "local",
+      "method": "count of mask tokens in all inputs, by context (hex-adjacent: a hex digit directly before or after the token; account-context: in an ARN, an ECR host or a field named account or owner; other)",
+      "n": 82,
+      "note": "by context {\"account-context\": 47, \"hex-adjacent\": 162, \"other\": 13507}; by token {\"<account-id>\": 13679, \"<bucket:*>\": 35, \"<registry>\": 2}; files holding a token: 82 of 1814. Per file: masked-values.csv",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-values.csv"
+      ],
+      "unit": "token occurrences",
+      "value": 13716
+    },
+    {
+      "id": "g7.masked.only_w1a_affected",
+      "interval": null,
+      "label": "local",
+      "method": "true when the only affected join is group 3's question-11 link (g3-02, found by W1-A)",
+      "n": 68,
+      "note": "false means at least one other join has a masked key; see joins_affected and masked-joins.csv",
+      "scope": "every file of every group list (1814 files, 8 lists verified), mask tokens of the Phase 15 archiving: <account-id>, <registry>, <bucket:NAME> (decision H-16)",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/masked-joins.csv"
+      ],
+      "unit": "boolean",
+      "value": false
+    },
+    {
+      "id": "g7.regenerate_tables_and_plots",
+      "interval": null,
+      "label": "local",
+      "method": "not computed by this script",
+      "n": null,
+      "note": "see validation log: docs/agent-runs/phase-16/logs/phase-16-validation.log (the regeneration check runs after the freeze, Y8)",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "docs/agent-runs/phase-16/logs/phase-16-validation.log"
+      ],
+      "status": "see validation log",
+      "unit": "n/a",
+      "value": null
+    },
+    {
+      "id": "g7.replay.06_s3_prefix_leaves_differ",
+      "interval": null,
+      "label": "aws",
+      "method": "06-s3-prefix-sizes.txt read as prefix/objects and prefix/bytes leaves",
+      "n": 40,
+      "note": "object counts and byte sizes of the S3 prefixes of the two runs; differing prefixes are listed in replay-differences.csv. The cause is not stated in the files and is not inferred here",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/replay-differences.csv"
+      ],
+      "unit": "leaves",
+      "value": 18
+    },
+    {
+      "id": "g7.replay.08_export_report_leaves_differ",
+      "interval": null,
+      "label": "aws",
+      "method": "same comparison for 08-export-report.json only",
+      "n": 73,
+      "note": "raw unequal 10 (the run ID plus the timingsMillis leaves), all set aside; the earlier Phase 15 figure is docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core-extra/15-determinism-b4-vs-b2.txt:7 (differing leaves 10 of 73) -> equal",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/replay-files.csv",
+        "experiments/results/phase-16/7-reproducibility/replay-cited-check.json",
+        "docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core-extra/15-determinism-b4-vs-b2.txt:7"
+      ],
+      "unit": "leaves",
+      "value": 0
+    },
+    {
+      "id": "g7.replay.environment_leaves_differ",
+      "interval": null,
+      "label": "aws",
+      "method": "cluster, step, CloudWatch, cost and sampling files of the two runs",
+      "n": 5766,
+      "note": "expected to differ (cluster size is the experiment's variable); the first 40 per file are listed",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/replay-files.csv"
+      ],
+      "unit": "leaves",
+      "value": 2856
+    },
+    {
+      "id": "g7.replay.pipeline_output_files_differing",
+      "interval": null,
+      "label": "aws",
+      "method": "pipeline-output files (06, 08, 09) with at least one differing leaf after set-aside",
+      "n": 3,
+      "note": "units files (the five semantic-unit JSONL) are not on disk: cited from the Phase 15 check docs/agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core-extra/15-determinism-b4-vs-b2.txt, overall result: OVERALL: all five units files identical after dropping runId: True",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/replay-files.csv",
+        "experiments/results/phase-16/7-reproducibility/replay-cited-check.json"
+      ],
+      "unit": "files",
+      "value": 1
+    },
+    {
+      "id": "g7.replay.pipeline_output_leaves_differ",
+      "interval": null,
+      "label": "aws",
+      "method": "leaf-by-leaf comparison of 06, 08 and 09 of the two B runs, with run ID, timing, timestamp, path and cluster-ID fields set aside (rules in replay-setaside-rules.csv, fields in replay-setaside.csv)",
+      "n": 118,
+      "note": "equal raw 90, equal after normalisation 0, set aside 10, differ 18, only on one side 0. Files that differ are in replay-files.csv. A6 resource scaling run on the same input, jar and configuration",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/replay-files.csv",
+        "experiments/results/phase-16/7-reproducibility/replay-differences.csv",
+        "experiments/results/phase-16/7-reproducibility/replay-setaside.csv"
+      ],
+      "unit": "leaves",
+      "value": 18
+    },
+    {
+      "id": "g7.replay.run_record_leaves_differ",
+      "interval": null,
+      "label": "aws",
+      "method": "pipeline-record.json and run-record.json of the two run folders",
+      "n": 116,
+      "note": "these differ by design in the experiment ID, manifest, cluster size and limits; listed in replay-differences.csv",
+      "scope": "Phase 15 B runs (2 and 4 core nodes) / Phase 14 and 15 deploys",
+      "sources": [
+        "experiments/results/phase-16/7-reproducibility/replay-differences.csv"
+      ],
+      "unit": "leaves",
+      "value": 11
+    }
+  ],
+  "set_aside_rules": {
+    "cluster-id": "an EMR cluster, instance-group or step ID (j-..., ig-..., s-...): replaced by <CLUSTERID>",
+    "path": "a string starting with / or s3:// or file:, or holding arn:aws, or a field named path, uri or location",
+    "run-id": "key named runId, or a string that is a run ID (sc-run:v1:HEX or sc-run-v1-HEX): replaced by <RUNID>",
+    "timestamp": "a field name ending in Utc, Date, DateTime, Timestamp, Timestamps, Time or Timeline, or a string that is an ISO or compact timestamp or an HTTP date: replaced by <TS>",
+    "timing": "any path segment timingsMillis, or a field name ending in Millis, Seconds, Duration or Elapsed"
+  }
+}

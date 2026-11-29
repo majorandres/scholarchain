@@ -1,0 +1,2306 @@
+{
+  "bootstrapResamples": 10000,
+  "bootstrapSeedPerScope": "random.Random('<seed>:<entity type>:<scope>')",
+  "crossChecks": {
+    "falseNegativeRows": 51,
+    "falseNegativeRowsByKind": {
+      "researcher": 50,
+      "work": 1
+    },
+    "falseNegativesEqual": true,
+    "falseNegativesFromMatrices": {
+      "researcher": 50,
+      "work": 1
+    },
+    "falsePositiveRows": 2,
+    "falsePositivesEqualEvaluationJson": true,
+    "labelCountsEqualHumanGate": {
+      "fileCounts": {
+        "match": 123,
+        "non-match": 166,
+        "unsure": 5
+      },
+      "humanGateLine": "- Counts: researcher 97 match, 71 non-match, 2 unsure; work 26 match, 95 non-match, 3 unsure.",
+      "matchTotalEqual": true,
+      "nonMatchTotalEqual": true,
+      "unsureEqual": true
+    },
+    "scoredPairsEqual289": true
+  },
+  "definitions": {
+    "coverage": "(labelled pairs - UNRESOLVED) / labelled pairs.",
+    "exact_group_check": "Labelled pairs with no decision record (cluster-level checks on complete J04 exact groups); kept separate, as in Phase 5.",
+    "f1": "Harmonic mean of precision and recall among candidate pairs; undefined when either is undefined (Phase 5).",
+    "hardNegative": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+    "precision": "ACCEPTED labelled matches / ACCEPTED pairs (n = accepted pairs).",
+    "recall_candidate": "ACCEPTED labelled matches / labelled matches with a decision record (Phase 5 'recall among candidate pairs').",
+    "recall_decided": "ACCEPTED labelled matches / labelled matches that are not UNRESOLVED.",
+    "unresolved_rate": "UNRESOLVED labelled pairs / labelled pairs."
+  },
+  "differencesFromPhase5": [],
+  "equalsPhase5": true,
+  "frozenFolderChecks": [
+    {
+      "equalsSHA256SUMS": true,
+      "file": "evaluation.json"
+    },
+    {
+      "equalsSHA256SUMS": true,
+      "file": "evaluation.md"
+    },
+    {
+      "equalsSHA256SUMS": true,
+      "file": "false-negatives.csv"
+    },
+    {
+      "equalsSHA256SUMS": true,
+      "file": "false-positives.csv"
+    },
+    {
+      "equalsSHA256SUMS": true,
+      "file": "labels-v2-corrected.csv"
+    },
+    {
+      "equalsSHA256SUMS": true,
+      "file": "llm-path.json"
+    },
+    {
+      "equalsSHA256SUMS": true,
+      "file": "summary.json"
+    }
+  ],
+  "group": "1-entity-resolution",
+  "inputsRead": [
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/SHA256SUMS",
+      "sha256": "4f837ad26ccb5c465c5764c172eb5cba7c1510e7437e7fadd48cb5a5a4f4f046"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/evaluation.json",
+      "sha256": "5a8814e1f8e443d585c384666d14f3145d1fda9b3403b3be8448524c5363d541"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/evaluation.md",
+      "sha256": "cf80513ca72879d2dfb94a28a2dae1d89fb1e8454a46f960f3c381a269179cab"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/false-negatives.csv",
+      "sha256": "0d4c1a3710027bc5520a4a892ac531ce1027fdfc7efbf5682432f7271ddd91e6"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/false-positives.csv",
+      "sha256": "4bc321ec99c7c32a1505fec30a5a991226ee9ff57950e44355985317675daeb4"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/labels-v2-corrected.csv",
+      "sha256": "e68d259cc8d2c38a46872001a476867627e6008aa6bccd442b7903624126e510"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/llm-path.json",
+      "sha256": "e141051a9d707805d6e86c39a4728aa8d590740a3263ce0ea17e167a7e90a0ff"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/b3-results-final/summary.json",
+      "sha256": "a867c28528928097b5baba02924dd84ce6290582f0ecca4a59b5665a8ae12dc5"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/decisions.md",
+      "sha256": "8c109920cd4dfa70d7c8397add3ba9733258161d18a2e34f9879d743d860291c"
+    },
+    {
+      "path": "docs/agent-runs/phase-05/human-gate.md",
+      "sha256": "4727451ba0dcb76d3adb47e31737a4485048c77cb0a29bb36379195c7346a1bc"
+    }
+  ],
+  "label": "local",
+  "limitsOf289Pairs": {
+    "composition": "159 researcher + 9 researcher exact_group_check + 96 work + 25 work exact_group_check = 289",
+    "evidence": [
+      {
+        "source": "docs/agent-runs/phase-05/human-gate.md:29",
+        "text": "| At least 200 manually reviewed pairs | PASS | 294 labeled, 289 used (5 unsure left out). |"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/human-gate.md:40",
+        "text": "- Andres Popoca labeled all 294 pairs of `review-queue-v2.csv` on 2026-11-17, in about 1.5 hours, on the local page of P5-15. The page showed the two records side by side, marked fields as same or different by plain text comparison, and showed no feature, score, path or outcome."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/human-gate.md:43",
+        "text": "- All 294 labels are held-out. The policy, thresholds and prompt were frozen before labeling, and nothing was tuned on them (P5-17). No correction was made."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/human-gate.md:95",
+        "text": "- **The gold set is small:** 40 accepted researcher pairs and intervals as wide as [0.912, 1.000]. The report discusses the sample-size limits (P5-17)."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:49",
+        "text": "- **P5-7. Queue v2: a usable work half.** Researcher pairs, about 170: the E12 strata under policy v2. Work pairs, about 120:"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:50",
+        "text": "- all 74 scored work pairs from v1, rescored under v2;"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:51",
+        "text": "- 25 DOI-linked exact pairs (a DBLP work against its OpenAlex or Crossref copy), sampled by hash;"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:52",
+        "text": "- 25 `id_differs:doi` pairs, sampled by hash."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:53",
+        "text": ""
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:54",
+        "text": "Each row carries an `entity_kind` column. The queue keeps E12's other rules."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:55",
+        "text": "- **P5-8. The labeler does not see features.**"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:56",
+        "text": "- `review-queue-v2.csv` holds only the raw fields: names, positions, coauthors, affiliations, titles, venues, years, identifiers and links."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:57",
+        "text": "- The `f1.*` features, including the `id_*` agree or conflict flags, move to `review-queue-v2-features.csv`. Only `evaluate` reads that file."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:96",
+        "text": "- **P5-16. The labeling gate is passed (2026-11-17).**"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:97",
+        "text": "- Andres Popoca labeled all 294 rows of `review-queue-v2.csv` on the P5-15 page. No agent wrote a label."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:105",
+        "text": "- **P5-17. Label corrections and held-out use**, following the instructor's guidance to the class (2026-11-17)."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/decisions.md:106",
+        "text": "- All 294 labels are held-out. The policy, thresholds, weights and prompt were frozen before labeling (E6), so no label was used for calibration. Nothing is tuned on them later; a threshold chosen with labels is reported as \"chosen with gold labels\" under a new policy version."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/recallStatement",
+        "text": "Recall is recall among candidate pairs: accepted matches over all labeled matches in the queue sample that have a decision record. Labeled pairs with no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06) are not candidate pairs: they are reported only in the exact_group_check row, and are in no per-path row, no all row and no recall among candidate pairs."
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/pairsWithoutDecisionRecord",
+        "text": "34"
+      }
+    ],
+    "scoredPairs": 289,
+    "selection": "The 294 pairs are the review queue (review-queue-v2.csv), not a random sample of all candidates. Researcher pairs follow the E12 strata under policy v2 (about 170); work pairs are all 74 scored v1 work pairs rescored, 25 DOI-linked exact pairs and 25 id_differs:doi pairs sampled by hash (decisions.md:49-54). One labeller labelled all 294 pairs in about 1.5 hours (human-gate.md:40). Rates on this sample are rates among queue pairs, not population rates; see populationUnresolvedRate for the contrast.",
+    "smallN": "Several paths have n < 30 for precision or recall; the intervals, not the point values, carry the information (see scope-table.csv columns small_n_*).",
+    "workHalf": "Work resolution has one labelled match among candidate pairs (rejected on the exact-ID path), so work precision, recall and F1 are mostly undefined (human-gate.md:93)."
+  },
+  "measures": [
+    {
+      "id": "g1.researcher.all.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 159,
+      "note": "Scope: all labelled pairs with a decision record (exact_group_check excluded).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 159
+    },
+    {
+      "id": "g1.researcher.all.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 159,
+      "note": "Labelled matches in the scope.",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 90
+    },
+    {
+      "id": "g1.researcher.all.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 159,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 69
+    },
+    {
+      "id": "g1.researcher.all.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 159,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 69
+    },
+    {
+      "id": "g1.researcher.all.precision",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.912378,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 40,
+      "note": "Denominator: accepted pairs, n=40. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.all.recall_candidate",
+      "interval": {
+        "hi": 0.547281,
+        "level": 0.95,
+        "lo": 0.346157,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 90,
+      "note": "Denominator: labelled matches, n=90. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.444444
+    },
+    {
+      "id": "g1.researcher.all.recall_decided",
+      "interval": {
+        "hi": 0.850671,
+        "level": 0.95,
+        "lo": 0.624334,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 53,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=53. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.754717
+    },
+    {
+      "id": "g1.researcher.all.f1",
+      "interval": {
+        "definedReplicates": 10000,
+        "hi": 0.706767,
+        "level": 0.95,
+        "lo": 0.508772,
+        "method": "percentile-bootstrap",
+        "resamples": 10000,
+        "seed": "160001:researcher:all"
+      },
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs); percentile bootstrap 95 %, 10000 resamples, seed 160001:researcher:all",
+      "n": 159,
+      "note": "Bootstrap resamples the 159 labelled pairs of the scope from the multiset its confusion matrix defines (F1 depends only on the cell counts). 10000 of 10000 replicates have a defined F1 (Phase 5 convention: undefined when no pair is accepted or no match exists); the interval is over those. Sensitivity: counting a replicate with matches but no accepted pair as F1 = 0 gives [0.508772, 0.706767]. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.615385
+    },
+    {
+      "id": "g1.researcher.all.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 159,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.704403
+    },
+    {
+      "id": "g1.researcher.all.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 159,
+      "note": "UNRESOLVED labelled pairs: 47. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all).",
+      "scope": "researcher/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.295597
+    },
+    {
+      "id": "g1.researcher.exact_id.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 10,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 10
+    },
+    {
+      "id": "g1.researcher.exact_id.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 10,
+      "note": "Labelled matches in the scope.",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.researcher.exact_id.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 10,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 10
+    },
+    {
+      "id": "g1.researcher.exact_id.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 10,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 10
+    },
+    {
+      "id": "g1.researcher.exact_id.precision",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (accepted pairs) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id).",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.researcher.exact_id.recall_candidate",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id).",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.researcher.exact_id.recall_decided",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches that are not UNRESOLVED) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id).",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.researcher.exact_id.f1",
+      "interval": null,
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs)",
+      "n": 10,
+      "note": "Undefined (precision or recall has a zero denominator). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id).",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.researcher.exact_id.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 10,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id).",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.exact_id.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 10,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id).",
+      "scope": "researcher/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 20,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 20
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 20,
+      "note": "Labelled matches in the scope.",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 20
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 20,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 20,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.precision",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.831821,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 19,
+      "note": "Denominator: accepted pairs, n=19 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic).",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.recall_candidate",
+      "interval": {
+        "hi": 0.991119,
+        "level": 0.95,
+        "lo": 0.763869,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 20,
+      "note": "Denominator: labelled matches, n=20 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic).",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.95
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.recall_decided",
+      "interval": {
+        "hi": 0.991119,
+        "level": 0.95,
+        "lo": 0.763869,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 20,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=20 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic).",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.95
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.f1",
+      "interval": {
+        "definedReplicates": 10000,
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.918919,
+        "method": "percentile-bootstrap",
+        "resamples": 10000,
+        "seed": "160001:researcher:deterministic_bibliographic"
+      },
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs); percentile bootstrap 95 %, 10000 resamples, seed 160001:researcher:deterministic_bibliographic",
+      "n": 20,
+      "note": "Bootstrap resamples the 20 labelled pairs of the scope from the multiset its confusion matrix defines (F1 depends only on the cell counts). 10000 of 10000 replicates have a defined F1 (Phase 5 convention: undefined when no pair is accepted or no match exists); the interval is over those. Sensitivity: counting a replicate with matches but no accepted pair as F1 = 0 gives [0.918919, 1.000000]. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic).",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.974359
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 20,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic).",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.deterministic_bibliographic.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 20,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic).",
+      "scope": "researcher/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.researcher.probabilistic.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 70,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 70
+    },
+    {
+      "id": "g1.researcher.probabilistic.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 70,
+      "note": "Labelled matches in the scope.",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 30
+    },
+    {
+      "id": "g1.researcher.probabilistic.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 70,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 40
+    },
+    {
+      "id": "g1.researcher.probabilistic.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 70,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 40
+    },
+    {
+      "id": "g1.researcher.probabilistic.precision",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.838875,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 20,
+      "note": "Denominator: accepted pairs, n=20 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic).",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.probabilistic.recall_candidate",
+      "interval": {
+        "hi": 0.807695,
+        "level": 0.95,
+        "lo": 0.487801,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 30,
+      "note": "Denominator: labelled matches, n=30. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic).",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.666667
+    },
+    {
+      "id": "g1.researcher.probabilistic.recall_decided",
+      "interval": {
+        "hi": 0.807695,
+        "level": 0.95,
+        "lo": 0.487801,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 30,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=30. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic).",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.666667
+    },
+    {
+      "id": "g1.researcher.probabilistic.f1",
+      "interval": {
+        "definedReplicates": 10000,
+        "hi": 0.90566,
+        "level": 0.95,
+        "lo": 0.655139,
+        "method": "percentile-bootstrap",
+        "resamples": 10000,
+        "seed": "160001:researcher:probabilistic"
+      },
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs); percentile bootstrap 95 %, 10000 resamples, seed 160001:researcher:probabilistic",
+      "n": 70,
+      "note": "Bootstrap resamples the 70 labelled pairs of the scope from the multiset its confusion matrix defines (F1 depends only on the cell counts). 10000 of 10000 replicates have a defined F1 (Phase 5 convention: undefined when no pair is accepted or no match exists); the interval is over those. Sensitivity: counting a replicate with matches but no accepted pair as F1 = 0 gives [0.655139, 0.905660]. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic).",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.8
+    },
+    {
+      "id": "g1.researcher.probabilistic.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 70,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic).",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.probabilistic.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 70,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic).",
+      "scope": "researcher/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 59,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 59
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 59,
+      "note": "Labelled matches in the scope.",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 40
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 59,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 19
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 59,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 19
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.precision",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.206549,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 1,
+      "note": "Denominator: accepted pairs, n=1 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.recall_candidate",
+      "interval": {
+        "hi": 0.128814,
+        "level": 0.95,
+        "lo": 0.004427,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 40,
+      "note": "Denominator: labelled matches, n=40. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.025
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.recall_decided",
+      "interval": {
+        "hi": 0.79234,
+        "level": 0.95,
+        "lo": 0.061492,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 3,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=3 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.333333
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.f1",
+      "interval": {
+        "definedReplicates": 6433,
+        "hi": 0.162162,
+        "level": 0.95,
+        "lo": 0.042553,
+        "method": "percentile-bootstrap",
+        "resamples": 10000,
+        "seed": "160001:researcher:llm_adjudicated"
+      },
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs); percentile bootstrap 95 %, 10000 resamples, seed 160001:researcher:llm_adjudicated",
+      "n": 59,
+      "note": "Bootstrap resamples the 59 labelled pairs of the scope from the multiset its confusion matrix defines (F1 depends only on the cell counts). 6433 of 10000 replicates have a defined F1 (Phase 5 convention: undefined when no pair is accepted or no match exists); the interval is over those. Sensitivity: counting a replicate with matches but no accepted pair as F1 = 0 gives [0.000000, 0.150000]. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.04878
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 59,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.20339
+    },
+    {
+      "id": "g1.researcher.llm_adjudicated.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 59,
+      "note": "UNRESOLVED labelled pairs: 47. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.79661
+    },
+    {
+      "id": "g1.researcher.exact_group_check.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 9,
+      "note": "Scope: cluster-level check on complete J04 exact groups, no decision record.",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 9
+    },
+    {
+      "id": "g1.researcher.exact_group_check.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 9,
+      "note": "Labelled matches in the scope.",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 7
+    },
+    {
+      "id": "g1.researcher.exact_group_check.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 9,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 2
+    },
+    {
+      "id": "g1.researcher.exact_group_check.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 9,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord. Here 2 labelled non-matches have no decision record.",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.researcher.exact_group_check.precision",
+      "interval": {
+        "hi": 0.936775,
+        "level": 0.95,
+        "lo": 0.452589,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 9,
+      "note": "Denominator: accepted pairs, n=9 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check).",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.777778
+    },
+    {
+      "id": "g1.researcher.exact_group_check.recall_candidate",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.64567,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 7,
+      "note": "Denominator: labelled matches, n=7 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check).",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.exact_group_check.recall_decided",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.64567,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 7,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=7 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check).",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.exact_group_check.f1",
+      "interval": {
+        "definedReplicates": 10000,
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.615385,
+        "method": "percentile-bootstrap",
+        "resamples": 10000,
+        "seed": "160001:researcher:exact_group_check"
+      },
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs); percentile bootstrap 95 %, 10000 resamples, seed 160001:researcher:exact_group_check",
+      "n": 9,
+      "note": "Bootstrap resamples the 9 labelled pairs of the scope from the multiset its confusion matrix defines (F1 depends only on the cell counts). 10000 of 10000 replicates have a defined F1 (Phase 5 convention: undefined when no pair is accepted or no match exists); the interval is over those. Sensitivity: counting a replicate with matches but no accepted pair as F1 = 0 gives [0.615385, 1.000000]. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check).",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.875
+    },
+    {
+      "id": "g1.researcher.exact_group_check.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 9,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check).",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.researcher.exact_group_check.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 9,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check).",
+      "scope": "researcher/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.all.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 96,
+      "note": "Scope: all labelled pairs with a decision record (exact_group_check excluded).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 96
+    },
+    {
+      "id": "g1.work.all.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 96,
+      "note": "Labelled matches in the scope.",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 1
+    },
+    {
+      "id": "g1.work.all.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 96,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 95
+    },
+    {
+      "id": "g1.work.all.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 96,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 95
+    },
+    {
+      "id": "g1.work.all.precision",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (accepted pairs) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.all.recall_candidate",
+      "interval": {
+        "hi": 0.793451,
+        "level": 0.95,
+        "lo": 0.0,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 1,
+      "note": "Denominator: labelled matches, n=1 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.all.recall_decided",
+      "interval": {
+        "hi": 0.793451,
+        "level": 0.95,
+        "lo": 0.0,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 1,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=1 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.all.f1",
+      "interval": null,
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs)",
+      "n": 96,
+      "note": "Undefined (precision or recall has a zero denominator). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.all.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 96,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.822917
+    },
+    {
+      "id": "g1.work.all.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 96,
+      "note": "UNRESOLVED labelled pairs: 17. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all).",
+      "scope": "work/all",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/all",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.177083
+    },
+    {
+      "id": "g1.work.exact_id.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 23,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 23
+    },
+    {
+      "id": "g1.work.exact_id.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 23,
+      "note": "Labelled matches in the scope.",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 1
+    },
+    {
+      "id": "g1.work.exact_id.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 23,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 22
+    },
+    {
+      "id": "g1.work.exact_id.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 23,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 22
+    },
+    {
+      "id": "g1.work.exact_id.precision",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (accepted pairs) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id).",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.exact_id.recall_candidate",
+      "interval": {
+        "hi": 0.793451,
+        "level": 0.95,
+        "lo": 0.0,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 1,
+      "note": "Denominator: labelled matches, n=1 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id).",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.exact_id.recall_decided",
+      "interval": {
+        "hi": 0.793451,
+        "level": 0.95,
+        "lo": 0.0,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 1,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=1 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id).",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.exact_id.f1",
+      "interval": null,
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs)",
+      "n": 23,
+      "note": "Undefined (precision or recall has a zero denominator). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id).",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.exact_id.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 23,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id).",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.exact_id.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 23,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id).",
+      "scope": "work/exact_id",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/exact_id",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 0,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 0,
+      "note": "Labelled matches in the scope.",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 0,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 0,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.precision",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (accepted pairs) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic).",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.recall_candidate",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic).",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.recall_decided",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches that are not UNRESOLVED) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic).",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.f1",
+      "interval": null,
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs)",
+      "n": 0,
+      "note": "Undefined (precision or recall has a zero denominator). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic).",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 0,
+      "note": "Undefined (no pairs). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic).",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.deterministic_bibliographic.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 0,
+      "note": "Undefined (no pairs). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic).",
+      "scope": "work/deterministic_bibliographic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/deterministic_bibliographic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.probabilistic.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 13,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 13
+    },
+    {
+      "id": "g1.work.probabilistic.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 13,
+      "note": "Labelled matches in the scope.",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.probabilistic.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 13,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 13
+    },
+    {
+      "id": "g1.work.probabilistic.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 13,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 13
+    },
+    {
+      "id": "g1.work.probabilistic.precision",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (accepted pairs) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic).",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.probabilistic.recall_candidate",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic).",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.probabilistic.recall_decided",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches that are not UNRESOLVED) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic).",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.probabilistic.f1",
+      "interval": null,
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs)",
+      "n": 13,
+      "note": "Undefined (precision or recall has a zero denominator). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic).",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.probabilistic.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 13,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic).",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.probabilistic.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 13,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic).",
+      "scope": "work/probabilistic",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/probabilistic",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.work.llm_adjudicated.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 60,
+      "note": "Scope: candidate pairs with a decision record.",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 60
+    },
+    {
+      "id": "g1.work.llm_adjudicated.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 60,
+      "note": "Labelled matches in the scope.",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.llm_adjudicated.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 60,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 60
+    },
+    {
+      "id": "g1.work.llm_adjudicated.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 60,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 60
+    },
+    {
+      "id": "g1.work.llm_adjudicated.precision",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (accepted pairs) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated).",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.llm_adjudicated.recall_candidate",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated).",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.llm_adjudicated.recall_decided",
+      "interval": null,
+      "label": "local",
+      "method": "Wilson 95 %",
+      "n": 0,
+      "note": "Undefined: the denominator (labelled matches that are not UNRESOLVED) is 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated).",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.llm_adjudicated.f1",
+      "interval": null,
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs)",
+      "n": 60,
+      "note": "Undefined (precision or recall has a zero denominator). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated).",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "status": "undefined",
+      "unit": "fraction",
+      "value": null
+    },
+    {
+      "id": "g1.work.llm_adjudicated.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 60,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated).",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.716667
+    },
+    {
+      "id": "g1.work.llm_adjudicated.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 60,
+      "note": "UNRESOLVED labelled pairs: 17. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated).",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.283333
+    },
+    {
+      "id": "g1.work.exact_group_check.labelled_pairs",
+      "interval": null,
+      "label": "local",
+      "method": "count from the confusion matrix",
+      "n": 25,
+      "note": "Scope: cluster-level check on complete J04 exact groups, no decision record.",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 25
+    },
+    {
+      "id": "g1.work.exact_group_check.positives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled matches",
+      "n": 25,
+      "note": "Labelled matches in the scope.",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 25
+    },
+    {
+      "id": "g1.work.exact_group_check.negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: labelled non-matches",
+      "n": 25,
+      "note": "Labelled non-matches in the scope.",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.exact_group_check.hard_negatives",
+      "interval": null,
+      "label": "local",
+      "method": "count: non-match row of the confusion matrix",
+      "n": 25,
+      "note": "Hard negative = a labelled non-match that reached the candidate stage, meaning it has a decision record (any outcome). It is the non-match row of the scope's confusion matrix. exact_group_check pairs have no decision record (cluster-level checks on complete J04 exact groups, which J05 collapses before J06), so they are not hard negatives; their labelled non-matches are reported separately as nonMatchesWithoutDecisionRecord.",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "pairs",
+      "value": 0
+    },
+    {
+      "id": "g1.work.exact_group_check.precision",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.866808,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 25,
+      "note": "Denominator: accepted pairs, n=25 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check).",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.exact_group_check.recall_candidate",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.866808,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 25,
+      "note": "Denominator: labelled matches, n=25 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check).",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.exact_group_check.recall_decided",
+      "interval": {
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 0.866808,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / denominator; Wilson 95 % interval",
+      "n": 25,
+      "note": "Denominator: labelled matches that are not UNRESOLVED, n=25 (small n, below 30). Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check).",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.exact_group_check.f1",
+      "interval": {
+        "definedReplicates": 10000,
+        "hi": 1.0,
+        "level": 0.95,
+        "lo": 1.0,
+        "method": "percentile-bootstrap",
+        "resamples": 10000,
+        "seed": "160001:work:exact_group_check"
+      },
+      "label": "local",
+      "method": "harmonic mean of precision and recall (candidate pairs); percentile bootstrap 95 %, 10000 resamples, seed 160001:work:exact_group_check",
+      "n": 25,
+      "note": "Bootstrap resamples the 25 labelled pairs of the scope from the multiset its confusion matrix defines (F1 depends only on the cell counts). 10000 of 10000 replicates have a defined F1 (Phase 5 convention: undefined when no pair is accepted or no match exists); the interval is over those. Sensitivity: counting a replicate with matches but no accepted pair as F1 = 0 gives [1.000000, 1.000000]. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check).",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.exact_group_check.coverage",
+      "interval": null,
+      "label": "local",
+      "method": "(pairs - UNRESOLVED) / pairs",
+      "n": 25,
+      "note": "Share of labelled pairs with a decision other than UNRESOLVED. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check).",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 1.0
+    },
+    {
+      "id": "g1.work.exact_group_check.unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "UNRESOLVED pairs / pairs",
+      "n": 25,
+      "note": "UNRESOLVED labelled pairs: 0. Equals Phase 5 (docs/agent-runs/phase-05/b3-results-final/evaluation.json#docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check).",
+      "scope": "work/exact_group_check",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/exact_group_check",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md"
+      ],
+      "unit": "fraction",
+      "value": 0.0
+    },
+    {
+      "id": "g1.negative_result.researcher_llm_adjudicated_recall",
+      "interval": {
+        "hi": 0.128814,
+        "level": 0.95,
+        "lo": 0.004427,
+        "method": "wilson-score"
+      },
+      "label": "local",
+      "method": "ACCEPTED matches / labelled matches; Wilson 95 %",
+      "n": 40,
+      "note": "NEGATIVE RESULT, kept. Recall of the LLM-adjudicated path among candidate pairs is 0.025 [0.004, 0.129], n = 40 (1 accepted of 40 labelled matches; 37 stay UNRESOLVED, 2 REJECTED). Phase 5 reported the same figure (evaluation.md:82).",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/byPath/llm_adjudicated",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md:19",
+        "docs/agent-runs/phase-05/b3-results-final/evaluation.md:82"
+      ],
+      "unit": "fraction",
+      "value": 0.025
+    },
+    {
+      "id": "g1.researcher.population_unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "unresolved decisions / all decisions of the resolve run",
+      "n": 12002394,
+      "note": "Population rate over every decision of the Phase 5 resolve run (47883 of 12002394). It is NOT the unresolved rate of the labelled sample (see the scope rows), because the review queue over-samples the uncertain band.",
+      "scope": "researcher/population",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/summary.json#/unresolvedRate/researcher"
+      ],
+      "unit": "fraction",
+      "value": 0.003989
+    },
+    {
+      "id": "g1.work.population_unresolved_rate",
+      "interval": null,
+      "label": "local",
+      "method": "unresolved decisions / all decisions of the resolve run",
+      "n": 257,
+      "note": "Population rate over every decision of the Phase 5 resolve run (17 of 257). It is NOT the unresolved rate of the labelled sample (see the scope rows), because the review queue over-samples the uncertain band.",
+      "scope": "work/population",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/summary.json#/unresolvedRate/work"
+      ],
+      "unit": "fraction",
+      "value": 0.066148
+    },
+    {
+      "id": "g1.researcher.llm_abstention_rate",
+      "interval": null,
+      "label": "local",
+      "method": "(abstain + invalid_response) / answers applied in the resolve run",
+      "n": 241,
+      "note": "Context for the LLM path. Answers by type: {\"abstain\": 201, \"accept\": 3, \"invalid_response\": 1, \"reject\": 36}.",
+      "scope": "researcher/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/llm-path.json#/appliedInResolveRun/researcher"
+      ],
+      "unit": "fraction",
+      "value": 0.838174
+    },
+    {
+      "id": "g1.work.llm_abstention_rate",
+      "interval": null,
+      "label": "local",
+      "method": "(abstain + invalid_response) / answers applied in the resolve run",
+      "n": 60,
+      "note": "Context for the LLM path. Answers by type: {\"abstain\": 17, \"reject\": 43}.",
+      "scope": "work/llm_adjudicated",
+      "sources": [
+        "docs/agent-runs/phase-05/b3-results-final/llm-path.json#/appliedInResolveRun/work"
+      ],
+      "unit": "fraction",
+      "value": 0.283333
+    }
+  ],
+  "notRerun": "Nothing in entity resolution is rerun, tuned or changed (A8). Per-pair rows were not read; the bootstrap resamples from the confusion-matrix multiset.",
+  "schema": "phase16-summary@1",
+  "seed": 160001,
+  "unsurePairs": {
+    "evidence": [
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/unsureLeftOut",
+        "text": "5"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/researcher/unsureLeftOut",
+        "text": "2"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.json#/resolutionBefore/work/unsureLeftOut",
+        "text": "3"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.md:3",
+        "text": "Labeled pairs used: 289, unsure (left out): 5"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.md:7",
+        "text": "Unsure labels left out of every metric: 2"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/b3-results-final/evaluation.md:27",
+        "text": "Unsure labels left out of every metric: 3"
+      },
+      {
+        "source": "docs/agent-runs/phase-05/human-gate.md:42",
+        "text": "- Counts: researcher 97 match, 71 non-match, 2 unsure; work 26 match, 95 non-match, 3 unsure."
+      }
+    ],
+    "howLeftOut": "Pairs labelled 'unsure' are excluded from every confusion matrix cell and from every denominator: 294 labelled pairs, 5 unsure, 289 scored (evaluation.md:3). They are not counted as match or non-match and are not imputed.",
+    "labelFileCounts": {
+      "match": 123,
+      "non-match": 166,
+      "unsure": 5
+    },
+    "labelFileRows": 294,
+    "labelsCorrected": 0,
+    "researcher": 2,
+    "total": 5,
+    "work": 3
+  }
+}
