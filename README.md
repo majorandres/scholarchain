@@ -88,7 +88,7 @@ Read from `docs/agent-runs/phase-NN/human-gate.md` and `commit.txt` on 2026-11-2
 | 14 | Apply and deploy through human approval | ACCEPTED, with the cost overrun recorded | `86d43a4b5bdd7639a067d2752d0dea25705c7ee0` |
 | 15 | Run the data pipeline and elasticity experiments | ACCEPTED, with instructor condition A10 recorded as NOT MET on the strict basis | `c12541fb24e481567e1d451d0ed2f5a18c44ba2f` |
 | 16 | Evaluate data quality, retrieval, answers and the agentic factory | ACCEPTED | `97093696f62f4e5dcf20b6adbf3dee4685962d67` |
-| 17 | Documentation, final review and release | In progress (Part B). Gate and commit: the human's, later | **[HUMAN B4: Phase 17 accepted commit]** |
+| 17 | Documentation, final review and release | ACCEPTED | `3250337b875c840118aa45ba0d20b964498882e8` |
 
 This section was rewritten in Phase 17 (it had last been updated at Phase 07; the earlier staleness notice is closed).
 

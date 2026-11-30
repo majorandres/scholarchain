@@ -12,7 +12,7 @@
 - the decisions: `orchestrator-notes.md` (Part A, P17-H1 to P17-H10, and "B4").
 
 The final tag `v1.0` goes on the commit that holds the manifest. The accepted commit is in `commit.txt`:
-**[HUMAN B4: Phase 17 accepted commit]**.
+`3250337b875c840118aa45ba0d20b964498882e8`.
 
 ## What the human checked
 - **The clean checkout:** the human made the `git archive` copy of `7fb89aa` (P17-H1). test-engineer's
