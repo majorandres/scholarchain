@@ -326,7 +326,7 @@ about $18.9 AWS with tax and about $19.85 with the API costs, an exclusion the i
 
 Minimum: narrated system demonstration with required evidence.
 
-https://youtu.be/dPB_P2FyKtU. The script that maps each of the specification's 22 demonstration items to a
+https://youtu.be/WXBWYnAM2uk. The script that maps each of the specification's 22 demonstration items to a
 command, a file or a console view is [docs/demo-script.md](demo-script.md). All 22 items were recorded (the human's statement, P17-H8, recorded in
 [phase-17/orchestrator-notes.md](agent-runs/phase-17/orchestrator-notes.md), section "P17-H8"; no recording is in the repository), on two dates:
 items 11, 14, 15, 18 and the before-listing of item 22 on 2026-11-28 on the full stack; items 9, 10, 12, 13, 19, 20 and 21 on

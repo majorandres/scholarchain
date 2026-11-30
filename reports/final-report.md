@@ -6,7 +6,7 @@
 gate commit is `9709369`. The release manifest, [reports/releases/release-manifest.json](releases/release-manifest.json),
 names this code commit.
 
-**Demonstration video:** https://youtu.be/dPB_P2FyKtU
+**Demonstration video:** https://youtu.be/WXBWYnAM2uk
 
 **Start here:** [README.md](../README.md) (what the project is, and the exact commands) and
 [docs/deliverables.md](../docs/deliverables.md) (the deliverable index, D01 to D20, each with its files and

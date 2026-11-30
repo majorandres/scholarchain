@@ -19,7 +19,7 @@ Key links (spec: "A link in the README should point to each item"):
 | Item | Link or status |
 |---|---|
 | Final report | [reports/final-report.md](reports/final-report.md) (written in Phase 17 wave B1-b) |
-| Demonstration video | https://youtu.be/dPB_P2FyKtU |
+| Demonstration video | https://youtu.be/WXBWYnAM2uk |
 | Deployed application | Not available. The runtime stack was destroyed by the human's toggles-off deploy on 2026-11-28 (Phase 15 gate; `docs/agent-runs/phase-15/final-report.md` section 9). That plan destroyed 31 resources: Neptune 9, network 3 (the NAT gateway, its Elastic IP and the app egress route) and runtime_compute 19 (the `api` and `worker-service` ECS services, the API Gateway default route and the rest of the runtime); the preflight found no active EMR cluster (`docs/agent-runs/phase-15/human-approvals.md`, "W2-T"). The final cleanup was run by the human on 2026-11-29 (section 8.7). No URL is served. All 22 demonstration items were recorded, on the human's statement (`docs/agent-runs/phase-17/orchestrator-notes.md`, section "P17-H8"; no recording is in the repository): items 11, 14, 15, 18 and the item 22 before-listing on 2026-11-28 on the full stack; items 9, 10, 12, 13, 19, 20 and 21 on 2026-11-29 before the final cleanup (corrected by P17-H10, `docs/agent-runs/phase-17/orchestrator-notes.md`, section "P17-H10": items 9, 12, 13 and 19 were recorded from archived local files, not live AWS reads, and are labelled ARCHIVED; items 10 and 20 were not live recordings either; the live recordings are only items 11, 14, 15, 18, the item 22 before-listing and item 22b); and item 22b at 20:03 UTC on 2026-11-29 after the cleanup. See [docs/demo-script.md](docs/demo-script.md) |
 | Deliverable index (D01 to D20) | [docs/deliverables.md](docs/deliverables.md), and section 12 below |
 | Archived experiment results | [experiments/results/phase-15/](experiments/results/phase-15/) (`aws`, with [derived tables](experiments/results/phase-15/derived/tables.md)); [experiments/results/phase-16/](experiments/results/phase-16/) (evaluation outputs, frozen, `SHA256SUMS`); [docs/agent-runs/phase-14/evidence/](docs/agent-runs/phase-14/evidence/) and [docs/agent-runs/phase-15/evidence/](docs/agent-runs/phase-15/evidence/) (records archived by `scripts/archive-evidence.sh`); write-up: [docs/evaluation.md](docs/evaluation.md) |
@@ -577,7 +577,7 @@ Recorded answers from the live stack (label: aws, not re-runnable now; the human
 | `docs/agent-runs/phase-15/evidence/p15-w2-records/experiments/demo-p15-w2-1/smoke-record.json`, `demo-p15-w2-2/` and `demo-p15-w2-3/` (mode `aws`) | Phase 15 demonstration queries: `answerStatus` VERIFIED, VERIFIED and PARTIALLY_SUPPORTED. The first live Neptune graph read through `/v1/graph` is in `docs/agent-runs/phase-15/final-report.md` section 1. (The `smoke-record.json` under `p15-demo/records/` and `p15-w2-records/records/` is a local-mode record of 2026-11-23, not an AWS record) |
 | `experiments/results/phase-15/derived/tables.md` and `e-per-mode-group.csv` | Experiment E (retrieval modes, 2 repeats): graph 32/32 VERIFIED; fused 17 VERIFIED, 14 PARTIALLY_SUPPORTED and one 202; vector 19 PARTIALLY_SUPPORTED and 13 INSUFFICIENT_EVIDENCE. Evaluation and caveats: [docs/evaluation.md](docs/evaluation.md) group 4 |
 
-The answer text itself is shown in the demonstration recording (https://youtu.be/dPB_P2FyKtU) and in the Phase 16 answer-quality evaluation ([docs/evaluation.md](docs/evaluation.md) group 4; raw outputs `experiments/results/phase-16/4-answers/`).
+The answer text itself is shown in the demonstration recording (https://youtu.be/WXBWYnAM2uk) and in the Phase 16 answer-quality evaluation ([docs/evaluation.md](docs/evaluation.md) group 4; raw outputs `experiments/results/phase-16/4-answers/`).
 
 ### 8.6 The experiments
 
@@ -835,7 +835,7 @@ The deliverable index, D01 to D20 of the course specification, with each deliver
 | D16 | Evaluation package | [docs/evaluation.md](docs/evaluation.md) | delivered |
 | D17 | Documentation package | this README and [docs/](docs/deliverables.md) | delivered |
 | D18 | Final report | [reports/final-report.md](reports/final-report.md) | delivered in Phase 17 |
-| D19 | Demonstration video | https://youtu.be/dPB_P2FyKtU | pending the human |
+| D19 | Demonstration video | https://youtu.be/WXBWYnAM2uk | pending the human |
 | D20 | Cleanup evidence | [inventory-before.txt](docs/agent-runs/phase-17/logs/cleanup/inventory-before.txt), [inventory-after.txt](docs/agent-runs/phase-17/logs/cleanup/inventory-after.txt), [post-cleanup-check.log](docs/agent-runs/phase-17/logs/cleanup/post-cleanup-check.log) | delivered as records (the human's run, 2026-11-29) |
 
 **Submission logistics** (the course specification's list; each item is linked, or marked):
@@ -848,7 +848,7 @@ The deliverable index, D01 to D20 of the course specification, with each deliver
 | `CLAUDE.md`, `docs/agents.md`, `.claude/settings.json`, all hooks, all project commands, `.mcp.json`, no secret values | [CLAUDE.md](CLAUDE.md), [docs/agents.md](docs/agents.md), [.claude/settings.json](.claude/settings.json), [.claude/hooks/](.claude/hooks/), [.claude/commands/](.claude/commands/), [.mcp.json](.mcp.json) |
 | "Reproducing the agentic workflow" instructions | section 4 (start Claude Code, validate, invoke each agent through the orchestrator, replay a bounded phase) and section 5 (Phase 02 replay, with the comparison against the archived run) |
 | Phase prompts, agent reports, test reports, review reports, human gates, repair records, accepted commit hashes | [docs/agent-runs/](docs/agent-runs/README.md); the per-phase file list is in [docs/deliverables.md](docs/deliverables.md) |
-| Link to the demonstration video | https://youtu.be/dPB_P2FyKtU |
+| Link to the demonstration video | https://youtu.be/WXBWYnAM2uk |
 | Link to the deployed application | not available (section 1: destroyed on 2026-11-28) |
 | Link to the final report | [reports/final-report.md](reports/final-report.md) |
 | Link to archived experiment results | [experiments/results/phase-15/](experiments/results/phase-15/derived/tables.md), [experiments/results/phase-16/](experiments/results/phase-16/SHA256SUMS), [docs/agent-runs/phase-15/evidence/](docs/agent-runs/phase-15/evidence/) |

@@ -85,7 +85,7 @@ The final tag `v1.0` goes on the commit that holds the manifest. The accepted co
   - D01 is complete with the push and the tag;
   - D12 is partly delivered: no Terraform security scan was run (Checkov, tflint and tfsec were not installed, T15);
   - D14 is delivered with its gaps listed;
-  - D19 is pending the video link: https://youtu.be/dPB_P2FyKtU.
+  - D19 is pending the video link: https://youtu.be/WXBWYnAM2uk.
 - **Baseline items stated, not claimed:**
   - both AWS pipeline runs used the `dblp-only` profile; the enrichment datasets are only in the local tier-main run;
   - "at least three independently deployable runtime services": **partly met** (the human's judgment). Two

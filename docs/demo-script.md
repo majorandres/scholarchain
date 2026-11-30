@@ -31,7 +31,7 @@ recording is in the repository, so this is the only record.
   stated in each item below.
 
 The clips are the human's own files, held outside the repository, and are not listed here.
-https://youtu.be/dPB_P2FyKtU
+https://youtu.be/WXBWYnAM2uk
 What the repository itself records of the live recording: block C (the first live Neptune graph read, an async
 query with 8 of 8 claims VERIFIED, the evidence and explain endpoints, deployed resources, the state inventory)
 in [phase-15 decisions.md](agent-runs/phase-15/decisions.md), "Block C recorded", and
@@ -95,7 +95,7 @@ checked here, and `CLAUDE.md` names upstream commit `a139f4a`), decision Z8 in
 
 ## The 22 items at a glance
 
-All recorded (the human's statement, P17-H8: dates in the recording status above); video link https://youtu.be/dPB_P2FyKtU. Specification text:
+All recorded (the human's statement, P17-H8: dates in the recording status above); video link https://youtu.be/WXBWYnAM2uk. Specification text:
 "Demonstration requirements", course specification checkout `README.md`, line 2892 onward.
 
 | # | Item | Type | Recorded |
@@ -472,4 +472,4 @@ evidence the Part B version will cite.
 - The CloudWatch dashboard has no node-count or task-count widget and one widget that nothing feeds (item 19).
 - Account IDs can appear in AWS CLI error lines and in console views (rule 1).
 - If the stack was already cleaned up, only LOCAL and ARCHIVED items can be shown.
-- The video link is https://youtu.be/dPB_P2FyKtU.
+- The video link is https://youtu.be/WXBWYnAM2uk.
