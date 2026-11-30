@@ -334,7 +334,7 @@ Not measured: see [section 9](#9-missing-data) (precision at K, nDCG, OpenSearch
 
 - Retrieval is at ceiling. The T questions name the researcher, so the 1.0 scores are close to a name lookup (H-14,
   C-8). The test cannot tell the three modes apart, and cannot show how retrieval behaves on questions that do not
-  name the target. There are only 8 T questions, so even a perfect score has a Wilson lower bound of 0.676 per repeat.
+  name the target. There are only 8 T questions, so even 8 of 8 correct has a Wilson lower bound of 0.676 per repeat.
 - The fused and vector-only rows are one measurement, because the runtime builds the semantic entries the same way in
   both modes (4.1). Fusion cannot change the ranking. Whether fusion helps is a question about the answers, and group 4
   is where it shows (for example the E fused and vector-only rows of 5.2).
