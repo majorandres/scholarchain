@@ -1,8 +1,15 @@
 # ScholarChain architecture
 
-Status: Part A draft, 2026-11-23, checked against commit `b29c6efdc8662aa519fd832f6f750460d28b25c7`
-(branch `phase-17-part-a`). Written by documentation-engineer from committed files only. Anything
-that only Phases 14 to 16 can produce is marked `(Part B)`.
+Status: Part B, 2026-11-29, checked against code commit `7fb89aa` (no code change in Phase 17; the
+Phase 16 gate commit is `9709369`). The Part A draft (2026-11-23, `b29c6ef`) is revised here against the
+Phase 14 to 16 records. Results labelled `aws` come from the human's runs in Phases 14 and 15 and are cited
+by path. **The deployed application no longer exists:** the runtime was destroyed by the toggles-off on
+2026-11-28, and the final cleanup was run by the human on 2026-11-29
+(inventory 189 entries before and 39 after, the 13 evidence-module resources plus 26 data sources;
+[inventory-before.txt](agent-runs/phase-17/logs/cleanup/inventory-before.txt),
+[inventory-after.txt](agent-runs/phase-17/logs/cleanup/inventory-after.txt),
+[cleanup-final.log](agent-runs/phase-17/logs/cleanup-final.log), D20). Everything in section 2 describes the deployed shape as it
+was built and exercised, not a running system.
 
 Sources, by relative path: [CLAUDE.md](../CLAUDE.md), [docs/agents.md](agents.md) (referenced, not
 rewritten), [datasets/dataset-manifest.yaml](../datasets/dataset-manifest.yaml),
@@ -40,7 +47,7 @@ flowchart TB
         S9["9 storage-engineer: modules/storage/**<br/>10 rag-engineer: modules/rag/**, prompts/**<br/>11 service-engineer: modules/services/**"]
         S12["12 test-engineer: tests/**<br/>13 code-reviewer: read-only review"]
         S14["14 infra-engineer: infra/terraform/**, scripts/**<br/>15 deploy-engineer: deployment reports<br/>16 experiment-engineer: experiments/**, load-tests/**"]
-        S17["17 documentation-engineer: README.md, docs/**, reports/**<br/>18 incident-responder: docs/incidents/**"]
+        S17["17 documentation-engineer: README.md, docs/** (not agents.md, agent-runs, incidents),<br/>reports/** (not reports/deployments)<br/>18 incident-responder: docs/incidents/**"]
     end
 
     subgraph HOOKS["Hooks (.claude/hooks/, registered in .claude/settings.json)"]
@@ -100,8 +107,16 @@ What the diagram shows, in words:
 
 Every component below is defined in [infra/terraform/](../infra/terraform/), a script under
 [scripts/](../scripts/) or a module under [modules/](../modules/). Nothing is drawn that is not in the
-repository. The diagram shows the deployed shape. The deployment itself (the API URL, image digests,
-task definition revisions) is `(Part B)`.
+repository. The diagram shows the deployed shape. The deployment itself is recorded in
+[reports/deployments/2026-11-23-course.md](../reports/deployments/2026-11-23-course.md) and the Phase 14
+archive ([deploy-record.json](agent-runs/phase-14/evidence/phase-14-close/records/deploy-record.json),
+[smoke-record.json](agent-runs/phase-14/evidence/phase-14-close/records/smoke-record.json), label `aws`):
+the deployed image was tag `bc78a8f4c024` (digest
+`sha256:c12349c7fb6411ca7112d93ce447c9543bbcd9378800447993e06d47cb84b04f` in all three ECR repositories),
+referenced by task definitions `api:4` and `worker-service:4`
+([Phase 14 final report](agent-runs/phase-14/final-report.md), section 1). The API URL is the default
+`execute-api` HTTPS endpoint of the HTTP API (form `https://<api-id>.execute-api.us-east-1.amazonaws.com`);
+it is not written here because the API was destroyed on 2026-11-28.
 
 ```mermaid
 flowchart LR
@@ -122,7 +137,7 @@ flowchart LR
         LOG[("logs")]
     end
 
-    subgraph EMR["Amazon EMR 7.14.0 (1 primary, 2 core, managed scaling), driven by Step Functions: eleven steps"]
+    subgraph EMR["Amazon EMR 7.14.0 (1 primary, 2 core m5.xlarge; fixed 2 or 4 core in Phase 15), driven by Step Functions: twelve steps"]
         direction TB
         HJ["Hadoop MapReduce J01 to J09<br/>J01 DblpExtractJob, J02 SourceNormalizeJob,<br/>J03 ExactIdentifierIndexJob, J04 ExactIdentifierJoinJob,<br/>J07 PublicationTeamJob, J08 CoauthorPairExpansionJob,<br/>J05 BlockingKeyJob, J06 CandidateJoinJob,<br/>J09 GraphCandidateExportJob"]
         ER["Entity resolution<br/>er-resolve.sh, then<br/>org.scholarchain.entityresolution.cli.Main resolve"]
@@ -131,7 +146,7 @@ flowchart LR
     end
 
     subgraph STORES["Stores loaded by the loader task"]
-        NEP[("Neptune<br/>one db.t4g.medium instance<br/>openCypher read templates")]
+        NEP[("Neptune<br/>one instance: db.t4g.medium (default),<br/>db.r6g.large for the loads (K31)<br/>openCypher read templates")]
         DDB[("DynamoDB, on demand<br/>RunLedger, EntityLinkCache, QuerySession,<br/>EvidenceBundle, ArtifactRegistry")]
         VEC[("S3 Vectors<br/>five indexes, 1024 dimensions<br/>researcher-profile, collaboration-community,<br/>paper-abstract, collaboration-path,<br/>topic-institution-summary")]
     end
@@ -185,7 +200,7 @@ flowchart LR
     ART -.->|jars and wrappers| EMR
     ECS -.-> OBS
     EMR -.-> LOG
-    OBS -.-> REP
+    OBS -.->|CloudTrail trail| LOG
 ```
 
 Reading the diagram:
@@ -195,8 +210,9 @@ Reading the diagram:
   enrichment sources are fetched through bounded API samples and joined by DOI and ORCID. The
   specification's other candidate sources (OpenCitations, arXiv, Semantic Scholar, Papers with Code)
   are not selected ([modules/hadoop/README.md](../modules/hadoop/README.md), job J02).
-- **Batch.** One Step Functions state machine submits eleven EMR steps in this order: `j01`, `j02`,
-  `j03`, `j04`, `j07`, `j08`, `j05`, `j06`, `j09`, entity resolution, Spark
+- **Batch.** One Step Functions state machine submits twelve EMR steps in this order: `j01`, `j02`,
+  `j03`, `j04`, `j07`, `j08`, `j05`, `j06`, `j09`, entity resolution, Spark, `exports` (the Spark export
+  stage `ExportsMain`, added in Phase 14, decision K27; the Part A draft listed eleven)
   ([infra/terraform/README.md](../infra/terraform/README.md), "The EMR pipeline"). The loader is not a
   pipeline step. It is a separate one-off ECS task, run after the pipeline by the human, because it
   needs the runtime toggle (Neptune and the ECS cluster).
@@ -215,8 +231,25 @@ Reading the diagram:
   `llm`). A Bedrock adapter exists in
   [Llm.scala](../modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala) and is selected with
   `SCHOLARCHAIN_LLM_PROVIDER=bedrock`. The runtime task roles grant no Bedrock permission, so the switch
-  is not usable in the Terraform as committed. Embeddings come from Voyage (`voyage-4-lite`,
-  dimension 1024).
+  is not usable in the Terraform as committed. The Bedrock switch was never exercised on AWS
+  (instructor approval A9; [Phase 15 summary](../experiments/results/phase-15/summary.md), A9 row: every
+  audit row names `claude-haiku-5-5`). Embeddings come from Voyage (`voyage-4-lite`, dimension 1024).
+- **Why `BedrockLlm.ModelPrefix` is a fixed value (autograder V01).** The model ID is not hardcoded. It is
+  configuration: `llm.synthesisModelId` is `claude-haiku-5-5` in
+  [scholarchain-defaults.conf](../modules/core/src/main/resources/scholarchain-defaults.conf) (line 103),
+  overridable by `SCHOLARCHAIN_LLM_SYNTHESIS_MODEL_ID`
+  ([scholarchain.conf](../modules/core/src/main/resources/scholarchain.conf), line 88), read in
+  [Configuration.scala](../modules/core/src/main/scala/org/scholarchain/core/Configuration.scala) (line 816)
+  and passed to every call from `cfg.llm.synthesisModelId` (for example
+  [Synthesis.scala](../modules/rag/src/main/scala/org/scholarchain/rag/Synthesis.scala), line 123). The
+  constant `ModelPrefix = "anthropic."` at [Llm.scala](../modules/rag/src/main/scala/org/scholarchain/rag/Llm.scala)
+  line 207 is not a model ID. It is the provider namespace that Bedrock requires on an Anthropic model ID.
+  `BedrockLlm.modelId` (line 209 to 210) adds it only when the configured ID does not already start with it, and
+  the Bedrock path hands that function to `SdkLlm` (line 233). The Anthropic-API path sends the configured ID
+  unchanged. So changing the model is a configuration change, and the prefix stays fixed because it names the
+  provider, not the model. The constant is a protocol literal, as `https://` would be, not a threshold,
+  endpoint or model ID (CLAUDE.md, "No hardcoded ... model IDs"). The Bedrock adapter has never run against
+  AWS; only its request construction is unit-tested (scaladoc at lines 198 to 204).
 - **Observability and cost control.** Log groups, one dashboard (`<name prefix>-overview`), four
   alarms (api CPU, Neptune CPU and one for each dead-letter queue), a CloudTrail trail and a monthly
   budget are in the `observability` and `budget_audit` modules.
@@ -233,7 +266,13 @@ Reading the diagram:
   scaling policy, not queue drain time (infra README, "Embedding workers", "Known gap").
 - **Glue Data Catalog, EventBridge rules, interface VPC endpoints**: not created.
 - **Automatic EMR elasticity**: the EMR comparison in the experiments is resource scaling, not
-  automatic elasticity (instructor approval A6). Results are `(Part B)`.
+  automatic elasticity (instructor approval A6). Experiment B ran on two fixed-size clusters (2 core and 4
+  core, no managed-scaling policy, because EMR rejects a policy with minimum equal to maximum; decision
+  W1-K1). The measured step times and speed-ups (label `aws`) are in
+  [evaluation.md](evaluation.md) section 6 and
+  [experiments/results/phase-15/summary.md](../experiments/results/phase-15/summary.md). The only
+  automatic scale-out and scale-in observed was ECS `worker-service` target tracking in experiment C (a
+  scaling-policy test only).
 
 ## 3. Why each major technology is used here
 
@@ -251,7 +290,10 @@ Java 17 (Corretto), confirmed by the human on 2026-11-11 (decision X-06-1). Vers
 **Hadoop MapReduce for the first stage.** The specification requires real MapReduce for parsing,
 normalization, blocking, author-team extraction and coauthor-pair generation. The work also fits the
 model: the DBLP dump is one gzip XML file of about 1.04 GiB (the subset tiers are bzip2 files), and its
-records are found by tag, not by line, so a custom `DblpXmlInputFormat` splits it; blocking and pair generation are group-by-key problems whose
+records are found by tag, not by line, so a custom `DblpXmlInputFormat` finds the record boundaries. A
+`.xml.gz` file is read as one split, and only `.xml.bz2` is splittable by block
+([modules/hadoop/README.md](../modules/hadoop/README.md), job J01, "Input format"); the bounded runs
+use the bzip2 subset tiers. Blocking and pair generation are group-by-key problems whose
 group sizes the jobs must cap and report (`maxTeamSize`, `maxBlockSize`). Jobs write rejects and
 per-task statistics rather than dropping records, which is the provenance rule in
 [CLAUDE.md](../CLAUDE.md).
@@ -261,18 +303,24 @@ job cannot express. Resolution keeps uncertainty: a conflict of authoritative ID
 LLM adjudication is limited to a bounded unresolved band and may abstain, and every decision is a
 versioned output. It runs on the EMR primary node over local copies of the job outputs
 ([infra/terraform/README.md](../infra/terraform/README.md), "Entity resolution reads only local paths"),
-which is why it needs a large heap and an `m5.xlarge` primary node for the first real run (decision J1).
+which is why it needs a large heap and an `m5.xlarge` primary node (decision J1). Every EMR node in the
+deployed runs was `m5.xlarge`, because EMR rejects `m5.large` (decision K9;
+[modules/emr/variables.tf](../infra/terraform/modules/emr/variables.tf)).
 
 **Spark for the graph and the metrics.** The collaboration graph and its metrics (publication count,
 distinct coauthors, total coauthor occurrences, average coauthors per paper, maximum coauthors on one
 paper, weighted degree, components, communities, bridges, k-core, paths, temporal comparison) are
 iterative joins and aggregations over a graph far larger than one machine's comfortable memory. Spark
 never collects the full graph or all-pairs paths on the driver. The metrics stay separate columns and are
-never collapsed into one score ([CLAUDE.md](../CLAUDE.md), "Architecture invariants").
+never collapsed into one score ([CLAUDE.md](../CLAUDE.md), "Architecture invariants"). Every
+`collect()` that brings data to the driver, with what it holds and its bound, is listed in
+[spark-driver-collects.md](spark-driver-collects.md); its [Known limits](spark-driver-collects.md#known-limits)
+section lists the collects that have no configured cap (not fixed in Phase 17).
 
 **Amazon EMR.** The batch stages need Hadoop and Spark with a sized, short-lived cluster. EMR gives both
-at the versions fixed above, with managed scaling bounded at four core and task units in total, a
-30-minute idle termination, and a Step Functions integration that makes each job one auditable step.
+at the versions fixed above, with managed scaling bounded at four core and task units in total (the
+default mode; the Phase 15 comparison used fixed 2-core and 4-core clusters instead), a 30-minute idle
+termination, and a Step Functions integration that makes each job one auditable step.
 The cluster exists only while the `analytics_enabled` toggle is on, because the NAT gateway and the nodes
 are the largest hourly cost.
 
@@ -285,9 +333,12 @@ regenerable ones. S3 is also the only channel between batch stages.
 **Amazon Neptune.** The questions the system answers are neighbour, path, component and community
 questions over a coauthorship graph. Neptune serves them with openCypher templates held as constants in
 `CypherTemplates`, with caller values passed only as parameters, so user text never becomes database
-code. A provisioned `db.t4g.medium` was chosen over serverless because its minimum cost is lower
-(decision T11, cost table in the infra README). The cluster is rebuilt from S3 outputs by the loader
-after each run window.
+code. A provisioned instance was chosen over serverless because its minimum cost is lower (decision T11,
+cost table in the infra README). `db.t4g.medium` is the Terraform default, but the Phase 14 bulk load ran
+out of memory on it, so the loads ran on `db.r6g.large` (decision K31; the variable allows only those two
+classes). The cluster is rebuilt from S3 outputs by the loader after each run window (the Phase 14 load:
+8,306,611 vertex and 19,796,466 edge records, verification 12 of 12 counts equal, label `aws`;
+[Phase 14 final report](agent-runs/phase-14/final-report.md), section 2).
 
 **Amazon DynamoDB.** The runtime needs small keyed records with conditional writes: the run ledger,
 the entity-link cache, query sessions and job records, evidence bundles and the artifact registry. The
@@ -302,9 +353,11 @@ proof of a coauthorship edge, and a semantic item cannot verify a typed claim.
 **Amazon ECS on Fargate behind API Gateway.** The runtime is one consolidated `api` service of at most
 two small tasks, with two one-off task definitions for the loader and the embedding worker. An API
 Gateway HTTP API with a VPC link and Cloud Map gives HTTPS and IAM (SigV4) authentication without a
-domain, a certificate or an hourly load balancer. The gateway's 30-second integration limit conflicts
-with the service's synchronous query timeout; see [service-limits.md](service-limits.md), "Known
-conflict".
+domain, a certificate or an hourly load balancer. The gateway's 30-second integration limit would
+conflict with the service's default 60-second synchronous query wait, so Terraform sets the deployed wait to
+25 seconds (decision K6). In the deployed runs a slow `sync` query came back as `202` with a job reference,
+not as a gateway cut; see [service-limits.md](service-limits.md), "API Gateway 30-second integration
+timeout".
 
 **Anthropic, Voyage and the Bedrock switch.** Synthesis, planning and adjudication use
 `claude-haiku-5-5`. Embeddings use `voyage-4-lite` at 1024 dimensions, which must equal the dimension of
@@ -321,5 +374,8 @@ Agents plan with the read-only profile.
 ## 4. Where the numbers and run IDs come from
 
 This document states design, not measurements. Measured results (EMR times, costs, counts, vector
-counts, AWS run IDs) are in the phase evidence under [docs/agent-runs/](agent-runs/README.md) and, for
-the Phase 14 to 16 runs, `(Part B)`.
+counts, AWS run IDs) are in the phase evidence under [docs/agent-runs/](agent-runs/README.md), in
+[evaluation.md](evaluation.md) (Phase 16, with its frozen raw outputs) and in the Phase 15 summary
+[experiments/results/phase-15/summary.md](../experiments/results/phase-15/summary.md). The release
+manifest ([reports/releases/release-manifest.json](../reports/releases/release-manifest.json), written
+in Phase 17) lists the image digests, plan checksums and run IDs, with the gaps named in its `fieldsWithoutRecord` array.

@@ -1,0 +1,52 @@
+COMMAND: bash scripts/archive-evidence.sh --help
+START: 2026-11-29T18:10:40Z
+archive-evidence.sh: gather the run records, plan records and checksums, test reports, experiment raw
+data, selected CloudWatch metric exports and the DynamoDB rows grading needs into
+docs/agent-runs/phase-NN/evidence/<label>/, with the account ID redacted. HUMAN USE ONLY: it writes
+under docs/agent-runs/ (which agents never write) and may read AWS. It refuses inside an agent
+session. It never prompts.
+
+Usage:
+  scripts/archive-evidence.sh --phase NN [--label LABEL] [--records-dir DIR] [--plans-dir DIR]
+                              [--experiments-dir DIR] [--include FILE]... [--cloudwatch --start ISO --end ISO]
+                              [--export-dynamodb] [--s3-copy]
+
+What is copied (decision U9), each as plain text only (json, jsonl, txt, log, csv, md, sha256, record,
+yaml, tsv; a .tfplan or any other file is SKIPped by name, never copied):
+  --records-dir      package-record.json, deploy-record.json, rollback-record.json, pipeline-record.json,
+                     smoke-record.json, check-record.json (every *-record.json), default
+                     SCHOLARCHAIN_RECORDS_DIR (/tmp/scholarchain-records)
+  --plans-dir        the plan records (*.record: commit, counts, sha256) and plan texts (*.txt) of
+                     scripts/plan.sh, default /tmp/scholarchain-plans. The .tfplan files are never copied.
+  --experiments-dir  the experiment run folders (run-record.json, raw results, runner logs)
+  --include FILE     any other file: the `sbt check` log, test reports (repeatable)
+  --cloudwatch       with --start and --end (UTC, ISO 8601): ECS api CPU and memory, Neptune CPU and API
+                     Gateway count, latency and 5xx to cloudwatch/metrics.json (read-only calls)
+  --export-dynamodb  the RunLedger and EvidenceBundle table rows to dynamodb/<table>.json (read-only
+                     Scan, bounded by SCHOLARCHAIN_EXPORT_MAX_ITEMS, default 100000). Decision I-15
+                     note 5: this script, not run-bounded-pipeline.sh, exports them, because the rows
+                     that grading needs exist only after the load and the queries, and the export must
+                     run before cleanup.sh.
+  --s3-copy          also copy the redacted result to the reports bucket under evidence/phase-NN/<label>/
+                     (a write: admin profile; refused when that prefix already holds objects)
+
+Redaction: every account number (the caller's, and any 12-digit number bounded by non-alphanumeric
+characters) becomes <account-id> in every copied file. The script fails, and copies nothing, if a
+12-digit account-shaped number remains. Nothing is staged in a repository path until it has passed.
+
+Required environment (names only; never printed):
+  AWS_PROFILE                       --cloudwatch and --export-dynamodb: scholarchain-ro or scholarchain;
+                                    --s3-copy: scholarchain
+  SCHOLARCHAIN_STATE_BUCKET         those same options (terraform outputs and the account check)
+  SCHOLARCHAIN_BUCKET_REPORTS       --s3-copy only
+  SCHOLARCHAIN_RECORDS_DIR, SCHOLARCHAIN_EXPORT_MAX_ITEMS, SCHOLARCHAIN_ARCHIVE_MAX_FILE_BYTES (default 52428800)
+  Prerequisites: git, jq, sha256sum, sed, find; terraform and the aws CLI v2 for the AWS options.
+
+Output: docs/agent-runs/phase-NN/evidence/<label>/ with archive-record.json and evidence-manifest.sha256.
+Markers: STEP, COPY, SKIP, ARCHIVE-RECORD, RESULT.
+Exit codes: 0 PASS; 1 a step failed (nothing is left in docs/agent-runs); 2 REFUSED; 3 bad usage.
+Rollback: the evidence folder is new (an existing one is refused). To undo, delete that folder by hand;
+          the script deletes nothing. The S3 copy, if made, is a new prefix.
+
+END: 2026-11-29T18:10:40Z
+EXIT: 0

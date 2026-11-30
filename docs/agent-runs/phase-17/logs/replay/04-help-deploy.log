@@ -1,0 +1,61 @@
+COMMAND: bash scripts/deploy.sh --help
+START: 2026-11-29T18:10:39Z
+deploy.sh: deploy the approved commit. HUMAN USE ONLY, with the admin profile, in a plain shell.
+It refuses inside an agent session and with the read-only profile. It never prompts.
+
+Usage:
+  scripts/deploy.sh --plan-record NAME.record --approved-sha256 HEX64 [--package-record FILE]
+                    [--out-dir DIR] [--smoke-health-only]
+  scripts/deploy.sh --plan-record NAME.record --approved-sha256 HEX64 --no-push [--out-dir DIR]
+
+The approval mechanism (decision U4, the spec's "documented human-approval mechanism"): the human
+reads the full plan printed by scripts/plan.sh, then types the plan file's sha256 as
+--approved-sha256. Nothing else authorises an AWS write here.
+
+Refuses (exit 2, before anything changes) when: the tree is dirty; the plan record's commit is not
+HEAD; the plan record says its tree was not clean (tree_infra_scripts or tree_all: plan with
+scripts/plan.sh --require-clean, in every mode including --no-push); the approved sha256 differs from the plan file's actual sha256 (or the record's); the plan
+file is newer than its record, or the record is older than SCHOLARCHAIN_MAX_PLAN_AGE_HOURS (default
+12); the package record is missing, dirty, or for another tag, or the local image is not the
+packaged one; the caller's account does not match the bootstrap state bucket.
+
+Then, in order (deploy path (a): Terraform registers the task definition revisions, the signed plan
+names the image tag):
+  1 push the image, tagged by the commit, to each ECR repository (an existing tag is not pushed
+    again: tags are immutable) and record the digests;
+  2 `terraform apply` of the saved plan file, exactly that file, never a fresh apply;
+  3 wait for the ECS services to be stable within a bound;
+  4 record the image digests and the task definition revisions (before and after) in
+    deploy-record.json;
+  5 run scripts/smoke-test.sh --aws against the deployed API.
+Two-step deploy (--no-push): the first apply of a stack creates the ECR repositories, so the images
+cannot be pushed before it. Step one is a signed plan with --runtime off (no service exists yet):
+deploy.sh --no-push applies only that saved plan. Step two is a second signed plan with --runtime on:
+deploy.sh pushes the image, then applies it. --no-push is refused for a runtime-on plan.
+
+Required environment (names only; never printed):
+  AWS_PROFILE                       must be scholarchain (the human's admin profile)
+  SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (output of infra/terraform/bootstrap)
+  SCHOLARCHAIN_RECORDS_DIR          default for --out-dir and the package record's directory
+                                    (default /tmp/scholarchain-records)
+  SCHOLARCHAIN_MAX_PLAN_AGE_HOURS   default 12
+  SCHOLARCHAIN_STABLE_TIMEOUT_SECONDS  bound of the service stability wait (default 900)
+  SCHOLARCHAIN_TF_TIMEOUT_SECONDS   bound of each terraform call that reaches AWS: init, output and
+                                    apply (default 7200)
+  Prerequisites: git, terraform, aws CLI v2, docker, jq, sha256sum, timeout, curl.
+
+Output: OUT_DIR/deploy-record.json (also written on a failure after the first write, with the
+failing step), and OUT_DIR/apply-PLANNAME.log (0600: the raw terraform apply output). The terminal
+copy of the apply output has the account number masked as <account-id> (decision U2).
+Markers: STEP, DEPLOY-RECORD, RESULT.
+Exit codes: 0 PASS; 1 a step failed before any write; 2 REFUSED; 3 bad usage;
+            4 FAILED after a write began (an image was pushed, the apply ran, or the wait failed:
+            the state may have changed; read the record and the output);
+            5 deployed and stable, but the smoke test failed.
+Rollback: scripts/rollback.sh --deploy-record OUT_DIR/deploy-record.json points each ECS service back
+          at the task definition revision this record shows as "before". It never runs Terraform.
+          Afterwards, plan again with the earlier commit (so the image tag in the plan is the
+          earlier tag) to bring Terraform back in line with the services.
+
+END: 2026-11-29T18:10:39Z
+EXIT: 0

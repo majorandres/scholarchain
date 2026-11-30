@@ -136,13 +136,16 @@ Proved (from logs, ECS data, DynamoDB rows and code):
    - `runJob` catches only `NonFatal` (`QueryService.scala:508-510`), and `NonFatal` excludes
      `InterruptedException`. An interrupted job skips `persistFinal` (`:511`), `metrics.jobFinished` (`:512`),
      `permits.release()` (`:513`) and `done.complete` (`:514`). Its row stays RUNNING.
-   - No test or doc covers SIGTERM or hook behaviour, and README.md "Known limits" (`:250`) has no entry.
+   - No test or doc covers SIGTERM or hook behaviour, and `modules/services/README.md` "Known limits" (`:250`) has no entry.
      This is stated from grep, not from a full test-tree read.
-4. The read-time staleness rule is designed and documented (`docs/api.md:141`, `README.md:98`,
-   `docs/runbook.md:229`, `docs/service-limits.md:192`). A lost process cannot write, so a RUNNING row
+4. The read-time staleness rule is designed and documented (`docs/api.md` section "5. Jobs" (line 155),
+   `modules/services/README.md:95-98`, `docs/runbook.md` section "6. Common failures", row "A job reads
+   `FAILED` with `JOB_ABANDONED`" (line 339), `docs/service-limits.md` section "API Gateway 30-second
+   integration timeout: verdict", decision P5 and the `jobs.staleAfterMs` rule (lines 195-196 and 221-222)). A lost process cannot write, so a RUNNING row
    that reads as FAILED `JOB_ABANDONED` after 300000 ms is by design. The replay behaviour (the failed job
    keeps its key; the client needs a new `Idempotency-Key`) is the Phase 10 G3 known limit
-   (`docs/agent-runs/phase-10/decisions.md:17-20`, `docs/api.md:135`).
+   (`docs/agent-runs/phase-10/decisions.md:17-20`, `docs/api.md` section "4. POST /v1/query", paragraph
+   "Idempotency", last sentence (lines 148-149)).
 5. The lost job has no audit row. It is the only tracked job without one, so its token spend was never recorded.
 6. ECS has no `stopTimeout` in Terraform (grep over `infra/terraform` found none), so the 30 s default applies.
 
@@ -220,8 +223,9 @@ as Phase 17 known limits, with file:line, for documentation-engineer to list. No
 | infra-engineer | An explicit ECS `stopTimeout`, only if wanted. None is set, so the 30 s default applies. Also the SIGTERM delay and the log truncation need a log-driver or infra look. | `infra/terraform/**` (no stopTimeout found by grep) | A Terraform check or an explicit value, with a documented relation to the drain bound. |
 | experiment-engineer (related, outside this incident) | The queue-scaling step-6 retry: one-attempt reads, and a failed purge skips the scale-in wait | `experiments/runners/queue-scaling.sh:108-124`, `:156-190`, `:277-285` | Already listed in decision W2-X. |
 
-Other control: documentation. `README.md` "Known limits" (`:250`) has no entry for task stop. documentation-engineer
-adds it in Phase 17.
+Other control: documentation. `modules/services/README.md` "Known limits" (`:250`, owned by service-engineer) has no
+entry for task stop, and that file is not changed in Phase 17. documentation-engineer adds the entry to the
+project-level list, root `README.md` section 9 "Known limits", in Phase 17.
 
 ## 12. Spec Experiment F coverage
 

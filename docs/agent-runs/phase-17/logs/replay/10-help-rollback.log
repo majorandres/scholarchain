@@ -1,0 +1,39 @@
+COMMAND: bash scripts/rollback.sh --help
+START: 2026-11-29T18:10:40Z
+rollback.sh: point each ECS service back at a task definition revision recorded in an earlier
+deploy-record.json, and wait for stability. HUMAN USE ONLY, with the admin profile, in a plain shell
+(it refuses inside an agent session and with the read-only profile). It never prompts.
+
+Usage:
+  scripts/rollback.sh --deploy-record FILE [--to before|after] [--out-dir DIR] [--list]
+
+--to before (default) targets the revision each service ran before that deploy; --to after targets
+the revision that deploy created. --list only prints the revisions and checks them (read-only, no
+write, no admin profile needed beyond a read profile).
+
+What it does, per service in the record: checks the target revision is ACTIVE, calls
+`aws ecs update-service --task-definition FAMILY:REVISION` (one attempt), then waits for the services
+to be stable within a bound, and writes rollback-record.json.
+What it never does: run Terraform, deregister a task definition, change the desired count, push an
+image, or delete anything. A service with no earlier revision in the record (it was created by that
+deploy) is skipped with a message: take it down with the runtime toggle through Terraform instead.
+
+After a rollback the services no longer match the saved plan: Terraform shows the task definition as
+drift. Plan again at the earlier commit (the image tag in the plan is then the earlier tag) and apply
+that signed plan to bring Terraform back in line.
+
+Required environment (names only; never printed):
+  AWS_PROFILE                       must be scholarchain (the human's admin profile); --list may use
+                                    scholarchain-ro
+  SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (account check)
+  SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
+  SCHOLARCHAIN_STABLE_TIMEOUT_SECONDS  bound of the stability wait (default 900)
+  Prerequisites: aws CLI v2, jq, timeout.
+
+Output: OUT_DIR/rollback-record.json. Markers: STEP, ROLLBACK-RECORD, RESULT.
+Exit codes: 0 PASS; 1 a step failed before any write; 2 REFUSED; 3 bad usage;
+            4 FAILED after an update was sent (read the record and the service events).
+Rollback of the rollback: run this script with --to after against the same record.
+
+END: 2026-11-29T18:10:40Z
+EXIT: 0

@@ -1,0 +1,31 @@
+COMMAND: bash scripts/emulator-check.sh --help
+START: 2026-11-29T18:10:40Z
+emulator-check.sh: validate and plan infra/terraform/envs/emulator against AWS Emulator
+(github.com/aws/aws-emulator), running locally. It refuses to continue unless
+`aws sts get-caller-identity` returns account 000000000000, so nothing aimed at the emulator
+can reach a real account.
+
+Usage:
+  scripts/emulator-check.sh [--apply]
+
+Default: init (local state), validate, plan. --apply also applies to the emulator (human use
+only: it refuses inside an agent session, the same way cleanup.sh does).
+
+Required environment (names only; this script never reads or prints credential files or values):
+  AWS_ENDPOINT_URL                  must be exactly https://127.0.0.1:9297 (set to that when unset)
+  AWS_CA_BUNDLE                     path of the emulator's self-signed CA certificate
+  Credentials, either of:
+    AWS_SHARED_CREDENTIALS_FILE + AWS_CONFIG_FILE   emulator files (path must contain /emulator/)
+    AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY       emulator key values
+  AWS_REGION                        must be us-east-1 when set (set to that when unset)
+  AWS_EC2_METADATA_DISABLED         set to true by this script
+  AWS_DISABLE_HOST_PREFIX_INJECTION set to true by this script
+  AWS_PROFILE must NOT be set to a scholarchain profile.
+
+Greppable markers: lines starting with STEP, RESULT (RESULT: PASS|FAIL|REFUSED).
+Exit codes: 0 PASS; 1 FAIL (a step failed, or an unknown argument); 2 REFUSED (wrong endpoint,
+profile, account or Region, missing variable, or --apply inside an agent session; nothing changed).
+Rollback: the emulator keeps state in memory only; stopping it discards everything. No real account
+is reachable (the account check refuses anything but 000000000000).
+END: 2026-11-29T18:10:40Z
+EXIT: 0

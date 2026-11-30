@@ -1,0 +1,49 @@
+COMMAND: bash scripts/smoke-test.sh --help
+START: 2026-11-29T18:10:39Z
+smoke-test.sh: check a running ScholarChain service end to end with a small bounded workload.
+
+Usage:
+  scripts/smoke-test.sh --local URL [--health-only] [--question TEXT] [--out-dir DIR]
+  scripts/smoke-test.sh --aws URL   [--health-only] [--question TEXT] [--out-dir DIR]
+  scripts/smoke-test.sh --self-test   (offline SigV4 signer check: no network, no AWS)
+
+Modes (decision U6):
+  --local URL  URL is http://127.0.0.1[:PORT] (anything else is refused): ServiceMain with the fixture
+               fakes (`ServiceMain --store fixture`, auth mode local). An agent may run it. The default
+               question is the recorded fixture question, so it needs no model call.
+  --aws URL    URL is the https execute-api invoke URL of the deployed API. Requests are SigV4-signed
+               with an in-script SigV4 signer (decision K34; bash and openssl; service execute-api, Region
+               from the host name), because curl 7.81 --aws-sigv4 mis-canonicalises %3A in paths.
+               Credentials come from `aws configure export-credentials` (profile AWS_PROFILE), stay in
+               shell variables, and the signed headers reach curl only through `-K -` on standard input:
+               never a command line, never output, never a file.
+               The signing identity needs execute-api:Invoke on this API. The default question
+               spends model credits (one call), so it is the human's run.
+
+Checks, in order (each prints SMOKE-CHECK n name PASS|FAIL):
+  1 healthz            GET /healthz is 200
+  2 readyz             GET /readyz is 200
+  3 query              POST /v1/query (sync) returns an answer with at least one VERIFIED claim that
+                       cites evidence (a 202 is followed to the job result within a bounded wait)
+  4 evidence           GET /v1/evidence/{id} is 200 for the first cited evidence ID
+  5 idempotency        the same body and Idempotency-Key sent again returns Idempotent-Replayed: true
+  6 invalid-json       POST /v1/query with a body that is not JSON is 400 INVALID_JSON with a trace ID
+--health-only runs checks 1, 2 and 6 only (no model call): for a deploy before any data is loaded.
+Response bodies are never printed: only status codes, error codes and the request and trace IDs.
+
+Environment (names only):
+  AWS_PROFILE                       --aws only: the profile that signs (not printed). Must not be an
+                                    agent-session profile for a deployed API: run it as the human.
+  SCHOLARCHAIN_SMOKE_QUESTION       default question for --aws (overridden by --question)
+  SCHOLARCHAIN_SMOKE_QUERY_WAIT_SECONDS  bound for following a 202 job (default 90)
+  SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
+  Prerequisites: curl, jq, and for --aws the aws CLI v2 plus openssl, od, tr, sed, sort, paste.
+
+Output: OUT_DIR/smoke-record.json. Markers: STEP, SMOKE-CHECK, SMOKE-RECORD, RESULT.
+Exit codes: 0 PASS (every check passed); 1 a check failed; 2 REFUSED (bad URL, missing tool or
+            credentials); 3 bad usage.
+Rollback: none needed. It sends reads, one query and one idempotent replay (it writes an audit record
+          and a session row to the service's own tables, as any query does).
+
+END: 2026-11-29T18:10:40Z
+EXIT: 0

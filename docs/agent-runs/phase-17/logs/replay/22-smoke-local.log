@@ -1,0 +1,20 @@
+COMMAND: bash scripts/smoke-test.sh --local http://127.0.0.1:18080 --out-dir /tmp/claude-1001/p17/replay/smoke
+START: 2026-11-29T18:14:27Z
+STEP 1/3 preflight: mode=local health_only=no
+STEP 2/3 checks: against local service (response bodies are not printed)
+curl: (7) Failed to connect to 127.0.0.1 port 18080 after 0 ms: Connection refused
+SMOKE-CHECK 1 healthz FAIL status=000
+curl: (7) Failed to connect to 127.0.0.1 port 18080 after 0 ms: Connection refused
+SMOKE-CHECK 2 readyz FAIL status=000 reason=
+curl: (7) Failed to connect to 127.0.0.1 port 18080 after 0 ms: Connection refused
+SMOKE-CHECK 3 query FAIL status=000 (needs 200 with a VERIFIED claim that cites evidence) requestId=
+SMOKE-CHECK 4 evidence FAIL no cited evidence ID from check 3
+curl: (7) Failed to connect to 127.0.0.1 port 18080 after 0 ms: Connection refused
+SMOKE-CHECK 5 idempotency FAIL status=000 Idempotent-Replayed=absent
+curl: (7) Failed to connect to 127.0.0.1 port 18080 after 0 ms: Connection refused
+SMOKE-CHECK 6 invalid-json FAIL status=000 code=none traceId=none
+STEP 3/3 record: writing smoke-record.json
+SMOKE-RECORD /tmp/claude-1001/p17/replay/smoke/smoke-record.json result=FAIL
+RESULT: FAIL 6 smoke check(s) failed
+END: 2026-11-29T18:14:27Z
+EXIT: 1

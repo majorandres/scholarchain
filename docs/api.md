@@ -1,7 +1,7 @@
 # ScholarChain API reference
 
-Status: Part A draft, 2026-11-23, checked against commit `b29c6efdc8662aa519fd832f6f750460d28b25c7`
-(branch `phase-17-part-a`). Routes, fields and error codes were checked against
+Status: Part B, 2026-11-29, checked against code commit `7fb89aa` (no code change in Phase 17; the Part A
+draft was `b29c6ef`). The deployed API no longer exists (runtime destroyed 2026-11-28). Routes, fields and error codes were checked against
 [modules/services/src/main/scala/org/scholarchain/services/](../modules/services/src/main/scala/org/scholarchain/services/)
 (`ServiceApp.scala`, `ErrorModel.scala`, `ApiJson.scala`, `QueryService.scala`, `ReadServices.scala`) and
 against the contract examples. No request in this document was sent: the examples are the committed
@@ -18,8 +18,12 @@ extends), the contract examples in
 
 ## 1. Base URL and versions
 
-- **Base URL (deployed):** `(Part B)`. It is the `api_endpoint` Terraform output of the Phase 14 deployment
-  (the default `execute-api` HTTPS endpoint of the API Gateway HTTP API). It is not known before the apply.
+- **Base URL (deployed, label `aws`):** the `api_endpoint` Terraform output of the deployment: the default
+  `execute-api` HTTPS endpoint of the API Gateway HTTP API, of the form
+  `https://<api-id>.execute-api.us-east-1.amazonaws.com`, with the `$default` stage (no path prefix). Each
+  runtime window created a new API, so the host differed per window. **No live URL is written here: the API
+  was destroyed by the toggles-off on 2026-11-28.** The Phase 14 smoke was recorded against it
+  ([smoke-record.json](agent-runs/phase-14/evidence/phase-14-close/records/smoke-record.json)).
 - **Local (fixture) base URL:** `http://127.0.0.1:<port>` when `ServiceMain --store fixture` runs with
   `services.auth.mode=local` ([modules/services/README.md](../modules/services/README.md), "ServiceMain").
 - **Version.** Versioning is by path: every API route starts with `/v1`. `/healthz`, `/readyz` and
@@ -64,10 +68,16 @@ a path (`dblp%3Ahomepages%2Fr%2FR03`). A malformed or unknown ID in a path is `4
 
 `/healthz`, `/readyz` and `/metrics` need no caller header and return no identity. Through the gateway they
 are also behind IAM, because the gateway has one `$default` route with `AWS_IAM` (a route-level fact from
-[runtime_compute/main.tf](../infra/terraform/modules/runtime_compute/main.tf) line 307). The gateway
-parameter mapping (`overwrite:header.x-scholarchain-caller`) is unverified until the first smoke run; the
-result is `(Part B)`. There is no authorization model in the service: any caller that passes IAM may call
-every route ([threat-model.md](threat-model.md), threat 4).
+[runtime_compute/main.tf](../infra/terraform/modules/runtime_compute/main.tf) line 314, at code commit `7fb89aa`). The gateway
+parameter mapping (`overwrite:header.x-scholarchain-caller`) is confirmed by its effect on AWS (label
+`aws`): the signed `/v1/query` and `/v1/evidence/{id}` calls of the full smoke on 2026-11-25 returned 200,
+and the service answers 401 on `/v1/*` without the header
+([smoke-record.json](agent-runs/phase-14/evidence/phase-14-close/records/smoke-record.json)). The header
+value itself was not recorded. There is no authorization model in the service: any caller that passes IAM may
+call every route ([threat-model.md](threat-model.md), threat 4). **Not known to hold the grant:** the
+read-only profile `scholarchain-ro` is not known to hold `execute-api:Invoke` on this API
+([infra/terraform/README.md](../infra/terraform/README.md), "Ingress"), so agents cannot diagnose through
+the gateway; the human calls it (a grant would be a reviewed Terraform change by infra-engineer).
 
 ## 4. POST /v1/query
 
@@ -91,16 +101,20 @@ Validation order: body size (413, checked while reading), UTF-8 and JSON (400 `I
 the body (400 `INVALID_REQUEST`), then unknown fields, constraints and the question length (422).
 
 **Sync, async and the job model.** A query is a job from the start. `sync` waits up to
-`services.query.syncTimeoutMs` (60000 ms) and answers `200` with the answer. When the time passes it
+`services.query.syncTimeoutMs` (60000 ms in the application default; **25000 ms in the deployed
+service**, set by Terraform, decision K6) and answers `200` with the answer. When the time passes it
 answers `202` with the job reference, and the job keeps running (it is never cancelled and never `504`).
 `async`, or a `sync` request that finds every query thread busy while the queue has room, answers `202`
 at once. A full queue is `429 OVERLOADED`. A `202` carries `Location: /v1/jobs/{jobId}`.
 
-**API Gateway limit.** The HTTP API's integration timeout is 30 seconds and cannot be increased. A `sync`
-query that runs longer than 30 seconds behind the gateway ends at the gateway, so the client does not see the
-service's `202`. See [service-limits.md](service-limits.md), "Known conflict". Until it is resolved, use
-`mode: async` through the gateway, or send an `Idempotency-Key` and resend to recover the job. The AWS
-behaviour is `(Part B)`.
+**API Gateway limit.** The HTTP API's integration timeout is 30 seconds and cannot be increased. With the
+default 60000 ms wait, a `sync` query running over 30 seconds would end at the gateway and the client would not
+see the service's `202`. Terraform therefore sets the deployed wait to 25000 ms. Observed on AWS (label
+`aws`): a slow `sync` query came back as `202 RUNNING` with the job reference after 27.11 s (experiment E) and
+27.34 s (experiment D), and no response over 30 s was recorded, so the gateway was never observed cutting a
+call. What the gateway returns when an integration does exceed 30 s is **not exercised**. See
+[service-limits.md](service-limits.md), "API Gateway 30-second integration timeout: verdict". A client that
+must be safe against any wait uses `mode: async`, or sends an `Idempotency-Key` and resends to recover the job.
 
 Responses:
 
@@ -145,7 +159,7 @@ abandoned job keeps its key until the claim expires, so the client recovers by s
 
 | Route | Fields and behaviour |
 |---|---|
-| `GET /v1/explain/{queryId}` | The audit record `rag-audit@1`: `queryId`, `auditVersion`, `createdAt`, `run` (run ID, snapshot, graph and metric versions), `plans`, `resolvedResearcherIds`, `stages` with latency, `prompts` and `schemas` with version and sha256, `models`, `calls` with token counts, `tokens`, `bundleId`, `evidenceIds`, `evidence`, `scoreComponents` (the stored metric values a ranking used), `semantic`, `claims` with each one's verification status and reason, `answerStatus`, `abstention`, `responseId`. Never hidden reasoning text, retrieved text, the question text or a key. A query that is unknown, expired or not audited yet is `404` |
+| `GET /v1/explain/{queryId}` | The audit record `rag-audit@1`: `queryId`, `auditVersion`, `createdAt`, `run` (run ID, snapshot, graph and metric versions), `plans`, `resolvedResearcherIds`, `stages` with latency, `prompts` and `schemas` with version and sha256, `models`, `calls` with token counts, `tokens`, `questionChars` (the question's length, never its text), `truncation`, `bundleId`, `evidenceIds`, `evidence`, `scoreComponents` (the stored metric values a ranking used), `semantic`, `claims` with each one's verification status and reason, `answerStatus`, `abstention`, `responseId`. Never hidden reasoning text, retrieved text, the question text or a key. A query that is unknown, expired or not audited yet is `404` |
 | `GET /v1/evidence/{evidenceId}` | From the ID alone: `evidenceId`, `evidenceType`, `subjectIds`, `window`, `metricVersion`, `provenance`, `sourceRecordId`, `sourceUri`, `evidencePointer`, `contentHash`, and `support` (`text`, `truncated`, `totalChars`), the compact supporting content capped at `services.evidence.maxSupportChars` (2000) |
 
 An evidence ID does not include the run ID, so `provenance.runId` is the run that first stored the item.
@@ -212,15 +226,15 @@ against the status table but not run.
 
 | Level | Setting (value in `scholarchain-defaults.conf`) | Behaviour |
 |---|---|---|
-| API Gateway integration | 30 seconds, fixed by AWS, not set in Terraform | the gateway ends the call; see [service-limits.md](service-limits.md) |
+| API Gateway integration | 30 seconds, fixed by AWS, not set in Terraform | the gateway ends the call; never observed in the deployed runs; see [service-limits.md](service-limits.md) |
 | API Gateway stage throttle | 10 requests per second, burst 20 | gateway throttling (`429` from the gateway, not the service) |
 | Request read | `services.http.requestReadTimeoutMs` = 5000 | the connection is closed; a deadline just after a complete body gets `408 REQUEST_TIMEOUT` |
 | Body size | `services.http.maxBodyBytes` = 16384 | `413 PAYLOAD_TOO_LARGE`, with `Connection: close` |
-| Synchronous query | `services.query.syncTimeoutMs` = 60000 | `202` with the job reference; the job continues |
+| Synchronous query | `services.query.syncTimeoutMs` = 60000 (default); 25000 in the deployed task (env `SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS`, decision K6) | `202` with the job reference; the job continues |
 | Evidence route | `services.evidence.timeoutMs` = 5000 | `504 TIMEOUT` |
 | Graph routes | `services.graph.timeoutMs` = 15000 | `504 TIMEOUT` |
 | Model call | `services.downstream.llmTimeoutMs` = 120000 | never retried by the service |
-| Retries | `services.retry.maxAttempts` = 2 | idempotent reads only, on transient failures |
+| Retries | `services.retry.maxAttempts` = 2 | idempotent reads, and inside a query job the write-once audit put, the evidence-item puts and the terminal job write (`persistFinal`), on transient failures only; the model and a graph timeout are never retried ([services README](../modules/services/README.md), retry section) |
 | Circuit breakers | open after 5 consecutive failures for 30000 ms | `503 DEPENDENCY_UNAVAILABLE` while open |
 
 Each group's bounded executor answers `429 OVERLOADED` when its queue is full. Full policy:
@@ -228,7 +242,8 @@ Each group's bounded executor answers `429 OVERLOADED` when its queue is full. F
 
 ## 11. Example calls (not replayed)
 
-The live endpoint does not exist yet. The snippets show the shape only. `<api-endpoint>` is `(Part B)`.
+The live endpoint existed only inside the Phase 14 and 15 run windows and is destroyed. The snippets show the
+shape only. `<api-endpoint>` stands for the `execute-api` URL form in section 1.
 Signing uses the same mechanism as `scripts/smoke-test.sh --aws` (`curl --aws-sigv4`, service
 `execute-api`), which the human runs with the admin profile.
 
@@ -243,8 +258,13 @@ Idempotency-Key: demo-1
 
 Then `GET <api-endpoint>/v1/jobs/{jobId}`, `GET <api-endpoint>/v1/jobs/{jobId}/result`,
 `GET <api-endpoint>/v1/explain/{queryId}` and `GET <api-endpoint>/v1/evidence/{evidenceId}`. The fixture
-researcher in this question exists only in the local `benchmark-v1` world, so a live graph from real DBLP
-data needs a question about a real researcher (`(Part B)`).
+researcher in this question exists only in the local `benchmark-v1` world. The deployed runs used real DBLP
+data, and their questions named real researchers (for example the smoke default, Radu Timofte). The recorded
+live calls (label `aws`): the Phase 14 smoke (6 of 6, `answerStatus=VERIFIED`), and the demonstration
+(async `POST /v1/query` answered with 8 of 8 claims VERIFIED, then `GET /v1/evidence/{id}` and
+`GET /v1/explain/{queryId}` both 200; [phase-15 decisions.md](agent-runs/phase-15/decisions.md), "Block C
+recorded"). The raw response bodies were not archived as files in the repository, so this document does not
+reproduce a live body.
 
 ## 12. Differences found between the services README, the contract examples and the code
 
@@ -258,5 +278,12 @@ data needs a question about a real researcher (`(Part B)`).
 | 6 | The README says `INVALID_REQUEST`, `METHOD_NOT_ALLOWED` and `REQUEST_TIMEOUT` are "additions to the examples of S7". S7 is the typed error model of the Phase 10 work order ([docs/agent-runs/phase-10/prompt.md](agent-runs/phase-10/prompt.md) line 171), which a reader of the README alone cannot resolve | README "Errors" |
 | 7 | The README says nothing about the API Gateway limits (30-second integration timeout, 10 requests per second stage throttle). They are in this document and in [service-limits.md](service-limits.md) | |
 
-None of these changes behaviour. They are for the Part B README fix-up and, for items 3 and 4, for the
-service owner (service-engineer) if the human routes them.
+None of these changes behaviour. They are known limits, not fixed in Phase 17 (no change to
+`modules/services/**`, which is service-engineer's): items 1, 2, 5 and 6 are README drift, and items 3 and 4
+are for service-engineer if the human routes them. Item 7 is covered by this document.
+
+Added in Part B, from the Phase 15 incident record
+([INC-2026-11-28-F-API](incidents/2026-11-28-f-api-task-stop.md)): the api has no graceful shutdown. A job
+interrupted when an api task is stopped gets no terminal write; it stays `RUNNING` and reads as `FAILED`
+`JOB_ABANDONED` after `services.jobs.staleAfterMs`. The client recovers by resending with a new
+`Idempotency-Key` (known limit, owner service-engineer, not fixed in Phase 17).

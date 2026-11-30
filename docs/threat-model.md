@@ -1,8 +1,9 @@
 # ScholarChain threat model
 
-Status: Part A draft, 2026-11-23, checked against commit `b29c6efdc8662aa519fd832f6f750460d28b25c7`
-(branch `phase-17-part-a`). Written from committed files. The tests named here were not run by this
-author (no `sbt` runs in this session). Test names and paths come from
+Status: Part B, 2026-11-29, checked against code commit `7fb89aa` (no code change in Phase 17; Part A draft
+`b29c6ef`). Written from committed files and the Phase 14 to 16 records. The tests named here were not run by
+this author (the final clean-checkout test run is wave B3
+[clean-checkout-check.log](agent-runs/phase-17/logs/clean-checkout-check.log): `sbt -batch clean check` in a `git archive` copy of `7fb89aa`, exit 0, 2,775 tests, 0 failed, 0 errors, 8 skipped, 1 ignored; contract tests 50 passed, 0 failed, 1 ignored; label: local). Test names and paths come from
 [docs/agent-runs/phase-11/coverage-map.md](agent-runs/phase-11/coverage-map.md), and each path was
 checked to exist in this checkout. Whether each test passes is recorded in the phase gates, for example
 [phase-13 human-gate.md](agent-runs/phase-13/human-gate.md), which lists the per-project counts at the
@@ -24,11 +25,16 @@ in [docs/agents.md](agents.md) ("Guard rules and known limits"),
 [modules/services/README.md](../modules/services/README.md), the infrastructure README and the phase
 gates.
 
-Threat model limits: this is a reading of the repository, not a penetration test. No live AWS control
-(IAM evaluation, security groups, API Gateway authorization) has been exercised in the committed
-evidence; those are `(Part B)` after the Phase 14 deployment. The Terraform controls are checked by
-`terraform validate` and review, and the emulator used in Phase 13 does no IAM evaluation
-([infra/terraform/README.md](../infra/terraform/README.md), "Emulator").
+Threat model limits: this is a reading of the repository, not a penetration test. The AWS runs of Phases 14
+and 15 exercised some controls only by their normal effect (label `aws`): signed requests passed API Gateway
+authorization and reached the service with a caller header (smoke 6 of 6), the stage throttle returned 20
+gateway `429`s at c50, the application admission control returned 204 `429 OVERLOADED`
+([phase-15 summary](../experiments/results/phase-15/summary.md), section 6), and the loader reached Neptune
+and S3 through the security groups after the K29 egress fix. No negative IAM test was run (for example, that a
+task role is denied an action it should not have), and no unsigned request was recorded as refused by the
+gateway. The Terraform controls are otherwise checked by `terraform validate` and review, and the emulator
+used in Phase 13 does no IAM evaluation ([infra/terraform/README.md](../infra/terraform/README.md),
+"Emulator").
 
 ## 1. Prompt injection
 
@@ -278,7 +284,10 @@ several spellings.
   ([docs/agents.md](agents.md), "Hook test harness").
 - The IAM policies themselves have no behavioural test: `terraform validate`, code-reviewer review and
   the plan review only. The API Gateway parameter mapping is unverified until the first smoke run
-  ([infra/terraform/README.md](../infra/terraform/README.md), "Ingress"); the result is `(Part B)`.
+  ([infra/terraform/README.md](../infra/terraform/README.md), "Ingress"). On AWS (label `aws`) the mapping
+  worked by effect: the signed smoke calls to `/v1/*` returned 200
+  ([smoke-record.json](agent-runs/phase-14/evidence/phase-14-close/records/smoke-record.json)). The caller
+  value was not recorded, and no negative test (an unsigned call, a forged header) was run.
 
 **Residual risk.**
 - The service has no authorization model. Authentication is delegated to API Gateway and IAM, and the
@@ -309,8 +318,9 @@ input; a runaway job or experiment.
   and circuit breaker policy"): body limit 16384 bytes (`services.http.maxBodyBytes`), refused before it
   is read when declared over; request read deadline 5000 ms (`requestReadTimeoutMs`); a bounded executor
   per route group with a bounded queue (`429 OVERLOADED` when full); per-route timeouts; circuit breakers
-  for graph, vectors, tables and llm; at most `services.retry.maxAttempts` (2) attempts, only for
-  idempotent reads. The front pool is as wide as all group threads plus queues, so stalled connections
+  for graph, vectors, tables and llm; at most `services.retry.maxAttempts` (2) attempts, for idempotent
+  reads and, inside a query job, the write-once audit put, the evidence-item puts and the terminal job write
+  ([services README](../modules/services/README.md), retry section); the model is never retried. The front pool is as wide as all group threads plus queues, so stalled connections
   cannot starve `/healthz`.
 - Throttling at the gateway: stage rate 10 requests per second, burst 20
   ([runtime_compute/variables.tf](../infra/terraform/modules/runtime_compute/variables.tf)). The route
@@ -343,10 +353,18 @@ oversize bodies in under 3 s, a slow model gives 202),
 - More concurrent stalled connections than the front pool is wide can still delay callers until each
   deadline passes. A connection limit belongs to API Gateway or a load balancer
   ([modules/services/README.md](../modules/services/README.md), "Known limits", Slow clients (D4)).
-- **API Gateway integration timeout.** A `sync` query that runs longer than 30 seconds ends at the
-  gateway, while the job keeps running in the service. See [service-limits.md](service-limits.md), "Known
-  conflict". It is also a denial-of-service shape: a client that retries without an `Idempotency-Key`
-  starts a new job each time.
+- **API Gateway integration timeout.** With the application default wait (60 s), a `sync` query over 30
+  seconds would end at the gateway while the job kept running. Terraform sets the deployed wait to 25 s
+  (decision K6), and no response over 30 s was recorded in Phases 14 and 15 (longest 27.34 s, a `202`). The
+  gateway's behaviour above 30 s was not exercised. See [service-limits.md](service-limits.md), "API Gateway
+  30-second integration timeout: verdict". The retry shape remains: a client that retries without an
+  `Idempotency-Key` starts a new job each time.
+- **No graceful shutdown (INC-2026-11-28-F-API).** When ECS stopped the one api task, 4 jobs were in flight,
+  3 finished during the old task's shutdown and 1 was abandoned (it reads `FAILED JOB_ABANDONED` after
+  `staleAfterMs`); the gateway returned 500 and 503 for 34.0 s until the replacement task answered (label
+  `aws`, [incident record](incidents/2026-11-28-f-api-task-stop.md),
+  [phase-15 summary](../experiments/results/phase-15/summary.md), section 8). The shutdown hook has no drain.
+  Known limit, owner service-engineer, not fixed in Phase 17.
 - The stage throttle is per stage, not per caller; one authenticated caller can use the whole 10 requests
   per second.
 - Name lookup (review item R4 of the Phase 9 findings) abstains as `RESEARCHER_NOT_FOUND` past 10,000
@@ -359,8 +377,12 @@ oversize bodies in under 3 s, a slow model gives 202),
   recreated (decision T4).
 - The `worker-service` is a scaling-policy test only. No module consumes the queue, so drain time cannot
   be measured (Phase 13 gate, H1).
-- Throughput under load, and the effect of these controls on a live stack, are measured in Phase 15
-  experiment D: `(Part B)`.
+- Behaviour under load on the live stack was measured in Phase 15 experiment D (label `aws`, levels c1, c10
+  and c50; c100 not run): load shedding rather than throughput. 224 `429`s in total, 204 from the application
+  and 20 from API Gateway throttling, no 5xx at the gateway, no API scale-out (CPU at most 22%), two client
+  `HTTP 000` timeouts at c50 ([summary](../experiments/results/phase-15/summary.md), section 6;
+  [d-per-level.csv](../experiments/results/phase-15/derived/d-per-level.csv)). That the controls shed load
+  instead of failing is the measured result; whether they protect a real user workload is not established.
 
 ## 6. Destructive commands
 
@@ -400,8 +422,16 @@ stateful resource; a human typing the wrong command.
   [.claude/hooks/tests/run-hook-tests.py](../.claude/hooks/tests/run-hook-tests.py), and gate 1 of
   [scripts/check.sh](../scripts/check.sh). The runner pipes each case into the guard and compares the exit
   code. It never runs a command taken from a case, so the probe is safe.
-- Cleanup rehearsal: `cleanup.sh --list-only`, output to be saved in Part B (`logs/cleanup-rehearsal.log`).
-  Its real run and the before and after inventories are `(Part B)`.
+- Cleanup rehearsal: `cleanup.sh --list-only`, output saved as
+  [cleanup-rehearsal.log](agent-runs/phase-17/logs/cleanup-rehearsal.log)
+  (human run 2026-11-29, `--list-only` with `scholarchain-ro`: PRECHECK 0 to add, 16 to change, 0 to destroy;
+  150 DELETE and 13 KEEP; destroy plan 0 to add, 0 to change, 150 to destroy; RESULT: PASS list only). Its real
+  run, `--yes-destroy-course` by the human with the admin profile, ended RESULT: PASS; the inventories hold 189
+  entries before and 39 after ([cleanup-final.log](agent-runs/phase-17/logs/cleanup-final.log),
+  [inventory-before.txt](agent-runs/phase-17/logs/cleanup/inventory-before.txt),
+  [inventory-after.txt](agent-runs/phase-17/logs/cleanup/inventory-after.txt), D20). A read-only check afterwards
+  found no EMR, Neptune, ECS, EC2, NAT or load balancer resource, no ScholarChain DynamoDB table, ECR repository or secret, no S3 vector bucket, and only the three kept ScholarChain buckets left (an unrelated project's tables and ECR repository in the same account are outside this state)
+  ([post-cleanup-check.log](agent-runs/phase-17/logs/cleanup/post-cleanup-check.log)).
 - No automated test exercises `deploy.sh`, `rollback.sh` or `cleanup.sh` against AWS (decision F).
 
 **Residual risk.** The guard is a lexical filter and one layer of defence in depth. Its known limits
@@ -484,8 +514,11 @@ stage is never overwritten), `RuntimeSpec` ("the audit record is written once").
 - The archive check in `cleanup.sh` cannot prove that an archive is complete. The checksums prove only
   that archived files match their manifest, not that the manifest is the one produced from the run.
 - One human administrator: there is no separation of duties beyond the read-only profile.
-- A checksum of a Part B artifact (image digests, the real plan checksum, run IDs of the AWS run) is
-  `(Part B)`: the release manifest under `reports/releases/` is written in Part B.
+- The checksums of the AWS artifacts (image digests, the real plan checksums, run IDs) are recorded in the
+  Phase 14 and 15 records and are gathered in the release manifest
+  ([reports/releases/release-manifest.json](../reports/releases/release-manifest.json), written in
+  Phase 17). The Phase 16 frozen results carry their own `SHA256SUMS` and `INPUTS.sha256`
+  ([evaluation.md](evaluation.md), section 8).
 
 ## 8. Summary of the residual risks to carry into the final report
 
@@ -495,6 +528,6 @@ stage is never overwritten), `RuntimeSpec` ("the audit record is written once").
 | 2 | Data poisoning | Consistent forged identifiers undetected; ER false positives and negatives; reordered authors accepted | [phase-05 evaluation](agent-runs/phase-05/b3-results-final/evaluation.md), coverage map row 4 |
 | 3 | Credential exposure | Keys are environment variables in the container; AWS CLI errors can show the account ID; guard limits 1, 5, 7 | [docs/agents.md](agents.md), Phase 13 gate N2 |
 | 4 | Over-permission | No authorization model; account-wide `deployment` trust; wildcard resources; IAM not behaviour-tested | [infra/terraform/README.md](../infra/terraform/README.md), decision I-4 |
-| 5 | Denial of service | Stalled connections past the pool; 30 s gateway timeout against `syncTimeoutMs` 60000; name lookup (R4) abstains past 10,000 name matches | [service-limits.md](service-limits.md), Phase 13 decision J6 |
+| 5 | Denial of service | Stalled connections past the pool; 30 s gateway limit against the 60000 default of `syncTimeoutMs` (25000 deployed, never exceeded); no graceful shutdown; name lookup (R4) abstains past 10,000 name matches | [service-limits.md](service-limits.md), Phase 13 decision J6 |
 | 6 | Destructive commands | Guard known limits 1 to 14; limit 15 (auto and bypass mode); deletion protection off in `course` | [docs/agents.md](agents.md), decision I-11 |
 | 7 | Provenance tampering | Evidence IDs lack the run ID; Spark run ID ignores code; unversioned curated and graph buckets | [modules/services/README.md](../modules/services/README.md), Phase 6 gate F1 |

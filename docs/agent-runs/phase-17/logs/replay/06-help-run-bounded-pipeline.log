@@ -1,0 +1,78 @@
+COMMAND: bash scripts/run-bounded-pipeline.sh --help
+START: 2026-11-29T18:10:40Z
+run-bounded-pipeline.sh: start the Step Functions batch pipeline on the running EMR cluster for one
+bounded slice of the dataset, wait for it with a bounded timeout, and record the run. HUMAN USE ONLY,
+with the admin profile, in a plain shell.
+
+Usage:
+  scripts/run-bounded-pipeline.sh --profile NAME --slice SLICE [--run-label LABEL] [--package-record FILE]
+                                  [--timeout-seconds N] [--poll-seconds N] [--stop-on-timeout] [--out-dir DIR]
+  scripts/run-bounded-pipeline.sh --stage-args-dir DIR --slice SLICE [same options]
+  scripts/run-bounded-pipeline.sh --upload-only [--package-record FILE] [--out-dir DIR]
+
+What the pipeline is (decision H2): one EMR step for each job, in the order of the state machine
+(infra/terraform/modules/workflow, root output pipeline_stages):
+  j01-dblp-extract, j02-source-normalize, j03-exact-identifier-index, j04-exact-identifier-join,
+  j07-publication-team, j08-coauthor-pair-expansion, j05-blocking-key, j06-candidate-join,
+  j09-graph-candidate-export (the Hadoop jobs of modules/hadoop/README.md), entity-resolution
+  (modules/entity-resolution/README.md, on local paths through scripts/emr/er-resolve.sh), spark
+  (modules/spark/README.md, "EMR"), then exports (ExportsMain, decision K27: it finds the Spark run by
+  its --out, --j09 and --er and writes load-manifest.json at the run root and the files under
+  export/). The loader (Neptune, DynamoDB, S3) is NOT a step: see NEXT-STEP.
+
+The stage arguments are JSON files, one for each step, named <step>.json, in the profile directory
+scripts/emr/stage-args/<profile>/ (--profile) or in --stage-args-dir. Each file is an array of strings
+that become the command-runner.jar arguments of its step. The profiles:
+  enriched    DBLP tier file plus the three fetched tier-main enrichment sources (slice tier-main only)
+  dblp-only   a DBLP tier file alone, any slice; the j02 step is a recorded no-op (Phase 14 AP7 uses this)
+--slice names the DBLP tier file: s3://<raw bucket>/<raw prefix>/dblp/<dblp snapshot label>/subsets/<SLICE>/dblp-<SLICE>.xml.bz2
+(datasets/dataset-manifest.yaml, s3_prefixes), for example tier-small or tier-main. Nothing in the
+stage-argument files names a tier size.
+
+Placeholders in the strings are filled in memory only: @BUCKET_<PURPOSE>@ (RAW, CURATED, GRAPH, RAG,
+ARTIFACTS, REPORTS, LOGS; the bucket names, which hold the account number and are never printed),
+@PREFIX_RAW@, @PREFIX_HADOOP@, @PREFIX_RESOLVED@, @PREFIX_GRAPH@ (the storage prefixes of core's
+scholarchain-defaults.conf, without slashes; the ECS tasks use the same ones), @SLICE@, @SNAPSHOT_DBLP@
+(the DBLP snapshot label of the dataset manifest), @RUN_HEX@ and @RUN_SEG@ (the run: sha256 of the
+commit, run label, slice, manifest values and the stage-argument files; run ID sc-run:v1:@RUN_HEX@, directory
+segment sc-run-v1-@RUN_HEX@), @JAR_HADOOP@, @JAR_ER@, @JAR_SPARK@ and @JAR_HADOOP_SHA256@,
+@JAR_ER_SHA256@ (the jars this script uploads to the artifacts bucket under jars/<tag>/), @VECTOR_BUCKET@,
+@TABLE_PREFIX@, @COMMIT@, @COMMIT12@, @RUN_LABEL@ and @REGION@. A string that is exactly
+@WRAPPER:<name>@ becomes the bootstrap of a wrapper step (bash -c scripts/emr/fetch-and-run.sh text,
+the wrapper's S3 URI under wrappers/<tag>/ and its sha256): the node copies the wrapper, checks its
+sha256 and runs it. A placeholder left unresolved is refused. Before the start, every raw input named
+by --input, --openalex, --crossref or --orcid is checked to exist (head-object), and every snapshot
+label named by --snapshot, --input-snapshots or --snapshot-<source> must appear verbatim in the dataset
+manifest.
+
+--upload-only uploads the three jars and the two wrappers and stops (the "upload" of the Phase 14 AP7
+sequence); a later run skips an object that is already there with the same size.
+
+The load into Neptune, DynamoDB and S3 is NOT a step here. It is the loader ECS task (storage
+LoadMain), which needs the runtime toggle (Neptune, the ECS cluster) and is run by the human after
+this script reports SUCCEEDED. The script prints the next step; infra/terraform/README.md has the
+exact commands. A failed execution is recorded and never retried.
+
+Required environment (names only; never printed):
+  AWS_PROFILE                       must be scholarchain (the human's admin profile)
+  SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (output of infra/terraform/bootstrap)
+  SCHOLARCHAIN_RECORDS_DIR          default for --out-dir and the package record (default /tmp/scholarchain-records)
+  SCHOLARCHAIN_TF_TIMEOUT_SECONDS   bound of each terraform call (init, output); default 7200
+  AWS_REGION                        used only when terraform.tfvars names no region (no fixed fallback)
+  Prerequisites: git, terraform, aws CLI v2, jq, sha256sum, timeout. The EMR cluster must be up
+  (analytics_enabled on, applied with a signed plan) and WAITING or RUNNING, except for --upload-only.
+
+Output: OUT_DIR/pipeline-record.json (OUT_DIR/upload-record.json with --upload-only). Markers: STEP,
+STATUS, PIPELINE-RECORD, UPLOAD-RECORD, NEXT-STEP, RESULT.
+Exit codes: 0 PASS (execution SUCCEEDED, or the upload finished); 1 a step failed before the execution
+            started; 2 REFUSED; 3 bad usage; 4 the execution ended FAILED, TIMED_OUT or ABORTED
+            (recorded); 5 the wait timed out and the execution is still RUNNING (recorded; the EMR
+            cluster keeps costing money: stop it with the command printed, or pass --stop-on-timeout).
+Rollback: starting an execution writes only to the pipeline's own S3 output prefixes and the EMR
+          cluster. Nothing is deleted. To stop a running execution:
+          aws stepfunctions stop-execution --execution-arn <the ARN is not printed; use the console>
+          or re-run with --stop-on-timeout. Outputs of a failed run stay for diagnosis; a rerun needs a
+          new --run-label (the run ID, and so every output directory, changes with it).
+
+END: 2026-11-29T18:10:40Z
+EXIT: 0

@@ -1,0 +1,47 @@
+COMMAND: bash scripts/check.sh --help
+START: 2026-11-29T18:10:39Z
+check.sh: the full non-cloud validation gate. It stops at the first failed gate and exits nonzero.
+It makes no AWS call and changes nothing outside build output and Terraform's local .terraform
+directories. An agent may run it. From a clean checkout it needs only the prerequisites below.
+
+Usage:
+  scripts/check.sh [--out-dir DIR]
+
+Gates, in order (decision U10):
+  1 agent system   .claude/hooks/validate-agent-files.sh; JSON validity of .claude/settings.json and
+                   .mcp.json; the guard's own case tests (.claude/hooks/tests/run-hook-tests.py)
+  2 shell          `bash -n` and shellcheck on scripts/*.sh, scripts/lib/*.sh, scripts/emr/*.sh, scripts/tests/*.sh
+                   .claude/hooks/*.sh, and every *.sh under experiments/ and load-tests/ (including their tests/
+                   directories); then the offline shell tests (scripts/tests/test-cleanup-emr-precheck.sh,
+                   experiments/tests/*.sh and load-tests/tests/*.sh; the last bind 127.0.0.1 only)
+  3 terraform      `terraform fmt -check -recursive` on infra/terraform, then `terraform init
+                   -backend=false` and `terraform validate` in every root (bootstrap, envs/*), then the offline
+                   `terraform test` suites (scripts/tests/run-terraform-tests.sh)
+  4 schemas        python3 -B datasets/scripts/validate_manifest.py (the dataset manifest) and
+                   python3 -B -I experiments/scripts/validate_manifests.py (every
+                   experiments/manifests/*.json against experiments/manifest.schema.json). The gate
+                   FAILS when the experiment validator is missing. It also checks the EMR stage
+                   arguments: every profile under scripts/emr/stage-args/ holds one JSON array of
+                   strings for each step of the workflow module's default stage list, and nothing else.
+  5 sbt            `sbt check`: scalafmt check, compile, tests (including integrationTests), the
+                   AWS-free contract tests, then markTestRun (which writes the test marker; only sbt does)
+
+Environment (names only):
+  SCHOLARCHAIN_SBT_TIMEOUT_SECONDS  upper bound for gate 5 (default 5400)
+  XDG_RUNTIME_DIR                   sbt needs it; set here only when unset and /run/user/<uid> is missing
+  SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
+  Prerequisites (host tools, not project dependencies): bash, git, jq, shellcheck, terraform (1.11 or
+  newer; the provider registry is needed on every run: the lock-file-less scratch module copy in
+  scripts/tests/run-terraform-tests.sh contacts it for version metadata on each init, and downloads again
+  when a newer hashicorp/aws 6.x is released; the plugin cache in TF_PLUGIN_CACHE_DIR only avoids
+  re-downloading a version it already holds, so the module test may run on a newer 6.x than the root's
+  locked version; the in-place root init uses its committed lock file and its own git-ignored .terraform/),
+  python3 with PyYAML and jsonschema, sbt, a JDK 17, sha256sum, timeout.
+
+Output: OUT_DIR/check-record.json. Markers: STEP, CHECK-GATE n name PASS|FAIL, CHECK-RECORD, RESULT.
+Exit codes: 0 PASS (every gate passed); 1 a gate failed (the first failure stops the run);
+            2 REFUSED (a prerequisite tool is missing); 3 bad usage.
+Rollback: none needed. Gate 5 updates .claude/.last-test-run through sbt markTestRun only.
+
+END: 2026-11-29T18:10:39Z
+EXIT: 0

@@ -1,0 +1,86 @@
+COMMAND: bash scripts/cleanup.sh --help
+START: 2026-11-29T18:10:40Z
+cleanup.sh: explicit teardown of the course environment. HUMAN USE ONLY, with the admin profile,
+from a plain shell. It never prompts. It lists what it will delete and what it keeps before it
+changes anything, and it refuses to destroy unless --yes-destroy-course is on the command line.
+
+Usage:
+  scripts/cleanup.sh --list-only [--delete-evidence-buckets] [--out-dir DIR]
+  scripts/cleanup.sh --yes-destroy-course [--out-dir DIR]
+  scripts/cleanup.sh --yes-destroy-course --delete-evidence-buckets \
+      --archive-location TEXT --archive-manifest FILE [--out-dir DIR]
+
+Required environment (names only; values are never printed except the bucket names the listing shows):
+  SCHOLARCHAIN_STATE_BUCKET   name of the state bucket (output of infra/terraform/bootstrap)
+  TF_VAR_budget_email         the configuration needs it, even to destroy
+  AWS_PROFILE                 --list-only: scholarchain-ro.  --yes-destroy-course: the admin
+                              profile (the human's own; this script refuses any other value)
+
+Default cleanup (--yes-destroy-course alone) DELETES every hourly and costly resource and the
+regenerable buckets (raw, curated, graph, rag, artifacts, with their contents), and KEEPS the
+evidence buckets: the reports and logs buckets, and the state bucket. The kept buckets still
+expire objects by their lifecycle rules (logs: objects after 30 days; reports: noncurrent versions
+after 30 days), so copy the evidence you need first with scripts/archive-evidence.sh.
+
+Greppable markers and exit codes (decision U2): STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK,
+RESULT: PASS|FAIL|REFUSED. Exit 0 PASS; 1 FAIL (a step failed); 2 REFUSED (no mode, wrong profile,
+inside an agent session, an archive check or a plan check refused, nothing was changed).
+Rollback: none. A destroy is final; the evidence buckets and the state bucket are kept.
+
+How the evidence is kept without a Terraform state command: the root configuration creates the
+reports and logs buckets in their own module instance, module.data_lake_evidence. Every Terraform
+step of this script is targeted at the resource addresses in the course state minus that module
+(the addresses come from the read-only `terraform state list`), so the evidence module is never in a
+plan. Its buckets also lack force_destroy unless the archive-gated flag is given, so even an
+untargeted destroy would fail on them (BucketNotEmpty) instead of deleting objects. The kept
+buckets stay in the course state. A later `terraform apply` of envs/course recreates everything
+else and finds the evidence buckets already there (no change, the CloudTrail trail is recreated and
+writes into the same logs bucket). No `terraform state rm`, `mv` or `import` is used anywhere.
+
+Deleting the evidence buckets too (--delete-evidence-buckets) is separate and explicit. It
+refuses unless BOTH are given and pass:
+  --archive-location TEXT   where the evidence was archived (an instructor-approved place; free
+                            text, recorded in the output, not contacted by this script)
+  --archive-manifest FILE   a checksum listing of the archive, in `sha256sum` format
+                            (64 hex digits, two spaces, relative path). The script checks that the
+                            file is non-empty, every line has that format, no path is absolute or
+                            contains "..", at least one path is under reports/ and one under logs/,
+                            and that `sha256sum --check` passes for every line, run from the
+                            manifest's own directory. So the archived copy must still exist there.
+The human produces the manifest after the default cleanup has run (the CloudTrail trail is then
+gone and logs no longer grow):
+  mkdir -p ARCHIVE/reports ARCHIVE/logs
+  aws s3 sync s3://REPORTS_BUCKET ARCHIVE/reports      (bucket names: terraform output bucket_names)
+  aws s3 sync s3://LOGS_BUCKET ARCHIVE/logs
+  (cd ARCHIVE && find reports logs -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256)
+sync copies current object versions only. The script cannot check that the archive is complete or
+that the location is the approved one: those stay the human's responsibility.
+
+Order of work (cleanup mode): preflight (flags, archive check), init, inventory, listing of what is
+deleted and what is kept, the pre-destroy change plan, destroy plan, destroy.
+ - Any change before the destroy (cleanup_mode on, deletion protection off) is a saved plan that is
+   printed in full. The script refuses a plan that adds, destroys or replaces anything (only
+   in-place updates are allowed), then applies that exact saved plan file. No unlisted apply runs.
+ - The destroy is a saved destroy plan, printed in full, that is applied as that file. The script
+   refuses it if it would destroy anything in the evidence module (default mode).
+
+Greppable markers: lines starting with STEP, INVENTORY, DELETE, KEEP, RETAINED, PRECHECK, RESULT.
+
+Neptune class (K31): when module.neptune is in the state, the script reads the writer's current
+instance_class with a read-only `terraform state show` (db.t4g.medium or db.r6g.large, else REFUSED;
+serverless is skipped) and passes -var neptune_instance_class=<it>, so the change plan never resizes
+the writer back to the default class before the destroy.
+
+EMR size (decision D3): when module.emr is in the state, the script reads the cluster's core count and
+the managed-scaling policy limits with read-only `terraform state show`. 2 core with policy 2..4 is the
+default and is not passed; N core (N = 2 or 4) with no policy in state is passed as -var emr_core_nodes=N,
+so the change plan never resizes the cluster or adds a policy before the destroy. Any other state is REFUSED.
+This serves a live cluster only: if it already auto-terminated, cleanup still refuses at the change
+plan (the cluster "will be created"); plan and deploy analytics off first.
+
+The terminal copy of every plan and apply output, and of the bucket names, has the account number
+masked as <account-id>. The raw plan text is kept in the 0600 files of --out-dir.
+SCHOLARCHAIN_TF_TIMEOUT_SECONDS (default 7200) bounds each Terraform call that reaches AWS.
+
+END: 2026-11-29T18:10:40Z
+EXIT: 0

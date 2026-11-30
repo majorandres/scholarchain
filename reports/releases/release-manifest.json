@@ -1,0 +1,551 @@
+{
+  "schema": "release-manifest@1",
+  "project": "ScholarChain",
+  "generatedUtc": "2026-11-29T19:58:41Z",
+  "generatedBy": "documentation-engineer (Phase 17 B4)",
+  "erratum": "Revised on 2026-11-29 in the human-authorized P17-H9 erratum run (documentation-engineer), from records already in the repository: test-count labels, the repository copy of the clean-checkout log, apply outcomes, loader and plan 15 task-definition revisions, schema version IDs, and the hash of the redacted cleanup-final.log. See docs/agent-runs/phase-17/orchestrator-notes.md, section P17-H9. generatedUtc is the time of the first version.",
+  "rule": "Decision Z9: every value below is copied from an archived record or an observed output, and the `source` next to it names the file. A value with no record is null or an empty list and is listed in `fieldsWithoutRecord`. Nothing was filled by hand or by inference. Account numbers never appear.",
+  "codeCommit": {
+    "sha": "7fb89aa58ad730a34aa2ba61c52b8df27dccd444",
+    "short": "7fb89aa",
+    "source": "git rev-parse 7fb89aa (observed 2026-11-29); docs/agent-runs/phase-17/agent-report-test-engineer-b3t.md (the archive that sbt clean check ran on)",
+    "note": "The manifest names the commit that the final `sbt clean check` ran on. It cannot hold the hash of the commit that contains it. The final tag goes on the commit that carries this manifest. Documentation-only commits after the code commit change no built artifact (Z9).",
+    "finalTag": null
+  },
+  "finalTest": {
+    "command": "sbt -batch clean check, run in an empty folder made by git archive of 7fb89aa, alone",
+    "startUtc": "2026-11-29T19:12:34Z",
+    "endUtc": "2026-11-29T19:54:18Z",
+    "exitCode": 0,
+    "wallTimeNote": "about 42 minutes; sbt reported a total time of 1156 s for the last task",
+    "testsTotalOnePass": 2775,
+    "testsPassedOnePass": 2767,
+    "testTasks": 9,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 8,
+    "ignored": 1,
+    "perTaskTotals": [57, 360, 450, 212, 463, 123, 534, 201, 375],
+    "perTaskPassedNote": "the two tasks whose Passed differs from Total: 448 of 450 (2 skipped, 1 ignored) and 457 of 463 (6 skipped); every other task has Passed equal to Total (agent-report-test-engineer-b3t.md lines 25 and 27). 2,775 is the sum of the Total lines, 2,767 = 2,775 - 8 skipped.",
+    "countingMethod": "sum of the nine test-task summaries of one pass (the check task runs the test tasks twice; the second pass repeats the first), contract tests counted separately, same method as Phase 16. testsTotalOnePass is the sum of the Total lines; testsPassedOnePass is the sum of the Passed lines.",
+    "contractTests": {
+      "passed": 50,
+      "failed": 0,
+      "errors": 0,
+      "ignored": 1
+    },
+    "markerLine": "Test marker updated after 9 passing test tasks",
+    "scalafmtCheck": "passed",
+    "source": "docs/agent-runs/phase-17/agent-report-test-engineer-b3t.md",
+    "log": {
+      "path": "docs/agent-runs/phase-17/logs/clean-checkout-check.log",
+      "sha256": "cbd3920c3809bbb9916bb2ecfddf69e1356c42f6903b74a711a6e197e0c34da4",
+      "lines": 5843,
+      "inRepository": true,
+      "note": "the human copied the log into the repository during the re-review (docs/agent-runs/phase-17/orchestrator-notes.md, section 'Clean-checkout log copy'). The sha256 was recomputed with sha256sum on the repository copy in the P17-H9 erratum run and equals the value test-engineer reported (agent-report-test-engineer-b3t.md, OUTPUTS); the line count of the copy is 5843."
+    }
+  },
+  "images": {
+    "status": "The images and the ECR repositories no longer exist. The final cleanup of 2026-11-29 deleted them (post-cleanup check: ScholarChain ECR repositories 0). The digests below are the archived record of what was pushed.",
+    "removedBy": "scripts/cleanup.sh final run, 2026-11-29, docs/agent-runs/phase-17/logs/cleanup-final.log",
+    "removalSource": "docs/agent-runs/phase-17/logs/cleanup/post-cleanup-check.log",
+    "repositories": ["scholarchain-course/api", "scholarchain-course/worker", "scholarchain-course/loader"],
+    "note": "In the runs whose records state a digest (every deployed entry below except plan 15, whose digest has no record), one image was pushed under three repository tags: the record shows one identical digest for api, loader and worker.",
+    "deployed": [
+      {
+        "planName": "p14-ap7-runtime-on-10",
+        "commit": "89712b4e3e3998966dddd40e5d2ebcb1e05fe818",
+        "tag": "89712b4e3e39",
+        "digest": "sha256:2f44308316df9e69157f0df8d78f881b8e4ef05f74b7f287d39348d201abffdb",
+        "taskDefinitionRevisions": ["scholarchain-course-api:1", "scholarchain-course-worker-service:1"],
+        "loaderTaskDefinitionRevision": "scholarchain-course-loader:1",
+        "loaderRevisionSource": "state before the next plan: docs/agent-runs/phase-14/evidence/phase-14-close/plans/p14-k30-runtime-on-13.txt:343 (the existing loader task definition, replaced by that plan; the 'state before' of the next plan, the method the manifest uses for the revisions of plan 16)",
+        "result": "DEPLOYED-SMOKE-FAILED (expected, the graph was not loaded yet)",
+        "source": "reports/deployments/2026-11-23-course.md (table row for runtime window 1, and section Image digests and task-definition revisions); the deploy record itself is not archived in the repository"
+      },
+      {
+        "planName": "p14-k30-runtime-on-13",
+        "commit": "11ecc73fab9854e6c845d932c87881e84820ba25",
+        "tag": "11ecc73fab98",
+        "digest": "sha256:030ace35da1c8e409c57c8613696ff81d3289b60670c77bd11a06dbcd6b111ce",
+        "taskDefinitionRevisions": ["scholarchain-course-api:2", "scholarchain-course-worker-service:2"],
+        "loaderTaskDefinitionRevision": "scholarchain-course-loader:2",
+        "loaderRevisionSource": "state before the next plan: docs/agent-runs/phase-14/evidence/phase-14-close/plans/p14-toggles-off-14.txt:1243 (the loader task definition that the toggles-off plan destroys)",
+        "result": "DEPLOYED-SMOKE-FAILED (expected, the graph was not loaded yet); api rollout IN_PROGRESS at record time",
+        "source": "reports/deployments/2026-11-23-course.md (same sections); the deploy record itself is not archived in the repository"
+      },
+      {
+        "planName": "p14-k31-runtime-on-15",
+        "commit": "0c8921f83930623b23dace2a8061cd092d033e24",
+        "tag": "0c8921f83930",
+        "digest": null,
+        "taskDefinitionRevisions": ["scholarchain-course-api:3", "scholarchain-course-worker-service:3"],
+        "taskDefinitionRevisionsSource": "state before the next plan: docs/agent-runs/phase-14/evidence/phase-14-close/plans/p14-k33-runtime-on-16.txt:268 (api:3) and :279 (worker-service:3), the same method as plan 16's revisions below",
+        "loaderTaskDefinitionRevision": "scholarchain-course-loader:3",
+        "loaderRevisionSource": "docs/agent-runs/phase-14/evidence/phase-14-close/plans/p14-k33-runtime-on-16.txt:318 (state before plan 16)",
+        "result": "deployed with --smoke-health-only, expected exit 5; exit code not reported",
+        "source": "reports/deployments/2026-11-23-course.md (Plans and deploys table, plan 15). The digest of this deploy has no record."
+      },
+      {
+        "planName": "p14-k33-runtime-on-16",
+        "commit": "bc78a8f4c024362aa931ab3db5485313f0fe99c0",
+        "tag": "bc78a8f4c024",
+        "digest": "sha256:c12349c7fb6411ca7112d93ce447c9543bbcd9378800447993e06d47cb84b04f",
+        "taskDefinitionRevisions": ["scholarchain-course-api:4", "scholarchain-course-worker-service:4"],
+        "loaderTaskDefinitionRevision": "scholarchain-course-loader:4",
+        "loaderRevisionSource": "docs/agent-runs/phase-14/evidence/phase-14-close/plans/p14-toggles-off-17.txt:1243 (the loader task definition that the toggles-off plan destroys)",
+        "result": "deployed; full smoke 6 of 6 PASS later in the window (smoke-record at commit 066ef7474d2f864748af9a68a6969b7a22508f30)",
+        "source": "reports/deployments/2026-11-23-course.md (digest observed read-only by deploy-engineer in runtime window 2; revisions from the toggles-off deploy record 'before' state)",
+        "revisionsRecord": "docs/agent-runs/phase-14/evidence/phase-14-close/records/deploy-record.json"
+      },
+      {
+        "planName": "p15-w1-runtime-on",
+        "commit": "fbe11ac9839ee1d4b550376fa1e38c8ee6eb3539",
+        "tag": "fbe11ac9839e",
+        "digest": "sha256:7f7053dc3ce8fa934e49ac749315e8cfee05e5210b2d7b7acd1d76db25e020f3",
+        "taskDefinitionRevisions": ["scholarchain-course-api:5", "scholarchain-course-worker-service:5"],
+        "loaderTaskDefinitionRevision": "scholarchain-course-loader:5",
+        "loaderRevisionSource": "docs/agent-runs/phase-15/evidence/p15-w1/plans/p15-w1-toggles-off.txt:1243 (the loader task definition that the toggles-off plan destroys)",
+        "result": "DEPLOYED-SMOKE-FAILED (expected, exit 5 before the load)",
+        "source": "docs/agent-runs/phase-15/evidence/p15-w1-records/experiments/deploy-stdout-p15-w1-runtime-on.log (lines 38-39, 70-71, 117-118, 434-435, 447); revisions confirmed by docs/agent-runs/phase-15/evidence/p15-w1/records/deploy-record.json (toggles-off 'before' state)"
+      },
+      {
+        "planName": "p15-w2-runtime-on",
+        "commit": "69d41a6272678060617ff7b56dc90823460e9497",
+        "tag": "69d41a627267",
+        "digest": "sha256:d6475ae0a0c929b0d92996dae02b90f1aa6e98622ca8b56995363c7fbaf6c40a",
+        "taskDefinitionRevisions": ["scholarchain-course-api:6", "scholarchain-course-worker-service:6"],
+        "loaderTaskDefinitionRevision": "scholarchain-course-loader:6",
+        "loaderRevisionSource": "docs/agent-runs/phase-15/evidence/p15-w2/plans/p15-w2-toggles-off.txt:1243 (the loader task definition that the toggles-off plan destroys)",
+        "result": "DEPLOYED-SMOKE-FAILED (backup copy of the runtime-on record; the later health-only smoke passed)",
+        "startedUtc": "2026-11-27T17:24:52Z",
+        "endedUtc": "2026-11-27T17:40:03Z",
+        "lastRuntimeDeploy": true,
+        "source": "docs/agent-runs/phase-15/evidence/p15-w2-records/experiments/deploy-record-p15-w2-runtime-on.json",
+        "localImageIdEqualsDigest": true,
+        "localImageIdSource": "docs/agent-runs/phase-15/evidence/p15-w2/records/package-record.json (image.localImageId equals the pushed digest)"
+      }
+    ],
+    "toggleOffDeploys": [
+      {
+        "planName": "p14-toggles-off-17",
+        "commit": "066ef7474d2f864748af9a68a6969b7a22508f30",
+        "pushedImages": [],
+        "servicesBefore": ["scholarchain-course-api:4", "scholarchain-course-worker-service:4"],
+        "result": "PASS",
+        "startedUtc": "2026-11-25T23:05:52Z",
+        "endedUtc": "2026-11-25T23:16:17Z",
+        "source": "docs/agent-runs/phase-14/evidence/phase-14-close/records/deploy-record.json"
+      },
+      {
+        "planName": "p15-w1-toggles-off",
+        "commit": "fbe11ac9839ee1d4b550376fa1e38c8ee6eb3539",
+        "pushedImages": [],
+        "servicesBefore": ["scholarchain-course-api:5", "scholarchain-course-worker-service:5"],
+        "result": "PASS",
+        "startedUtc": "2026-11-26T19:46:52Z",
+        "endedUtc": "2026-11-26T19:57:07Z",
+        "source": "docs/agent-runs/phase-15/evidence/p15-w1/records/deploy-record.json"
+      },
+      {
+        "planName": "p15-w2-toggles-off",
+        "commit": "60cd923344d34b43970a589ba991d8bcc4400810",
+        "pushedImages": [],
+        "servicesBefore": ["scholarchain-course-api:6", "scholarchain-course-worker-service:6"],
+        "result": "PASS",
+        "startedUtc": "2026-11-28T04:34:44Z",
+        "endedUtc": "2026-11-28T04:45:04Z",
+        "finalToggleOff": true,
+        "source": "docs/agent-runs/phase-15/evidence/p15-w2/records/deploy-record.json"
+      }
+    ],
+    "localBuildOfCodeCommit": {
+      "label": "LOCAL build from the Phase 17 replay, NOT deployed, never pushed",
+      "commit": "7fb89aa58ad730a34aa2ba61c52b8df27dccd444",
+      "tag": "7fb89aa58ad7",
+      "tree": "dirty",
+      "treeNote": "the working tree held document edits only, no code change (docs/agent-runs/phase-17/orchestrator-notes.md:298-299; package.sh was run with --allow-dirty, docs/agent-runs/phase-17/logs/replay/16-package.log:1-5)",
+      "createdUtc": "2026-11-29T18:12:49Z",
+      "localImage": {
+        "repository": "scholarchain/services",
+        "localImageId": "sha256:50b2bf83813dd3da06ca1e29059ba8289db3188571b85bdc25d2bd644d34523a"
+      },
+      "jars": [
+        {
+          "path": "modules/hadoop/target/scala-3.3.9/scholarchain-hadoop-0.1.0-SNAPSHOT.jar",
+          "sha256": "dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df",
+          "bytes": 11818780
+        },
+        {
+          "path": "modules/entity-resolution/target/scala-3.3.9/scholarchain-entity-resolution-0.1.0-SNAPSHOT.jar",
+          "sha256": "a20af84a27ebff3e0a19870f84f3ae6784e876de3da5def8c52f565497cfa88b",
+          "bytes": 81884408
+        },
+        {
+          "path": "modules/spark/target/scala-2.12/scholarchain-spark-0.1.0-SNAPSHOT.jar",
+          "sha256": "9b1629b30a0eaf0e0fef96288637c1e63916827523500dc63db908c8381e156f",
+          "bytes": 3277695
+        }
+      ],
+      "jarNote": "The same three jar sha256 values appear in the clean-tree package record of the last runtime deploy (commit 69d41a6272678060617ff7b56dc90823460e9497).",
+      "source": "docs/agent-runs/phase-17/logs/replay/package/package-record.json",
+      "jarComparisonSource": "docs/agent-runs/phase-15/evidence/p15-w2/records/package-record.json"
+    }
+  },
+  "terraformPlans": {
+    "approvalRecords": [
+      "docs/agent-runs/phase-14/human-approvals.md",
+      "docs/agent-runs/phase-15/human-approvals.md"
+    ],
+    "planRecords": [
+      "docs/agent-runs/phase-14/evidence/phase-14-close/plans/",
+      "docs/agent-runs/phase-15/evidence/p15-w1/plans/",
+      "docs/agent-runs/phase-15/evidence/p15-w2/plans/"
+    ],
+    "note": "Every plan below was approved by the human by its sha256 (the approval note quotes it). Only the human applies a plan, with the admin profile. Whether and how a plan was applied is in applyOutcome where an archived record states it; null means no result was extracted for this manifest. Counts are add / change / destroy from the plan record. Plan p14-k29-runtime-on-12 was never approved or applied and is listed under notApproved.",
+    "approved": [
+      {"n": 1, "label": "p14-base", "sha256": "675f7bb5281f5d512e9f53b746c3ffa2be9ccfad265bb6aa8e9149955f3b4207", "commit": "b29c6efdc8662aa519fd832f6f750460d28b25c7", "counts": "160/0/0", "createdUtc": "2026-11-23T19:55:07Z", "applyOutcome": "deploy.sh --no-push PASS, 20:04:53Z to 20:06:50Z (first attempt refused at the clean-tree check, nothing changed; K4)", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 1, 'Applied' column)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 1"},
+      {"n": 2, "label": "p14-ap7-analytics-on", "sha256": "8dee78e3cfc0a8e0fa056f233fcdbfb2bc052c6d704c40d6911767dfdc5c0b08", "commit": "459e82147ada440eedcc0e6b9c242bd5399a0296", "counts": "6/0/0", "createdUtc": "2026-11-23T20:27:14Z", "applyOutcome": "failed part-way (K9, EMR rejects m5.large): 4 of 6 created", "approval": "docs/agent-runs/phase-14/human-approvals.md note 2"},
+      {"n": 3, "label": "p14-ap7-analytics-on-2", "sha256": "9c87df1d5b4287f1eee9966d3dc2d9e20132834053608357507bd5943f99db6d", "commit": "1e3952088fbadb4dde68f9c21bf2e7660bb82bca", "counts": "2/0/0", "createdUtc": "2026-11-23T20:41:27Z", "applyOutcome": "FAIL, lastStep apply, 20:43:58Z to 20:44:58Z", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 3)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 3"},
+      {"n": 4, "label": "p14-ap7-analytics-on-3", "sha256": "2ebf02ed6c7cf7badca2039a871104216c062af655a6baa5e4c743306bb2d6d8", "commit": "5bce77e7b5b5e0b8f5c6f0d9a7e7a321c7215095", "counts": "2/0/0", "createdUtc": "2026-11-23T20:51:07Z", "applyOutcome": "PASS, 20:52:43Z to 20:57:53Z (the cluster later failed its bootstrap, K12)", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 4)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 4"},
+      {"n": 5, "label": "p14-ap7-analytics-on-4", "sha256": "11f066e4077295b3a6aabb34984229b82a7a8c6eb86b950974703a077b179c1f", "commit": "eb0d885dd941999e7633cedb0c586a835b4d380d", "counts": "4/0/1", "createdUtc": "2026-11-23T21:44:26Z", "applyOutcome": "PASS, lastStep done, 21:47:41Z to 21:52:48Z", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 5)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 5"},
+      {"n": 6, "label": "p14-ap7-analytics-on-5", "sha256": "ea41cfd1caae7f08d642bc03c03ad7c63f66b07f78aaf3fb7e5416e77fadee6c", "commit": "aedb1ea00cd2bd118118cb8211c524f8ba2e92fe", "counts": "2/0/1", "createdUtc": "2026-11-24T00:56:48Z", "applyOutcome": "PASS, lastStep done, 2026-11-24T01:02:04Z to 01:07:16Z", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 6)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 6"},
+      {"n": 7, "label": "p14-ap7-analytics-on-6", "sha256": "df005915afdf5a3cf000b4af6b72db97d3a6588e7881437600d81e4734c8ba37", "commit": "a57926ac21278f58f36499c9116f3ae4b413753a", "counts": "2/0/1", "createdUtc": "2026-11-24T02:15:11Z", "applyOutcome": "PASS, lastStep done, 2026-11-24T02:19:20Z to 02:24:35Z", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 7)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 7"},
+      {"n": 8, "label": "p14-ap7-analytics-on-7", "sha256": "bf2e69fd5e9c9d3e747b4de91efafc7010fa9b48fcdab5e3c24fbf2cc7fad278", "commit": "a57926ac21278f58f36499c9116f3ae4b413753a", "counts": "2/0/1", "createdUtc": "2026-11-24T02:39:39Z", "applyOutcome": "PASS, lastStep done, 2026-11-24T02:42:49Z to 02:48:02Z", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 8)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 8"},
+      {"n": 9, "label": "p14-ap7-analytics-on-8", "sha256": "2c790342ce43ca9c94504077c698e870fa90957ee98e9c91ea41fa478ac2a234", "commit": "3c833877596c4cb3c477d7e016e2e65807a91563", "counts": "2/0/1", "createdUtc": "2026-11-24T05:14:43Z", "applyOutcome": "PASS, lastStep done, 2026-11-24T05:21:14Z to 05:26:30Z", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 9)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 9"},
+      {"n": 10, "label": "p14-ap7-analytics-on-9", "sha256": "57e580f4a45f2492032d00d024d399992f73c7b4ac3dabfdd6f3881b0eb430c7", "commit": "2f899a8e90c2e858aff7773d2dd66efd523b5fc1", "counts": "2/1/1", "createdUtc": "2026-11-24T16:12:15Z", "applyOutcome": "applied by the human (an EMR cluster was created at 16:19:25.7Z); the deployment report's author did not re-read the deploy record, so no PASS or FAIL is stated", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 10)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 10"},
+      {"n": 11, "label": "p14-ap7-analytics-on-11", "sha256": "dbe45dc896dea6114caecf13a0e6d84b8e2653b4ffde8602a55bf6e8ad9c2429", "commit": "89712b4e3e3998966dddd40e5d2ebcb1e05fe818", "counts": "2/1/1", "createdUtc": "2026-11-24T23:16:23Z", "applyOutcome": "PASS, lastStep done, 2026-11-24T23:22:41Z to 23:27:31Z, images empty, smoke NOT-APPLICABLE", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 11)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 11", "note": "the plan for run 8, the Phase 14 pipeline run of record"},
+      {"n": 12, "label": "p14-ap7-runtime-on-10", "sha256": "d25b4cb679e50e50973957a9e3f3f520b8cea6de013ba60c9d8b43d7e3f5c268", "commit": "89712b4e3e3998966dddd40e5d2ebcb1e05fe818", "counts": "28/0/2", "createdUtc": "2026-11-25T00:41:59Z", "applyOutcome": "deployed, DEPLOYED-SMOKE-FAILED (expected)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 12; reports/deployments/2026-11-23-course.md"},
+      {"n": 13, "label": "p14-k30-runtime-on-13", "sha256": "c171a7703e2e9e91dd0b5f43273ad714e61aec346e255d89e79a8ef7326f7d93", "commit": "11ecc73fab9854e6c845d932c87881e84820ba25", "counts": "5/2/4", "createdUtc": "2026-11-25T01:48:21Z", "applyOutcome": "deployed, DEPLOYED-SMOKE-FAILED (expected)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 13; reports/deployments/2026-11-23-course.md"},
+      {"n": 14, "label": "p14-toggles-off-14", "sha256": "40af5b2f216e5cb5b95a50dd749d448abc19b962bc507e03441745978a544260", "commit": "11ecc73fab9854e6c845d932c87881e84820ba25", "counts": "0/0/31", "createdUtc": "2026-11-25T02:28:04Z", "applyOutcome": "PASS, lastStep done, 2026-11-25T02:31:05Z to 02:42:28Z, deploy-record.json read", "applyOutcomeSource": "reports/deployments/2026-11-23-course.md (Plans table, row 15)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 14", "toggleOff": true},
+      {"n": 15, "label": "p14-k31-runtime-on-15", "sha256": "9475b72c3ee98ccc225ae1714c17c0d65d4f5cc558b3383c7d07fb8db8842341", "commit": "0c8921f83930623b23dace2a8061cd092d033e24", "counts": "31/0/0", "createdUtc": "2026-11-25T16:27:55Z", "applyOutcome": "deployed with --smoke-health-only, expected exit 5; exit code not reported", "approval": "docs/agent-runs/phase-14/human-approvals.md note 15; reports/deployments/2026-11-23-course.md"},
+      {"n": 16, "label": "p14-k33-runtime-on-16", "sha256": "9fe6b71101e818afe79f005557f7468edd1da28c37daa80d45d0f966b71399d2", "commit": "bc78a8f4c024362aa931ab3db5485313f0fe99c0", "counts": "4/2/4", "createdUtc": "2026-11-25T21:16:55Z", "applyOutcome": "deployed; exit code not reported", "approval": "docs/agent-runs/phase-14/human-approvals.md note 16; reports/deployments/2026-11-23-course.md"},
+      {"n": 17, "label": "p14-toggles-off-17", "sha256": "2e68da2647182d089edfa82f2de7b6da3e965bf63720364707e06a02a71d7321", "commit": "066ef7474d2f864748af9a68a6969b7a22508f30", "counts": "0/0/31", "createdUtc": "2026-11-25T22:53:21Z", "applyOutcome": "PASS (deploy record)", "approval": "docs/agent-runs/phase-14/human-approvals.md note 17", "toggleOff": true, "applyRecord": "docs/agent-runs/phase-14/evidence/phase-14-close/records/deploy-record.json"},
+      {"n": 18, "label": "p15-w1-analytics-on", "sha256": "748782864c2e62eed0088b881e7ff1c6183a8e103e111b4630340a573371e390", "commit": "ce133547e453b5350a17b857a99e521f59c02918", "counts": "6/0/0", "createdUtc": "2026-11-26T16:19:42Z", "applyOutcome": "FAIL at apply (EMR managed scaling policy rejected, W1-K1)", "approval": "docs/agent-runs/phase-15/human-approvals.md W1-P1", "applyRecord": "docs/agent-runs/phase-15/evidence/p15-w1-records/experiments/deploy-record-ce13354.json"},
+      {"n": 19, "label": "p15-w1-toggles-off-1", "sha256": "24be44dea8b6b9099d239414dd82be411024209e01cf315279fcc85725464d1a", "commit": "ce133547e453b5350a17b857a99e521f59c02918", "counts": "0/0/5", "createdUtc": "2026-11-26T16:32:22Z", "applyOutcome": "listed as refused in the Phase 15 final report, section 1 (experiment A failures kept)", "approval": "docs/agent-runs/phase-15/human-approvals.md W1-T1", "toggleOff": true},
+      {"n": 20, "label": "p15-w1-analytics-on-2", "sha256": "6ab50e060e5c6ca3420f2b9d073fa2fbfafce845d3d2c82801dd60fbf59f42df", "commit": "fbe11ac9839ee1d4b550376fa1e38c8ee6eb3539", "counts": "1/0/0", "createdUtc": "2026-11-26T17:41:18Z", "applyOutcome": null, "approval": "docs/agent-runs/phase-15/human-approvals.md W1-P2"},
+      {"n": 21, "label": "p15-w1-runtime-on", "sha256": "d79d0a459aecd3af7aed386c45c5ac37938be21e4d83af2a387dca2795c5471b", "commit": "fbe11ac9839ee1d4b550376fa1e38c8ee6eb3539", "counts": "28/0/2", "createdUtc": "2026-11-26T17:58:44Z", "applyOutcome": "deployed, DEPLOYED-SMOKE-FAILED (expected, exit 5 before the load)", "approval": "docs/agent-runs/phase-15/human-approvals.md W1-P3 and W1-R"},
+      {"n": 22, "label": "p15-w1-toggles-off", "sha256": "c1cf4e96041970caede6ac4533d40fea7e39a95f6b70fe99d2409f3bd81bf5ef", "commit": "fbe11ac9839ee1d4b550376fa1e38c8ee6eb3539", "counts": "0/0/31", "createdUtc": "2026-11-26T19:43:54Z", "applyOutcome": "PASS (deploy record)", "approval": "docs/agent-runs/phase-15/human-approvals.md W1-T2", "toggleOff": true, "applyRecord": "docs/agent-runs/phase-15/evidence/p15-w1/records/deploy-record.json"},
+      {"n": 23, "label": "p15-w2-b2-on", "sha256": "b04da0aefcc5ba22ef0b916aafa71c21ab27ff89f77091f8a893b757f3f93c39", "commit": "69d41a6272678060617ff7b56dc90823460e9497", "counts": "5/0/0", "createdUtc": "2026-11-27T15:00:11Z", "applyOutcome": null, "approval": "docs/agent-runs/phase-15/human-approvals.md W2-P1", "note": "the B 2-core cluster"},
+      {"n": 24, "label": "p15-w2-b4-on", "sha256": "3574d552762511b4870b5f534fb4ad675f343bd839b2cb84798aba0b54de3243", "commit": "69d41a6272678060617ff7b56dc90823460e9497", "counts": "1/0/1", "createdUtc": "2026-11-27T15:11:35Z", "applyOutcome": "deploy exit 0, RESULT PASS (the human, W2-B4)", "approval": "docs/agent-runs/phase-15/human-approvals.md W2-P2 and W2-B4", "note": "replaces the cluster with core 4"},
+      {"n": 25, "label": "p15-w2-runtime-on", "sha256": "0b6f982bb203b8d179c91d6523a716e64a40568ff341ef4e13c87e628854579a", "commit": "69d41a6272678060617ff7b56dc90823460e9497", "counts": "28/0/2", "createdUtc": "2026-11-27T17:18:39Z", "applyOutcome": "DEPLOYED-SMOKE-FAILED, then health-only smoke PASS", "approval": "docs/agent-runs/phase-15/human-approvals.md W2-P3", "lastRuntimeDeploy": true, "applyRecord": "docs/agent-runs/phase-15/evidence/p15-w2-records/experiments/deploy-record-p15-w2-runtime-on.json"},
+      {"n": 26, "label": "p15-w2-toggles-off", "sha256": "d887224b0709b8ce5e1079da4308f41143be9b623e58e9174195ea83eb79b412", "commit": "60cd923344d34b43970a589ba991d8bcc4400810", "counts": "0/0/31", "createdUtc": "2026-11-28T03:43:47Z", "applyOutcome": "PASS (deploy record); post-deploy check PASS 5 of 5", "approval": "docs/agent-runs/phase-15/human-approvals.md W2-T", "toggleOff": true, "finalToggleOff": true, "applyRecord": "docs/agent-runs/phase-15/evidence/p15-w2/records/deploy-record.json"}
+    ],
+    "notApproved": [
+      {"label": "p14-k29-runtime-on-12", "sha256": "fb75221741139f343fdda4c77473f71f8e04d8c564e783250dc62884e0c8af95", "commit": "cd85edec59ee003f2e11ac5b17e3b6d393087309", "counts": "6/3/5", "reason": "not approved (Cloud Map perpetual replace diff, K30); never applied", "source": "docs/agent-runs/phase-14/human-approvals.md note 13"}
+    ],
+    "finalCleanup": {
+      "date": "2026-11-29",
+      "note": "scripts/cleanup.sh made and applied its own two saved plans (the change plan and the destroy plan). The plan files stayed in /tmp and were not copied. The log prints counts, not plan sha256 values.",
+      "changePlan": {"counts": "0/16/0", "applied": "0 added, 11 changed, 0 destroyed (the 5 bucket policies shown as known after apply were not confirmed identical)", "sha256": null},
+      "destroyPlan": {"counts": "0/0/150", "applied": "0 added, 0 changed, 150 destroyed", "sha256": null},
+      "source": "docs/agent-runs/phase-17/logs/cleanup-final.log (lines 1036, 1054, 1102, 7866, 8240)"
+    }
+  },
+  "datasets": {
+    "source": "datasets/dataset-manifest.yaml",
+    "manifestSha256": "b7c3d74561a8dd4778cfd4a5b0daef6cf72b6e5321543c8e37db250be921e237",
+    "manifestSha256Note": "computed with sha256sum on 2026-11-29; equal to dataset.manifestSha256 in the Phase 15 pipeline records of runs A and B 2-core (docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/pipeline/pipeline-record.json:11)",
+    "manifestVersion": 1,
+    "manifestDate": "2026-11-11",
+    "datasets": [
+      {
+        "name": "dblp",
+        "snapshot": "dblp.xml.2026-11-01",
+        "snapshotSource": "DROPS DOI 10.4230/dblp.xml.2026-11-01 (dataset-manifest.yaml:58, 71)",
+        "license": "CC0 1.0 Universal; ODC-BY retained as a secondary license (dataset-manifest.yaml:65)",
+        "files": [
+          {"name": "dblp-2026-11-01.xml.gz", "sha256": "0376ad019b216553faff0a14e1757b2d4c7a3b84c1beacf0511ef83695211b18", "bytes": 1116142729},
+          {"name": "dblp-2023-06-28.dtd", "sha256": "03ec35cb34a4227572a0e89da407b06b6e44a6cc23e19cabc3b49b702a5f897d", "bytes": 13134}
+        ],
+        "checksumSource": "dataset-manifest.yaml:91-98",
+        "subsetRuleId": "dblp-subset-v3",
+        "subsetRuleSource": "dataset-manifest.yaml:109-118",
+        "tiers": [
+          {"name": "tier-tiny", "years": "sample of tier-small (2024)", "works": 10000, "bytes": 1809697, "sha256": "a37c46b7416cf047568051b4ebbe3dfbb14d95e8284cf0090f1c2a217fdc8739", "rule": "the 10,000 works of tier-small with the lowest sha256 of the DBLP record key (decision D1, phase 15)", "usedBy": "Phase 15 experiment A", "source": "dataset-manifest.yaml:116, 123"},
+          {"name": "tier-small", "years": "2024", "works": 56345, "bytes": 7189056, "sha256": "4f923f3adc2bb2802136316667ebc443584afde921985b800cc0b139ede5f128", "rule": "article or inproceedings records of the 85 approved venue keys (venue list option D) with year 2024", "usedBy": "Phase 14 run 8 (ap7-tier-small-8) and Phase 15 experiments B 2-core and B 4-core", "source": "dataset-manifest.yaml:114, 118, 120"},
+          {"name": "tier-main", "years": "2023-2024", "works": 101934, "bytes": 11477676, "sha256": "778929998703d95f52df20b63075fe9e432130ad27d48b55be2f9e8a8ff862ad", "usedBy": "the input of the OpenAlex, Crossref and ORCID enrichment fetch (tierMainInputSha256 in the Phase 14 pipeline record)", "source": "dataset-manifest.yaml:121, 238"},
+          {"name": "tier-large", "years": "2010-2024", "works": 394713, "bytes": 35755999, "sha256": "439a0fcc73a58b8951a4367058af73cf12ad191f93720f2c950b7a6946cdff1f", "usedBy": "defined, not used by a run of record in the records read for this manifest", "source": "dataset-manifest.yaml:122"}
+        ]
+      },
+      {
+        "name": "openalex",
+        "snapshot": "no pinned snapshot (live API); enrichment label openalex-api.tier-main.v1, retrieval date 2026-11-13",
+        "license": "CC0 per openalex.org/about (dataset-manifest.yaml:168)",
+        "dataFile": {"sha256": "7a12e2be2e4001b655a5ca577bc15566fba2147d8c6500abea7a894ff6869875", "bytes": 23309717, "records": 76113, "okKeys": 75913, "misses": 25, "failed": 0},
+        "indexFile": {"sha256": "19089e1faccc18fe53af1167a0d10319acdc5af771e391821b4b6fc75dbafc2f", "bytes": 7499266},
+        "subsetRuleId": "openalex-doi-v1",
+        "source": "dataset-manifest.yaml:195, 218-238"
+      },
+      {
+        "name": "crossref",
+        "snapshot": "no pinned snapshot (live API); enrichment label crossref-api.tier-main.v1, retrieval date 2026-11-13",
+        "license": "no license identifier stated; Crossref says almost none of the metadata is subject to copyright (dataset-manifest.yaml:266)",
+        "dataFile": {"sha256": "57d000cd0cdc69fbf508bd3aba0994e9dcdcd3f27035d9e6bea4a13e3d3b4e54", "records": 2970},
+        "indexFile": {"sha256": "fc7dbcb5cd6f996c649c90821ab587540fb93581486e5a3fa58eb550f1010291"},
+        "subsetRuleId": "crossref-doi-v1",
+        "source": "dataset-manifest.yaml:290, 312-333"
+      },
+      {
+        "name": "orcid",
+        "snapshot": "no pinned snapshot (live API); enrichment label orcid-public-api-v3.0.tier-main.v1, retrieval date 2026-11-13",
+        "license": "ORCID Public Client Terms of Service, a limited license for public data; the Public Data File is CC0 and a separate release (dataset-manifest.yaml:368)",
+        "dataFile": {"sha256": "7a79e437c472f101c0b0a31758c6b67c97334ed9ff56f0758a174c7aa8846600", "records": 2446},
+        "indexFile": {"sha256": "652c1e90f01cc790b448dc402ce3847b1fafc8e42ee57931e7058900d930b7db"},
+        "subsetRuleId": "orcid-from-authorships-v1",
+        "source": "dataset-manifest.yaml:395, 415-432"
+      }
+    ],
+    "committedSamples": {
+      "note": "Four committed samples are listed in dataset-manifest.yaml under `samples:` (line 451 onward) with their own sha256 and record counts; not repeated here.",
+      "source": "dataset-manifest.yaml"
+    }
+  },
+  "runs": {
+    "pipeline": [
+      {
+        "label": "Phase 14 run 8 (ap7-tier-small-8)",
+        "slice": "tier-small",
+        "commit": "89712b4e3e3998966dddd40e5d2ebcb1e05fe818",
+        "pipelineRunId": "sc-run:v1:4ea6eb3c736a74eee6825504f2694fef27efdcc5af7b189ccb2aaa1f548cb367",
+        "graphRunId": "sc-run:v1:9177977c448d5776ba4654f6dbf41e95b8244a404756de1bf298397a5de56f92",
+        "result": "SUCCEEDED in 39 m 21 s, 1043 export files",
+        "executionName": "pipeline-89712b4e3e39-20261124T233146Z",
+        "source": "docs/agent-runs/phase-14/evidence/phase-14-close/records/pipeline-record.json; docs/agent-runs/phase-14/final-report.md:27-30; docs/agent-runs/phase-14/human-gate.md:36-37"
+      },
+      {
+        "label": "Phase 15 A (baseline, tier-tiny)",
+        "runFolder": "run-20261126T175609Z-fbe11ac9839e",
+        "commit": "fbe11ac9839ee1d4b550376fa1e38c8ee6eb3539",
+        "pipelineRunId": "sc-run:v1:43f85c8e744a05e3aab5c9c7a8c151720a8dd7c0fe0bd30e7901515e272bfe44",
+        "graphRunId": "sc-run-v1-29e274d2eb2fff0819f3f893ec64890abbe818a19e7a1aebe18c0ec63f63837e",
+        "result": "COMPLETED, exit 0",
+        "source": "experiments/results/phase-15/summary.md:74; full pipeline run ID from docs/agent-runs/phase-15/evidence/p15-w1/experiments/exp-a-baseline/run-20261126T175609Z-fbe11ac9839e/metrics/pipeline/pipeline-record.json"
+      },
+      {
+        "label": "Phase 15 B 2-core (tier-small)",
+        "runFolder": "run-20261127T151033Z-69d41a627267",
+        "commit": "69d41a6272678060617ff7b56dc90823460e9497",
+        "pipelineRunId": "sc-run:v1:bd9bb52081d1f20a8d128e5c781cf9f5826a0a52fb613394f2d1def17930dd3e",
+        "graphRunId": "sc-run-v1-de7347186012a2636e641d1f8ad57211d41b26210a37de93d7f32fc1d1f64af3",
+        "result": "COMPLETED, exit 0",
+        "source": "experiments/results/phase-15/summary.md:103-107"
+      },
+      {
+        "label": "Phase 15 B 4-core (tier-small)",
+        "runFolder": "run-20261127T162519Z-69d41a627267",
+        "commit": "69d41a6272678060617ff7b56dc90823460e9497",
+        "pipelineRunId": "sc-run:v1:a09b425db46962e6b8d1b1e09af645aba7e78e735b01e279382b37b3a5500519",
+        "graphRunId": "sc-run-v1-2966a78ff0e066035784d40f8b3e44fee6825eb6fa2c44d050e835fe1f4998fe",
+        "result": "COMPLETED, exit 0; the graph loaded into Neptune and queried in Phase 15 and in the demo",
+        "source": "experiments/results/phase-15/summary.md:103-107; docs/agent-runs/phase-15/human-approvals.md W2-B4"
+      }
+    ],
+    "experiments": [
+      {"label": "C run 1 (embedding backlog, failed)", "runFolder": "run-20261127T191454Z-69d41a627267", "result": "RUNNER-FAILED"},
+      {"label": "C run 2 (embedding backlog)", "runFolder": "run-20261127T193336Z-60cd923344d3", "result": "RUNNER-FAILED at the purge step; the scaling-policy scale-in was observed by read-only polls"},
+      {"label": "D (query load c1, c10, c50)", "runFolder": "run-20261127T195349Z-60cd923344d3", "result": "COMPLETED, exit 0"},
+      {"label": "E (retrieval modes, 2 repeats)", "runFolder": "run-20261127T192158Z-69d41a627267", "result": "COMPLETED, exit 0"},
+      {"label": "F-api attempt 1 (api task stop)", "runFolder": "run-20261128T032630Z-60cd923344d3", "result": "RUNNER-FAILED"},
+      {"label": "F-api attempt 2 (api task stop)", "runFolder": "run-20261128T033117Z-60cd923344d3", "result": "COMPLETED, exit 0"}
+    ],
+    "experimentsSource": "experiments/results/phase-15/summary.md:24-32, 160, 207, 244, 282-283; docs/agent-runs/phase-15/final-report.md section 1",
+    "notRun": "D c100, E 4-repeat and F worker-stop were not run (docs/agent-runs/phase-15/final-report.md section 1).",
+    "phase16Evaluation": {
+      "frozenOutputs": "experiments/results/phase-16/",
+      "sha256SumsSha256": "b7caaad4d0869ff4b90a921571730df7be32137fa10160930f5958c4b0ec71fa",
+      "sha256SumsEntries": 88,
+      "inputsSha256Entries": 1814,
+      "source": "docs/agent-runs/phase-16/final-report.md:7-8"
+    }
+  },
+  "prompts": {
+    "note": "sha256 of every file under prompts/ at the code commit, computed with sha256sum on 2026-11-29. The runtime loads query-planner.v1.md (query-planner@1) and answer-synthesis.v2.md (answer-synthesis@2).",
+    "runtimeAssetSource": "modules/rag/src/main/scala/org/scholarchain/rag/Assets.scala:43, 45",
+    "versionIds": [
+      {"file": "prompts/runtime/query-planner.v1.md", "versionId": "query-planner@1", "source": "first line of the file"},
+      {"file": "prompts/runtime/answer-synthesis.v2.md", "versionId": "answer-synthesis@2", "source": "first line of the file"},
+      {"file": "prompts/runtime/answer-synthesis.v1.md", "versionId": "answer-synthesis@1", "source": "first line of the file; kept in the folder, not loaded by Assets.scala"},
+      {"file": "prompts/schemas/answer.v1.schema.json", "versionId": "answer@1", "source": "the file's `title` (line 2); Assets.scala:72-79 reads and enforces the declared version"},
+      {"file": "prompts/schemas/answer.v2.schema.json", "versionId": "answer@2", "source": "the file's `title` (line 2); Assets.scala:72-79"},
+      {"file": "prompts/schemas/evidence-bundle.v1.schema.json", "versionId": "evidence-bundle@1", "source": "the file's `title` (line 4); Assets.scala:72-79"},
+      {"file": "prompts/schemas/query-plan.v1.schema.json", "versionId": "query-plan@1", "source": "the file's `title` (line 2); Assets.scala:72-79"},
+      {"file": "prompts/schemas/semantic-context.v1.schema.json", "versionId": "semantic-context@1", "source": "the file's `title` (line 4); Assets.scala:72-79"}
+    ],
+    "files": [
+      {"path": "prompts/runtime/answer-synthesis.v1.md", "sha256": "29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67"},
+      {"path": "prompts/runtime/answer-synthesis.v2.md", "sha256": "90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2"},
+      {"path": "prompts/runtime/query-planner.v1.md", "sha256": "60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794"},
+      {"path": "prompts/schemas/answer.v1.schema.json", "sha256": "89f0b10f4770907ea92527411ccea68342735c44b58de87ea8816d3383070b7f"},
+      {"path": "prompts/schemas/answer.v2.schema.json", "sha256": "ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f"},
+      {"path": "prompts/schemas/evidence-bundle.v1.schema.json", "sha256": "1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d"},
+      {"path": "prompts/schemas/query-plan.v1.schema.json", "sha256": "7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1"},
+      {"path": "prompts/schemas/semantic-context.v1.schema.json", "sha256": "f660f3ecda04934bf7e264c356d240d66fdab5404bbe6edfc10e2d13fb082986"}
+    ]
+  },
+  "models": {
+    "configFile": "modules/core/src/main/resources/scholarchain-defaults.conf",
+    "configSha256": "7f0b313b3f40ed44aeba89e9ac9228ca46cbc25b9b3363cbb96b61b5eb171b8c",
+    "providerPath": "Anthropic API (llm.provider = \"anthropic\", line 92; comment lines 90-91: instructor-approved fallback, Bedrock quotas are 0 on this account, switch with SCHOLARCHAIN_LLM_PROVIDER=bedrock). The Bedrock switch is not exercised by any record read for this manifest.",
+    "llm": {
+      "modelId": "claude-haiku-5-5",
+      "usedBy": "entity-resolution adjudication (adjudicationModel, line 94), the query planner and the answer synthesis (synthesisModelId, line 103)",
+      "adjudicationEffort": "low (line 95)",
+      "maxOutputTokens": 1024,
+      "maxTokensPerRun": 200000,
+      "maxConcurrency": 2,
+      "plannerEffort": "low (line 104)",
+      "synthesisEffort": "medium (line 105)",
+      "maxStructuredRetries": 1,
+      "maxTokensPerQuery": 50000,
+      "runtimeMaxOutputTokens": 8192,
+      "temperature": null,
+      "lines": "96-98, 104-110",
+      "source": "modules/core/src/main/resources/scholarchain-defaults.conf:89-111"
+    },
+    "embedding": {
+      "provider": "voyage",
+      "modelId": "voyage-4-lite",
+      "dimension": 1024,
+      "dtype": "float",
+      "schemaVersion": 1,
+      "modelVersionString": "voyage-4-lite@1024:float:v1",
+      "modelVersionStringSource": "format stated at scholarchain-defaults.conf:113-114; the composed value appears in archived records (docs/agent-runs/phase-17/orchestrator-notes.md, scan note under Final cleanup and billed totals)",
+      "batchSize": 128,
+      "maxConcurrency": 2,
+      "maxTokensPerRun": 5000000,
+      "maxChunkTokens": 512,
+      "chunkOverlapTokens": 64,
+      "maxSupportEdges": 50,
+      "requestTimeoutSeconds": 60,
+      "maxConsecutiveFailures": 3,
+      "source": "modules/core/src/main/resources/scholarchain-defaults.conf:117-136"
+    },
+    "note": "The values are the defaults in the file. Environment variables can override them (conf header, lines 4-5); no record of an override was read for this manifest."
+  },
+  "evidence": {
+    "evidenceManifests": [
+      {"path": "docs/agent-runs/phase-14/evidence/phase-14-close/evidence-manifest.sha256", "sha256": "20486755f579de367a0d114ec088e690ca1c8f17f99e6febf59e2ba38e88c660", "entries": 45},
+      {"path": "docs/agent-runs/phase-15/evidence/p15-demo/evidence-manifest.sha256", "sha256": "9f8c7fc716cfc147cb605bcbfe5174e0ef1b665e95c48e2c836b5adb81a0fbe1", "entries": 6},
+      {"path": "docs/agent-runs/phase-15/evidence/p15-w1/evidence-manifest.sha256", "sha256": "8fefdc8914850a62023023e3abebffdc6abe9b0159b372c57c45f72790293c63", "entries": 44},
+      {"path": "docs/agent-runs/phase-15/evidence/p15-w1-records/evidence-manifest.sha256", "sha256": "b0406639ff9df16794a0470aefbf218cc222e8cf458f82db01a3a4edb123a8cf", "entries": 29},
+      {"path": "docs/agent-runs/phase-15/evidence/p15-w2/evidence-manifest.sha256", "sha256": "018f2614ef3a1f5ca33f3e0743d6f1c01e8ac40cc457298b158e66287e32484a", "entries": 267},
+      {"path": "docs/agent-runs/phase-15/evidence/p15-w2-records/evidence-manifest.sha256", "sha256": "8ea0d7943400cbd88807968083230a87d4e85a56aa4da2a700c52aebc1e18d70", "entries": 42},
+      {"path": "docs/agent-runs/phase-17/evidence/p17-final/evidence-manifest.sha256", "sha256": "e79cffa713e7b3b4300c4754b5cc32f888c51b27b854ed8a2800037aecdd40a3", "entries": 6}
+    ],
+    "entriesNote": "entries = line count of the manifest file (wc -l), observed 2026-11-29. The p17-final manifest was also verified with sha256sum -c by the orchestrator (6 entries, rc 0; orchestrator-notes.md, Final cleanup and billed totals). The three records/*.json files in evidence/p17-final are leftovers from 2026-11-23 at an early Phase 14 commit, not Phase 17 runs.",
+    "resultSums": [
+      {"path": "experiments/results/phase-15/SHA256SUMS", "sha256": "04959c1e432df499ba0a2b213175e06c0342d1b701c97611f2ab57615c3e0b90", "entries": 12},
+      {"path": "experiments/results/phase-16/SHA256SUMS", "sha256": "b7caaad4d0869ff4b90a921571730df7be32137fa10160930f5958c4b0ec71fa", "entries": 88},
+      {"path": "experiments/results/phase-16/INPUTS.sha256", "sha256": "b3de8d9c1099f56a91b12df455e58a77dcc1e4702437725ca079595e0c135c58", "entries": 1814}
+    ],
+    "phase17Logs": {
+      "note": "sha256 of every file under docs/agent-runs/phase-17/logs/ computed with sha256sum at generation time (2026-11-29, wave B4), with two changes made in the P17-H9 erratum run: cleanup-final.log was redacted by the human after B4 (its hash is recomputed), and clean-checkout-check.log, copied into the repository by the human after B4, is added (its hash is recomputed and equals the value test-engineer reported). logs/link-check.log may be regenerated by a later link-check run; a changed hash then means a newer run, not a different record.",
+      "files": [
+        {"path": "clean-checkout-check.log", "sha256": "cbd3920c3809bbb9916bb2ecfddf69e1356c42f6903b74a711a6e197e0c34da4"},
+        {"path": "cleanup-final.log", "sha256": "ebd9824bef39f7a07695c11fe496e9cac2d221e3f3d195cb41c22c94f76496fa", "note": "redacted by the human before the commit (decision P17-H9): 22 lines with Terraform's shortened IDs had a partial account number, replaced in place with <account-id>; the line count is unchanged (8421). The hash is of the redacted file. The pre-redaction hash 59a508a7... in the first version of this manifest is superseded."},
+        {"path": "cleanup-rehearsal.log", "sha256": "5cbe01a73356b641e3128b8db5ee9c10a2d51f88a09592662f80c1fc4e55945f"},
+        {"path": "cleanup/inventory-after.txt", "sha256": "415d51c3d8cfd80d859f01732bfd6d79332f20ab805bbdfa283a569ad0c1e062"},
+        {"path": "cleanup/inventory-before.txt", "sha256": "803ba7f06d15c8e91cdc8373d1965a37d4657ca852c33774664d0811bbe4b5fe"},
+        {"path": "cleanup/post-cleanup-check.log", "sha256": "2dd2b0026156255bce0b61bcf5959b5f4e77250712e79a45c68260f3bb263a4f"},
+        {"path": "cleanup/will-delete.txt", "sha256": "0f305e0527da1d9c904c7462cd640c1ab5194de7630102c1676467599fa2d590"},
+        {"path": "cleanup/will-keep.txt", "sha256": "b5821fc960ad98d573977d0862a0f7a0a45ec0a65e0449913ffbb9f7ad2ec860"},
+        {"path": "link-check.log", "sha256": "f85407a419939618ca94cbabae604cccb8c90ff8855238971be627ecb8f11b1b"},
+        {"path": "replay/01-help-check.log", "sha256": "1d9bc1cc801641773e0e04a0616dc5c181817d7283ad68f1b660dabd06df67cd"},
+        {"path": "replay/02-help-package.log", "sha256": "4985fe6c934610dab79d3258fe0ac90c20969dfcc2e80159abfaa7905993e944"},
+        {"path": "replay/03-help-plan.log", "sha256": "e1863e13d5f203e544c030252762ed46a4648de4b3a191623b85762265204cf2"},
+        {"path": "replay/04-help-deploy.log", "sha256": "85a36571b9fb20cb2d5b45b96f27d28012254323c5e5969433e9e1eafe3f6811"},
+        {"path": "replay/05-help-smoke-test.log", "sha256": "5ec0bd0dbdfaa6be82a585da92208d2628b9ed9ddbd44a8a9f498c3852493945"},
+        {"path": "replay/06-help-run-bounded-pipeline.log", "sha256": "4d095124b7ec314b083da780f0d8856e001ef6951f7359593b86e7e6ef1381f4"},
+        {"path": "replay/07-help-run-experiment.log", "sha256": "66a1f5490c0a3e7e66b276c378f11f4fe12af7bd229649d2a944922f65d4a10d"},
+        {"path": "replay/08-help-archive-evidence.log", "sha256": "a6b56bd968cf4d796930300198a1da27f594e21ce7683f4d25e3be5139d9a9e8"},
+        {"path": "replay/09-help-cleanup.log", "sha256": "a3ca7fd1eb9058001c81833d609c12405de05100713b213fb02f089d4b6089d1"},
+        {"path": "replay/10-help-rollback.log", "sha256": "04a29442e6925ff39b118058e7a9324c5182082b11ab8661039d82d80f33b68d"},
+        {"path": "replay/11-help-emulator-check.log", "sha256": "9294f5fa389841bd4501c73b2473adbeecd0fcff7a19d3b1e6dfbc56987df89a"},
+        {"path": "replay/12-validate-agent-files.log", "sha256": "ea89920333b9af808350873b1247c6a753925e3adbe725e1e17db837cb3a8560"},
+        {"path": "replay/13-hook-tests.log", "sha256": "ab95e78cac911b06d75a0e7671e77044e1a980827da3478dffa1f28f0eb77a6d"},
+        {"path": "replay/14-smoke-self-test.log", "sha256": "079348c11df25283ac573ae4afb9229c37b1acd9f47a2547bdd315e8ee54c615"},
+        {"path": "replay/15-validate-manifest.log", "sha256": "28bd1fa1f656b0ca794e052fc777c1a4eea3d109b3a7d2c34a27a715cb118f97"},
+        {"path": "replay/16-package.log", "sha256": "caccbc2c9bac49c94ac52ef35e47b341c5ab5aa113189abedf1a32ef190beb0a"},
+        {"path": "replay/17-service-start.log", "sha256": "dc6456ef53700fee4f169d1a3baa19c4aeb114e9ff4588b49c42b9979dd4ddbf"},
+        {"path": "replay/18-service-start-norm.log", "sha256": "73814c26b1105c4e1e9e21ee8737cfacd961d13ea909543660426bb75b1da529"},
+        {"path": "replay/19-service-start.log", "sha256": "ec334469e14d5fd83d28dc3743f605d748d59f4220e005628259223efb4191c0"},
+        {"path": "replay/20-service-start.log", "sha256": "9b8e3eed7a97442a322e4c9a28b0abc799f274f0776b706a2b51f4d2247f17fc"},
+        {"path": "replay/21-service-start.log", "sha256": "135fe1b2dee6c8215322f22cf42d209553b152a56e5e5d9ea3116f88f5f64cc5"},
+        {"path": "replay/22-smoke-local.log", "sha256": "cbcf8718d5350a47c5e4115913c82704018d89874d1bd67c6d9b9a49ab552c4e"},
+        {"path": "replay/23-service-run.log", "sha256": "3bb2e7f5b03bb014387df0f3de0ca432745bd7cb9bb4458a0f46feda149f0862"},
+        {"path": "replay/24-smoke-local.log", "sha256": "bec35fe6c39f0bf4e4925692871f3d02ef3bc769cbfe6902f4fdccf9e22e1a63"},
+        {"path": "replay/25-check.log", "sha256": "72901cb8a31f47aa2a5a3575c83a673f23de95ce5c312d603729e247c36e8140"},
+        {"path": "replay/25-check.plain.txt", "sha256": "18642adbe627eafdb84dfc8eea512e47921ebfd6c51025d7b4f26b6cf14e9f5e"},
+        {"path": "replay/check/check-record.json", "sha256": "71b08769026e7bb6064d531fc04758ad0ba14a60da974a34881e09d04838101d"},
+        {"path": "replay/L10-g015.log", "sha256": "92f18724d7e4420c7088aa82f3ce238005e5a6e25f1b87fc72e6ee4266823091"},
+        {"path": "replay/L11-terraform.log", "sha256": "b6e99217fb3ae0d5993e31ae8cd3b2f4284782a2d216bfa3c92a199a92f1bf86"},
+        {"path": "replay/L13-curl.log", "sha256": "67bd607970735bac565b64573e5e93e1bc73608a2c9de60342045d5a758764c7"},
+        {"path": "replay/L13-service-run.log", "sha256": "bb2c26352b97bd179fbb61dd10e0cc138be37a46380414faafe2392f1aeb167f"},
+        {"path": "replay/L15b-validate-manifests.log", "sha256": "f51647dc7c31b71d81cf39815e89ab06445cfc6946a30d7de3e21588e6fd5a91"},
+        {"path": "replay/L15-check-only.log", "sha256": "00ef5e0ee38743105b0e1753f4a965e8d77f49f40ba490eb6c904ceeaa25bec5"},
+        {"path": "replay/L16-gitdiffstat.log", "sha256": "0dd23d2f2fd11982f32a248b28effd5ab7b2107ff593279dd3bfadd4a129c5c7"},
+        {"path": "replay/package/package-record.json", "sha256": "6d84f0f45edda3690cafe6c2610060628c28da1de39df0a819d16eb729ad7eb9"},
+        {"path": "replay/placeholder-vars.list", "sha256": "2511c20a1b24371c45c93e59428e1d1785d7702bbc68dcfdf4d31109ea752e1d"},
+        {"path": "replay/smoke/smoke-record.json", "sha256": "89df5efafe4f895d6e29f2000f53db5601fe097563f1e6dfa1435a929eb1e3fa"},
+        {"path": "replay/summary.txt", "sha256": "42d24324d04a858118b49ecca3fd01449f70632e1e4a196057340737e4d6a802"}
+      ]
+    },
+    "billedTotals": {"path": "docs/agent-runs/phase-17/billed-totals.md", "sha256": "8ee2f73c9f165d4ed1d29bd5cdc996f9fc2eb86aab1de2e9d92f0e97a8be7a47"}
+  },
+  "cleanup": {
+    "date": "2026-11-29",
+    "rehearsal": {
+      "log": "docs/agent-runs/phase-17/logs/cleanup-rehearsal.log",
+      "mode": "--list-only, read-only profile",
+      "result": "PASS list only, nothing changed",
+      "precheck": "change plan 0 to add, 16 to change, 0 to destroy",
+      "destroyPlanCounts": "0/0/150",
+      "listing": "150 DELETE, 13 KEEP (docs/agent-runs/phase-17/logs/cleanup/will-delete.txt and will-keep.txt)"
+    },
+    "final": {
+      "log": "docs/agent-runs/phase-17/logs/cleanup-final.log",
+      "mode": "--yes-destroy-course, admin profile in a plain shell by the human, no --delete-evidence-buckets",
+      "result": "PASS cleanup finished",
+      "changeApply": "0 added, 11 changed, 0 destroyed (16 planned; the 5 bucket policies shown as known after apply were not confirmed identical)",
+      "destroyApply": "0 added, 0 changed, 150 destroyed",
+      "retained": "the state bucket (infra/terraform/bootstrap), and the reports and logs buckets (module.data_lake_evidence); their objects expire by lifecycle rule: logs after 30 days, noncurrent reports versions after 30 days (cleanup-final.log:8419-8420)"
+    },
+    "inventory": {
+      "entriesBefore": 189,
+      "entriesAfter": 39,
+      "afterComposition": "13 evidence-module resources plus 26 data sources (orchestrator-notes.md, Final cleanup and billed totals)",
+      "beforePath": "docs/agent-runs/phase-17/logs/cleanup/inventory-before.txt",
+      "afterPath": "docs/agent-runs/phase-17/logs/cleanup/inventory-after.txt"
+    },
+    "postCleanupCheck": {
+      "path": "docs/agent-runs/phase-17/logs/cleanup/post-cleanup-check.log",
+      "readUtc": "2026-11-29T19:40:18Z",
+      "result": "read-only counts in us-east-1: 0 EMR clusters, Neptune clusters, ECS clusters, running EC2, NAT gateways, Elastic IPs, load balancers, VPC endpoints, ScholarChain DynamoDB tables, ECR repositories, secrets, S3 vector buckets and state machines; 3 ScholarChain buckets (state, reports, logs)"
+    },
+    "evidenceArchiveBeforeCleanup": "docs/agent-runs/phase-17/evidence/p17-final/ (archive-evidence.sh --phase 17 --label p17-final --export-dynamodb; RunLedger 113 items and EvidenceBundle 787 items, truncated=false; 6 manifest entries)"
+  },
+  "costs": {
+    "source": "docs/agent-runs/phase-17/billed-totals.md",
+    "note": "Figures are the human's reading of the provider consoles on 2026-11-29, recorded verbatim in the source with the orchestrator's arithmetic check. They lag about a day and the November invoice is final only in December.",
+    "strictBasis": {
+      "definition": "AWS before credits plus all API costs",
+      "totalUsd": 51.82,
+      "components": "AWS $50.87 + Anthropic $0.95 + Voyage $0.00",
+      "instructorCeilingA10": "NOT MET on this basis"
+    },
+    "projectOnlyBasis": {
+      "totalUsd": "about 19.85",
+      "note": "excludes the Nov 21-22 accidental Neptune deploy outside the project; the instructor has not agreed to that exclusion"
+    }
+  },
+  "fieldsWithoutRecord": [
+    {"field": "codeCommit.finalTag", "reason": "the final tag is created by the human on the commit that carries this manifest; no tag exists yet"},
+    {"field": "images.deployed[planName=p14-k31-runtime-on-15].digest", "reason": "the deployment report records the plan and the deploy but no digest for plan 15; its deploy record is not archived. Its task-definition revisions (api:3, worker-service:3, loader:3) are filled from the state-before of plan 16"},
+    {"field": "images.deployed[89712b4e3e39, 11ecc73fab98].digest", "reason": "copied from the deployment report, not from an archived deploy-record file; the Phase 14 runtime-window deploy records were overwritten by later deploys and are not in the repository"},
+    {"field": "terraformPlans.approved[n=20 p15-w1-analytics-on-2, n=23 p15-w2-b2-on].applyOutcome", "reason": "no deployment-report row or archived deploy record read states the apply result of these two plans; the approval notes record approval, not the apply result. (The other plans' results are filled from reports/deployments/2026-11-23-course.md.)"},
+    {"field": "terraformPlans.finalCleanup.*.sha256", "reason": "cleanup.sh made both plans itself and its log prints counts, not plan sha256 values; the plan files stayed in /tmp"},
+    {"field": "models.llm.temperature", "reason": "scholarchain-defaults.conf holds no temperature setting"},
+    {"field": "datasets: snapshot ID of OpenAlex, Crossref and ORCID", "reason": "live APIs with no pinned snapshot; the manifest records a project-chosen label and a retrieval date, and upstream publishes no checksum for API responses (dataset-manifest.yaml:191)"}
+  ]
+}

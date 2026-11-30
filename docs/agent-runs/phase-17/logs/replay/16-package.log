@@ -1,0 +1,90 @@
+COMMAND: bash scripts/package.sh --allow-dirty --out-dir /tmp/claude-1001/p17/replay/package
+START: 2026-11-29T18:12:18Z
+STEP 1/5 preflight: tools and source tree
+commit=7fb89aa58ad730a34aa2ba61c52b8df27dccd444 tag=7fb89aa58ad7 tree=dirty
+WARNING: the tree is dirty; the record will say so
+STEP 2/5 sbt: packageJobs and dockerLocal (this takes minutes)
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/majorandres/scholarchain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/majorandres/scholarchain/)
+[warn] multiple main classes detected: run 'show discoveredMainClasses' to see the list
+[info] Assembly jar up to date: /home/majorandres/scholarchain/modules/hadoop/target/scala-3.3.9/scholarchain-hadoop-0.1.0-SNAPSHOT.jar
+[success] Total time: 0 s, completed Nov 29, 2026, 12:12:34 PM
+[info] Assembly jar up to date: /home/majorandres/scholarchain/modules/entity-resolution/target/scala-3.3.9/scholarchain-entity-resolution-0.1.0-SNAPSHOT.jar
+[success] Total time: 2 s, completed Nov 29, 2026, 12:12:36 PM
+[warn] multiple main classes detected: run 'show discoveredMainClasses' to see the list
+[info] Assembly jar up to date: /home/majorandres/scholarchain/modules/spark/target/scala-2.12/scholarchain-spark-0.1.0-SNAPSHOT.jar
+[success] Total time: 1 s, completed Nov 29, 2026, 12:12:37 PM
+[info] prompts/runtime/answer-synthesis.v1.md sha256 29f27bdd84509fdb61ba20789a496135f7ccb88724e775266cafefef7efbff67
+[info] prompts/runtime/answer-synthesis.v2.md sha256 90d0a21581c4107e153d82e971c3aa98b10922c62c8f457b3eb512dfbe0284d2
+[info] prompts/runtime/query-planner.v1.md sha256 60324d87158e527a88aa94c3d86e2bef8efc65a7788ef20e8eaa6953075dd794
+[info] prompts/schemas/answer.v1.schema.json sha256 89f0b10f4770907ea92527411ccea68342735c44b58de87ea8816d3383070b7f
+[info] prompts/schemas/answer.v2.schema.json sha256 ba53eecaa6363da02b498e87f1d3daab7283d9a6046386fee5a4219e574e815f
+[info] prompts/schemas/evidence-bundle.v1.schema.json sha256 1c89eba69f81a5094c44bf3660f34865917ea0539ca492791b424305cb0e750d
+[info] prompts/schemas/query-plan.v1.schema.json sha256 7b13dd08ae380794087bba0445dc2d9fcf4481b04315e48bf13b1e48f13472a1
+[info] prompts/schemas/semantic-context.v1.schema.json sha256 f660f3ecda04934bf7e264c356d240d66fdab5404bbe6edfc10e2d13fb082986
+[info] Staged 8 prompt files, sha256 values equal the repository's
+[info] Assembly jar up to date: /home/majorandres/scholarchain/modules/services/target/scala-3.3.9/scholarchain-services-0.1.0-SNAPSHOT.jar
+[info] docker build --tag scholarchain/services:local /home/majorandres/scholarchain/target/docker/services
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.19kB 0.0s done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/amazoncorretto:17-alpine@sha256:c92e905c7d997a28279c24a2eb347836db0e3ca36a61d5fbd2c9c360b2674a05
+#2 DONE 1.7s
+
+#3 [internal] load .dockerignore
+#3 transferring context:
+#3 transferring context: 2B done
+#3 DONE 0.2s
+
+#4 [internal] load build context
+#4 DONE 0.0s
+
+#5 [1/5] FROM docker.io/library/amazoncorretto:17-alpine@sha256:c92e905c7d997a28279c24a2eb347836db0e3ca36a61d5fbd2c9c360b2674a05
+#5 resolve docker.io/library/amazoncorretto:17-alpine@sha256:c92e905c7d997a28279c24a2eb347836db0e3ca36a61d5fbd2c9c360b2674a05 0.1s done
+#5 DONE 0.1s
+
+#4 [internal] load build context
+#4 transferring context: 83.66MB 0.9s done
+#4 DONE 1.0s
+
+#6 [2/5] WORKDIR /app
+#6 CACHED
+
+#7 [3/5] COPY app.jar /app/app.jar
+#7 CACHED
+
+#8 [4/5] COPY prompts /app/prompts
+#8 CACHED
+
+#9 [5/5] RUN chown -R 0:0 /app/prompts     && find /app/prompts -type d -exec chmod 0555 {} +     && find /app/prompts -type f -exec chmod 0444 {} +
+#9 CACHED
+
+#10 exporting to image
+#10 exporting layers done
+#10 exporting manifest sha256:df96f6e7d512121fe1f74d438bae2c2cdf701dd1cf1442a239b920566e1ff72e done
+#10 exporting config sha256:31b520540d53281c7c21cd5b7434aed89ab7fe9fa760684ef0373d4da0f1e2f3 done
+#10 exporting attestation manifest sha256:74f8f5b0bd893022d056be1d7129ef2abafbca6b801f0cc7ec7f191ecd9a8dec
+#10 exporting attestation manifest sha256:74f8f5b0bd893022d056be1d7129ef2abafbca6b801f0cc7ec7f191ecd9a8dec 0.1s done
+#10 exporting manifest list sha256:50b2bf83813dd3da06ca1e29059ba8289db3188571b85bdc25d2bd644d34523a 0.1s done
+#10 naming to docker.io/scholarchain/services:local
+#10 naming to docker.io/scholarchain/services:local done
+#10 unpacking to docker.io/scholarchain/services:local 0.0s done
+#10 DONE 0.3s
+[success] Total time: 10 s, completed Nov 29, 2026, 12:12:47 PM
+STEP 3/5 jars: locating the assembly jars and hashing them
+jar modules/hadoop/target/scala-3.3.9/scholarchain-hadoop-0.1.0-SNAPSHOT.jar sha256=dc5a22c4ef7ff06850252032abc7cb24b75ab09fe42fa092fd363abeb00119df bytes=11818780
+jar modules/entity-resolution/target/scala-3.3.9/scholarchain-entity-resolution-0.1.0-SNAPSHOT.jar sha256=a20af84a27ebff3e0a19870f84f3ae6784e876de3da5def8c52f565497cfa88b bytes=81884408
+jar modules/spark/target/scala-2.12/scholarchain-spark-0.1.0-SNAPSHOT.jar sha256=9b1629b30a0eaf0e0fef96288637c1e63916827523500dc63db908c8381e156f bytes=3277695
+STEP 4/5 image: tagging the local image with the commit tag (no push)
+image scholarchain/services:7fb89aa58ad7 id=sha256:50b2bf83813dd3da06ca1e29059ba8289db3188571b85bdc25d2bd644d34523a
+STEP 5/5 record: writing package-record.json
+PACKAGE-RECORD /tmp/claude-1001/p17/replay/package/package-record.json tag=7fb89aa58ad7 tree=dirty
+RESULT: PASS package record written (nothing was pushed)
+END: 2026-11-29T18:12:49Z
+EXIT: 0

@@ -1,0 +1,50 @@
+COMMAND: bash scripts/run-experiment.sh --help
+START: 2026-11-29T18:10:40Z
+run-experiment.sh: run one approved experiment manifest and record the run. HUMAN USE ONLY for a real
+run (admin profile, plain shell); --check-only validates the manifest and Git state, calls no AWS,
+and may run anywhere.
+
+Usage:
+  scripts/run-experiment.sh --manifest experiments/manifests/NAME.json --approved-ceiling-usd N
+                            [--results-dir DIR] [--upload-s3]
+  scripts/run-experiment.sh --manifest experiments/manifests/NAME.json --check-only
+
+It runs ONLY a manifest that is committed and unchanged (decision U8): `git ls-files` lists it, no
+staged or unstaged change touches it, and the whole tree is clean (so the commit it records is what
+runs). Anything else is refused. The manifest schema is experiments/manifest.schema.json. The keys
+this script reads (experiment-engineer writes the schema; these are the names to match):
+  id                    string, [A-Za-z0-9._-]+
+  purpose               string
+  approvedCommit        the commit the manifest was approved at; must be HEAD or an ancestor of it
+  limits.emrMinUnits, limits.emrMaxUnits, limits.ecsMaxTasks, limits.maxConcurrency   integers
+  cost.estimateUsd, cost.hardCeilingUsd   numbers; the estimate may not exceed the ceiling
+  durationCapSeconds    integer; the runner is killed when it passes (exit 124 is recorded)
+  metrics               array of metric names the runner writes under <run folder>/metrics/
+  outputPrefix          relative path ([A-Za-z0-9._/-]+, no ..) under the results directory
+  runner                array: a tracked, unchanged .sh file under experiments/ or load-tests/, then its
+                        arguments. It runs with SC_RUN_DIR (the new run folder), SC_EXPERIMENT_ID,
+                        SC_DURATION_CAP_SECONDS, SC_MAX_CONCURRENCY, SC_ECS_MAX_TASKS, SC_EMR_MIN_UNITS,
+                        SC_EMR_MAX_UNITS, SC_OUTPUT_PREFIX, SC_REGION and SC_COMMIT in its environment.
+The cost approval: the human types --approved-ceiling-usd, which must be at least the manifest's
+hard ceiling. Nothing else authorises the spend.
+
+Each run writes raw results to a NEW run folder, RESULTS_DIR/OUTPUT_PREFIX/run-<UTC>-<commit12>, created
+with mkdir (never overwritten; an existing folder fails), plus run-record.json there: commit SHA,
+Region, start and end times, limits, cost, exit status and the metric locations.
+
+Required environment (names only; never printed):
+  AWS_PROFILE                       must be scholarchain for a real run (inherited by the runner)
+  SCHOLARCHAIN_STATE_BUCKET         name of the state bucket (account check)
+  SCHOLARCHAIN_BUCKET_REPORTS       --upload-s3 only: the reports bucket
+  SCHOLARCHAIN_EXPERIMENT_RESULTS_DIR  default for --results-dir (default /tmp/scholarchain-experiments)
+  Prerequisites: git, jq, timeout; aws CLI v2 for --upload-s3 and the account check.
+
+Output: the run folder. Markers: STEP, RUN-RECORD, RESULT.
+Exit codes: 0 PASS (runner exit 0); 1 a step failed; 2 REFUSED; 3 bad usage;
+            4 the runner failed or hit the duration cap (the record says which; raw results stay).
+Rollback: nothing outside the run folder (and the optional new S3 prefix) is written by this script.
+          What the runner changes in AWS is the experiment's own load; this script changes no
+          infrastructure. Stop a run with Ctrl-C (the runner is a child) or wait for the duration cap.
+
+END: 2026-11-29T18:10:40Z
+EXIT: 0

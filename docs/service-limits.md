@@ -1,7 +1,9 @@
 # ScholarChain service limits (us-east-1)
 
-Status: Part A draft, 2026-11-23, checked against commit `b29c6efdc8662aa519fd832f6f750460d28b25c7`
-(branch `phase-17-part-a`).
+Status: Part B, 2026-11-29, checked against code commit `7fb89aa` (no code change in Phase 17). The
+documented-limit values were read on 2026-11-23 and are not re-read. The Part A draft (`b29c6ef`) is revised
+with what the Phase 14 and 15 runs showed on AWS (label `aws`). The deployed stack no longer exists
+(toggles-off 2026-11-28).
 
 **Where the documented values come from.** Every "documented value" below was read on **2026-11-23** by
 the orchestrator through the `aws-docs` MCP server
@@ -35,9 +37,11 @@ Related: [architecture.md](architecture.md), [api.md](api.md), [threat-model.md]
 
 ## Summary
 
-- One documented limit conflicts with the configuration and is reachable in normal use: the API Gateway
-  HTTP API's 30-second integration timeout against `services.query.syncTimeoutMs = 60000`. See
-  [Known conflict](#known-conflict-api-gateway-30-second-integration-timeout).
+- One documented limit conflicts with the application default: the API Gateway HTTP API's 30-second
+  integration timeout against `services.query.syncTimeoutMs = 60000`. Terraform removes the conflict for the
+  deployed service by setting the wait to 25000 ms (decision K6), and no request over 30 seconds was ever sent
+  through the gateway in the Phase 14 or 15 runs. See
+  [API Gateway 30-second integration timeout](#api-gateway-30-second-integration-timeout-verdict).
 - Every other configured value in the tables is at or inside the documented limit, with the exceptions
   that the tables flag as "not verified".
 - No Region other than us-east-1 is used. Region availability of S3 Vectors, Neptune and the other
@@ -85,7 +89,7 @@ Configuration files: [modules/neptune](../infra/terraform/modules/neptune/variab
 | Region availability | us-east-1 listed | `us-east-1` | `terraform.tfvars` | S3 |
 | VPC only; TLS 1.2 required | yes | cluster in private data subnets with no internet route; port 8182; the client uses `https://<endpoint>:<port>` | `modules/neptune`, `neptune_port` default 8182; `NeptunedataClient` in the storage module | S3 |
 | DB subnet group needs subnets in at least two AZs | yes | two AZs: the course root uses `slice(data.aws_availability_zones.available.names, 0, 2)`, and the network module refuses fewer than two | `envs/course/main.tf` line 35; `modules/network/variables.tf` (`azs` validation) | S3 |
-| Instance classes per Region | "see Amazon Neptune Pricing": not listed on the limits page | provisioned `db.t4g.medium`, engine `1.4.8.1`, `capacity_mode = "provisioned"`. The variable's description says orderability was checked with a read-only describe call (not repeated here) | `modules/neptune/variables.tf` | S3 |
+| Instance classes per Region | "see Amazon Neptune Pricing": not listed on the limits page | provisioned, engine `1.4.8.1`, `capacity_mode = "provisioned"`. The class is `db.t4g.medium` by default, or `db.r6g.large` (the only two allowed values, `neptune_instance_class` in `envs/course/variables.tf`). The Phase 14 bulk load ran out of memory on `db.t4g.medium` (FreeableMemory about 600 MB idle, 160 MB during the load) and passed on `db.r6g.large`, so every deployed load used `db.r6g.large` (decision K31; [Phase 14 final report](agent-runs/phase-14/final-report.md), section 3; label `aws`). The variable's description says orderability was checked with a read-only describe call (not repeated here) | `modules/neptune/variables.tf`, `envs/course/variables.tf` | S3 |
 | Serverless capacity | not on this page: **not verified** | `serverless_min_ncu = 1`, `serverless_max_ncu = 4`, used in serverless mode only (not selected) | same file | |
 | Bulk load jobs queued at once | 64 | one load at a time (the loader submits a vertices job, then an edges job, and polls) | `modules/storage` (`NeptuneLoadRunner`) | S3 |
 | Bulk load jobs tracked | most recent 1,024 | not checked | | S3 |
@@ -105,9 +109,9 @@ Configuration files: [modules/emr/variables.tf](../infra/terraform/modules/emr/v
 | Limit | Documented value | Configuration value (re-checked) | Where | Source |
 |---|---|---|---|---|
 | Release | 7.14.0, initial release 2026-09-08, standard support until 2028-09-08; Spark and Hadoop default to Corretto 17 | `release_label = "emr-7.14.0"` | `modules/emr/variables.tf` | S10 |
-| `AddJobFlowSteps` replenishment rate | 0.5 per second (adjustable) | eleven steps per pipeline run, submitted by Step Functions | `scripts/run-bounded-pipeline.sh`, `modules/workflow`, `scripts/emr/stage-args/` | S9 |
+| `AddJobFlowSteps` replenishment rate | 0.5 per second (adjustable) | twelve steps per pipeline run (eleven in the Part A draft; the `exports` step was added in Phase 14, K27), submitted by Step Functions | `scripts/run-bounded-pipeline.sh`, `modules/workflow`, `scripts/emr/stage-args/` | S9 |
 | `AddInstanceGroups` replenishment rate | 0.2 per second | not used by the project (the cluster is created by Terraform) | | S9 |
-| Instance counts (EC2 On-Demand vCPU quota) | **not verified**: the EMR quota page lists API rates only, and the EC2 quota was not found through the MCP server. It is account-specific; the human reads it in Service Quotas | primary `m5.large` (or `m5.xlarge` for the first run, decision J1), 2 core `m5.large` (validation allows at most 2), managed scaling minimum 2 and maximum 4 units, idle termination 1800 s | `master_instance_type`, `core_instance_type`, `core_instance_count`, `managed_scaling_min_units`, `managed_scaling_max_units`, `idle_timeout_seconds` in `modules/emr/variables.tf` | |
+| Instance counts (EC2 On-Demand vCPU quota) | **not verified from the documentation lookup**: the EMR quota page lists API rates only. The account quota was read in Service Quotas during Phase 15 (label `aws`, account-specific): L-1216C47A "Running On-Demand Standard vCPUs" in us-east-1 was 16 on 2026-11-26 ([preflight report](agent-runs/phase-15/agent-report-deploy-engineer-w1-preflight-1.md), line 16). The 4-core experiment needs 20 vCPU (5 x `m5.xlarge`), so the human requested an increase and it was raised to 24 on 2026-11-26 ([orchestrator notes](agent-runs/phase-15/orchestrator-notes.md), lines 69 to 73; read back as 24 in [window-2 preflight](agent-runs/phase-15/agent-report-deploy-engineer-w2-preflight-runtime-on.md), line 60) | primary and core `m5.xlarge` (EMR rejects `m5.large`, decision K9), `core_instance_count` 1 to 4 (raised from 2 to 4 for the fixed-size experiment B), default managed scaling minimum 2 and maximum 4 units, idle termination 1800 s; Phase 15 ran fixed 2-core and 4-core clusters with no policy | `master_instance_type`, `core_instance_type`, `core_instance_count`, `managed_scaling_enabled`, `managed_scaling_min_units`, `managed_scaling_max_units`, `idle_timeout_seconds` in `modules/emr/variables.tf`; `emr_core_nodes` in `envs/course/variables.tf` | |
 | EMR 7.14.0 availability in us-east-1 | the What's New page says new releases roll out over several days; not confirmed for us-east-1 by the lookup | confirmed by the human on 2026-11-11 (decision X-06-1 in [CLAUDE.md](../CLAUDE.md)) | | S10 |
 
 ## ECS on Fargate (S6)
@@ -143,52 +147,77 @@ Configuration files: [modules/runtime_compute/main.tf](../infra/terraform/module
 
 | Limit | Documented value | Configuration value (re-checked) | Where | Source |
 |---|---|---|---|---|
-| **Maximum integration timeout** | **30 seconds, cannot be increased** | **No `timeout_milliseconds` is set on `aws_apigatewayv2_integration.ingress`** (re-read: the resource sets `api_id`, `integration_type`, `integration_method`, `connection_type`, `connection_id`, `integration_uri`, `request_parameters`). The service's `services.query.syncTimeoutMs` is 60000, `services.downstream.llmTimeoutMs` is 120000 and `services.jobs.staleAfterMs` is 300000 | `modules/runtime_compute/main.tf` line 282; `scholarchain-defaults.conf` (`services`) | S4 |
+| **Maximum integration timeout** | **30 seconds, cannot be increased** | **No `timeout_milliseconds` is set on `aws_apigatewayv2_integration.ingress`** (re-read: the resource sets `api_id`, `integration_type`, `integration_method`, `connection_type`, `connection_id`, `integration_uri`, `request_parameters`). The application default `services.query.syncTimeoutMs` is 60000, `services.downstream.llmTimeoutMs` is 120000 and `services.jobs.staleAfterMs` is 300000. **The deployed api task overrides the first one: `SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS` = 25000** (variable `api_query_sync_timeout_ms`, default 25000, validated to stay below 30000, decision K6, commit `459e821`), set in `modules/runtime_compute/main.tf` line 38 (the Part A draft of this row missed it) | `modules/runtime_compute/main.tf` line 289 (the integration, at code commit `7fb89aa`); `scholarchain-defaults.conf` (`services`) | S4 |
 | Default integration timeout | not in the lookup: **not verified** (S4 gives the maximum) | | | |
-| Routes per API | 300 (adjustable) | 1 (`$default`) | `main.tf` line 307 | S4 |
-| Integrations per API | 300 | 1 | `main.tf` line 282 | S4 |
-| Stages per API | 10 (adjustable) | 1 (`$default`, `auto_deploy`) | `main.tf` line 314 | S4 |
+| Routes per API | 300 (adjustable) | 1 (`$default`) | `main.tf` line 314 | S4 |
+| Integrations per API | 300 | 1 | `main.tf` line 289 | S4 |
+| Stages per API | 10 (adjustable) | 1 (`$default`, `auto_deploy`) | `main.tf` line 321 | S4 |
 | Account throttle per Region | 10,000 RPS, burst bucket 5,000 (adjustable) | stage rate 10 RPS, burst 20 | `throttle_rate_limit`, `throttle_burst_limit` in `modules/runtime_compute/variables.tf` lines 241 to 251 | S5 |
 
-## Known conflict: API Gateway 30-second integration timeout
+## API Gateway 30-second integration timeout: verdict
 
-**The conflict.** The HTTP API cannot wait more than 30 seconds for the integration (S4). The Terraform
-sets no integration timeout. The service's synchronous query waits up to
-`services.query.syncTimeoutMs`, which is 60000 ms, before it answers `202` with a job reference
-([modules/services/README.md](../modules/services/README.md), "POST /v1/query" and the timeout table).
-The model call alone may take up to `services.downstream.llmTimeoutMs`, 120000 ms.
+**Verdict (Part B, from the Phase 14 and 15 records).** The Part A draft called this a conflict reachable in
+normal use. **That is refuted for the deployed configuration, and the gateway behaviour above 30 seconds is
+"not exercised".** Two facts:
 
-**Is it reachable?** Yes, by the evidence of earlier phases. The orchestrator's notes record that Phase 9
-measured `ask` at 15 to 34 seconds per question
-([docs/agent-runs/phase-17/orchestrator-notes.md](agent-runs/phase-17/orchestrator-notes.md), item 3), so a
-question that takes longer than 30 seconds is plausible. This author did not re-measure it.
+1. **The deployed wait was 25 s, not 60 s.** Terraform sets `SCHOLARCHAIN_SERVICES_QUERY_SYNC_TIMEOUT_MS`
+   to 25000 on the api task (decision K6, [phase-14 decisions.md](agent-runs/phase-14/decisions.md) line 47,
+   commit `459e821`; [runtime_compute/variables.tf](../infra/terraform/modules/runtime_compute/variables.tf)
+   lines 295 to 298; [main.tf](../infra/terraform/modules/runtime_compute/main.tf) line 38). The task
+   definition `scholarchain-course-api:6` carried it
+   ([exp-d collection report](agent-runs/phase-15/agent-report-experiment-engineer-exp-d-collection.md), line 99).
+   The Part A draft read only `scholarchain-defaults.conf` (60000) and missed the override. The default of
+   60000 still applies to any run that does not set the variable (local runs).
+2. **No request over 30 s went through the gateway.** Observed (label `aws`):
+   - Phase 14 full smoke, 2026-11-25T22:51:39Z: check 3 `POST /v1/query` returned `status=200`,
+     `answerStatus=VERIFIED`; 6 of 6 checks passed
+     ([smoke-record.json](agent-runs/phase-14/evidence/phase-14-close/records/smoke-record.json)). The
+     record stores no latency.
+   - Experiment D (sync, fused, c1 / c10 / c50), client latency: 200 responses at most 22.97 s (c1) and
+     19.98 s (c10); the one `202 RUNNING` after 27.34 s (c10). 5xx at the gateway: 0
+     ([phase-15 summary](../experiments/results/phase-15/summary.md), section 6, "Measured";
+     [d-per-level.csv](../experiments/results/phase-15/derived/d-per-level.csv)).
+   - Experiment E (sync): 200 responses at most 27.05 s (fused, group G); one fused request answered
+     `202 RUNNING` after 27.11 s, "the 25 s sync wait"; the job then SUCCEEDED
+     ([e-per-mode-group.csv](../experiments/results/phase-15/derived/e-per-mode-group.csv); summary section 7).
+   - The other recorded Phase 15 runs (F-api and the smokes) show no request over 30 s in the sources read
+     for this document; the F-api job polls all returned 403 and carry no latency of interest
+     ([summary](../experiments/results/phase-15/summary.md), section 8). Not every raw request file was
+     re-read for this check, so "no request over 30 s" means none in the records cited.
 
-**What happens.** A `sync` query that runs longer than 30 seconds behind API Gateway ends at the gateway.
-The job keeps running in the service, because the service never cancels a job (decision P5), but the client
-never receives the service's `202` with the job reference, because the gateway answers first. The exact
-status and body the client sees from the gateway are **not verified**. The documented value is the limit
-only (S4).
+   So the longest observed response through the gateway was 27.34 s, and it was the service's own `202`
+   with the job reference arriving as designed. This confirms the K6 mitigation: a slow `sync` query returned
+   `202`, not a gateway timeout. It does **not** show what API Gateway returns to a client when an integration
+   exceeds 30 s: no such request was made, and that status and body stay **not verified (not exercised)**.
 
-**What the client can do today, inside the existing API contract** (no code change):
+**What the Part A text feared, kept for the record.** The HTTP API cannot wait more than 30 seconds for the
+integration (S4), and the Terraform sets no `timeout_milliseconds`. If the wait were 60000, a `sync` query
+running over 30 s would end at the gateway while the job kept running (the service never cancels a job,
+decision P5), and the client would not receive the service's `202`. The model call alone may take up to
+`services.downstream.llmTimeoutMs` (120000 ms). Phase 9 measured `ask` at 15 to 34 s per question
+([phase-09 human-gate.md](agent-runs/phase-09/human-gate.md), line 31). That measurement was a local run on
+the r4 output with the file-backed stores (label `local`), not a call through API Gateway, so it is a
+plausibility argument only. The deployed per-question latencies for HTTP 200 were, in the derived tables, from a group median (p50) of 7.97 s (experiment E, graph mode, group T, `e-per-mode-group.csv` line 3) up to a maximum of 27.05 s (experiment E, fused mode, group G, line 8); the tables give group medians and maxima, not a per-question minimum.
+
+**What the client does inside the existing API contract** (no code change; still the safe pattern):
 - Send `"mode": "async"`. The service answers `202` at once with `Location: /v1/jobs/{jobId}`, and the
   client polls `GET /v1/jobs/{jobId}` and `GET /v1/jobs/{jobId}/result` ([api.md](api.md)).
 - Or keep `sync`, but always send an `Idempotency-Key`. A client that lost the response resends the same
   request with the same key and gets the original job: `200` with the answer when it SUCCEEDED, otherwise
   `202` with `Idempotent-Replayed: true`. Without a key, every resend starts a new job.
 - The Phase 14 smoke test (`scripts/smoke-test.sh --aws`, check 3) sends a `sync` query and follows a `202`
-  to the job result. If the gateway cuts the call first, check 3 can fail on a slow question. Phase 14
-  should use short questions or `async` until this is resolved
-  ([orchestrator-notes.md](agent-runs/phase-17/orchestrator-notes.md), item 3).
-- Experiment D ([exp-d-query-load.json](../experiments/manifests/exp-d-query-load.json), `purpose`) drives
-  `POST /v1/query` in `sync` mode, fused retrieval, through API Gateway at 1, 10, 50 and 100 concurrent
-  clients. Any request that runs over 30 seconds there is cut by the gateway, so the measured latency and
-  error figures can include gateway cuts. The manifest does not mention this limit. Its results are
-  `(Part B)`, and the records should say which failures were gateway cuts.
+  to the job result. With the 25 s wait it passed on 2026-11-25 (above).
+- Experiment D ([exp-d-query-load.json](../experiments/manifests/exp-d-query-load.json)) drove `sync`
+  fused queries through the gateway at 1, 10 and 50 clients (c100 was not run). Its figures contain no gateway
+  cut (5xx at the gateway: 0). They do contain gateway throttling: 20 `429` responses at c50 came from the
+  stage throttle (rate 10, burst 20), not from the integration timeout.
 
-**Who owns a fix** (a change needs the human's decision; this phase changes no code, Terraform or
+**Residual known limits** (a change needs the human's decision; this phase changes no code, Terraform or
 script, so none is made):
-- `services.query.syncTimeoutMs` below 30000: service-engineer (`modules/services/**`) or
-  domain-engineer (the default in `modules/core/src/main/resources/scholarchain-defaults.conf`). The
+- The 60000 default in `scholarchain-defaults.conf` still exceeds the gateway limit. It is safe only because
+  Terraform overrides it. A deployment that omitted the variable would reintroduce the conflict. Owner of a
+  default change: service-engineer (`modules/services/**`) or domain-engineer
+  (`modules/core/src/main/resources/scholarchain-defaults.conf`). The
   config validation rules also require `jobs.staleAfterMs` greater than `query.syncTimeoutMs` and greater
   than `2 * downstream.llmTimeoutMs`, and `evidence.timeoutMs` and `graph.timeoutMs` greater than the
   downstream timeouts they wrap.
@@ -197,17 +226,20 @@ script, so none is made):
   the value explicit and visible in the signed plan.
 - Documentation of the limit: this file and [api.md](api.md).
 
-**Confirmation.** The AWS behaviour (the status the client sees, and whether a slow `sync` query is cut at
-30 seconds) is not yet observed on AWS. **`(Part B)`** confirms or refutes it from the Phase 14 smoke
-records and the Phase 15 query load results.
+**Confirmation.** Confirmed by the records above: the 25 s wait worked on AWS. Not exercised: the status and
+body API Gateway returns when an integration exceeds 30 s.
 
 ## Not verified (carried forward)
 
 - The default S3 Vectors index type (CLASSIC or ENHANCED) that `aws_s3vectors_index` creates.
 - Neptune serverless NCU limits, and the `db.t4g.medium` WebSocket connection limit.
-- The EC2 On-Demand Standard vCPU quota of the account, which bounds the EMR cluster. It is account
-  specific; the human reads it in Service Quotas.
-- The default API Gateway integration timeout, and the exact error a client sees when it is exceeded.
+- The EC2 On-Demand Standard vCPU quota is account specific. Its Phase 15 value (16, then 24) is recorded
+  in the EMR table above, not documented here as a limit.
+- The default API Gateway integration timeout, and the exact error a client sees when it is exceeded (not
+  exercised in Phases 14 to 16).
+- The stage throttle's source: the summary notes where the 10 / 20 default route throttle is set "is not
+  established in these sources" ([summary](../experiments/results/phase-15/summary.md), section 12). The
+  Terraform variables hold rate 10 and burst 20.
 - Any us-east-1 value not listed in the tables above.
 - Fargate burst and sustained launch rates, tasks per service per minute: documented, but the
   configuration is far below them and no row compares them.
@@ -216,8 +248,8 @@ records and the Phase 15 query load results.
 
 | Item | Source file note | Re-check |
 |---|---|---|
-| `getVectors` comment | "the file's comment still says 'unverified (G7)'" | Confirmed: line 31 of `scholarchain-defaults.conf` says the service limit is unverified. S1 now documents 100. The comment is stale; the value is correct. Owner of a fix: domain-engineer (`modules/core/**`). |
-| API Gateway integration "near line 282" | | Confirmed: `modules/runtime_compute/main.tf` line 282. |
-| EMR primary node | "primary m5.large (or m5.xlarge, J1)" | Confirmed: default `m5.large` in `modules/emr/variables.tf`; the `m5.xlarge` override is the plan option `--emr-primary-type` in `scripts/plan.sh`. |
+| `getVectors` comment | "the file's comment still says 'unverified (G7)'" | Confirmed: line 31 of `scholarchain-defaults.conf` says the service limit is unverified. S1 now documents 100. The comment is stale; the value is correct. Known limit, not fixed in Phase 17; owner of a fix: domain-engineer (`modules/core/**`). |
+| API Gateway integration "near line 282" | | Confirmed: `modules/runtime_compute/main.tf` line 289 at code commit `7fb89aa` (re-read; the Part A draft's line 282 was the line at `b29c6ef`). |
+| EMR primary node | "primary m5.large (or m5.xlarge, J1)" | Superseded (Part B): at `7fb89aa` the default of both primary and core is `m5.xlarge` in `modules/emr/variables.tf`, because EMR rejects `m5.large` (decision K9). |
 | Neptune subnets in two AZs | "documentation-engineer to read the network module" | Done: two AZs by `slice(..., 0, 2)` in `envs/course/main.tf`; the module requires at least two. |
 | DynamoDB table count | "documentation-engineer to count the module" | Done: five tables in the default of `tables`. |

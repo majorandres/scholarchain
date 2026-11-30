@@ -72,9 +72,11 @@ A11 also says the 102k local run is extra evidence only
 
 The review of this document against the raw files (decision Y11, Wave 3) has happened: the verdict in
 [`review-report.md`](agent-runs/phase-16/review-report.md) is REQUEST_CHANGES (parts A and B, no reported point value
-wrong). This text is the Wave 4 repair round. The re-review will be saved as `review-report-2.md`. Raw outputs stay
-frozen (decision H-18, no `-v2` folder), so the defects the review found in them are listed in
-[10.11](#1011-known-defects-in-the-frozen-raw-outputs-not-fixed-y9) and carried to Phase 17.
+wrong). This text is the Wave 4 repair round. The re-review is saved as
+[`review-report-2.md`](agent-runs/phase-16/review-report-2.md) (APPROVE; its findings N-2 to N-9 were applied in
+Phase 17 Part B, wave B1-c). Raw outputs stay frozen (decision H-18, no `-v2` folder), so the defects the review
+found in them are listed in [10.11](#1011-known-defects-in-the-frozen-raw-outputs-not-fixed-y9) as **known limits,
+not fixed in Phase 17** (the human's decision: no script change, no `-v2` folder, no experiment-engineer wave).
 
 ### 1.5 Negative results kept in this document
 
@@ -90,6 +92,8 @@ frozen (decision H-18, no `-v2` folder), so the defects the review found in them
 - Low ratings for the abstentions ([5.4](#54-measured-human-ratings), [5.5](#55-interpretation-of-the-ratings)).
 - The reviewer findings, including one BLOCKER ([7.2](#72-measured)).
 - Instructor condition A10 not met on the strict basis ([section 10](#10-threats-to-validity)).
+- The B-4core cluster cost about $0.3 more than its manifest estimate (cost log line 59, "about +$0.3"; an
+  overrun, kept as a negative result in [6.2](#62-measured)).
 
 ---
 
@@ -441,7 +445,7 @@ Phase 15 AWS queries, label `aws` (ids `aws.*`, [`aws-answers.csv`](../experimen
 | Supporting-publication validity | 8 of 8 (interval not reliable: claims cluster within answers) |
 | Claims demoted to DESCRIPTIVE after a core-validation refusal | 4 |
 | Abstentions | 26 of 271 (INSUFFICIENT_EVIDENCE 20, NO_VALID_PLAN 6); abstention quality not measured (no expected-abstention labels). One abstaining answer (E vector-only, INSUFFICIENT_EVIDENCE) carries 1 claim, which is counted. |
-| Graph run of each answer | not recorded in the answer rows (known defect, 10.11). The set includes 7 window-1 answers (W1 load 6, W1 smoke 1) whose bundles cite the 10k window-1 graph run (`sc-run:v1:29e274d2...`, review finding A-F2). The E bundles cite the 50k run (`sc-run:v1:2966a78f...`, `g3.run_record`). The set is therefore not from one graph. |
+| Graph run of each answer | not recorded in the answer rows (known defect, 10.11). The set includes 7 window-1 answers (W1 load 6, W1 smoke 1) whose bundles cite the 10k window-1 graph run (`sc-run:v1:29e274d2...`, review finding A-F2). The 48 linked E bundles (the T-group questions) cite the 50k run (`sc-run:v1:2966a78f...`, `g3` summary, "Graph run(s) in the 48 linked bundles"); the graph run of the other 48 E answers is not established by the raw files ([10.1](#101-threats-listed-in-decision-y10)). The set is therefore not from one graph. |
 
 AWS claims by type: BRIDGE 155, 1.000; COMMUNITY 137, 1.000; **DESCRIPTIVE 124, 0.331**; IDENTITY 155, 1.000; METRIC 815,
 0.994; PATH_HOP 121, 1.000; PUBLICATION 8, 1.000; **TEAM_SIZE 3, 0.000 (3 UNSUPPORTED)**
@@ -483,8 +487,9 @@ repeat", so no interval is given here.
 - The contradiction rate is 0 in all three sets (0 of 243, 0 of 102, 0 of 1,518 claims), but the rate depends on the
   verifier ever labelling a claim CONFLICTING. This evaluation did not test that it can.
 - The E fused rows (0.813) and the E vector-only rows (0.000) differ although fused and vector-only retrieval return the
-  same semantic entries (4.1). So fusion's effect on the answers comes from the graph facts the fused mode adds.
-  This is the reading of the code comment in 4.1; the raw answer files do not test it separately.
+  same semantic entries (4.1). HYPOTHESIS, unverified: fusion's effect on the answers comes from the graph facts
+  the fused mode adds. This is the reading of the code comment in 4.1; the raw answer files do not test it
+  separately.
 - The AWS set mixes load, smoke and experiment answers. Overall AWS rates describe that mix, not a user workload.
 
 ### 5.4 Measured: human ratings
@@ -659,12 +664,20 @@ Cost, label `aws`, estimated, not billed ([`cost-per-run.csv`](../experiments/re
 | D | 1.14 | 0.1159 (42 jobs) |
 | E | 0.68 | 0.2026 (96 requests) |
 | F-api attempt 2 | 0.30 | |
-| **Billed total** | **PLACEHOLDER: to be added by the human at the gate (H-5). No number is entered here.** | |
+| **Billed total** | **50.87 AWS before credits for all of November month to date, label `aws`, billed, as posted (not the sum of the rows above; see below)** | |
+
+Billed totals, label `aws`, billed, as posted. Source: the human's reading of the provider consoles on 2026-11-29 after
+13:38 CST, recorded verbatim in [`billed-totals.md`](agent-runs/phase-17/billed-totals.md); no agent made a cloud or
+provider call. Time window: November 2026 month to date. Metric: the Billing console cost-by-service view.
+AWS before credits **$50.87**: Neptune $31.05, EC2 compute $6.90, EC2 other $2.92, EMR $1.55, others $1.88 ($44.30 before
+tax), tax $6.57. Anthropic **$0.95** (console "data as of Nov 29, 6:33 PM UTC"). Voyage **$0.00** (voyage-4-lite).
+Caveat: the figures lag about a day and may not include the hours of the 2026-11-29 cleanup; the November invoice is
+final only in December. The bill covers the whole account month, so it is not the sum of the per-run estimates above.
 
 The runner's EMR estimate in the EMR table (A 0.492, B2 0.696, B4 0.700) covers the pipeline window only: it excludes
 EBS, NAT and cluster time outside the pipeline (`emr.A.estimated_emr_usd` note). The Phase 15 cost log
 ([`cost-log.md`](agent-runs/phase-15/cost-log.md)), a named Phase 15 record, gives larger cluster-time estimates, all pre-tax and
-estimated:
+estimated (table label `aws`, estimated, not billed):
 
 | Item | Cost log (USD, estimated) | Manifest estimate (USD) | Cost log line |
 |---|---|---|---|
@@ -705,7 +718,7 @@ interchangeable.
 ### 7.1 Method
 
 Label `local`. The script reads Markdown files under `docs/agent-runs/phase-00` to `phase-15` (logs, patches and JSON are
-not read). Phases 16 and 17 are added at the Phase 17 gate. Each count lists its source lines in
+not read). Phases 16 and 17 are not in the count (they are added at the Phase 17 gate, if at all). Each count lists its source lines in
 [`evidence-1.csv`](../experiments/results/phase-16/6-factory/evidence-1.csv) to
 [`evidence-8.csv`](../experiments/results/phase-16/6-factory/evidence-8.csv), so a reader can check it.
 
@@ -737,30 +750,33 @@ Label `local`. Source: [`summary.json`](../experiments/results/phase-16/6-factor
 | "Manual changes" entries in human gates | 18 (only 6 of 16 phases have such a section; the count includes at least one entry that states no manual change was made, `phase-01/human-gate.md` line 168, so it is approximate) | `g6.manual_changes_entries`, [`evidence-6.csv`](../experiments/results/phase-16/6-factory/evidence-6.csv) |
 
 **The 35 guard-block lines are a lower bound.** The rule matches only the text "BLOCKED by". The Phase 15 reports record
-guard blocks in other wording that the rule did not count. Found by a grep of `docs/agent-runs/phase-15/*.md` for
-"guard blocked" and "blocked by the guard" and read by hand; at least these 19 lines (all in
-`docs/agent-runs/phase-15/`, none containing "BLOCKED by"):
+guard blocks in other wording that the rule did not count. Found by searching `docs/agent-runs/phase-15/*.md` for
+guard-block wording and reading the lines by hand. The wording varies ("guard blocked", "blocked by the guard",
+"Guard blocks", "Guard block:", "One guard block", "Three guard blocks"), so **the search is not reproducible from
+a single stated pattern** (review N-2); the 19 lines below are the hand-read result, at least these (all in
+`docs/agent-runs/phase-15/`, none containing "BLOCKED by"). The count in brackets is the number of blocks the cited
+line itself records or lists, as read in Phase 17 Part B; no count means one:
 
 | Report | Lines |
 |---|---|
-| [`agent-report-experiment-engineer-exp-f-api-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-f-api-collection.md) | 21 (three blocks) |
+| [`agent-report-experiment-engineer-exp-f-api-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-f-api-collection.md) | 21 (three) |
 | [`agent-report-experiment-engineer-exp-a-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-a-collection.md) | 35 (two) |
-| [`agent-report-experiment-engineer-w2e1.md`](agent-runs/phase-15/agent-report-experiment-engineer-w2e1.md) | 29 (two) |
+| [`agent-report-experiment-engineer-w2e1.md`](agent-runs/phase-15/agent-report-experiment-engineer-w2e1.md) | 29 (three: W4, X1 awk, X1 python heredoc) |
 | [`agent-report-experiment-engineer-w1-runtime-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-w1-runtime-collection.md) | 19 (three) |
-| [`agent-report-experiment-engineer-exp-c-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-c-collection.md) | 78 |
+| [`agent-report-experiment-engineer-exp-c-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-c-collection.md) | 78 (two) |
 | [`agent-report-deploy-engineer-w2-preflight-runtime-on.md`](agent-runs/phase-15/agent-report-deploy-engineer-w2-preflight-runtime-on.md) | 96 |
-| [`agent-report-dataset-engineer-d1-d2-prep.md`](agent-runs/phase-15/agent-report-dataset-engineer-d1-d2-prep.md) | 37 |
+| [`agent-report-dataset-engineer-d1-d2-prep.md`](agent-runs/phase-15/agent-report-dataset-engineer-d1-d2-prep.md) | 37 (two) |
 | [`agent-report-experiment-engineer-exp-e2rep-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-e2rep-collection.md) | 32 |
-| [`agent-report-experiment-engineer-l13-summary.md`](agent-runs/phase-15/agent-report-experiment-engineer-l13-summary.md) | 39 |
+| [`agent-report-experiment-engineer-l13-summary.md`](agent-runs/phase-15/agent-report-experiment-engineer-l13-summary.md) | 39 (two) |
 | [`agent-report-experiment-engineer-exp-b4-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-b4-collection.md) | 147 |
-| [`agent-report-experiment-engineer-exp-b2-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-b2-collection.md) | 45 |
-| [`agent-report-experiment-engineer-w2e3-d-questions.md`](agent-runs/phase-15/agent-report-experiment-engineer-w2e3-d-questions.md) | 13 |
+| [`agent-report-experiment-engineer-exp-b2-collection.md`](agent-runs/phase-15/agent-report-experiment-engineer-exp-b2-collection.md) | 45 (two: W4, X1) |
+| [`agent-report-experiment-engineer-w2e3-d-questions.md`](agent-runs/phase-15/agent-report-experiment-engineer-w2e3-d-questions.md) | 13 (two: K1, X1; the line also names ugrep complexity errors, which are not guard blocks) |
 | [`agent-report-deploy-engineer-w2-post-toggles-off.md`](agent-runs/phase-15/agent-report-deploy-engineer-w2-post-toggles-off.md) | 12 |
 | [`agent-report-infra-engineer-w2i1-blocked.md`](agent-runs/phase-15/agent-report-infra-engineer-w2i1-blocked.md) | 9 |
 | [`agent-report-experiment-engineer-manifests-prep.md`](agent-runs/phase-15/agent-report-experiment-engineer-manifests-prep.md) | 75 |
 | [`agent-report-infra-engineer-w1k1-fixed-size.md`](agent-runs/phase-15/agent-report-infra-engineer-w1k1-fixed-size.md) | 34 (two) |
 | [`agent-report-incident-responder-w2-smoke-after-start.md`](agent-runs/phase-15/agent-report-incident-responder-w2-smoke-after-start.md) | 14 (three) |
-| [`agent-report-service-engineer-f-api-stop-look.md`](agent-runs/phase-15/agent-report-service-engineer-f-api-stop-look.md) | 11 |
+| [`agent-report-service-engineer-f-api-stop-look.md`](agent-runs/phase-15/agent-report-service-engineer-f-api-stop-look.md) | 11 (three: a relative target after `cd`, and two G1 false blocks on the word "shutdown"; lines 11 to 13) |
 | [`agent-report-rag-engineer-max-units.md`](agent-runs/phase-15/agent-report-rag-engineer-max-units.md) | 209 |
 
 This list is not a recount. No total is added to the 35, and `evidence-7.csv` (35 candidate lines) was not changed. The
@@ -802,11 +818,13 @@ had no repairs. The in-wave cycles are a separate figure and are listed here wit
 [`evidence-5.csv`](../experiments/results/phase-16/6-factory/evidence-5.csv) (repair-named files). The human's values
 stay.
 
+Table label `local` (read from the archived reports; no AWS measurement):
+
 | Phase | In-wave REQUEST_CHANGES review verdicts (file: line) | Repair-named agent reports |
 |---|---|---|
 | 14 (gate value 0) | `phase-14/review-report-k22.md`: 41; `phase-14/review-report-k31-k32.md`: 29. Re-reviews: `review-report-k22-r2.md`, `review-report-k27-rereview.md`, `review-report-k31-k32-rereview.md` (APPROVE) | `agent-report-infra-engineer-k27-repair.md`, `agent-report-spark-engineer-k27-repair.md`, `agent-report-infra-engineer-k31-repair.md`, `agent-report-storage-engineer-k32-repair.md` |
 | 15 (gate value 1) | `phase-15/review-report.md`: 30; `review-report-experiments.md`: 31; `review-report-experiments-r2.md`: 27, 94, 155; `review-report-w1k1.md`: 23; `review-report-embed-cap.md`: 16; `review-report-d3.md`: 21 | `agent-report-experiment-engineer-l13-repair.md`, `-w1k1-repair-1.md`, `-w2-review-fixes.md`, `-w2c1-fix.md`; `agent-report-infra-engineer-w1k1-repair-1.md`, `-w2-review-fixes.md`; `agent-report-storage-engineer-w2-review-fixes.md` (all in `phase-15/`) |
-| 05 (gate value 3) | not tabulated here | `agent-report-domain-r1.md`, `agent-report-entity-resolution-r1.md`, `agent-report-entity-resolution-r2.md` (`phase-05/`) |
+| 05 (gate value 3) | `phase-05/review-report.md`: 16 (REQUEST_CHANGES; [`evidence-4-reports.csv`](../experiments/results/phase-16/6-factory/evidence-4-reports.csv) line 15). Re-review: `review-report-repair-01.md`: 27 (APPROVE; line 14) | `agent-report-domain-r1.md`, `agent-report-entity-resolution-r1.md`, `agent-report-entity-resolution-r2.md` (`phase-05/`) |
 
 The Phase 15 value of 1 comes from the human's note on the results-summary review (REQUEST_CHANGES, then one repair
 round, then APPROVE; `review-report.md` and `review-report-2.md`). The other Phase 15 files in the table are in-wave
@@ -920,6 +938,14 @@ The cluster, step, CloudWatch, cost and sampling files differ in 2,856 of 5,766 
 these are expected, because cluster size is the experiment's variable. The Phase 15 check covered only the five unit
 files.
 
+Measured, from the two `06-s3-prefix-sizes.txt` files (label `aws`; moved here from 8.3, review N-7;
+[2-core](agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core-extra/06-s3-prefix-sizes.txt),
+[4-core](agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core-extra/06-s3-prefix-sizes.txt)): of the 16
+byte differences, the object counts are equal for 14 (for example `hadoop/j01-dblp-extract` has 20 objects in both runs,
+with 37,356,616 against 37,359,081 bytes) and differ for two (graph total 3,787 against 3,803, `graph/communities`
+659 against 675). The sizes of the Neptune export prefixes (`graph/export`: 1,044 objects, 1,200,245,351 bytes;
+`graph/neptune`: 260 objects, 498,646,460 bytes) are identical in both runs.
+
 **Deployment from the approved plan** (label `aws`; [`deploy-checks.csv`](../experiments/results/phase-16/7-reproducibility/deploy-checks.csv)):
 
 | Deploy record | Plan | Result | Plan checksum equals approved | Commit equal | Clean tree (plan record) |
@@ -987,15 +1013,17 @@ figure changed (D-W1E-1). The mask also landed inside hashes in four E files (`0
   found the five unit files identical (cited). But the S3 byte sizes of 16 prefixes (the graph total counted as one)
   differ between the two cluster sizes, and so do the object counts of the graph total (3,787 against 3,803) and of
   `graph/communities` (659 against 675). The raw files do not give a cause.
-  Unverified guess (HYPOTHESIS, H-15): the number of part files may depend on cluster size, so byte sizes and object counts
-  differ even when the records are equal. It cannot be checked, because the output records are not on disk. The
-  on-disk evidence makes the guess weaker, not stronger. In the two `06-s3-prefix-sizes.txt` files
-  ([2-core](agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-2core-extra/06-s3-prefix-sizes.txt),
-  [4-core](agent-runs/phase-15/evidence/p15-w2/experiments/exp-b-scale-4core-extra/06-s3-prefix-sizes.txt)) the object
-  counts are equal for 14 of the 16 byte differences (for example `hadoop/j01-dblp-extract` has 20 objects in both runs,
-  with 37,356,616 against 37,359,081 bytes), so a different number of part files cannot explain those 14. The sizes of
-  the Neptune export prefixes (`graph/export`, `graph/neptune`) are identical in bytes and objects in both runs. The
-  guess therefore covers at most the two prefixes whose object counts differ. Equality of the output records is shown
+  Two unverified explanations (both HYPOTHESIS, neither checked, because the output records are not on disk).
+  (1) Part files, H-15: the number of part files may depend on cluster size, so byte sizes and object counts
+  differ even when the records are equal. (2) The code-reviewer's alternative (review-report-2, NOTE): equal object
+  counts with different byte sizes do not by themselves show that the record content differs. If the records carry
+  the run ID (the provenance rule in `CLAUDE.md`) and the files are compressed, the run ID alone changes the
+  compressed size even when the content is otherwise equal. Whether the files are compressed and which record
+  fields carry the run ID was not verified. Explanation (2) would fit the 14 prefixes with equal object counts,
+  which (1) cannot. Neither is shown. The on-disk evidence (measured in 8.2) makes explanation (1) weaker, not
+  stronger: the object counts are equal for 14 of the 16 byte differences, so a different number of part files cannot
+  explain those 14, and the Neptune export prefixes are identical in bytes and objects in both runs. Explanation (1)
+  therefore covers at most the two prefixes whose object counts differ. Equality of the output records is shown
   only for the five unit files.
 - All deploy records show matching plan checksums. Two Phase 15 deploys did not pass (`p15-w1-analytics-on` at apply,
   `p15-w2-runtime-on` at the deploy's own smoke). A passing deploy record does not show that every run was clean.
@@ -1028,8 +1056,8 @@ figure changed (D-W1E-1). The mask also landed inside hashes in four E files (`0
 | D latency of HTTP 200 at c50 | not measured | no HTTP 200 response at that level | same |
 | Worker failure recovery (experiment F of the worker, `exp-f-failure-recovery`) | not run, by decision | listed as not run in the Phase 15 gate ([`human-gate.md`](agent-runs/phase-15/human-gate.md) lines 41 to 42) | Phase 15 record |
 | The 4-repeat variant of experiment E | not run, by decision | same lines (the cut order; the 2-repeat E was run) | Phase 15 record |
-| Variability (interval) of any latency, delay, throughput or cost | not measured | one run per level and per EMR size; one C run (run 2) that ended RUNNER-FAILED and one completed F-api run (attempt 2) | same |
-| Billed cost total | added by the human at the gate (H-5) | **PLACEHOLDER: billed total to be entered by the human at the gate. This line holds no number.** | same |
+| Variability (interval) of any latency, delay, throughput or cost | not measured | one run per level and per EMR size; one C run (run 2) that ended RUNNER-FAILED and one completed F-api run (attempt 2) | [group 5](../experiments/results/phase-16/5-performance/summary.json) (`variability`) |
+| Billed cost total | not yet available in the frozen group 5 output | label `aws`, billed, as posted (read 2026-11-29 after 13:38 CST, November month to date, lag about a day, final only in December): AWS $50.87 before credits, Anthropic $0.95, Voyage $0.00; see [`billed-totals.md`](agent-runs/phase-17/billed-totals.md) and section 6.2 | [group 5](../experiments/results/phase-16/5-performance/summary.json) (`cost.billed_total`) |
 | First-pass acceptance by agent | not derived (needs human judgment) | the script's rule gives bounds only (0 to 32 of 76 units); 32 of 76 units undetermined. The script's note "every phase had a repair round" is contradicted by the human's phase 14 value of 0 (7.2) | [group 6](../experiments/results/phase-16/6-factory/summary.json) |
 | Hook blocks that stopped an unsafe action | not derived (needs human judgment) | the file lists 35 candidate lines (`evidence-7.csv`), and the 35 is a lower bound (7.2); classifying each needs judgment | same |
 | Ownership violations caught | not derived | no count-3 row exists in `not-derived.csv`. [`evidence-3.csv`](../experiments/results/phase-16/6-factory/evidence-3.csv) has 51 ownership-phrase candidate lines marked not classified; the 25 routing refusals (7.2) are not ownership violations | same |
@@ -1062,8 +1090,10 @@ This is a known limit and is not asked for again at the gate (H-12). Only the 3 
 - **Precision at K and nDCG: not measured: no graded labels.**
 - **OpenSearch: not implemented.**
 - **The 50k graph rates beyond the cited B loader verification are not measured (H-1, C-3).**
-- **Billed cost totals:** PLACEHOLDER. The human adds them at the gate (H-5). No billed number appears in this
-  document.
+- **Billed cost totals:** AWS $50.87 before credits (label `aws`, billed, as posted; November month to date, read
+  2026-11-29 after 13:38 CST), Anthropic $0.95 and Voyage $0.00, from [`billed-totals.md`](agent-runs/phase-17/billed-totals.md)
+  (section 6.2). They lag about a day, may miss the hours of the cleanup, and the November invoice is final only in
+  December. The frozen group 5 output has no billed field; no frozen value was changed.
 - **A hook-block classification and the first-pass rate:** see 9.2.
 - **The number of ownership violations caught is not derived.** The group 6 output has no count-3 row for it (9.2 does
   not list it either), so it is not asked for in `not-derived.csv`. This is a known limit (10.11). The 51 candidate lines
@@ -1108,8 +1138,13 @@ Each bullet names its source.
 ### 10.2 Threats added by the human (H-6)
 
 - **A10 is NOT MET on the strict basis.** The instructor's ceiling is "AWS before credits plus all API costs". The
-  Phase 15 gate recorded this and gave the project-only basis next to it. This document carries no billed figure
-  (placeholder in section 9). Sources: [Phase 15 gate](agent-runs/phase-15/human-gate.md) lines 4 and 60 to 62,
+  Phase 15 gate recorded this and gave the project-only basis next to it. Billed figures (label `aws`, billed, as posted,
+  read 2026-11-29 after 13:38 CST, lag about a day; [`billed-totals.md`](agent-runs/phase-17/billed-totals.md)).
+  Strict basis, AWS before credits plus all API costs: $50.87 + $0.95 + $0.00 = **$51.82**, above the $25 ceiling:
+  **A10 NOT MET**. Project-only basis: the bill includes the 2026-11-21 to 22 accidental Neptune deploy outside the
+  project ($27.86 before tax, per the Phase 15 gate); without it AWS is about $18.9 with tax, about $19.85 with the API
+  costs. The instructor has not agreed to that exclusion, and this document does not claim it. Credits (A11): $50.87
+  before credits; $49.43 of a $50.00 promotional credit applied; about $1.44 out of pocket. Sources: [Phase 15 gate](agent-runs/phase-15/human-gate.md) lines 4 and 62 to 66,
   [Phase 15 final report](agent-runs/phase-15/final-report.md) line 92.
 - **The F-api job-poll 403 flaw.** All 844 job polls returned 403 (174 in attempt 1, 670 in attempt 2). The runner's job
   observation is invalid. The signing of the colon in the job path is the Phase 15 HYPOTHESIS, by elimination, not
@@ -1184,7 +1219,10 @@ prefixes and the graph total), and the object counts of the graph total (3,787 a
 (659 against 675). The Phase 15 check covered only the five unit files, which are identical. The part-file explanation
 is an **unverified guess**: the number of part files may depend on cluster size. It cannot be checked, because the
 records are not on disk. The on-disk evidence weakens it: the object counts are equal for 14 of the 16 byte differences,
-and the Neptune export prefixes are identical in bytes and objects (8.3). The table is in [8.2](#82-measured).
+and the Neptune export prefixes are identical in bytes and objects (8.2, 8.3). A second explanation, also
+**unverified**, is the reviewer's alternative (review-report-2, NOTE): if the records carry the run ID and the files
+are compressed, the compressed size can differ even when the content is otherwise equal (as 8.3 states it). Compression and
+the record fields were not checked. The table is in [8.2](#82-measured).
 
 ### 10.9 Statistical intervals
 
@@ -1223,8 +1261,9 @@ stand.
 
 The raw outputs stay frozen: decision H-18 chose no `-v2` folder. The code review
 ([`review-report.md`](agent-runs/phase-16/review-report.md)) found the defects below in the scripts or in the frozen
-outputs. None is fixed. They are carried to Phase 17 for experiment-engineer. For each, the effect on the reported values
-is stated. Where the text of this document differs from the raw file because of a defect, this document follows the
+outputs. None is fixed. They are **known limits, not fixed in Phase 17**: the human's decision was no script change,
+no `-v2` folder and no experiment-engineer wave. The owner of a fix, if the human ever routes one, is
+experiment-engineer. For each, the effect on the reported values is stated. Where the text of this document differs from the raw file because of a defect, this document follows the
 correction named in the row.
 
 | Review id | Defect | Effect on reported values |

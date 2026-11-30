@@ -1,0 +1,8 @@
+START 2026-11-29T18:59:42Z
+$ curl -s -X POST http://127.0.0.1:18080/v1/query -H 'Content-Type: application/json' -d @modules/services/src/test/resources/contracts/query-sync.request.json  (plus -o BODYFILE -w status; port as in README)
+HTTP_STATUS=200
+EXIT 0
+answerStatus=null
+END 2026-11-29T18:59:42Z
+answerStatus (nested, first match, jq '.. | objects | select(has("answerStatus"))') = VERIFIED; top-level keys: ["answer","jobId","queryId","state"]; state=SUCCEEDED
+STOP 2026-11-29T18:59:54Z: pkill sent SIGTERM (bg exit 144); /healthz -> 000, curl rc 7 (connection refused); no app.jar process listed

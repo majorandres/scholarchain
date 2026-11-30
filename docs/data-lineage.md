@@ -1,11 +1,12 @@
 # ScholarChain data lineage
 
-Status: Part A draft, 2026-11-23, checked against commit `b29c6efdc8662aa519fd832f6f750460d28b25c7`
-(branch `phase-17-part-a`). Written from committed files only: fixtures, test resources, the committed
-DBLP sample, and the archived results under `docs/agent-runs/`. This worktree has no `target/` folders
-and no `datasets/raw/`, so nothing here was regenerated. No ID below was computed by hand: each one is
-copied from a file named next to it. Where no committed file holds a value, the step gives the formula
-and says "not shown" or `(Part B)`.
+Status: Part B, 2026-11-29, checked against code commit `7fb89aa` (no code change in Phase 17; Part A draft
+`b29c6ef`). Written from committed files only: fixtures, test resources, the committed DBLP sample, and the
+archived results under `docs/agent-runs/` and `experiments/results/`. Nothing here was regenerated. No ID
+below was computed by hand: each one is copied from a file named next to it. Where no committed file holds a
+value, the step gives the formula and says "not shown" or "not recorded". Part B adds run-level facts of the
+AWS runs (label `aws`) in anchor D and in the steps; the deployed stack no longer exists (destroyed
+2026-11-28).
 
 Related: [architecture.md](architecture.md) (the components), [api.md](api.md) (the routes),
 [threat-model.md](threat-model.md) (provenance tampering).
@@ -18,8 +19,24 @@ stable ID and run ID identify it at each step?
 **No single committed file set follows one researcher through every step.** The Hadoop jobs ran on
 real DBLP data locally and their outputs are not committed (they were under `target/`). The graph,
 evidence and answer steps are committed only as a hand-built fixture world. The trace is therefore
-built from three labelled anchors, and each step says which anchor it uses. A trace of one researcher
-through the real AWS run is `(Part B)`.
+built from three labelled anchors plus a fourth, anchor D, for the AWS runs, and each step says which anchor
+it uses. **A trace of one researcher through the real AWS run is not recorded as files.** The demonstration
+followed one researcher (Radu Timofte: 50 publications, 472 coauthors, coreness 47, an async query with 8 of 8
+claims VERIFIED, then the evidence and explain calls) on the live stack before the toggles-off
+([phase-15 decisions.md](agent-runs/phase-15/decisions.md), "Block C recorded"), but the IDs and bodies of that
+trace were not archived, so none is reproduced here.
+
+**Anchor D (label `aws`): run-level facts of the AWS runs.** Phase 14 run 8 (`ap7-tier-small-8`, commit
+`89712b4`): Spark run ID `sc-run:v1:9177977c448d5776ba4654f6dbf41e95b8244a404756de1bf298397a5de56f92` (path
+form `sc-run-v1-…6f92`), 1043 export files, 23 export invariants hold, Neptune load 8,306,611 vertex and
+19,796,466 edge records, verification 12 of 12 counts equal, 500 `collaboration-community` vectors
+([Phase 14 final report](agent-runs/phase-14/final-report.md), section 2). Phase 15: window-1 graph run
+`sc-run-v1-29e274d2eb2fff08…` (10,000 works; 2,000 paper vectors) and the 50k graph run
+`sc-run-v1-2966a78f…` (8,306,611 vertices, 19,796,466 edges, 4,000 profile and 3,000 paper vectors)
+([Phase 15 final report](agent-runs/phase-15/final-report.md), section 1;
+[summary](../experiments/results/phase-15/summary.md), sections 3 and 4). The Phase 16 evaluation notes that
+the graph run of an answer is not recorded in the answer rows
+([evaluation.md](evaluation.md), 10.11).
 
 | Anchor | What it is | Source |
 |---|---|---|
@@ -88,7 +105,10 @@ What J01 produces for the anchor A record, asserted by
 | Mention 0 raw name | `Lucas Roquet`, external ID `orcid:0009-0001-8458-516X` | `normalizeOrcid` |
 | Run ID | the test's `params.runId` (a test value) | `runId` formula, section 3 |
 
-A real run's J01 run ID, and the J01 to J09 output paths of the AWS run, are `(Part B)`.
+The AWS runs' run IDs are in anchor D (section 1). The J01 to J09 output paths of the AWS runs follow the
+pattern `<base>/<job>/snapshot=<snapshot>/run=<run segment>/` ([architecture.md](architecture.md), section 2);
+their object listings were not archived as files (the Phase 16 reproducibility group compared S3 prefix sizes,
+[evaluation.md](evaluation.md), section 8).
 
 J03 and J04 then group mentions and researchers by shared normalized identifiers (DOI, ORCID,
 OpenAlex ID, DBLP key, and the DBLP name keys with the `dblpname:` prefix). Conflicting authoritative IDs go to `exact-conflicts/` and are never merged. J05 and J06 produce
@@ -188,7 +208,10 @@ What the read side returns for the fixture researcher, from the committed contra
 shows `supportingWorkIds` (`dblp:conf/t/W01`) and an `evidencePointer` into
 `export/evidence/coauthor/shard=0000.jsonl`.
 
-The load of the AWS run (Neptune vertex and edge counts, load IDs) is `(Part B)`.
+The load of the AWS run (label `aws`): Neptune vertex and edge record counts and the 12-of-12 verification are
+in anchor D. The load IDs are in the loader's log output and the `RunLedger` rows
+([dynamodb/RunLedger.json](agent-runs/phase-14/evidence/phase-14-close/dynamodb/RunLedger.json), exported by
+`archive-evidence.sh --export-dynamodb` at the Phase 14 close).
 
 ### Step 5. The vectors
 
@@ -205,7 +228,11 @@ The committed example of a vector key and its metadata is the recorded embedding
 benchmark researcher: [units.jsonl](../modules/rag/src/test/resources/fixture/units.jsonl) first line,
 `documentType` `researcher-profile`, `entityId` `dblp:homepages/fx/gnn1`, window `all`, run `sc-run:v1:fixture`.
 **No committed vector exists for `dblp:homepages/r/R01`**, so the vector for Alice Archer is not shown.
-Vector count and the vector query of the AWS run are `(Part B)`.
+Vector counts of the AWS runs (label `aws`): 500 (Phase 14) and 2,000, then 4,000 profile plus 3,000 paper
+vectors (Phase 15), 9,500 in total against the 10,000 ceiling (A5). The embedder's per-run cap is the
+required `--max-units N` of `EmbedMain run` ([modules/rag/README.md](../modules/rag/README.md)), so the full
+command is `EmbedMain run --units <uri> --max-units <N>`; the Part A text omitted the flag. The demonstration's
+vector query (item 13) was recorded on video; no output file of it is archived in the repository (not recorded).
 
 A semantic hit never proves a claim: in the answer path a SEMANTIC evidence item cannot verify a typed
 claim ([tests/adversarial/Q15InjectedDataSpec.scala](../tests/adversarial/Q15InjectedDataSpec.scala)).
@@ -259,7 +286,9 @@ unsupported claim is removed or labelled; claims the verifier removed stay in `a
 own status ([api.md](api.md)).
 
 The contract example files are fixtures run against fakes by `ContractSpec`. They are not an AWS
-result. The query, evidence and explain responses from the live API are `(Part B)`.
+result. The query, evidence and explain responses of the live API were recorded in the demonstration and
+the Phase 14 smoke (`answerStatus=VERIFIED`, evidence lookup 200); their bodies are not archived as files
+("not recorded").
 
 ## 3. Stable-ID formulas
 
@@ -324,10 +353,10 @@ writes `job-summary.json`; the deployment writes the records listed in [runbook.
 ## 5. Known gaps in this trace
 
 - No single researcher is followed from a DBLP record to an answer in committed files (section 1).
-  A live trace is `(Part B)`.
+  The live trace was demonstrated but not archived as files (section 1).
 - The canonical ID, the mention IDs and the J01 to J09 output paths for anchor A are not shown.
 - No committed vector exists for the fixture researcher `dblp:homepages/r/R01`.
-- The Neptune load, the S3 Vectors counts, the DynamoDB `RunLedger` rows and the live API responses are
-  `(Part B)`.
+- The Neptune load, the S3 Vectors counts and the `RunLedger` rows are summarised in anchor D (the rows are in
+  the Phase 14 evidence export). The live API response bodies are not archived.
 - Evidence IDs do not include the run ID. `GET /v1/evidence/{id}` returns the provenance of the run that
   first stored the item ([modules/services/README.md](../modules/services/README.md), "Known limits", m3).

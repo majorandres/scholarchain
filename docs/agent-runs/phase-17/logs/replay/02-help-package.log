@@ -1,0 +1,32 @@
+COMMAND: bash scripts/package.sh --help
+START: 2026-11-29T18:10:39Z
+package.sh: build the Hadoop, entity-resolution and Spark job jars and the service image locally,
+and record their checksums (sha256) and the image tag. It builds only. It never pushes (pushing is part of deploy.sh) and it
+makes no AWS call. An agent may run it.
+
+Usage:
+  scripts/package.sh [--allow-dirty] [--out-dir DIR]
+
+What it does (decision U3):
+  - tag = the first 12 characters of the commit SHA. A dirty tree (tracked changes or untracked files)
+    is refused unless --allow-dirty is given, which labels the record "dirty" (deploy.sh refuses such
+    a record).
+  - `sbt packageJobs dockerLocal`: the Hadoop, entity-resolution and Spark assembly jars, and the service image
+    scholarchain/services:local (project/docker/Dockerfile), then tags it scholarchain/services:<tag>.
+  - writes package-record.json: commit, tag, tree state, jar paths with sha256, the image tag and
+    the local image ID.
+
+Environment (names only):
+  XDG_RUNTIME_DIR                   sbt needs it; set here only when unset and /run/user/<uid> is missing
+  SCHOLARCHAIN_SBT_TIMEOUT_SECONDS  upper bound for the sbt run (default 3600)
+  SCHOLARCHAIN_RECORDS_DIR          default for --out-dir (default /tmp/scholarchain-records)
+  Prerequisites: git, sbt, docker (running), jq, sha256sum, timeout.
+
+Output: OUT_DIR/package-record.json. Markers: STEP, PACKAGE-RECORD, RESULT.
+Exit codes: 0 PASS; 1 a step failed (build, docker, record); 2 REFUSED (dirty tree, missing tool);
+            3 bad usage.
+Rollback: nothing outside the repository's target/ directories and the local Docker image store
+          changes. Remove the local tag with `docker rmi scholarchain/services:<tag>`.
+
+END: 2026-11-29T18:10:39Z
+EXIT: 0
